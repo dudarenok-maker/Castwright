@@ -17,12 +17,13 @@ import { VOICE_ENGINES, type VoiceEngineId } from '../tts/voice-engine-registry.
 import { runtimeState } from '../diagnostics/venv.js';
 import { readRuntimeRebuildInfo } from '../tts/runtime-rebuild.js';
 import { getRunningVenvBootstrapJob } from '../tts/venv-bootstrap.js';
-import { readKokoroCpuReason } from '../tts/kokoro-cpu-reason.js';
+import { readShownKokoroCpuReason } from '../tts/kokoro-cpu-reason.js';
 import { jobForClient } from '../lan-paths.js';
 import { probePython312Cached } from './setup-diagnosis.js';
 import { probeSidecarHealth, type SidecarHealthResult } from './sidecar-health.js';
 import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import { getDeviceTotalVramMb } from '../gpu/device-total.js';
+import { gpuLineLabel } from '../gpu/engine-device-state.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
@@ -54,8 +55,9 @@ function gpuDetail(health: Partial<SidecarHealthResult>, bootTotalMb: number | n
     const reserved = health.vramReservedMb ?? null;
     const cuda = health.device === 'cuda' || total != null;
     if (!cuda) return health.device ? `device: ${health.device}` : 'CPU — no GPU detected';
-    if (reserved != null && total != null) return `cuda · ${gb(reserved)} / ${gb(total)} GB reserved`;
-    return total != null ? `cuda · ${gb(total)} GB` : `device: ${health.device}`;
+    const label = gpuLineLabel(health.devices);
+    if (reserved != null && total != null) return `${label} · ${gb(reserved)} / ${gb(total)} GB reserved`;
+    return total != null ? `${label} · ${gb(total)} GB` : `device: ${health.device}`;
   }
   // Sidecar down — fall back to the boot nvidia-smi total (sidecar-independent).
   return bootTotalMb != null ? `GPU · ~${gb(bootTotalMb)} GB (voice engine offline)` : 'CPU — no GPU detected';
@@ -104,13 +106,14 @@ export async function computeModelsStatus(repoRoot: string): Promise<ModelsStatu
       ...rebuild,
       job,
       // A running job has the plain build in place for a while; a verified CUDA session wins.
-      kokoroCpuReason:
-        job !== null || health.cudaVerified === true
-          ? null
-          : readKokoroCpuReason(repoRoot, {
-              importOk: health.kokoroImportOk,
-              packageInstalled: health.kokoroPackageInstalled,
-            }),
+      kokoroCpuReason: readShownKokoroCpuReason(repoRoot, {
+        live: {
+          importOk: health.kokoroImportOk,
+          packageInstalled: health.kokoroPackageInstalled,
+        },
+        cudaVerified: health.cudaVerified,
+        jobRunning: job !== null,
+      }),
     },
     engines,
     info: { gpu: gpuDetail(health, bootTotalMb), vramTotalMb: bootTotalMb },

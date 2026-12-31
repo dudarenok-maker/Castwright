@@ -7,9 +7,16 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { VenvBootstrap } from './venv-bootstrap.js';
+import { setAfterRuntimeInstalled, VenvBootstrap } from './venv-bootstrap.js';
 import { createSidecarSupervisor, type SidecarSupervisor } from './sidecar-supervisor.js';
 import type { SpawnSidecarOpts } from './spawn-sidecar.js';
+// The refusals the setup script writes, so a reworded opening turns these tests red.
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import { macRefusal } from '../../tts-sidecar/scripts/mac-support.mjs';
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import { assertNvidiaDriver } from '../../tts-sidecar/scripts/nvidia-driver.mjs';
+// @ts-expect-error — standalone install script ships no .d.ts; helpers are plain JS.
+import { amdPathProblem } from '../../tts-sidecar/scripts/accelerator-profile.mjs';
 
 function makeFakeChild(exitCode: number, opts: { stdout?: string; stderr?: string } = {}) {
   const child = new EventEmitter() as EventEmitter & {
@@ -32,6 +39,15 @@ async function until(pred: () => boolean): Promise<void> {
   await vi.waitFor(() => {
     if (!pred()) throw new Error('condition not met yet');
   });
+}
+
+function driverSentence(version: string): string {
+  try {
+    assertNvidiaDriver({ probe: () => version });
+  } catch (refusal) {
+    return (refusal as Error).message;
+  }
+  throw new Error(`driver ${version} was not refused`);
 }
 
 const tmpDirs: string[] = [];
@@ -111,6 +127,41 @@ describe('VenvBootstrap', () => {
     expect(b.getJob(job.id)?.error).toMatch(/Python 3\.12/);
     expect(b.getJob(job.id)?.error).toMatch(/ensure-python312/);
     expect(spawned).toBe(0);
+  });
+
+  /* #6602 — the first advice works on every install; the by-hand command only
+     where a .venv beside the code is what the app reads. */
+  async function noPythonError(): Promise<string> {
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => 'absent',
+      findPythonFn: () => null,
+      spawnFn: () => makeFakeChild(0) as never,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    return b.getJob(job.id)!.error!;
+  }
+
+  it('NO python: says to install it and Try again, before the by-hand command', async () => {
+    vi.stubEnv('SIDECAR_VENV_DIR', undefined);
+    const error = await noPythonError();
+    /* The "Setup failed" card that shows this has a Try again button, no Re-check. */
+    expect(error).not.toContain('Re-check');
+    expect(error.indexOf('press Try again')).toBeGreaterThan(0);
+    expect(error.indexOf('press Try again')).toBeLessThan(error.indexOf('bootstrap-venv.mjs'));
+    expect(error).toContain('restart Castwright');
+    vi.unstubAllEnvs();
+  });
+
+  it('NO python on a release install: no by-hand command', async () => {
+    vi.stubEnv('SIDECAR_VENV_DIR', '/install/venv');
+    const error = await noPythonError();
+    expect(error).toContain('press Try again');
+    expect(error).toContain('Set up the voice engine runtime');
+    expect(error).not.toContain('launcher');
+    expect(error).not.toMatch(/bootstrap-venv|\.venv/);
+    vi.unstubAllEnvs();
   });
 
   it('[bootstrap-venv] stdout line updates job.step', async () => {
@@ -259,6 +310,28 @@ describe('VenvBootstrap', () => {
 });
 
 /* Plan 307 task 3 (#433) — every change to `installed` starts a parked engine. */
+describe('VenvBootstrap and the AMD card check line (#6340)', () => {
+  it('goes to the server log, never to the job', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const line = '[amd-card-check] ImportError: /data/venv/torch: [bootstrap-venv] not a step';
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => 'absent',
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () =>
+        makeFakeChild(1, {
+          stdout: `[bootstrap-venv] checking the card\r\n${line}\r\n`,
+        }) as never,
+    });
+    const job = b.start();
+    await until(() => b.getJob(job.id)?.status === 'error');
+    expect(warn).toHaveBeenCalledWith(`[venv-bootstrap] ${line}`);
+    expect(b.getJob(job.id)?.step).toBe('checking the card');
+    expect(JSON.stringify(b.getJob(job.id))).not.toContain('amd-card-check');
+    warn.mockRestore();
+  });
+});
+
 describe('VenvBootstrap and a parked voice engine', () => {
   const REASON = 'The voice engine runtime is not installed yet.';
 
@@ -564,7 +637,9 @@ describe('VenvBootstrap rebuild', () => {
       repoRoot: root,
       findPythonFn: () =>
         opts.python === false ? null : { cmd: 'python3.12', args: [] as string[] },
-      spawnFn: () => {
+      spawnFn: (_cmd, args) => {
+        /* The driver check (#6319) passes and is not a bootstrap. */
+        if (args.includes('--check')) return makeFakeChild(0) as never;
         bootstraps.push({ folderExisted: existsSync(dir) });
         opts.onBootstrap?.();
         if ((opts.exitCode ?? 0) === 0) {
@@ -646,6 +721,29 @@ describe('VenvBootstrap rebuild', () => {
     const job = await rebuild(b);
     expect(job.status).toBe('installed');
     expect(job.step).toMatch(/held down/);
+    expect(bootstraps).toEqual([{ folderExisted: false }]);
+    expect(sup.tripEvent()).not.toBeNull();
+    expect(spawnFn).toHaveBeenCalledTimes(3);
+    expect(sup.current()).toBeNull();
+  });
+
+  it('tripped by the RAM limit: the job names it, not the device assignment (#6775)', async () => {
+    const { root } = makeCompleteRuntime();
+    const { sup, spawnFn, state } = makeEngine();
+    await sup.start();
+    state.onExit?.(43, null);
+    await until(() => spawnFn.mock.calls.length === 2);
+    state.onExit?.(43, null);
+    await until(() => spawnFn.mock.calls.length === 3);
+    state.onExit?.(43, null);
+    expect(sup.tripEvent()).not.toBeNull();
+    const trip = sup.tripEvent()!;
+    vi.spyOn(sup, 'tripEvent').mockReturnValue({ ...trip, ramLimit: true });
+    const { b, bootstraps } = makeRebuild(root, sup);
+    const job = await rebuild(b);
+    expect(job.status).toBe('installed');
+    expect(job.step).toMatch(/held down.*RAM limit.*-1/);
+    expect(job.step).not.toMatch(/device assignment/);
     expect(bootstraps).toEqual([{ folderExisted: false }]);
     expect(sup.tripEvent()).not.toBeNull();
     expect(spawnFn).toHaveBeenCalledTimes(3);
@@ -945,5 +1043,277 @@ describe('VenvBootstrap update', () => {
     expect(job.status).toBe('error');
     expect(sup.parked()).not.toBeNull();
     expect(engineSpawn).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* #6319 — an old NVIDIA driver: rebuild asks `--check` before anything stops, and
+   every job shows the sentence alone. */
+describe('VenvBootstrap and the NVIDIA driver check', () => {
+  const SENTENCE = driverSentence('572.16');
+  const REFUSAL = `[bootstrap-venv] ${SENTENCE}\r\n`;
+
+  function complete(): { root: string; dir: string } {
+    const root = makeUnfinishedRuntime();
+    const dir = join(root, 'server', 'tts-sidecar', '.venv');
+    writeFileSync(join(dir, '.venv-stamp.json'), '{}');
+    return { root, dir };
+  }
+
+  function supervisor(parked: string | null) {
+    return {
+      parked: vi.fn(() => parked),
+      park: vi.fn(),
+      unparkAndStart: vi.fn(async () => {}),
+      withSidecarHeld: vi.fn(async (fn: () => Promise<unknown>) => fn()),
+      tripEvent: vi.fn(() => null),
+      exhaustedEvent: vi.fn(() => false),
+      resetAndRespawn: vi.fn(async () => {}),
+    };
+  }
+
+  it.each([
+    ['in use', null],
+    ['parked', 'The voice engine runtime is not installed yet.'],
+  ])('rebuild of a runtime %s: the sentence, and nothing is touched', async (_n, parked) => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const { root, dir } = complete();
+    const sup = supervisor(parked);
+    const calls: string[][] = [];
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: (_cmd, args) => {
+        calls.push([...args]);
+        return makeFakeChild(1, { stderr: REFUSAL }) as never;
+      },
+      getSupervisorFn: () => sup as never,
+    });
+    const job = await b.waitFor(b.start({ mode: 'rebuild' }).id);
+    expect(job.status).toBe('error');
+    expect(job.error).toBe(SENTENCE);
+    expect(calls).toEqual([[expect.stringMatching(/bootstrap-venv\.mjs$/), '--check']]);
+    expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
+    expect(sup.withSidecarHeld).not.toHaveBeenCalled();
+    expect(sup.park).not.toHaveBeenCalled();
+    expect(sup.unparkAndStart).not.toHaveBeenCalled();
+    expect((await b.recheck(job.id))?.status).toBe('error');
+  });
+
+  it('--check gets the environment the install gets', async () => {
+    vi.stubEnv('ACCELERATOR', 'nvidia');
+    const { root } = complete();
+    const envs: unknown[] = [];
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: (_cmd, _args, opts) => {
+        envs.push(opts?.env?.ACCELERATOR);
+        const dir = join(root, 'server', 'tts-sidecar', '.venv');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, '.venv-stamp.json'), '{}');
+        return makeFakeChild(0) as never;
+      },
+      getSupervisorFn: () => null,
+    });
+    await b.waitFor(b.start({ mode: 'rebuild' }).id);
+    expect(envs).toEqual(['nvidia', 'nvidia']);
+  });
+
+  it.each([
+    ['crashes', () => makeFakeChild(1, { stderr: 'SyntaxError: Unexpected token\n' })],
+    ['exits with another code', () => makeFakeChild(7)],
+    [
+      'cannot be started',
+      () => {
+        throw new Error('spawn node ENOENT');
+      },
+    ],
+  ])('a check that %s is logged, and the rebuild goes on', async (_n, check) => {
+    const { root } = complete();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let installs = 0;
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: (_cmd, args) => {
+        if (args.includes('--check')) return check() as never;
+        installs++;
+        const dir = join(root, 'server', 'tts-sidecar', '.venv');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, '.venv-stamp.json'), '{}');
+        return makeFakeChild(0) as never;
+      },
+      getSupervisorFn: () => null,
+    });
+    try {
+      const job = await b.waitFor(b.start({ mode: 'rebuild' }).id);
+      expect(job.status).toBe('installed');
+      expect(installs).toBe(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('driver check did not run'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each(['install', 'update'] as const)('%s shows the sentence alone', async (mode) => {
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => 'absent',
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () => makeFakeChild(1, { stderr: REFUSAL }) as never,
+      getSupervisorFn: () => null,
+    });
+    const job = await b.waitFor(b.start({ mode }).id);
+    expect(job.status).toBe('error');
+    expect(job.error).toBe(SENTENCE);
+  });
+  const mac = (release: string, arch: string, cpu: string): string =>
+    macRefusal({ platform: 'darwin', release, arch, cpu });
+  const MAC_SENTENCES = [
+    ['an old macOS', mac('22.6.0', 'arm64', 'Apple M1')],
+    ['an Intel Mac', mac('23.0.0', 'x64', 'Intel(R) Core(TM) i7')],
+  ] as const;
+
+  it.each(MAC_SENTENCES)(
+    'rebuild on %s: the sentence, and nothing is touched (#6562)',
+    async (_n, sentence) => {
+      vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+      const { root, dir } = complete();
+      const sup = supervisor(null);
+      const calls: string[][] = [];
+      const b = new VenvBootstrap({
+        repoRoot: root,
+        findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+        spawnFn: (_cmd, args) => {
+          calls.push([...args]);
+          return makeFakeChild(1, { stderr: `[bootstrap-venv] ${sentence}\n` }) as never;
+        },
+        getSupervisorFn: () => sup as never,
+      });
+      const job = await b.waitFor(b.start({ mode: 'rebuild' }).id);
+      expect(job.status).toBe('error');
+      expect(job.error).toBe(sentence);
+      expect(calls).toEqual([[expect.stringMatching(/bootstrap-venv\.mjs$/), '--check']]);
+      expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
+      expect(sup.withSidecarHeld).not.toHaveBeenCalled();
+      expect(sup.park).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rebuild with a path too long for AMD's files: the sentence, and nothing is touched (#6340)", async () => {
+    vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
+    const sentence = amdPathProblem({
+      profile: 'amd',
+      platform: 'win32',
+      venvDir: `C:\\${'x'.repeat(74)}`,
+      longPathProbe: () => '',
+    }) as string;
+    const { root, dir } = complete();
+    const sup = supervisor(null);
+    const calls: string[][] = [];
+    const b = new VenvBootstrap({
+      repoRoot: root,
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: (_cmd, args) => {
+        calls.push([...args]);
+        return makeFakeChild(1, { stderr: `[bootstrap-venv] ${sentence}\n` }) as never;
+      },
+      getSupervisorFn: () => sup as never,
+    });
+    const job = await b.waitFor(b.start({ mode: 'rebuild' }).id);
+    expect(job.status).toBe('error');
+    expect(job.error).toBe(sentence);
+    expect(calls).toEqual([[expect.stringMatching(/bootstrap-venv\.mjs$/), '--check']]);
+    expect(existsSync(join(dir, '.venv-stamp.json'))).toBe(true);
+    expect(sup.withSidecarHeld).not.toHaveBeenCalled();
+    expect(sup.park).not.toHaveBeenCalled();
+  });
+
+  it.each(MAC_SENTENCES)('install on %s shows the sentence alone (#6562)', async (_n, sentence) => {
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => 'absent',
+      findPythonFn: () => ({ cmd: 'python3.12', args: [] }),
+      spawnFn: () => makeFakeChild(1, { stderr: `[bootstrap-venv] ${sentence}\n` }) as never,
+      getSupervisorFn: () => null,
+    });
+    const job = await b.waitFor(b.start({ mode: 'install' }).id);
+    expect(job.status).toBe('error');
+    expect(job.error).toBe(sentence);
+  });
+});
+
+describe('the call after a runtime job (#6319)', () => {
+  afterEach(() => {
+    setAfterRuntimeInstalled(null);
+    vi.restoreAllMocks();
+  });
+
+  function job(exitCode: number, runtime: 'absent' | 'complete' = 'absent') {
+    let state: 'absent' | 'complete' = runtime;
+    const b = new VenvBootstrap({
+      repoRoot: '/repo-without-a-runtime',
+      detectVenvFn: () => state,
+      findPythonFn: () => ({ cmd: 'py', args: [] }),
+      getSupervisorFn: () => null,
+      spawnFn: (_cmd, args) => {
+        const check = args.includes('--check');
+        if (!check && exitCode === 0) state = 'complete';
+        return makeFakeChild(check ? 0 : exitCode) as never;
+      },
+    });
+    return b;
+  }
+
+  it.each([
+    ['install', 'absent'],
+    ['update', 'complete'],
+    ['rebuild', 'absent'],
+  ] as const)('%s: called once, after the job is installed', async (mode, runtime) => {
+    const b = job(0, runtime);
+    const seen: (string | undefined)[] = [];
+    setAfterRuntimeInstalled(() => seen.push(b.getActiveJob()?.status));
+    await b.waitFor(b.start({ mode }).id);
+    expect(seen).toEqual(['installed']);
+  });
+
+  it.each(['install', 'update', 'rebuild'] as const)('%s: not called for a failed job', async (mode) => {
+    const b = job(1);
+    const hook = vi.fn();
+    setAfterRuntimeInstalled(hook);
+    const done = await b.waitFor(b.start({ mode }).id);
+    expect(done.status).toBe('error');
+    expect(hook).not.toHaveBeenCalled();
+  });
+
+  it('a hook that throws is logged and does not change the job', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const boom = new Error('boom');
+    setAfterRuntimeInstalled(() => {
+      throw boom;
+    });
+    const b = job(0);
+    const done = await b.waitFor(b.start().id);
+    expect(done).toMatchObject({ status: 'installed', error: null });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('after the runtime job'), boom);
+  });
+
+  it('called when recheck promotes a failed job', async () => {
+    let state: 'absent' | 'complete' = 'absent';
+    const b = new VenvBootstrap({
+      repoRoot: '/repo',
+      detectVenvFn: () => state,
+      findPythonFn: () => ({ cmd: 'py', args: [] }),
+      getSupervisorFn: () => null,
+      spawnFn: () => makeFakeChild(0) as never,
+    });
+    const hook = vi.fn();
+    setAfterRuntimeInstalled(hook);
+    const failed = await b.waitFor(b.start().id);
+    expect(failed.status).toBe('error');
+    state = 'complete';
+    await b.recheck(failed.id);
+    await b.recheck(failed.id);
+    expect(hook).toHaveBeenCalledTimes(1);
   });
 });

@@ -854,3 +854,72 @@ describe('escalateFlaggedWindows — a window refused by the fallback target is 
     await expect(promise).rejects.toBeInstanceOf(AnalyzerUnreachableError);
   });
 });
+
+/* #6492 — "only mark for review": the new mark costs no model call and no prompt line. */
+describe('escalateFlaggedWindows — a kept speaker against a tag (#6492)', () => {
+  function keptFixture(body: string, sentences: SentenceOutput[]) {
+    const enIdx = buildNameIndex(
+      [
+        { id: 'anton', name: 'Anton' },
+        { id: 'olga', name: 'Olga' },
+        { id: 'boris', name: 'Boris' },
+      ],
+      conventionsFor('en')!,
+    );
+    const paras = parseChapterStructure(body, enIdx);
+    resolveWindows(paras, { anton: 'male', olga: 'female', boris: 'male' }, null);
+    const examined = crossExamine(alignSentences(sentences, paras, body), {
+      rosterIds: new Set(ROSTER),
+      unknownBucketIds: new Set([MALE_BUCKET_ID, FEMALE_BUCKET_ID]),
+      alignmentFloorPct: 80,
+    });
+    return { body, paras, sentences: examined.sentences, flags: examined.flags };
+  }
+
+  it('a window whose only flag is a kept speaker is not queried', async () => {
+    const fx = keptFixture('"Ready?" said Anton.', [
+      { id: 1, chapterId: 1, characterId: 'olga', text: 'Ready?' },
+    ]);
+    expect(fx.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]);
+    const runFn = vi.fn(() => Promise.resolve<EscalationOutput | null>({ assignments: [] }));
+    const analyzer: Analyzer = { ...fakeAnalyzer(() => null), runAttributionEscalation: runFn };
+
+    const outcome = await escalateFlaggedWindows({ ...baseOpts(), ...fx, analyzer });
+
+    expect(runFn).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ attempted: 0, applied: 0 });
+    expect(fx.flags).toHaveLength(1);
+  });
+
+  it('beside an unfilled line it gets no marker, and no answer replaces it', async () => {
+    const fx = keptFixture(
+      ['"Ready?" said Anton.', '"Ready," said Olga.', '"Confirmed," said Boris.', '"After you."'].join(
+        '\n',
+      ),
+      [
+        { id: 1, chapterId: 1, characterId: 'olga', text: 'Ready?' },
+        { id: 2, chapterId: 1, characterId: 'olga', text: 'Ready,' },
+        { id: 3, chapterId: 1, characterId: 'boris', text: 'Confirmed,' },
+        { id: 4, chapterId: 1, characterId: 'narrator', text: 'After you.' },
+      ],
+    );
+    let prompt = '';
+    const analyzer = fakeAnalyzer((p) => {
+      prompt = p;
+      return {
+        assignments: [
+          { line: 1, characterId: 'anton' },
+          { line: 4, characterId: 'anton' },
+        ],
+      };
+    });
+
+    const outcome = await escalateFlaggedWindows({ ...baseOpts(), ...fx, analyzer });
+
+    expect(prompt).toContain('>>4<<');
+    expect(prompt).not.toContain('>>1<<');
+    expect(outcome.applied).toBe(1);
+    expect(fx.sentences[0].characterId).toBe('olga');
+    expect(fx.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]);
+  });
+});

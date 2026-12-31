@@ -28,8 +28,9 @@ owner: null
 
 - **User:** Full-book dialogue attribution — worst today on Russian, but shared across every
   supported language (en/es/fr/de/ru) — becomes fixable in one triage sitting instead of
-  unreviewable. Tag-provable mistakes (the text names the speaker) are corrected before the user
-  ever looks; what the evidence genuinely can't decide lands as an honestly-low-confidence flag
+  unreviewable. A line the model left without a speaker takes the one the text's tag names before
+  the user ever looks; where the model named a cast member and the evidence disagrees, or the
+  evidence can't decide, the line lands as an honestly-low-confidence flag
   in the existing manuscript low-confidence navigator, which today never fires at all (every one
   of 14,065 sentences on the measured book self-reported confidence ≥ 0.8).
 - **Technical:** Model self-reported confidence is discarded and replaced with a derived value
@@ -95,6 +96,7 @@ full commit history):
    export const CONFIDENCE = {
      TAG_CONFIRM: 0.95,
      TAG_CORRECT: 0.9,
+     TAG_KEEP_FLAG: 0.6,
      TAG_SPAN: 0.9,
      PRONOUN_CONFIRM: 0.85,
      PRONOUN_CORRECT: 0.8,
@@ -115,16 +117,35 @@ full commit history):
    outranks `alternation`, which outranks `unanchored` — and every flag-worthy case (anything the
    evidence could not prove) lands strictly below the manuscript view's existing `< 0.75`
    low-confidence triage threshold. Tuning the exact numbers is fine; reordering the tiers is not.
-2. **Strong tags outrank everything (hard invariant).** Nothing — not the model's own guess, not
-   alternation, not escalation (§6) — may override a *strong* `tag-name` attribution. Enforced in
-   `decideAnchoredSpeech`'s `tag-name` case (confirm-or-correct, never
-   flag-and-keep-model) and independently re-asserted in the escalation acceptance rules
-   (`escalation.ts` — a proposed id is rejected if it contradicts any `tag-name` evidence, per
-   spec §6 "Acceptance rules").
+2. **A tag never replaces a cast member the model named (hard invariant, #6492, owner decision
+   2026-12-27).** When a *strong* `tag-name` disagrees with a model speaker that is on the roster
+   and is neither `narrator` nor an unknown bucket, the model's speaker stays and the line is
+   marked for review (`tag-keep-flag:<model>-vs-<tag>`, bucket `flagged`, `TAG_KEEP_FLAG` 0.6).
+   When the model named `narrator`, an unknown bucket or nobody in the cast, the tag still fills in
+   the speaker (`tag-correct`). All languages, both reply formats. Escalation neither queries nor
+   marks a `tag-keep-flag` line, so the mark costs no model call, and it never fills a line that
+   has a `tag-name` speaker. When the current speaker is a cast member, script review is told
+   `structure names <Name>` (keep the current speaker unless the text clearly shows otherwise)
+   instead of `tag→<Name>`, whether the evidence is a tag, a pronoun or turn-taking.
+   `char-narrator` counts as the narrator, like `narrator`.
+
+   Why: on the #6180 saved replies for 120 labelled English passages (54,923 spoken words),
+   replacing was nearly always wrong. Right speaker before -> after this rule: local long
+   89.87 -> 92.07, local short 91.04 -> 93.79, Gemini long 91.61 -> 94.21, Gemini short
+   89.66 -> 92.16.
+
+   Chinese, the same saved replies (long format, local model, 2,984 spoken lines): the engine
+   changed the model's speaker on 905 lines before #6491, on 37 with #6491 and on 5 with this rule
+   too. On spoken lines where the local and Gemini models agree, it keeps that speaker for 98.0%
+   with #6491 and 99.9% with both (passages #6491 was not tuned on: 97.9% and 100%). Chinese has
+   no labels, so this counts lines kept, not lines right. Newly marked lines per 1,000 spoken
+   lines: English novels 25 to 32, German 40 to 54, Chinese 11 to 18, other groups 1 to 11.
+   Russian was not measured.
 
    > **Updated 2026-07-21 (deterministic tuning — spec/plan
    > `docs/superpowers/{specs,plans}/2026-07-21-attribution-deterministic-tuning*`).** The
-   > invariant now holds for *strong* tags only. A `tag-name` minted from a **beat-only
+   > invariant of that time (a tag force-corrects any disagreement) was limited to *strong* tags;
+   > #6492 above then removed the replacement of a cast member altogether. A `tag-name` minted from a **beat-only
    > quote-paragraph narration gap** (e.g. `"Stop." Anton frowned.` — a beat verb, no speech
    > verb) is marked `speaker.strength: 'weak'` in the parser (A1). A weak tag the model
    > **disagrees** with now **keeps the model id and flags** (`tag-weak-keep-flag:<model>-vs-<tag>`,
@@ -173,7 +194,8 @@ full commit history):
 5. **`lumped` entries are never auto-corrected.** When one model sentence spans both a speech
    span and a tag/beat span, the engine cannot un-lump it (retagging the whole entry to the
    speaker would voice the tag words too) — it keeps the model's id, flags it, and stamps
-   `LUMPED_FLAG` (0.65). See `decideSentence`'s `as.lumped` branch (`cross-examine.ts:239-244`).
+   `LUMPED_FLAG` (0.65). In Russian most such dash lines are cut into speech and narration before
+   this step (#6841, plan [318](318-russian-dash-seams.md)). See `decideSentence`'s `as.lumped` branch (`cross-examine.ts:239-244`).
 6. **In Chinese a tag that ends in a colon introduces the speech after it (#6491).** Chinese
    names the speaker first (`X道：“…”`). For a language that sets `colonAddresseeMarkers` (only
    Chinese), `anchorSpansFromTags` does this with such a tag:
@@ -195,11 +217,148 @@ full commit history):
    still gives a later name of the list; a title that ends in a marker character hides the
    speaker (`顾问李华说道：`). The colon test is `endsInColon`, shared with the tag-clause guard (#2427).
 
+6. **A tag inside a line (es, fr, #6493).** `TAG_OPEN` wants punctuation before the dash, so
+   `—X —dijo Y—. Z` and `X, dit Paul, Z` were one speech span. `inlineTagCuts` (`parser.ts`) cuts
+   there for `es` and `fr` only, and only where the clause opens with a tag verb. A Spanish tag that
+   no dash closes ends with its first sentence, and is not cut at all where a question or an
+   exclamation comes first: a lost closing dash would otherwise hand speech to the narrator. Such a
+   tag span carries `noAnchor`: it names no speaker (anchoring on it was measured on saved replies
+   to seed alternation that turned narration into speech). Where `TAG_OPEN` cuts at the same place
+   (`—¡Ya!—gritó Ana.`), its tag is the one kept, and it names its speaker as before.
+   **The pieces around a tag are one turn** (`sameTurn` on the later piece) where the tag carries
+   `noAnchor`, where only these cuts resume the speech behind it, or where the older verb lists do
+   not hold the tag's verb (that line was one piece before the cuts). What the line's own tags say
+   about one piece holds for all of them, and is shared before an earlier tag reaches forward;
+   `resolveWindows` alternates over turns, not pieces. Speech resumed behind a full stop after a
+   `TAG_OPEN` tag whose verb the older lists hold (`? —preguntó. —Z`) is still its own turn. A
+   `noAnchor` tag does not end the reach of an earlier tag. Both the structure engine and the
+   stage-2 unit builder read these spans.
+
+7. **A subject pronoun at the speech verb is the speaker, in English only (#6679).** In
+   `When the Rabbit came near her, she said` the name is not taken, and in
+   `"Come in," he said. Alice opened the window.` neither is the name behind the verb (the pronoun
+   must stand directly before a speech verb, with no name in front). `findSubjectName` returns the
+   pronoun that stopped the name, and the line's pending pronoun is that one, not the first one in
+   the tag (`He turned to Alice, and she said` is female). The window then settles it. Where the
+   pronoun closes a clause opened by a subordinator, the name behind that clause's comma keeps the
+   line if a speech verb follows it in the sentence (`When he asked, Alice quietly said`, #6718;
+   `subordinators`). A second sentence does not (`he asked. Alice said`). Opt-in
+   (`pronounBeforeVerbIsSubject`, set in `lang/en.ts` alone). German, tried with the first half of
+   the rule, lost more right names than it removed wrong ones, mostly because the pronoun refers to
+   the dropped name; French also matched a pronoun behind a preposition (`vers elle`). German,
+   Spanish, French and Russian therefore still take the name.
+
+8. **A word that names the owner is not a name (#6680).** In a name or alias, a word ending in
+   `'s` or `’s` (any case), or in `s'` or `s’`, that is not the last word is left out of
+   `buildNameIndex` (`Alice's Sister`, `James' Wife`). Indexed, `alice` belonged to two characters
+   and was dropped for both. A one-word name such as `Fagin's` is its own last word and stays. In
+   a tag, `findSubjectName` passes over an owner only where the next word belongs to another
+   character's name or alias (`said Alice's sister` goes to the sister). `buildNameIndex` stores
+   every owner and owned phrase of a name or alias (`owned`), looked up first, and the start of a
+   longer phrase names nobody (`Alice's old friend` beside `Alice's old nurse`, #6718), so this
+   holds where the owned word is shared (`Tom's Sister` beside `Alice's Sister`), lowercase in an
+   alias, or under three letters (`Alice's Pa`), and where the owner is not in the cast (`The
+   Neighbours' Servant`). Two characters called by the same pair leave the owner unnamed. Every
+   other possessive is read as before, so `Tom's shout startled Alice` stays Tom's line, and so does
+   a longer phrase (`Alice's elder sister`).
+
+9. **A speech or beat verb counts only at the start of a word (#6681).** `hasStem` in
+   `verb-stems.ts`, shared by the parser and paragraph recovery, was a substring test, so `ask`
+   was found in "basket" and `add` in "ladder", and narration beside a quotation became a tag. In
+   English, German, Spanish and French no letter may now stand directly before a stem; a dash, a
+   quotation mark or an apostrophe may. So a speech verb that holds a stem later in the word is a
+   stem of its own (German participles and separable verbs such as `gemurmelt` and `zurief`,
+   Spanish `argumentó`, French `rajouta`, English `recalled`). A stem ending in `$` is a whole
+   word, for forms that open an ordinary word (`rassura$` beside `rassurant`, `lamenta$` beside
+   `lamentable`). The de, es and fr lists were filled from the word forms that the substring test
+   found in the public-domain books of those languages. They are not exhaustive: a missing form
+   names nobody, and in a dash line the tag then stays inside one unsplit piece of speech.
+   German puts a participle or separable verb at the end of its clause, where the nearest name is
+   often the person spoken to (`hatte Anna zu Tom gesagt`), so a verb that only an added German
+   stem matches takes the first name of its sentence (`firstNameVerbStems`). French does not set
+   it: the one book line it moved got worse. The Spanish `-ría` forms are beat verbs, as weak a
+   sign as the `rí` that found them before. French
+   writing verbs (`écrivait`, `écrivit`) are not listed, though `cri` was found inside them. Chinese has no word spaces, so the words in `nonSpeechWords`
+   (知道, 道路, 问题 and others, set in `lang/zh.ts`) are taken out of the text before the search,
+   except where a cast name ends inside the word (`林小小说`). Russian builds speech verbs with a
+   prefix (`проговорил`) and Japanese has no word spaces, so both keep the substring test.
+
+**Figures for 7 to 9**, on the labelled English passages (strong and weak names together, final
+rules): right names 910 → 999, wrong names 121 → 83. Of the lines that lost a name and now carry
+a pronoun, its gender matches the labelled speaker in 27, differs in 6 and cannot be told in 1.
+
+10. **The engine reads the chapter without its voice tags (#6708).** The importer writes
+    `AUDIO_TAGS` (`[emphatic]`, `[excited]`, ...) into the stored text and a reply mostly drops
+    them, so tagged sentences did not align and a tag-heavy chapter fell below the floor.
+    `stripAudioTagsKeepingLines` (`parsers/audio-tags.ts`) removes them on both sides:
+    `structureText` (engine, script-review evidence, quoted-speech check), the health measure's
+    chapter body, and the sentence text in `alignSentences`, `locateSentenceRanges` and the
+    dash-marker test. `AUDIO_TAG_CUT_RE` is the one definition of what goes with a tag: the one
+    space behind it (the importer adds exactly one, so the text's own spaces stay), the whole line
+    where a line holds only tags, and the space in front where a tag is typed before a closing
+    quote. No other line break changes. The short format's `cutTags` uses the same rule, so
+    `was[emphatic]  very` is saved and spoken as `was very`. Saving sentences
+    (`extractInlineEmotion`) is different on purpose: a tag becomes a space, so `“[excited] Run!”`
+    is saved as `“ Run!”`, which is what the Generate view hashes for the tagged text kept in
+    `manuscript-edits.json`; changing it alone would mark every such chapter edited after every
+    render. The aligner takes that space out only where the chapter does not hold the sentence as
+    saved and does hold it without. **Every span offset,
+    escalation snippet and `narratorSpoken` text belongs to that tag-free text, never to the stored
+    body** (`scripts/paragraph-degradation-ab.mts` slices with them too). The stored text, the model prompts for stage 2 and the text sent to the voice engine
+    keep their tags. Bracketed words that are not in `AUDIO_TAGS` stay. `annotateSceneBreaks`
+    (`analyzer/scene-breaks.ts`, #1679) does the same for the scene-break flags; its offsets
+    never leave it.
+11. **Names in a tag (#6700, #6701, #6705, #6717, #6718, #6713).**
+    - Chinese lists traditional verb forms beside the simplified ones.
+    - A cast name holding an apostrophe (`O'Shea`, `d'Artagnan`), straight or curly, is one word;
+      any other apostrophe still ends a word.
+    - An article (`articles`; en, de, es, fr) is no name stem when the name has other words.
+    - A title (`titles`) standing before a capitalised word that is none of its holder's names
+      names nobody (`said Captain Hall` beside `Captain Dale`). A holder with no other name word
+      may be the person meant, and a title alone names as before. `of`, `von`, `de` and the
+      like are read past only where the holder's name has that particle (`the King of Spain`
+      can be King Philip). In German, another cast member's name behind the title ends the
+      title only where the clause ends there (`sagte Frau Holz.`, not `rief der Kommissar
+      Anna zu`). Spanish lists no titles.
+    - A German sentence does not end at the dot of an abbreviation, initial or number, or before
+      a lowercase word. Where the verb's sentence names nobody, the first name of the last
+      sentence that does is taken. The German `abbreviations` list is also read by the stage-2
+      unit builder and the wrapped-line test.
+    - In English (`phrasePrepositions`), where the nearest name before the verb stands in a
+      phrase, between the commas behind the subject, or is the object in `… X and said`, the
+      first name or subject pronoun of the sentence is taken. A phrase ends at punctuation,
+      and the object rule does not reach past a comma, `then` or a subordinator. Not after a
+      relative pronoun (`at Ben, who said`), nor where a name stands directly behind the verb.
+    - German knows one shape of this (`lookerVerbs`): `Anna sah Tom an und sagte`. No labelled
+      German text shows that more of the English rule gains anything. Spanish and French are
+      unchanged.
+
+    On 18 labelled English novels (31,734 spoken lines), tag only: right 8639 → 8667, wrong
+    915 → 861; after turn-taking: right 9257 → 9324, wrong 1532 → 1477. On the labelled English
+    passages: right 999 → 1002, wrong 83 → 74.
+
+12. **Words that are not speech tags (#6720).** A possessive or demonstrative that opens a
+    name of two or more words is no name stem (`determiners`). Chinese storyteller openers
+    (`却说`, `话说`, `且说`) are no verb at a line start or after `。！？!?…` where a cast name
+    (perhaps behind `那` or `这`), `当下`, `当日` or `看官` follows and the text ends in no
+    colon; anything else (`话说出口`) keeps the verb. Words such as `左右` between an
+    addressee marker and a name do not hide the marker. A short piece in the primary marks is
+    a term, and stays narration, only with a sign of one: `号`, `之文`, `之义` or `的告示` behind it,
+    or `名曰`, `匾`, `上写` or `写着` in front. A piece counted with `字` needs a word of
+    writing or reading right in front (`写下`, `刻着`, `看着`, `盯着那个`), or `匾`,
+    or `字样` behind. With a speech or beat verb in its sentence it stays speech. In doubt it
+    is speech: the narrator reads a term, so a wrong one overrules a model that had the
+    speaker.
+    English `yell` is matched as whole words. In a tag, a preposition that is a word of the
+    name (`Duke of Marlow`) opens no phrase, and `l'homme` is the cast's `Homme` where there
+    is one.
+    On the same novels as item 11: wrong names from tags 861 → 830, right ones 8667 → 8671.
+
 ## Registry knobs (all under the new `analyzer-structure` group, `server/src/config/registry.ts:1062-1103`)
 
 | Key | Env var | Type | Default | Help |
 |---|---|---|---|---|
-| `analyzer.structure.enabled` | `STRUCTURE_ENGINE` | boolean | `true` | Deterministic dialogue-structure pass that corrects tag-proven attributions and derives honest confidence. Off = pre-engine behaviour. |
+| `analyzer.structure.enabled` | `STRUCTURE_ENGINE` | boolean | `true` | Deterministic dialogue-structure pass that checks attributions against speech tags and derives honest confidence. Off = pre-engine behaviour. |
 | `analyzer.structure.escalation` | `ATTRIBUTION_ESCALATION` | enum (`off`\|`local`\|`cloud`) | `'local'` | Second-pass re-query of unresolved dialogue windows: `'local'` uses the configured analyzer, `'cloud'` the Gemini-API Gemma model, `'off'` disables. |
 | `analyzer.structure.maxWindowsPerChapter` | `ESCALATION_MAX_WINDOWS_PER_CHAPTER` | integer, min 0 | `120` | Cap on re-queried conversation windows per chapter. |
 | `analyzer.structure.maxWindowsPerBook` | `ESCALATION_MAX_WINDOWS_PER_BOOK` | integer, min 0 | `600` | Cap on re-queried conversation windows per full-book analysis. |
@@ -257,10 +416,10 @@ rules — expected behaviour, not data loss.
   - `aligner.test.ts` — glyph/whitespace drift, dash-variant/ellipsis normalization, duplicate-span
     tolerance, below-floor flag-only fallback.
   - `cross-examine.test.ts` — the full §5.3 matrix as table-driven cases, both hard invariants
-    (continuation exemption; tag-name never overridden) as dedicated cases, derived-vs-model
+    (continuation exemption; a tag never replaces a named cast member) as dedicated cases, derived-vs-model
     confidence replacement.
   - `escalation.test.ts` — selector windowing, acceptance rules, RECITATION-skip (empty-body
-    detection, not exception-based), budget caps, tag-name-never-overridden re-asserted
+    detection, not exception-based), budget caps, tag-line-never-filled re-asserted
     independently inside escalation's own acceptance path.
 - Vitest server, integration:
   - `server/src/routes/analysis.structure-engine.test.ts` (tasks 8/9b) — `attributeChapterStage2`
@@ -522,7 +681,7 @@ they answer different questions.
 
 **Reproducing this measurement.** The probe is not committed (it is a throwaway, in the spirit of
 the §5.4 appendix): parse `…/Ночной дозор/manuscript.epub` with the production `parseManuscript`,
-read the cached stage-2 sentences from `server/handoff/cache/mns_oyK7Po6BiT.json` (`chapters` keyed
+read the cached stage-2 sentences from `<library>/.analysis-cache/mns_oyK7Po6BiT.json` (`chapters` keyed
 `"1"`–`"9"`, each an array of `{text, characterId, …}`), and for each chapter call
 `parseChapterStructure(body, buildNameIndex(roster, conventionsFor('ru')))` then
 `alignSentences(sentences, paras, body)` and read `alignedPct`. Run it once on the branch and once

@@ -32,7 +32,7 @@ import {
   existsSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { withCapacityRetry } from '../gpu/capacity-retry.js';
@@ -78,6 +78,67 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
 vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/cast-lock.js')>();
   return { ...actual, withCastLock: vi.fn(actual.withCastLock) };
+});
+
+/* #6665 — passthrough unless a test names a file: `locked` fails its rename with
+   EBUSY, `hidden` fails its first stat or rename with ENOENT (OneDrive). */
+const { fsFault } = vi.hoisted(() => ({
+  /* `destGone` counts refused renames that found nothing left at the destination. */
+  fsFault: {
+    locked: '',
+    lockedTimes: 0,
+    hidden: '',
+    /* Let this many looks at the hidden file through first. */
+    skip: 0,
+    destGone: 0,
+    hide(path: unknown): boolean {
+      if (!this.hidden || !String(path).endsWith(this.hidden) || this.skip-- > 0) return false;
+      this.hidden = '';
+      return true;
+    },
+  },
+}));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) =>
+    actual.existsSync(path) && !fsFault.hide(path);
+  const readFileSync = ((...args: Parameters<typeof actual.readFileSync>) => {
+    const found = actual.readFileSync(...args);
+    if (fsFault.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    return found;
+  }) as typeof actual.readFileSync;
+  const statSync = ((...args: Parameters<typeof actual.statSync>) => {
+    const found = actual.statSync(...args);
+    if (fsFault.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    return found;
+  }) as typeof actual.statSync;
+  return { ...actual, existsSync, readFileSync, statSync };
+});
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const fail = (code: string) => Object.assign(new Error(`mock ${code}`), { code });
+  const hide = (path: unknown) => {
+    if (fsFault.hide(path)) throw fail('ENOENT');
+  };
+  return {
+    ...actual,
+    stat: async (...args: Parameters<typeof actual.stat>) => {
+      hide(args[0]);
+      return actual.stat(...args);
+    },
+    copyFile: async (...args: Parameters<typeof actual.copyFile>) => {
+      hide(args[0]);
+      return actual.copyFile(...args);
+    },
+    rename: async (...args: Parameters<typeof actual.rename>) => {
+      hide(args[0]);
+      if (fsFault.locked && String(args[0]).endsWith(fsFault.locked) && fsFault.lockedTimes-- > 0) {
+        await actual.stat(args[1]).catch(() => fsFault.destGone++);
+        throw fail('EBUSY');
+      }
+      return actual.rename(...args);
+    },
+  };
 });
 
 const AUTHOR = 'Della Renwick';
@@ -476,6 +537,38 @@ describe('POST /api/books/:bookId/cast/:characterId/design-voice', () => {
     expect(landed).toMatchObject({ rev: 'r7', language: 'english' });
   });
 
+  /* #6665 — a straight design over an existing voice moves the same files. */
+  it.each([
+    ['manifest', '.json'],
+    ['reference clip', '__master.wav'],
+  ])('a briefly hidden staged %s is rechecked and lands', async (_what, suffix) => {
+    const dir = join(workspaceRoot, 'voices', 'qwen');
+    const real = (s: string) => join(dir, `qwen-v_maerin${s}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(real('.pt'), 'OLD-EMBEDDING');
+    writeFileSync(real('.json'), JSON.stringify({ voiceId: 'qwen-v_maerin', instruct: 'old' }));
+    writeFileSync(real('__master.wav'), 'OLD-CLIP');
+    fetchMock.mockImplementationOnce(async (_url: unknown, init: { body: string }) => {
+      const { voiceId } = JSON.parse(init.body);
+      writeFileSync(join(dir, `${voiceId}.json`), JSON.stringify({ voiceId, instruct: 'new' }));
+      writeFileSync(join(dir, `${voiceId}__master.wav`), 'NEW-CLIP');
+      fsFault.hidden = `${voiceId}${suffix}`;
+      return okSidecarResponse();
+    });
+    try {
+      const res = await request(app)
+        .post(`/api/books/${bookId}/cast/maerin/design-voice`)
+        .send(designBody);
+      expect(res.status).toBe(200);
+      expect(res.body.voiceId).toBe('qwen-v_maerin');
+      expect(fsFault.hidden).toBe(''); // the fault fired
+      expect(JSON.parse(readFileSync(real('.json'), 'utf8')).instruct).toBe('new');
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+    } finally {
+      fsFault.hidden = '';
+    }
+  });
+
   it('400s when sampleVoiceId is missing', async () => {
     const res = await request(app)
       .post(`/api/books/${bookId}/cast/maerin/design-voice`)
@@ -738,10 +831,13 @@ describe('fs-25 — design-voice emotion variants (Wave 3)', () => {
     row.overrideTtsVoices = { qwen: { name: 'qwen-lib1', libraryUuid: 'lib1' } };
     writeFileSync(castPath, JSON.stringify(cast));
     writeQwenSidecar('qwen-lib1', 'a library voice persona');
+    const { resolveVariantPersona } = await import('./qwen-voice.js');
+    await expect(resolveVariantPersona(row, 'nopersona', '', 'angry')).resolves.toBe('a library voice persona');
+    /* #4948 -- the variant itself is refused on a My voice slot. */
     const res = await request(app)
       .post(`/api/books/${bookId}/cast/nopersona/design-voice`)
       .send({ ...designBody, emotion: 'angry' });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(409);
   });
 
   it('#F4: an unreadable base json answers a retryable 500, not "No persona"', async () => {
@@ -1173,6 +1269,74 @@ describe('Preview / promote / discard (plan 161 — non-destructive A/B)', () =>
     expect(existsSync(join(qwenDir(), 'qwen-v_maerin__master.wav'))).toBe(false);
   });
 
+  /* #6665 — Keep must ride out a briefly locked or hidden clip or manifest. */
+  describe('promote-voice with a locked or hidden preview file (#6665)', () => {
+    const real = (suffix: string) => join(qwenDir(), `qwen-v_maerin${suffix}`);
+    function stageOldAndNew() {
+      stagedPreviewArtifacts(PREVIEW);
+      writeFileSync(join(qwenDir(), `${PREVIEW}__master.wav`), 'NEW-CLIP');
+      writeFileSync(real('.pt'), 'OLD-EMBEDDING');
+      writeFileSync(real('.json'), JSON.stringify({ voiceId: 'qwen-v_maerin', instruct: 'old' }));
+      writeFileSync(real('__master.wav'), 'OLD-CLIP');
+    }
+    const keep = () =>
+      request(app)
+        .post(`/api/books/${bookId}/cast/maerin/promote-voice`)
+        .send({ previewVoiceId: PREVIEW, sampleVoiceId: 'v_maerin', modelKey: QWEN_KEY });
+    afterEach(() => {
+      Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '', destGone: 0 });
+    });
+
+    it('a briefly locked reference clip is retried and lands', async () => {
+      stageOldAndNew();
+      Object.assign(fsFault, { locked: `${PREVIEW}__master.wav`, lockedTimes: 2 });
+      expect((await keep()).status).toBe(200);
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+      /* Renamed over the old clip: it was still there at every refused rename. */
+      expect(fsFault.destGone).toBe(0);
+    });
+
+    it.each([
+      ['manifest', '.json'],
+      ['reference clip', '__master.wav'],
+    ])('a briefly hidden %s is rechecked and lands', async (_what, suffix) => {
+      stageOldAndNew();
+      fsFault.hidden = `${PREVIEW}${suffix}`;
+      expect((await keep()).status).toBe(200);
+      expect(existsSync(join(qwenDir(), `${PREVIEW}${suffix}`))).toBe(false);
+      expect(JSON.parse(readFileSync(real('.json'), 'utf8')).instruct).toBe('a brand new take');
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+    });
+
+    it('a clip that stays locked takes the old voice’s clip with it, and Keep succeeds', async () => {
+      stageOldAndNew();
+      Object.assign(fsFault, { locked: `${PREVIEW}__master.wav`, lockedTimes: Infinity });
+      expect((await keep()).status).toBe(200);
+      expect(existsSync(real('__master.wav'))).toBe(false);
+    }, 20_000);
+
+    /* Deliberately unlike the clip: the old manifest stays (see the route). */
+    it('a manifest that stays locked leaves the old one, and Keep succeeds', async () => {
+      stageOldAndNew();
+      Object.assign(fsFault, { locked: `${PREVIEW}.json`, lockedTimes: Infinity });
+      expect((await keep()).status).toBe(200);
+      expect(JSON.parse(readFileSync(real('.json'), 'utf8')).instruct).toBe('old');
+      expect(readFileSync(real('.pt'), 'utf8')).toBe('EMBEDDING');
+      expect(readFileSync(real('__master.wav'), 'utf8')).toBe('NEW-CLIP');
+    }, 20_000);
+
+    it('a preview with no clip and no manifest leaves none of the old voice’s behind', async () => {
+      stageOldAndNew();
+      rmSync(join(qwenDir(), `${PREVIEW}.json`));
+      rmSync(join(qwenDir(), `${PREVIEW}__master.wav`));
+      expect((await keep()).status).toBe(200);
+      expect(existsSync(real('__master.wav'))).toBe(false);
+      /* The route writes a fresh manifest afterwards; none of the old one survives. */
+      const manifest = existsSync(real('.json')) ? readFileSync(real('.json'), 'utf8') : '';
+      expect(manifest).not.toContain('"old"');
+    });
+  });
+
   it('promote-voice makes the redesigned character’s emotion variants stale (no cast.json write; files left for the startup sweep)', async () => {
     /* A redesign replaces the base embedding, so every variant minted from the
        OLD embedding is now stale. Seed maerin with a live base + two designed
@@ -1472,7 +1636,6 @@ describe('#1981 — promote-voice races a concurrent cast writer for a different
     const gate = new Promise<void>((resolve) => {
       released = resolve;
     });
-    let callsForCastPath = 0;
     let interceptedSecondRead = false;
     let signalSecondRead!: () => void;
     const secondReadReached = new Promise<void>((resolve) => {
@@ -1480,14 +1643,12 @@ describe('#1981 — promote-voice races a concurrent cast writer for a different
     });
     const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
       if (path !== raceCastPath) return actual.readJson(path);
-      callsForCastPath += 1;
       /* #4028 — promote-voice's in-lock cast.json read (the read, the preview-id
          check, the moves and the teardown write all sit inside the cast lock); the
-         second writer only starts once it is parked. Pass 12: a series book's
-         promote first reads the row lock-free to find the books holding a
-         never-designed key, and #6392 one before that to see whether Keep has a
-         row to move, so the in-lock read is the third. */
-      if (callsForCastPath === 3) {
+         second writer only starts once it is parked. It is the first read made once
+         promote-voice has entered the cast lock: the lock-free reads before it
+         (does Keep have a row to move, or holders to move) come and go. */
+      if (!interceptedSecondRead && castLockEntries() > entriesBefore) {
         interceptedSecondRead = true;
         signalSecondRead();
         const value = await actual.readJson(path); // real bytes, now — happens-before the second writer's write
@@ -2310,12 +2471,13 @@ describe('persistEmotionVariant', () => {
       const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
         if (path !== residualCastPath) return actual.readJson(path);
         callsForResidualPath += 1;
-        /* Call #1 is hasClonedSlotAmongMatches's pre-walk scan of this book —
-           let it through clean, so the series-wide check passes. Call #2 is
-           forEachMatchingCastCharacter's own read once its walk reaches this
-           book — return data with a clone injected, simulating one appearing
-           in the window between the scan and the walk. */
-        if (callsForResidualPath === 2) {
+        /* Calls #1 and #2 are the pre-walk scan of this book (its #4948 origin
+           snapshot, then hasClonedSlotAmongMatches) and #3 is the walk's origin
+           snapshot — let them through clean, so the series-wide check passes.
+           Call #4 is forEachMatchingCastCharacter's own read once its walk
+           reaches this book — return data with a clone injected, simulating one
+           appearing in the window between the scan and the walk. */
+        if (callsForResidualPath === 4) {
           return {
             characters: [
               {
@@ -2345,7 +2507,8 @@ describe('persistEmotionVariant', () => {
         expect(cast1.characters[0].overrideTtsVoices.qwen.variants.angry).toEqual({
           name: 'qwen-wren__angry',
         });
-        expect(cast2.characters[0].overrideTtsVoices?.qwen).toBeUndefined();
+        /* #6609: a book none of whose rows changed is not rewritten, so the file keeps what it had. */
+        expect(cast2).toEqual({ characters: [wrenChar] });
       } finally {
         spy.mockImplementation(actual.readJson);
         warnSpy.mockRestore();
@@ -2379,19 +2542,19 @@ describe('persistEmotionVariant', () => {
           },
         ],
       });
-      /* persistEmotionVariant reads its OWN `bookDir` (book1) once, up front,
-         before the upfront scan even starts — so book1's cast.json is read
-         THREE times total (own check, upfront scan, walk) where book2's is
-         read only TWICE (upfront scan, walk). The walk is always the LAST
-         read of each, so triggering on each path's own final expected count
+      /* persistEmotionVariant reads its OWN `bookDir` (book1) once, up front.
+         The upfront scan and the walk each read the #4948 origin row (book1) and
+         a snapshot of every book before reading the casts themselves — so book1's
+         cast.json is read SEVEN times and book2's FOUR. The walk is always the
+         LAST read of each, so triggering on each path's own final expected count
          (not a shared constant) is what actually targets the walk. */
       const castReads: Record<string, number> = {
         [castJsonPath(book1)]: 0,
         [castJsonPath(book2)]: 0,
       };
       const walkReadIndex: Record<string, number> = {
-        [castJsonPath(book1)]: 3,
-        [castJsonPath(book2)]: 2,
+        [castJsonPath(book1)]: 7,
+        [castJsonPath(book2)]: 4,
       };
       const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
         if (!(path in castReads)) return actual.readJson(path);
@@ -2408,8 +2571,8 @@ describe('persistEmotionVariant', () => {
           'qwen-wren__angry',
           seriesFilter,
         );
-        expect(castReads[castJsonPath(book1)]).toBe(3);
-        expect(castReads[castJsonPath(book2)]).toBe(2);
+        expect(castReads[castJsonPath(book1)]).toBe(7);
+        expect(castReads[castJsonPath(book2)]).toBe(4);
         expect(outcome).toBe('skippedClone');
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('residual-window skip'));
 
@@ -3026,5 +3189,199 @@ describe('progress token threading (design-progress AR2)', () => {
     const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(sent.progressToken).toBe('tok2');
     expect(sent.progressUrl).toBe('http://127.0.0.1:8080/api/internal/design-progress');
+  });
+});
+
+/* #6665 -- one look at a voice file that finds nothing is not proof it is gone. Each case hides
+   one file from the Nth look at it, for every N the route can reach. */
+describe('#6665 -- a voice file hidden for one look', () => {
+  const qwenDir = () => join(workspaceRoot, 'voices', 'qwen');
+  const real = (s: string) => join(qwenDir(), `qwen-v_maerin${s}`);
+  const designIt = () =>
+    request(app).post(`/api/books/${bookId}/cast/maerin/design-voice`).send(designBody);
+  const keepIt = () =>
+    request(app)
+      .post(`/api/books/${bookId}/cast/maerin/promote-voice`)
+      .send({ previewVoiceId: PREVIEW, sampleVoiceId: 'v_maerin', modelKey: QWEN_KEY });
+  const variantRow = {
+    id: 'c1',
+    voiceId: 'v_maerin',
+    overrideTtsVoices: { qwen: { variants: { angry: { name: 'qwen-v_maerin__angry' } } } },
+  };
+  function seedOld() {
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(real('.pt'), 'OLD-EMBEDDING');
+    writeFileSync(real('.json'), JSON.stringify({ voiceId: 'qwen-v_maerin', instruct: 'old' }));
+    writeFileSync(real('__angry.json'), JSON.stringify({ voiceId: 'qwen-v_maerin__angry' }));
+  }
+  function stagePreview() {
+    writeFileSync(join(qwenDir(), `${PREVIEW}.pt`), 'EMBEDDING');
+    writeFileSync(join(qwenDir(), `${PREVIEW}.json`), JSON.stringify({ voiceId: PREVIEW, instruct: 'new' }));
+  }
+  async function expectRedesigned() {
+    const manifest = JSON.parse(readFileSync(real('.json'), 'utf8'));
+    expect(manifest.instruct).toBe('new');
+    expect(typeof manifest.rev).toBe('string');
+    const { dropStaleVariants } = await import('../workspace/variant-base-rev.js');
+    expect((await dropStaleVariants([variantRow]))[0].overrideTtsVoices.qwen.variants).toBeUndefined();
+  }
+  afterEach(() => {
+    Object.assign(fsFault, { locked: '', lockedTimes: 0, hidden: '', skip: 0 });
+  });
+
+  const CASES = ['.pt', '.json'].flatMap((s) => [0, 1, 2, 3, 4].map((n) => [s, n] as const));
+
+  it.each(CASES)('Keep: the live %s hidden at look %i still lands the redesign', async (suffix, n) => {
+    seedOld();
+    stagePreview();
+    Object.assign(fsFault, { hidden: `qwen-v_maerin${suffix}`, skip: n });
+    const res = await keepIt();
+    fsFault.hidden = '';
+    expect(res.status).toBe(200);
+    expect(readFileSync(real('.pt'), 'utf8')).toBe('EMBEDDING');
+    await expectRedesigned();
+  });
+
+  it.each(CASES)('design: the live %s hidden at look %i still lands the redesign', async (suffix, n) => {
+    seedOld();
+    fetchMock.mockImplementationOnce(async (_url: unknown, init: { body: string }) => {
+      const { voiceId } = JSON.parse(init.body);
+      writeFileSync(join(qwenDir(), `${voiceId}.json`), JSON.stringify({ voiceId, instruct: 'new' }));
+      Object.assign(fsFault, { hidden: `qwen-v_maerin${suffix}`, skip: n });
+      return okSidecarResponse();
+    });
+    const res = await designIt();
+    fsFault.hidden = '';
+    expect(res.status).toBe(200);
+    await expectRedesigned();
+  });
+
+  it.each(['.pt', '.json', '__master.wav'])(
+    'a staged %s that stays locked fails the design',
+    async (suffix) => {
+      seedOld();
+      fetchMock.mockImplementationOnce(async (_url: unknown, init: { body: string }) => {
+        const { voiceId } = JSON.parse(init.body);
+        writeFileSync(join(qwenDir(), `${voiceId}.json`), JSON.stringify({ voiceId, instruct: 'new' }));
+        writeFileSync(join(qwenDir(), `${voiceId}__master.wav`), 'NEW-CLIP');
+        Object.assign(fsFault, { locked: `${voiceId}${suffix}`, lockedTimes: Infinity });
+        return okSidecarResponse();
+      });
+      const res = await designIt();
+      expect(res.status).toBeGreaterThanOrEqual(500);
+      if (suffix === '.pt') expect(readFileSync(real('.pt'), 'utf8')).toBe('OLD-EMBEDDING');
+    },
+    20_000,
+  );
+
+  /* The page plays the URL the Keep answers with. */
+  async function auditions() {
+    const file = (res: { body: { url: string } }) => join(audioDir, res.body.url.split('/').pop() as string);
+    const live = file(await designIt());
+    const preview = file(
+      await request(app)
+        .post(`/api/books/${bookId}/cast/maerin/design-voice`)
+        .send({ ...designBody, preview: true }),
+    );
+    writeFileSync(live, 'OLD-AUDITION');
+    writeFileSync(preview, 'NEW-AUDITION');
+    return { live, preview };
+  }
+
+  it('Keep: a preview audition hidden for one look still replaces the old one', async () => {
+    const { live, preview } = await auditions();
+    fsFault.hidden = basename(preview);
+    expect((await keepIt()).status).toBe(200);
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    expect(readFileSync(live, 'utf8')).toBe('NEW-AUDITION');
+  });
+
+  it('Keep: with no preview audition the old voice’s one is not left to be played', async () => {
+    const { live, preview } = await auditions();
+    rmSync(preview);
+    expect((await keepIt()).status).toBe(200);
+    expect(existsSync(live)).toBe(false);
+  });
+
+  it('the move of a waiting preview’s row is recorded though its manifest is hidden once', async () => {
+    const { notePreviewRowMoved, previewVoiceIdFor } = await import('./qwen-voice.js');
+    mkdirSync(qwenDir(), { recursive: true });
+    const id = previewVoiceIdFor('qwen-a', bookId, 'maerin');
+    const manifest = join(qwenDir(), `${id}.json`);
+    writeFileSync(manifest, JSON.stringify({ instruct: 'waiting' }));
+    fsFault.hidden = `${id}.json`;
+    await notePreviewRowMoved('qwen-a', 'qwen-b', bookId, 'maerin');
+    expect(fsFault.hidden).toBe('');
+    expect(JSON.parse(readFileSync(manifest, 'utf8'))).toMatchObject({ instruct: 'waiting', rowMovedTo: 'qwen-b' });
+  });
+
+  it.each(
+    ['qwen-v_maerin.pt', 'qwen-minted-1.pt', 'qwen-minted-1__angry.pt'].flatMap((name) =>
+      [0, 1].map((n) => [name, n] as const),
+    ),
+  )('a mood follows a mint though %s is hidden at look %i', async (name, n) => {
+    const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, BOOK);
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    const cast = JSON.parse(readFileSync(castPath, 'utf8'));
+    Object.assign(cast.characters.find((c: { id: string }) => c.id === 'maerin'), {
+      voiceId: 'v_maerin',
+      voiceUuid: 'minted-1',
+    });
+    writeFileSync(castPath, JSON.stringify(cast));
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(real('.pt'), 'BASE');
+    writeFileSync(join(qwenDir(), 'qwen-minted-1.pt'), 'BASE');
+    writeFileSync(real('__angry.pt'), 'TAKE');
+    const { persistEmotionVariant } = await import('./qwen-voice.js');
+    Object.assign(fsFault, { hidden: name, skip: n });
+    const outcome = await persistEmotionVariant(bookDir, 'maerin', 'angry', 'qwen-v_maerin__angry');
+    fsFault.hidden = '';
+    expect(outcome).toBe('applied');
+  });
+
+  /* maerin re-keyed to `qwen-minted-1` while a take of hers was rendering on the legacy key. */
+  async function minted() {
+    const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, BOOK);
+    const castPath = join(bookDir, '.audiobook', 'cast.json');
+    const cast = JSON.parse(readFileSync(castPath, 'utf8'));
+    Object.assign(cast.characters.find((c: { id: string }) => c.id === 'maerin'), {
+      voiceId: 'v_maerin',
+      voiceUuid: 'minted-1',
+    });
+    writeFileSync(castPath, JSON.stringify(cast));
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(real('.pt'), 'BASE');
+    writeFileSync(join(qwenDir(), 'qwen-minted-1.pt'), 'BASE');
+    writeFileSync(real('__angry.pt'), 'STALE');
+    const { persistEmotionVariant } = await import('./qwen-voice.js');
+    const run = () => persistEmotionVariant(bookDir, 'maerin', 'angry', 'qwen-v_maerin__angry');
+    const dest = join(qwenDir(), 'qwen-minted-1__angry.pt');
+    return { run, dest };
+  }
+
+  it.each(
+    ['qwen-minted-1.json', 'qwen-minted-1__angry.json', 'qwen-minted-1__angry.pt'].flatMap((name) =>
+      [0, 1].map((n) => [name, n] as const),
+    ),
+  )('a stale take does not replace the current one though %s is hidden at look %i', async (name, n) => {
+    const { run, dest } = await minted();
+    writeFileSync(join(qwenDir(), 'qwen-minted-1.json'), JSON.stringify({ rev: 'r2' }));
+    writeFileSync(join(qwenDir(), 'qwen-minted-1__angry.json'), JSON.stringify({ baseRev: 'r2' }));
+    writeFileSync(real('__angry.json'), JSON.stringify({ baseRev: 'r1' }));
+    writeFileSync(dest, 'CURRENT');
+    Object.assign(fsFault, { hidden: name, skip: n });
+    await run();
+    fsFault.hidden = '';
+    expect(readFileSync(dest, 'utf8')).toBe('CURRENT');
+  });
+
+  it('a take is not written over a separated voice whose record is hidden once', async () => {
+    const { run, dest } = await minted();
+    const { recordSeparatedVoice, UNNAMED_OWN_STAMP } = await import('../workspace/separated-voices.js');
+    await recordSeparatedVoice('minted-1', UNNAMED_OWN_STAMP);
+    fsFault.hidden = join('separated', 'minted-1');
+    await run();
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    expect(existsSync(dest)).toBe(false);
   });
 });

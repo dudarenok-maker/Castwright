@@ -8,6 +8,20 @@ export type Character = components['schemas']['Character'] & {
      mergeSeriesCast for the notLinkedTo guard + the approve home-book. */
   sourceBookId?: string;
   sourceBookTitle?: string;
+  /* #6604 — what tells merged rows apart: two can share `id`. Set by mergeSeriesCast, never saved. */
+  rowKey?: string;
+  /* #6604 — set by mergeSeriesCast on a merged row, never saved. */
+  someWithoutVoice?: true;
+  voicesDifferNoneHere?: true;
+  clonedNoneHere?: true;
+  linkedVoiceOnly?: true;
+  keepsClone?: true;
+  /* #6604 — also from mergeSeriesCast: the characters a merged row stands for, its first one
+     first, and the ones on other rows whose voice an approve of it changes too, or already a
+     new design for it, before any approve. */
+  members?: Character[];
+  alsoReaches?: Character[];
+  designReaches?: Character[];
 };
 /* `phase` is a UI-only sub-state set from the `chapter_assembling`,
    `chapter_verifying`, `chapter_recovering`, and `chapter_preparing_voice` SSE
@@ -77,6 +91,9 @@ export type MatchFactor = components['schemas']['MatchFactor'];
    `FailureCode` enum. */
 export type GenerationTick = Omit<components['schemas']['GenerationTick'], 'errorCode'> & {
   errorCode?: components['schemas']['FailureCode'] | 'book-busy';
+  /** #6724 — set by the stream runner, not the server: a finished chapter
+      replayed as the stream opened, which this tab already showed as done. */
+  replayed?: boolean;
 };
 export type ChapterAudio = components['schemas']['ChapterAudio'];
 export type UploadResponse = components['schemas']['UploadResponse'];
@@ -268,6 +285,9 @@ export interface AppInfo {
   /* ops-2 — true when the server runs in a container, where the in-app updater
      is off. Optional: absent on an older server. */
   container?: boolean;
+  /* #6595 — true on an install with no releases/ layout, where the in-app
+     updater is off too. Optional: absent on an older server. */
+  plainFolder?: boolean;
   /* fs-43 — host hardware for the "Will it run on my machine?" panel
      (server-sourced; optional, absent on an older server). */
   hardware?: {
@@ -294,7 +314,7 @@ export interface AppInfo {
   cudaVerified?: boolean | null;
   cudaVerificationDetail?: string | null;
   /* #6170 — why Kokoro runs on the CPU; null when it does not, absent on an older server. */
-  kokoroCpuReason?: 'no-build' | 'not-installed' | null;
+  kokoroCpuReason?: 'no-build' | 'not-installed' | 'not-working' | null;
   /* fe-27 — in-app update notifier. Server-sourced (cached GitHub-Releases
      check, non-blocking). updateAvailable is null while the check is cold or
      the source is unreachable; absent on an older server. */

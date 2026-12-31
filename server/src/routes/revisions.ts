@@ -29,6 +29,7 @@ import type { TtsEngine } from '../tts/index.js';
 import { loadSegmentsFiles, renderedSegmentVoices, type CharacterSnapshot } from '../audio/segments-io.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
+import { readEarlierNames } from '../workspace/variant-base-rev.js';
 
 /* CastCharacter is imported from synthesise-chapter.ts (plan 108 R5) so the
    resolved-voice drift comparison below can reuse toVoiceLike +
@@ -157,6 +158,18 @@ export async function computeRevisionsForBook(
   const scanTitleById = new Map<number, string>();
   for (const ch of state.chapters) scanTitleById.set(ch.id, ch.title);
   const drift: DriftEvent[] = [];
+  /* #6429 -- a voice copied for a row that moved sounds as the one it was copied from: a chapter
+     rendered under an earlier key has not drifted. Read only for a name that differs. A character
+     fully rendered after the copy was made may hold the key's new voice, so it is reported
+     (see `readEarlierNames`). Accepted gap: a line
+     re-recorded while its voice is redesigned elsewhere and its row moves to a copy is not
+     reported, because times are kept per full render, not per line. */
+  const copies = new Map<string, ReturnType<typeof readEarlierNames>>();
+  const earlierNamesOf = async (voice: string, renderedAt: string | undefined): Promise<string[]> => {
+    let record = copies.get(voice);
+    if (!record) copies.set(voice, (record = readEarlierNames(voice)));
+    return (await record)(renderedAt);
+  };
 
   for (const seg of segmentsByChapter) {
     const chapterTitle =
@@ -207,13 +220,18 @@ export async function computeRevisionsForBook(
           toVoiceLike(current),
           buildHintFromCast(current),
         );
-        const staleVoice = renderedVoices.find((v) => v !== currentName);
+        const renderedNames = renderedVoices.length > 0 ? renderedVoices : [snapshot.resolvedVoiceName!];
+        const earlier =
+          currentEngine === 'qwen' && renderedNames.some((v) => v !== currentName)
+            ? await earlierNamesOf(currentName, snapshot.renderedAt)
+            : [];
+        const staleVoice = renderedNames.find((v) => v !== currentName && !earlier.includes(v));
         pushHardDrift(
           drift,
           staleVoice ? { ...ctx, snapshot: { ...snapshot, resolvedVoiceName: staleVoice } } : ctx,
           'voice',
           'Voice',
-          renderedVoices.length > 0 ? (staleVoice ?? currentName) : snapshot.resolvedVoiceName,
+          staleVoice ?? currentName,
           currentName,
         );
       } else {

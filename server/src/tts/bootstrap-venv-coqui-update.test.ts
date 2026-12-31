@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:child_process')>()),
+  // main() looks for the GPU through this: no real PowerShell or lspci.
+  execSync: vi.fn(() => ''),
   spawnSync: vi.fn(),
 }));
 
@@ -277,5 +279,37 @@ describe('bootstrap-venv main(): Coqui packages follow the tested version list (
     main({ runPip, runPython });
 
     expect(calls).toEqual([]);
+  });
+});
+
+describe('bootstrap-venv main(): a runtime whose AMD card fell back to the CPU (#6340)', () => {
+  const FELL_BACK = 'the AMD card could not be used earlier';
+
+  beforeEach(() => {
+    vi.stubEnv('ACCELERATOR', 'amd');
+  });
+
+  it('is up to date, and says that Rebuild tries the card again', () => {
+    driftedVenv(newHash());
+    writeFileSync(
+      join(venvDir, '.accelerator-fallback.json'),
+      JSON.stringify({ requested: 'amd', effective: 'cpu', reason: 'card-unsupported' }),
+    );
+
+    main({ runPip, runPython });
+
+    expect(process.exit).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+    expect(output).toContain(FELL_BACK);
+    expect(output).toContain('Rebuild');
+  });
+
+  it('without the marker still asks for a reinstall, and does not say it', () => {
+    driftedVenv(newHash());
+
+    expect(() => main({ runPip, runPython })).toThrow('exit 1');
+
+    expect(output).toContain('fresh reinstall');
+    expect(output).not.toContain(FELL_BACK);
   });
 });

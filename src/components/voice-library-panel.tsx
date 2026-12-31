@@ -124,7 +124,8 @@ export function VoiceLibraryPanel({
      rejection (revoked / not-ready / wrong-engine 409) had nowhere to
      surface. Same local-error idiom, one component over. */
   const [myVoicesAssignError, setMyVoicesAssignError] = useState<string | null>(null);
-  /* #6434 — the `warning` on a SUCCESSFUL assign; amber, never the error slot. */
+  /* #6434, #6508 — notes on a SUCCESSFUL assign (Coqui decline, server `warning`);
+     amber, never the error slot. */
   const [myVoicesAssignNotice, setMyVoicesAssignNotice] = useState<string | null>(null);
   /* Whether any voice belongs to the open book's series (a sibling book — the
      `source === 'library'` half — that shares its author + series). The server
@@ -321,28 +322,24 @@ export function VoiceLibraryPanel({
                       /* #6283 — this row now has a voice of its own. */
                       dispatch(castActions.markOwnVoice({ characterId }));
                       dispatch(takeCastVoices(before, castVoices, mirror));
-                      /* Only reachable for coqui in practice — qwen is
-                         unconditional, and coqui is the only OTHER
-                         clone-capable engine `written` ever names. */
+                      /* The assign succeeded, so both notes go in the amber
+                         notice, Coqui first. The decline is only reachable for
+                         coqui in practice — qwen is unconditional. `warning`
+                         is the server's non-fatal advisory (#1953, #1998,
+                         #1933). */
+                      const notes: string[] = [];
                       if (
                         modelKey &&
                         engineForModelKey(modelKey) === 'coqui' &&
                         !written.includes('coqui')
                       ) {
-                        setMyVoicesAssignError(
+                        notes.push(
                           `“${entry.name}” can’t be used on Coqui XTTS v2 — it has no recording to derive from. ` +
                             `It’s assigned on Qwen only, so this character still uses a catalogue voice on Coqui.`,
                         );
                       }
-                      if (warning) {
-                        /* The assign succeeded; the server's `warning` is a
-                           non-fatal advisory carried by the assign response
-                           (e.g., #1953 designed-voice language mismatch, #1998
-                           cloned-voice language mismatch, or #1933 cloned-voice
-                           engine-readiness advisory, where #1933 takes priority
-                           over #1998 when both apply). */
-                        setMyVoicesAssignNotice(warning);
-                      }
+                      if (warning) notes.push(warning);
+                      setMyVoicesAssignNotice(notes.join('\n') || null);
                     })
                     .catch((e) => {
                       setMyVoicesAssignError(
@@ -363,7 +360,7 @@ export function VoiceLibraryPanel({
             {myVoicesAssignNotice && (
               <p
                 data-testid="voice-library-my-voices-notice"
-                className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium"
+                className="rounded-2xl border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-[11px] text-amber-900 font-medium whitespace-pre-line"
               >
                 ⚠ {myVoicesAssignNotice}
               </p>
@@ -503,6 +500,8 @@ export function VoiceCard({
       onKeyDown={
         activate
           ? (e) => {
+              /* #6840 — a key pressed on a button inside the card is that button's. */
+              if (e.target !== e.currentTarget) return;
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 activate();
@@ -513,21 +512,23 @@ export function VoiceCard({
       className={`group flex items-start gap-3 p-3 rounded-2xl border bg-canvas hover:bg-white border-ink/10 ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''} transition-all ${isDragging ? 'opacity-40 scale-[0.98]' : ''} ${selectable && selected ? 'bg-peach/4' : ''}`}
     >
       {selectable && (
-        <span
+        <button
+          type="button"
+          aria-pressed={selected}
           onClick={(e) => {
             e.stopPropagation();
             onToggleSelect!(voice);
           }}
           onMouseDown={(e) => e.stopPropagation()}
-          className="grid place-items-center pt-0.5"
+          className="grid place-items-center pt-0.5 cursor-[inherit] coarse-pointer:w-11 coarse-pointer:h-11 coarse-pointer:-mx-3 coarse-pointer:-my-[11px]"
           aria-label={selected ? 'Deselect voice' : 'Select voice for compare'}
         >
           <span
             className={`w-5 h-5 rounded-md grid place-items-center transition-colors ${selected ? 'bg-peach' : 'bg-white border border-ink/20 hover:border-ink/40'}`}
           >
-            {selected && <IconCheck className="w-3 h-3 text-white" />}
+            {selected && <IconCheck className="w-3 h-3 text-on-peach" />}
           </span>
-        </span>
+        </button>
       )}
       <span onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
         <VoiceSwatch
@@ -556,7 +557,7 @@ export function VoiceCard({
               }}
               aria-label={pinned ? 'Unpin voice' : 'Pin voice'}
               aria-pressed={pinned}
-              className={`ml-auto w-6 h-6 grid place-items-center rounded-full transition-colors shrink-0 ${pinned ? 'bg-peach text-ink' : 'text-ink/30 hover:text-ink hover:bg-ink/6'}`}
+              className={`ml-auto w-6 h-6 grid place-items-center rounded-full transition-colors shrink-0 ${pinned ? 'bg-peach text-on-peach' : 'text-ink/30 hover:text-ink hover:bg-ink/6'}`}
             >
               <IconStar className="w-3.5 h-3.5" />
             </button>
@@ -601,7 +602,7 @@ export function VoiceCard({
           aria-label={isAssigningTarget ? `Cancel assigning ${voice.character}` : `Assign ${voice.character} to a character`}
           aria-pressed={isAssigningTarget}
           {...pausedControlProps(assignDisabled)}
-          className={`shrink-0 min-h-[44px] min-w-[44px] px-3 inline-flex items-center justify-center rounded-full text-xs font-semibold transition-colors ${isAssigningTarget ? 'bg-magenta text-white hover:bg-magenta/90' : 'bg-ink/6 text-ink/70 hover:bg-ink/10 hover:text-ink'} ${assignDisabled ? 'opacity-40 cursor-not-allowed' : ''}`}
+          className={`shrink-0 min-h-[44px] min-w-[44px] px-3 inline-flex items-center justify-center rounded-full text-xs font-semibold transition-colors ${isAssigningTarget ? 'bg-magenta text-canvas hover:bg-magenta/90' : 'bg-ink/6 text-ink/70 hover:bg-ink/10 hover:text-ink'} ${assignDisabled ? 'opacity-40 cursor-not-allowed' : ''}`}
         >
           {isAssigningTarget ? 'Cancel' : 'Assign'}
         </button>
@@ -638,7 +639,7 @@ function MyVoiceCard({
           aria-pressed={assigning}
           aria-label={assigning ? `Cancel assigning ${entry.name}` : `Assign ${entry.name} to a character`}
           data-testid={`my-voices-panel-assign-${entry.voiceUuid}`}
-          className={`shrink-0 min-h-[44px] min-w-[44px] px-3 inline-flex items-center justify-center rounded-full text-xs font-semibold transition-colors ${assigning ? 'bg-magenta text-white hover:bg-magenta/90' : 'bg-ink/6 text-ink/70 hover:bg-ink/10 hover:text-ink'}`}
+          className={`shrink-0 min-h-[44px] min-w-[44px] px-3 inline-flex items-center justify-center rounded-full text-xs font-semibold transition-colors ${assigning ? 'bg-magenta text-canvas hover:bg-magenta/90' : 'bg-ink/6 text-ink/70 hover:bg-ink/10 hover:text-ink'}`}
         >
           {assigning ? 'Cancel' : 'Assign'}
         </button>

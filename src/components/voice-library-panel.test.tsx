@@ -956,8 +956,9 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
   it('[C-2] reconciles against `written` and surfaces a notice — does not silently succeed — when a coqui-routed character declines the entry', async () => {
     assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen'] });
     /* The assign thunk re-fetches the library on success — keep the entry in
-       that response so the "My voices" group (and the error notice inside
-       it) is still mounted once the assign settles. */
+       that response so the "My voices" group (and the amber note inside
+       it) is still mounted once the assign settles; the red error slot must
+       stay absent. */
     listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
     const coquiChar: Character = { ...marlow, id: 'coqui-char', ttsEngine: 'coqui' };
     const store = configureStore({
@@ -981,8 +982,9 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
 
     expect(
-      await screen.findByTestId('voice-library-my-voices-error'),
+      await screen.findByTestId('voice-library-my-voices-notice'),
     ).toHaveTextContent('can’t be used on Coqui XTTS v2');
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
 
     const coquiCharAfter = store
       .getState()
@@ -996,7 +998,7 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     expect(coquiCharAfter?.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib1');
   });
 
-  it('#6434 shows the server warning alongside the Coqui-decline error', async () => {
+  it('#6508 shows the Coqui-decline message and the server warning in one note, Coqui first', async () => {
     assignLibraryVoiceMock.mockResolvedValue({
       updated: 1,
       written: ['qwen'],
@@ -1024,13 +1026,50 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
     fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
 
-    expect(
-      await screen.findByTestId('voice-library-my-voices-error'),
-    ).toHaveTextContent('can’t be used on Coqui XTTS v2');
-
-    expect(screen.getByTestId('voice-library-my-voices-notice')).toHaveTextContent(
-      'designed in another language',
+    const notice = await screen.findByTestId('voice-library-my-voices-notice');
+    const text = notice.textContent ?? '';
+    expect(text).toContain('can’t be used on Coqui XTTS v2');
+    expect(text).toContain('designed in another language');
+    expect(text.indexOf('can’t be used on Coqui XTTS v2')).toBeLessThan(
+      text.indexOf('designed in another language'),
     );
+    expect(text).toContain('on Coqui.\nAssigned.');
+    expect(notice).toHaveClass('whitespace-pre-line');
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
+  });
+
+  it('#6508 shows no note and no error after an assign with no decline and no warning', async () => {
+    assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen', 'coqui'] });
+    /* Keeps the "My voices" group, and so the note's slot, mounted after the refetch. */
+    listVoiceLibraryMock.mockResolvedValue({ voices: [entry] });
+    const coquiChar: Character = { ...marlow, id: 'coqui-char', ttsEngine: 'coqui' };
+    const store = configureStore({
+      reducer: { loadedBook: heldBook('b1'), voiceLibrary: voiceLibrarySlice.reducer, cast: castSlice.reducer },
+      preloadedState: {
+        voiceLibrary: { ...voiceLibrarySlice.getInitialState(), entries: [entry] },
+      },
+    });
+    store.dispatch(castActions.setCharacters([coquiChar]));
+    rtlRender(
+      <VoiceLibraryPanel
+        {...noopProps}
+        bookId="b1"
+        characters={[coquiChar]}
+        ttsModelKey="coqui-xtts-v2"
+      />,
+      { wrapper: ({ children }) => <Provider store={store}>{children}</Provider> },
+    );
+
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-coqui-char'));
+
+    /* The assign has to have finished, or the absence checks prove nothing. */
+    await waitFor(() =>
+      expect(store.getState().cast.characters[0].overrideTtsVoices?.coqui?.libraryUuid).toBe('lib1'),
+    );
+    expect(screen.queryByTestId('voice-library-my-voices-notice')).toBeNull();
+    expect(screen.queryByTestId('voice-library-my-voices-error')).toBeNull();
+    expect(screen.getByTestId('my-voices-panel-assign-lib1')).toBeInTheDocument();
   });
 
   /* #1953 — the server assigns successfully (200) but flags a designed
@@ -1085,5 +1124,100 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
       'Refused.',
     );
     expect(screen.queryByTestId('voice-library-my-voices-notice')).toBeNull();
+  });
+});
+
+/* #6840 — the card's key handler also took keys pressed on its buttons. */
+describe.each([
+  ['Enter', '{Enter}'],
+  ['Space', ' '],
+])('VoiceLibraryPanel — %s on a voice card (#6840)', (_, key) => {
+  function setup() {
+    const spies = { open: vi.fn(), play: vi.fn(), assign: vi.fn() };
+    render(
+      <VoiceLibraryPanel
+        library={[makeVoice('v_marlow', 'Marlow')]}
+        characters={[makeCharacter('marlow', 'v_marlow')]}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        onOpenProfile={spies.open}
+        onPlaySample={spies.play}
+        onTapAssign={spies.assign}
+      />,
+    );
+    return spies;
+  }
+
+  it.each([
+    ['Assign', /^Assign Marlow to a character$/, 'assign'],
+    ['Play sample', /^Play sample for Marlow$/, 'play'],
+  ] as const)('works the %s button, not the card', async (_, name, spy) => {
+    const spies = setup();
+    /* The card's own name starts with its swatch's, so take real buttons. */
+    screen
+      .getAllByRole('button', { name })
+      .find((el) => el.tagName === 'BUTTON')!
+      .focus();
+    await userEvent.keyboard(key);
+    expect(spies[spy]).toHaveBeenCalledTimes(1);
+    expect(spies.open).not.toHaveBeenCalled();
+  });
+
+  it('opens the profile from the card itself', async () => {
+    const spies = setup();
+    screen
+      .getAllByRole('button')
+      .find((el) => el.tagName === 'DIV')!
+      .focus();
+    await userEvent.keyboard(key);
+    expect(spies.open).toHaveBeenCalledWith('marlow');
+  });
+});
+
+/* #6840 — the compare box was a span with no tab stop. */
+describe('VoiceCard — the compare box from the keyboard (#6840)', () => {
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('is reached with Tab and toggled with %s', async (_, key) => {
+    const onToggleSelect = vi.fn();
+    const onSelect = vi.fn();
+    render(
+      <VoiceCard
+        voice={makeVoice('v_marlow', 'Marlow')}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        selected={false}
+        onToggleSelect={onToggleSelect}
+        onSelect={onSelect}
+      />,
+    );
+    const box = screen.getByLabelText('Select voice for compare');
+    /* Past the card itself, which comes first. */
+    await userEvent.tab();
+    await userEvent.tab();
+    expect(box).toHaveFocus();
+    expect(box).toHaveAttribute('aria-pressed', 'false');
+    await userEvent.keyboard(key);
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+/* #6840 — a finger needs 44px; the visible box stays 20px. */
+describe('VoiceCard — the compare box on touch (#6840)', () => {
+  it('has a 44px target on touch devices only', () => {
+    render(
+      <VoiceCard
+        voice={makeVoice('v_marlow', 'Marlow')}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        selected={false}
+        onToggleSelect={vi.fn()}
+      />,
+    );
+    const box = screen.getByLabelText('Select voice for compare');
+    expect(box.className).toContain('coarse-pointer:w-11');
+    expect(box.className).toContain('coarse-pointer:h-11');
   });
 });

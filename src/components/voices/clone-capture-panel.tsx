@@ -141,7 +141,7 @@ export function CloneCapturePanel({ onReady }: { onReady: (r: { candidateId: str
         </p>
       )}
       {error && <p className="text-[11px] text-magenta font-medium">{error}</p>}
-      {warnings.map((w) => <p key={w} className="text-[11px] text-amber-600 font-medium">{w}</p>)}
+      {warnings.map((w) => <p key={w} className="text-[11px] text-amber-700 font-medium">{w}</p>)}
       {candidateId && <TranscriptField value={transcript} onChange={setTranscript} />}
 
       <fieldset className="flex flex-col gap-3">

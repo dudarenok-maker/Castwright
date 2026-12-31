@@ -24,6 +24,8 @@ import {
   normaliseSpeakerId,
   orderUnitEntries,
   rehydrateUnitsStage2,
+  applyReviewMarks,
+  type ReviewSentence,
   SH_RUN_LENGTH,
   splitUnitSentences,
   UNIT_LANGUAGES,
@@ -108,19 +110,94 @@ describe('splitUnitSentences', () => {
     expect(splitUnitSentences('   ', 'en')).toEqual([]);
   });
 
-  it('throws for zh and ja, which need a CJK splitter', () => {
-    expect(() => splitUnitSentences('他走了。她留下。', 'zh')).toThrow(/zh/);
-    expect(() => splitUnitSentences('彼は去った。', 'ja-JP')).toThrow(/ja/);
+  it('splits zh and ja after each full-width terminator, with no space needed', () => {
+    expect(pieces('他走了。她留下！谁？好…完', 'zh')).toEqual([
+      '他走了。',
+      '她留下！',
+      '谁？',
+      '好…',
+      '完',
+    ]);
+    expect(pieces('彼は去った。彼女は残った。', 'ja-JP')).toEqual(['彼は去った。', '彼女は残った。']);
+  });
+
+  it('keeps a doubled ellipsis in one piece', () => {
+    expect(pieces('我……不知道。', 'zh')).toEqual(['我……', '不知道。']);
+    expect(pieces('そう……。行こう。', 'ja')).toEqual(['そう……。', '行こう。']);
+  });
+
+  it('keeps a closing quote or bracket with the sentence it ends', () => {
+    expect(pieces('「走。」他说。', 'zh')).toEqual(['「走。」', '他说。']);
+    expect(pieces('“走！”他说。', 'zh')).toEqual(['“走！”', '他说。']);
+    expect(pieces('他走了（真的。）她没走。', 'zh')).toEqual(['他走了（真的。）', '她没走。']);
+    expect(pieces('"走。"他说。"好。"', 'zh')).toEqual(['"走。"', '他说。', '"好。"']);
+  });
+
+  it('keeps every closer of nested brackets with the sentence', () => {
+    expect(pieces('『彼は「行く（今。）」』と言った。', 'ja')).toEqual([
+      '『彼は「行く（今。）」』',
+      'と言った。',
+    ]);
+  });
+
+  it('leaves the next opening quote or bracket with the next sentence', () => {
+    expect(pieces('好。「走。」', 'zh')).toEqual(['好。', '「走。」']);
+    expect(pieces('好。“走。”', 'zh')).toEqual(['好。', '“走。”']);
+  });
+});
+
+describe('splitUnitSentences on Spanish and French titles (#6180)', () => {
+  it.each([
+    ['es', 'El Dr. Ruiz abrió la puerta.'],
+    ['es', '¿Cómo está la Sra. Pérez con el Excmo. Sr. Vidal?'],
+    ['es', 'Se lo dije a Vds. ayer mismo.'],
+    ['fr', 'MM. Durand et Petit entrèrent chez Mme. Roux.'],
+    ['fr', 'La maison Roux et Cie. ferma ses portes.'],
+    ['es', 'Aquel día Mr. Brown, Mrs. Brown y Ms. Gray llegaron tarde.'],
+    ['es', 'Lo firmó el Exmo. Vidal ante la Exma. Diputación.'],
+    ['fr', 'Alors Mr. Brown, Mrs. Brown et Ms. Gray arrivèrent.'],
+  ])('keeps a %s title with what follows: %s', (lang, line) => {
+    expect(pieces(line, lang)).toEqual([line]);
+  });
+
+  it.each([
+    ['es', 'Gracias a Vds. Ahora me marcho.', ['Gracias a Vds.', 'Ahora me marcho.']],
+    ['fr', 'Il signa pour Roux et Cie. Puis il partit.', ['Il signa pour Roux et Cie.', 'Puis il partit.']],
+    ['fr', 'Il aime l’art. Elle aussi.', ['Il aime l’art.', 'Elle aussi.']],
+  ])('still ends a %s sentence: %s', (lang, line, parts) => {
+    expect(pieces(line, lang)).toEqual(parts);
+  });
+
+  it.each([
+    ['es', '—Buenos días, Dr. —Pase usted.', ['—Buenos días, Dr.', '—Pase usted.']],
+    ['es', '--Sí, Sr. -Pase usted.', ['--Sí, Sr.', '-Pase usted.']],
+    ['es', '—Sí, Sr. ―Pase.', ['—Sí, Sr.', '―Pase.']],
+    ['fr', '— Oui, Dr. — Entrez.', ['— Oui, Dr.', '— Entrez.']],
+    ['fr', '– Oui, Dr. – Entrez.', ['– Oui, Dr.', '– Entrez.']],
+  ])('does not join a %s title to a dash: %s', (lang, line, parts) => {
+    expect(pieces(line, lang)).toEqual(parts);
+  });
+
+  it.each([
+    ['en', 'Good day, Dr. —Come in.'],
+    ['de', 'Guten Tag, Dr. – Kommen Sie herein.'],
+  ])('keeps the %s title joined to a dash: %s', (lang, line) => {
+    expect(pieces(line, lang)).toEqual([line]);
+  });
+
+  it('leaves the tables name matching reads without a list', () => {
+    expect(conventionsFor('es')?.abbreviations).toBeUndefined();
+    expect(conventionsFor('fr')?.abbreviations).toBeUndefined();
   });
 });
 
 describe('UNIT_LANGUAGES', () => {
-  it('contains neither zh nor ja', () => {
-    expect(UNIT_LANGUAGES).toEqual({ local: ['en'], gemini: [], openai: ['en'] });
-    for (const languages of Object.values(UNIT_LANGUAGES)) {
-      expect(languages).not.toContain('zh');
-      expect(languages).not.toContain('ja');
-    }
+  it('holds the languages the #6180 and #6593 comparisons switched on, per engine', () => {
+    expect(UNIT_LANGUAGES).toEqual({
+      local: ['en', 'de', 'es', 'fr', 'ja', 'zh', 'ru'],
+      gemini: ['en', 'de', 'es', 'fr'],
+      openai: ['en'],
+    });
   });
 });
 
@@ -185,6 +262,90 @@ describe('buildStage2Units on Coalfall Chapter One', () => {
     expect(units[at + 1]).not.toHaveProperty('evidence');
     expect(units[at + 1].paragraph).toBe(units[at].paragraph);
     expect(units[at - 1].paragraph).toBeLessThan(units[at].paragraph);
+  });
+});
+
+describe.each([
+  ['zh', '../__fixtures__/the-coalfall-commission.zh.md'],
+  ['ja', '../__fixtures__/the-coalfall-commission.ja.md'],
+])('buildStage2Units on the %s Coalfall file', (lang, path) => {
+  const bodies = parseText(read(path), {
+    format: 'markdown',
+    extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
+  }).chapters.map((c) => c.body);
+
+  it('tiles every worded paragraph completely into non-empty, ordered units', () => {
+    const wrong: string[] = [];
+    let total = 0;
+    for (const body of bodies) {
+      const units = unitsOf(body, lang);
+      total += units.length;
+      for (const [i, u] of units.entries()) {
+        expect(u.text).toMatch(/[\p{L}\p{N}]/u);
+        if (i > 0) expect(u.start).toBeGreaterThanOrEqual(units[i - 1].end);
+      }
+      let offset = 0;
+      for (const line of body.split('\n')) {
+        if (/[\p{L}\p{N}]/u.test(line)) {
+          for (let i = 0; i < line.length; i++) {
+            const at = offset + i;
+            if (/\S/u.test(line[i]) && units.filter((u) => at >= u.start && at < u.end).length !== 1)
+              wrong.push(`${at}:${line[i]}`);
+          }
+        }
+        offset += line.length + 1;
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(total).toBeGreaterThan(100);
+  });
+
+  it('round-trips a reply that echoes the first two characters of each unit', () => {
+    for (const body of bodies) {
+      const units = buildStage2Units(body, roster, conventionsFor(lang)!);
+      if (!units.length) continue;
+      const echoes = units.map((u) =>
+        [...cutTags(body.slice(u.start, u.end)).match(WORD_TOKEN_RE)![0]].slice(0, 2).join(''),
+      );
+      expect(classifyEchoes(body, units, echoes).filter((c) => c !== 'own')).toEqual([]);
+      const reply: Stage2UnitsOutput = { u: units.map((u, i) => [u.id, echoes[i], 'narrator']) };
+      const result = rehydrateUnitsStage2(body, 1, units, reply, []);
+      expect(result).toMatchObject({ ok: true, echo: { own: units.length, neighbour: 0 } });
+    }
+  });
+});
+
+describe('buildStage2Units German closing mark', () => {
+  it('keeps the closing mark with the speech when the tag follows with no space', () => {
+    expect(texts('„Geh jetzt“sagte er.', 'de')).toEqual(['„Geh jetzt“', 'sagte er.']);
+    expect(texts('„Geh jetzt“sagte er', 'de')).toEqual(['„Geh jetzt“', 'sagte er']);
+  });
+
+  it('keeps the closing mark with the first part when a reply splits there', () => {
+    const { body, units } = lineUnits(['„Geh jetzt“sagte er']);
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      { u: [[1, 'Geh', 'narrator', { split: { start: 'sagte', who: 'narrator' } }]] },
+      [],
+    );
+    expect(result.ok && result.sentences.map((s) => s.text)).toEqual(['„Geh jetzt“', 'sagte er']);
+  });
+
+  it('still opens the second part with a “ that no „ is waiting for', () => {
+    const { body, units } = lineUnits(['„Nein“, rief er—“Go now']);
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      { u: [[1, 'Nein', 'narrator', { split: { start: 'Go', who: 'narrator' } }]] },
+      [],
+    );
+    expect(result.ok && result.sentences.map((s) => s.text)).toEqual([
+      '„Nein“, rief er—',
+      '“Go now',
+    ]);
   });
 });
 
@@ -263,9 +424,193 @@ describe('normaliseEcho', () => {
     expect(normaliseEcho('well-known')).toBe('well');
   });
 
+  it('reads a ‘ between two letters or digits as an apostrophe (#6648)', () => {
+    expect(normaliseEcho('It‘s late.')).toBe("it's");
+    expect(normaliseEcho('"We‘re')).toBe("we're");
+  });
+
+  it('keeps a ‘ that opens a quotation a quote mark', () => {
+    expect(normaliseEcho('‘Stay,’ she said.')).toBe('stay');
+    expect(normaliseEcho('No ‘buts’ today.')).toBe('no');
+  });
+
   it('is null when there is no word', () => {
     expect(normaliseEcho('')).toBeNull();
     expect(normaliseEcho('... [laughs]')).toBeNull();
+  });
+});
+
+describe('normaliseEcho in unspaced text', () => {
+  it('cuts a Chinese or Japanese word to its first two characters', () => {
+    expect(normaliseEcho('「炉火已褪成日暮的颜色', true)).toBe('炉火');
+    expect(normaliseEcho('レンが最後の鉱滓を', true)).toBe('レン');
+    expect(normaliseEcho('我……', true)).toBe('我');
+    expect(normaliseEcho('Castwright 原创', true)).toBe('ca');
+  });
+
+  const zh = (lines: string[], echoes: string[]) => {
+    const body = lines.join('\n');
+    return classifyEchoes(body, buildStage2Units(body, roster, conventionsFor('zh')!), echoes);
+  };
+
+  it('matches an echo of the whole clause, or of two characters, to its unit', () => {
+    expect(zh(['说不定是客人。'], ['说不'])).toEqual(['own']);
+    expect(zh(['说不定是客人。'], ['说不定是客人'])).toEqual(['own']);
+    expect(zh(['说不定是客人。'], ['这个'])).toEqual(['stray']);
+  });
+
+  it('cuts a Latin word in unspaced text the same way', () => {
+    expect(zh(['Castwright 原创作品。'], ['Ca'])).toEqual(['own']);
+  });
+
+  it('finds a neighbour echo between unspaced units', () => {
+    expect(zh(['说不定是客人。', '这个时辰。'], ['这个', '这个'])).toEqual([
+      'neighbour',
+      'own',
+    ]);
+  });
+});
+
+/* #6180: a zh/ja echo is asked for as two characters, so for a unit that opens
+   with a quote mark the model sends the mark and one character. */
+describe('classifyEchoes on a zh/ja echo that is the start of its unit', () => {
+  const unspaced = (lines: string[]) => {
+    const { body, units } = lineUnits(lines);
+    return { body, units: units.map((u) => ({ ...u, unspaced: true as const })) };
+  };
+  const zhClasses = (lines: string[], echoes: string[]) => {
+    const { body, units } = unspaced(lines);
+    return classifyEchoes(body, units, echoes);
+  };
+
+  it.each([
+    ['「且说那日天晴。」', '「且'],
+    ['『原来是客人。』', '『原'],
+    ['“却说次日清晨。”', '“却'],
+    ['「レンが帰った。」', '「レ'],
+    ['『灯はまだ消えない。』', '『灯'],
+    ['“もう行こう。”', '“も'],
+    ['[excited] 「且说那日天晴。」', ' 「且 '],
+    ['「[excited] 且说那日天晴。」', '「且'],
+  ])('counts the unit %s as own for the echo %s', (unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each([
+    ['zh', ['「且说那日天晴。」', '『原来是客人。』', '“却说次日清晨。”']],
+    ['ja', ['「レンが帰った。」', '『灯はまだ消えない。』', '“もう行こう。”']],
+  ])('counts the %s echo of the unit before or after as neighbour', (_, lines) => {
+    const [first, second, third] = lines.map((line) => [...line].slice(0, 2).join(''));
+    expect(zhClasses(lines, [second, first, second])).toEqual([
+      'neighbour',
+      'neighbour',
+      'neighbour',
+    ]);
+    expect(zhClasses(lines, [first, third, third])).toEqual(['own', 'neighbour', 'own']);
+  });
+
+  it.each([
+    ["a mark and a character that is not the unit's", '「且说那日天晴。」', '「却'],
+  ])('counts %s as stray', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['stray']);
+  });
+
+  /* #6490: a punctuation echo the unit opens with names it, in zh/ja too. */
+  it.each([
+    ['a mark alone', '「且说那日天晴。」', '「'],
+    ['two punctuation marks alone', '「『且说那日天晴。』」', '「『'],
+  ])('counts %s the unit opens with as own', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it('gives no line the marks a neighbour alone opens with', () => {
+    expect(zhClasses(['「『且说那日天晴。』」', '原来是客人。'], ['「『', '「『'])).toEqual([
+      'own',
+      'stray',
+    ]);
+  });
+
+  /* #6490, ported to unspaced text: one of the echo's two characters is right
+     and in place. */
+  it.each([
+    ['zh', '且说那日天晴。', '且看'],
+    ['zh', '且说那日天晴。', '却说'],
+    ['ja', '「レンが帰った。」', 'レイ'],
+  ])('counts a near %s echo as own: %s for %s', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each([
+    ['both characters wrong', '且说那日天晴。', '原来'],
+    ['the right characters swapped', '且说那日天晴。', '说且'],
+    ['one bare character that is not the start', '且说那日天晴。', '说'],
+  ])('counts a near echo with %s as stray', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['stray']);
+  });
+
+  it.each([
+    ['before', ['且听下回分解。', '且说那日天晴。', '原来是客人。'], ['且听', '且看', '原来']],
+    ['after', ['原来是客人。', '且说那日天晴。', '且听下回分解。'], ['原来', '且看', '且听']],
+  ])('makes a near echo silent when the unit %s is as near', (_, lines, echoes) => {
+    expect(zhClasses(lines, echoes)).toEqual(['own', 'silent', 'own']);
+  });
+
+  it('counts a near echo that is a neighbour’s own as neighbour', () => {
+    expect(zhClasses(['且看下回分解。', '且说那日天晴。'], ['且看', '且看'])).toEqual([
+      'own',
+      'neighbour',
+    ]);
+  });
+
+  it('gives a spaced language no near echo', () => {
+    expect(classes(['Leave it there.'], ['Lv'])).toEqual(['stray']);
+    expect(classes(['Leave it there.'], ['L'])).toEqual(['stray']);
+  });
+
+  /* #6180: a one-character echo counts when it is the unit's first character and
+     no unit beside it starts with it. */
+  it.each([
+    ['bare', '且说那日天晴。', '且'],
+    ['behind the unit’s mark', '「且说那日天晴。」', '且'],
+    ['behind another mark', '「且说那日天晴。」', '『且'],
+    ['ja', '「レンが帰った。」', 'レ'],
+  ])('counts a one-character echo, %s, as own', (_, unit, echo) => {
+    expect(zhClasses([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each([
+    ['before', ['且听下回分解。', '且说那日天晴。', '原来是客人。'], ['且听', '且', '原来']],
+    ['after', ['原来是客人。', '且说那日天晴。', '且听下回分解。'], ['原来', '且', '且听']],
+  ])('counts a one-character echo the unit %s also starts with as stray', (_, lines, echoes) => {
+    expect(zhClasses(lines, echoes)).toEqual(['own', 'stray', 'own']);
+  });
+
+  const starts = [...'且原却忽只次众遂正方那这先后今昔或若虽既'];
+  const lines = starts.map((c) => `「${c}说那日天晴。」`);
+  const echoes = starts.map((c) => `「${c}`);
+  const rebuild = (sent: string[]) => {
+    const { body, units } = unspaced(lines);
+    const reply: Stage2UnitsOutput = { u: units.map((u, i) => [u.id, sent[i], 'narrator']) };
+    return rehydrateUnitsStage2(body, 1, units, reply, []);
+  };
+
+  it('accepts a whole reply of such echoes', () => {
+    expect(rebuild(echoes)).toMatchObject({
+      ok: true,
+      echo: { own: lines.length, neighbour: 0, stray: 0 },
+    });
+  });
+
+  it('still rejects that reply with its echoes moved along by one unit', () => {
+    expect(rebuild([echoes.at(-1)!, ...echoes.slice(0, -1)])).toMatchObject({
+      ok: false,
+      reason: 'shifted',
+      echo: { own: 0, neighbour: lines.length - 1, stray: 1 },
+    });
+  });
+
+  it('leaves an English mark and one letter stray', () => {
+    expect(classes(['“No,” she said.'], ['“N'])).toEqual(['stray']);
   });
 });
 
@@ -294,6 +639,34 @@ describe('classifyEchoes', () => {
 
   it('counts a difference of apostrophe glyph as own', () => {
     expect(classes(['Don’t go.', "Can't stay."], ["Don't", 'Can’t'])).toEqual(['own', 'own']);
+  });
+
+  it('counts the unit said‘Yes, its space missing, as own for the echo said', () => {
+    expect(classes(['said‘Yes, at noon.’'], ['said'])).toEqual(['own']);
+  });
+
+  it.each([
+    ['That’s‘enough’ for me.', "That's"],
+    ['O‘Brien‘s boat left.', 'O‘Brien'],
+  ])('counts %s, its ‘ glued to the word before, as own for %s (#6648)', (unit, echo) => {
+    expect(classes([unit], [echo])).toEqual(['own']);
+  });
+
+  it.each(['It‘s', 'It’s', "It's"])(
+    "counts an %s line's first word cut at its apostrophe as neighbour (#6648)",
+    (word) => {
+      expect(classes([`${word} late.`, 'Bravo two.'], ['Bravo', 'It'])).toEqual([
+        'neighbour',
+        'neighbour',
+      ]);
+    },
+  );
+
+  it("counts a neighbour's first word printed with ‘ as neighbour (#6648)", () => {
+    expect(classes(['It‘s late.', 'Bravo two.'], ['Bravo', "It's"])).toEqual([
+      'neighbour',
+      'neighbour',
+    ]);
   });
 
   it("counts the previous or the next unit's first word as neighbour", () => {
@@ -325,6 +698,13 @@ describe('classifyEchoes', () => {
 
   it.each(['[excited]', '“[excited]'])("counts the unit's own leading tag %s as own", (echo) => {
     expect(classes(['“[excited] Oh no!”'], [echo])).toEqual(['own']);
+  });
+
+  it('counts the leading tag of the line before or after as neighbour (#6648)', () => {
+    expect(classes(['“[excited] Run!”', 'Bravo hid.'], ['Bravo', '[excited]'])).toEqual([
+      'neighbour',
+      'neighbour',
+    ]);
   });
 
   it('counts a tag the unit does not open with as stray', () => {
@@ -476,9 +856,9 @@ const replyFor = (
   who: (i: number) => string = () => 'narrator',
 ): Entry[] => units.map((unit, i): Entry => [i + 1, echoOf(body, unit), who(i)]);
 /* `a` and `b` are the made-up speakers of the split cases. */
-const ROSTER_IDS: ReadonlySet<string> = new Set(['narrator', ...roster.map((c) => c.id), 'a', 'b']);
+const ROSTER = [...roster, { id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
 const rebuild = (body: string, units: Stage2Unit[], u: Entry[]) =>
-  rehydrateUnitsStage2(body, 7, units, stage2UnitsSchema.parse({ u }), ROSTER_IDS);
+  rehydrateUnitsStage2(body, 7, units, stage2UnitsSchema.parse({ u }), ROSTER);
 const accepted = (result: ReturnType<typeof rebuild>) => {
   if (!result.ok) throw new Error(`rejected ${result.reason}: ${result.detail}`);
   return result;
@@ -497,6 +877,43 @@ const coalfall = (() => {
   const reply = replyFor(coalfallBody, units, (i) => speakers[i]!);
   return { units, speakers, reply };
 })();
+
+describe('rehydrateUnitsStage2 on a book that prints It‘s (#6648)', () => {
+  const lines = [
+    'It‘s raining on the pier.',
+    'We‘re late for the ferry.',
+    'It‘s the green boat.',
+    'We‘re nearly there.',
+  ];
+  const { body, units } = lineUnits(lines);
+
+  it.each(["'", '’', '‘'])('accepts echoes that write the apostrophe as %s', (mark) => {
+    const u = ['It', 'We', 'It', 'We'].map((word, i): Entry => {
+      const rest = word === 'It' ? 's' : 're';
+      return [i + 1, `${word}${mark}${rest}`, 'narrator'];
+    });
+    const result = accepted(rebuild(body, units, u));
+    expect(result.echo).toEqual({ own: 4, neighbour: 0, stray: 0 });
+    expect(result.sentences.map((s) => s.text)).toEqual(lines);
+  });
+});
+
+describe('rehydrateUnitsStage2 two swapped answers beside an It‘s line (#6648)', () => {
+  const lines = Array.from({ length: 40 }, (_, i) => `Word${i} stands here.`);
+
+  it.each(['‘', '’', "'"])('rejects them as shifted when It%ss is echoed It', (mark) => {
+    lines[20] = `“It${mark}s late.”`;
+    lines[21] = '“Bravo, I hear.”';
+    const { body, units } = lineUnits(lines);
+    const u = lines.map((_, i): Entry => [i + 1, `Word${i}`, 'narrator']);
+    u[20] = [21, 'Bravo', 'b'];
+    u[21] = [22, 'It', 'a'];
+    expect(rejected(rebuild(body, units, u))).toMatchObject({
+      reason: 'shifted',
+      detail: 'echo: units 21 and 22',
+    });
+  });
+});
 
 describe('rehydrateUnitsStage2 round trip on Coalfall', () => {
   const { units, speakers, reply } = coalfall;
@@ -642,6 +1059,59 @@ describe('rehydrateUnitsStage2 splits', () => {
     ]);
   });
 
+  it.each(['It‘s time', "It's time", 'It’s time'])(
+    'finds the start %j in a line that prints It‘s (#6648)',
+    (start) => {
+      const { body, units } = lineUnits(['He waited. It‘s time, she thought.']);
+      const result = accepted(
+        rebuild(body, units, [[1, 'He', 'a', { split: { start, who: 'b' } }]]),
+      );
+      expect(result.sentences.map((s) => s.text)).toEqual([
+        'He waited.',
+        'It‘s time, she thought.',
+      ]);
+    },
+  );
+
+  it.each([
+    ['Tom said‘Yes, at noon.', '‘Yes, at noon', ['Tom said', '‘Yes, at noon.']],
+    [
+      '“He told me‘never again’ and left,”',
+      'never again',
+      ['“He told me', '‘never again’ and left,”'],
+    ],
+  ])('splits %s at a ‘ glued to the word before it (#6648)', (line, start, parts) => {
+    const { body, units } = lineUnits([line]);
+    const result = accepted(
+      rebuild(body, units, [[1, echoOf(body, units[0]), 'a', { split: { start, who: 'b' } }]]),
+    );
+    expect(result.sentences.map((s) => s.text)).toEqual(parts);
+  });
+
+  it('splits two such lines of one short call (#6648)', () => {
+    const { body, units } = lineUnits(['Tom said‘Yes, at noon.', 'Ann said‘No, at one.']);
+    const result = accepted(
+      rebuild(body, units, [
+        [1, 'Tom', 'a', { split: { start: '‘Yes, at noon', who: 'b' } }],
+        [2, 'Ann', 'a', { split: { start: '‘No, at one', who: 'b' } }],
+      ]),
+    );
+    expect(result.sentences.map((s) => s.text)).toEqual([
+      'Tom said',
+      '‘Yes, at noon.',
+      'Ann said',
+      '‘No, at one.',
+    ]);
+  });
+
+  it('does not look again for a start that is twice in the line (#6648)', () => {
+    const { body, units } = lineUnits(['He knew it‘s late, it’s true.']);
+    const result = rebuild(body, units, [
+      [1, 'He', 'a', { split: { start: "it's", who: 'b' } }],
+    ]);
+    expect(rejected(result).reason).toBe('split-ambiguous');
+  });
+
   /* Unit 2 holds the words unit 1's split asks for. */
   const two = lineUnits(['Alpha ran and ran home.', 'Bravo hid in the barn.']);
   const withStart = (start: string) =>
@@ -653,15 +1123,131 @@ describe('rehydrateUnitsStage2 splits', () => {
     );
 
   it.each([
-    ['in the barn', 'split-not-found'],
-    ['Alpha ran', 'split-not-found'],
-    ['...', 'split-not-found'],
     ['ran', 'split-ambiguous'],
   ])('rejects the split start %s as %s', (start, reason) => {
     const result = withStart(start);
     expect(result.reason).toBe(reason);
     expect(result.evRun).not.toBeNull();
     expect(result.echo).toEqual({ own: 2, neighbour: 0, stray: 0 });
+  });
+});
+
+describe('rehydrateUnitsStage2 a split that splits nothing (#6490)', () => {
+  const { body, units } = lineUnits(['Alpha ran and ran home.', 'Bravo hid in the barn.']);
+  const withSplit = (start: string, who = 'b', echo = 'Alpha') =>
+    rebuild(body, units, [
+      [1, echo, 'a', { split: { start, who } }],
+      [2, 'Bravo', 'a'],
+    ]);
+
+  it.each([
+    ['its own line starts there', 'Alpha ran', 'b'],
+    ['the next line starts there', 'Bravo hid', 'b'],
+    ['the next line starts there, in other case', 'bravo', 'b'],
+    ['it runs from its own start into the next line', 'Alpha ran and ran home. Bravo', 'b'],
+    ['both speakers are the same and the start is nowhere', 'in the sea', 'a'],
+    ['both speakers are the same and the start is twice', 'ran', 'a'],
+  ])('ignores the split when %s, and keeps the line’s own speaker', (_name, start, who) => {
+    const result = accepted(withSplit(start, who));
+    expect(result.splits).toBe(0);
+    expect(result.sentences.map((s) => [s.characterId, s.text])).toEqual([
+      ['a', 'Alpha ran and ran home.'],
+      ['a', 'Bravo hid in the barn.'],
+    ]);
+    /* Ignored, not dropped as found nowhere. */
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('knows the next line starts there when that line prints It‘s (#6648)', () => {
+    const { body: two, units: lines } = lineUnits(['Alpha ran home.', 'It‘s late.']);
+    const result = accepted(
+      rebuild(two, lines, [
+        [1, 'Alpha', 'a', { split: { start: "It's late", who: 'b' } }],
+        [2, "It's", 'a'],
+      ]),
+    );
+    expect(result.splits).toBe(0);
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('knows the next line starts there across a glued ‘ (#6648)', () => {
+    const { body: two, units: lines } = lineUnits(['Alpha ran home.', 'Come‘now, he said.']);
+    const result = accepted(
+      rebuild(two, lines, [
+        [1, 'Alpha', 'a', { split: { start: 'Come now', who: 'b' } }],
+        [2, 'Come', 'a'],
+      ]),
+    );
+    expect(result.splits).toBe(0);
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('does not take a start longer than a short next line for that line’s start', () => {
+    const { body: short, units: two } = lineUnits(['Alpha ran and ran home.', '“No.”']);
+    const u: Entry[] = [
+      [1, 'Alpha', 'a', { split: { start: 'No where to', who: 'b' } }],
+      [2, 'No', 'a'],
+    ];
+    expect(accepted(rebuild(short, two, u)).sentences.filter((s) => 'review' in s)).toHaveLength(1);
+  });
+
+  it('still rejects a start that is twice in the line', () => {
+    expect(rejected(withSplit('ran')).reason).toBe('split-ambiguous');
+  });
+
+  it('still rejects a drifted reply that carries such a split', () => {
+    const many = synthetic(10);
+    const u = many.reply.map((entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, 'a']);
+    u[0] = [1, 'Word1', 'a', { split: { start: 'Word0', who: 'b' } }];
+    expect(rejected(rebuild(many.body, many.units, u)).reason).toBe('shifted');
+  });
+});
+
+describe('rehydrateUnitsStage2 a split found nowhere (#6490)', () => {
+  const lost = { split: { start: 'in the sea', who: 'b' } };
+  const withLost = (count: number, at: number[]) => {
+    const set = synthetic(count);
+    const u = set.reply.map((entry, i): Entry => (at.includes(i) ? [i + 1, entry[1], 'a', lost] : entry));
+    return rebuild(set.body, set.units, u);
+  };
+
+  it('keeps the line whole with its own speaker, and marks it for review', () => {
+    const result = accepted(withLost(10, [3]));
+    expect(result.splits).toBe(0);
+    expect(result.sentences[3]).toMatchObject({ characterId: 'a', text: 'Word3 was said.' });
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([result.sentences[3]]);
+
+    applyReviewMarks(result.sentences);
+    expect(result.sentences[3].confidence).toBe(0.5);
+    expect(result.sentences[2].confidence).toBe(0.9);
+    expect(result.sentences.filter((s) => 'review' in s)).toEqual([]);
+  });
+
+  it('only ever lowers the confidence of a marked line', () => {
+    const marked = (confidence?: number) => ({
+      id: 1,
+      chapterId: 1,
+      characterId: 'a',
+      text: 'Word was said.',
+      ...(confidence === undefined ? {} : { confidence }),
+      review: 'split' as const,
+    });
+    const lines = [marked(0.3), marked()];
+    applyReviewMarks(lines);
+    expect(lines.map((line) => line.confidence)).toEqual([0.3, 0.5]);
+  });
+
+  it('accepts as many as 5% of the lines and rejects one more', () => {
+    expect(accepted(withLost(40, [3, 9])).sentences).toHaveLength(40);
+    expect(rejected(withLost(40, [3, 9, 20]))).toMatchObject({ reason: 'split-not-found' });
+    expect(rejected(withLost(10, [3, 5]))).toMatchObject({ reason: 'split-not-found' });
+  });
+
+  it('still rejects a drifted reply that carries one', () => {
+    const many = synthetic(10);
+    const u = many.reply.map((entry, i): Entry => [entry[0], `Word${(i + 1) % 10}`, 'a']);
+    u[4] = [5, 'Word5', 'a', lost];
+    expect(rejected(rebuild(many.body, many.units, u)).reason).toBe('shifted');
   });
 });
 
@@ -805,7 +1391,7 @@ describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
     expect(accepted(rebuild(short.body, short.units, u)).unknownSpeakers).toBe(1);
   });
 
-  it.each(['Narrator', 'narrator ', 'Wren'])('compares ids exactly: %j is unknown', (who) => {
+  it.each(['Narrator', 'narrator ', 'Stranger'])('counts %j as unknown', (who) => {
     const u = first([1, 'Word0', who]);
     expect(accepted(rebuild(short.body, short.units, u)).unknownSpeakers).toBe(1);
   });
@@ -814,6 +1400,453 @@ describe('rehydrateUnitsStage2 unknown speakers (U2)', () => {
     const u = strangers(limit + 1);
     u[limit + 1] = [u[limit + 1][0], u[limit + 1][1], ' '];
     expect(rejected(rebuild(coalfallBody, units, u)).reason).toBe('empty-speaker');
+  });
+});
+
+describe('rehydrateUnitsStage2 shortened speaker ids (#6489)', () => {
+  const person = (id: string, name: string, ...aliases: string[]) => ({ id, name, aliases });
+  const CAST = [
+    person('narrator', 'Tamsin Vell', 'Tam'),
+    person('harriet-smith', 'Harriet Smith'),
+    person('noah-claypole', 'Noah Claypole'),
+    person('mrs-adeline-archer', 'Mrs. Adeline Archer'),
+    person('newland-archer', 'Newland Archer'),
+    person('old-man-gorse', 'Old Man Gorse', 'The Old Man of the Quay'),
+    person('elsie-lark', 'Elsie Lark', "Noah's mother"),
+    person('unknown-male', 'Unknown male'),
+    person('анна-орлова', 'Анна Орлова', 'Пётрова'),
+    person('林晓梅', '林晓梅', '小梅'),
+  ];
+  const short = synthetic(10);
+  const rebuildWith = (cast: typeof CAST, u: Entry[], units = short.units) =>
+    accepted(rehydrateUnitsStage2(short.body, 7, units, stage2UnitsSchema.parse({ u }), cast));
+  const speakerOf = (who: string, cast = CAST) => {
+    const result = rebuildWith(cast, [[1, 'Word0', who], ...short.reply.slice(1)]);
+    return [result.sentences[0].characterId, result.unknownSpeakers];
+  };
+
+  it.each([
+    ['harriet', 'harriet-smith'],
+    ['Harriet-Smith', 'harriet-smith'],
+    ['claypole', 'noah-claypole'],
+    ['mrs-archer', 'mrs-adeline-archer'],
+    ['adeline', 'mrs-adeline-archer'],
+    ['gorse', 'old-man-gorse'],
+    ['tam', 'narrator'],
+    ['vell', 'narrator'],
+    ['анна', 'анна-орлова'],
+    ['пётрова', 'анна-орлова'],
+    ['小梅', '林晓梅'],
+  ])('reads %j as %s, the one member it fits', (who, id) => {
+    expect(speakerOf(who)).toEqual([id, 0]);
+  });
+
+  it.each([
+    'archer', // two people
+    'noah', // Noah Claypole, and in `Noah's mother`
+    'mrs', // a title, though one member alone has it
+    'the-old-man', // titles and articles alone
+    'mr-archer', // nobody has that title
+    'harriet-claypole', // words of two different people
+    'narr', // part of a word
+    '林', // part of a word
+    'unknown-female',
+    'stranger',
+  ])('leaves %j as it is and counts it unknown', (who) => {
+    expect(speakerOf(who)).toEqual([who, 1]);
+  });
+
+  it('never reads an unknown bucket or the narrator as another member', () => {
+    const cast = [person('quill', 'Quill', 'Unknown female', 'The Narrator')];
+    expect(speakerOf('unknown-female', cast)).toEqual(['unknown-female', 1]);
+    expect(speakerOf('Narrator', cast)).toEqual(['Narrator', 1]);
+    expect(speakerOf('narrator', cast)).toEqual(['narrator', 0]);
+  });
+
+  it('keeps an exact id, though the same words are part of another name', () => {
+    const cast = [...CAST, person('harriet', 'Harriet')];
+    expect(speakerOf('harriet', cast)).toEqual(['harriet', 0]);
+  });
+
+  it('does not take the owner in a possessive alias for that member', () => {
+    const cast = CAST.filter((c) => c.id !== 'noah-claypole');
+    expect(speakerOf('noah', cast)).toEqual(['noah', 1]);
+    expect(speakerOf('mother', cast)).toEqual(['mother', 1]);
+  });
+
+  it.each([
+    ['sam', 'sam-brace-s-wife', "Sam Brace's Wife"],
+    ['therese', 'therese-de-vitre-s-father', "Thérèse De Vitré's Father"],
+    ['harriet', 'quill', "Harriet Smith's mother"],
+    ['smith', 'quill', "Harriet Smith's mother"],
+    ['harriet', 'quill', 'Friend of Harriet'],
+    ['james', 'quill', "James' wife"],
+    ['collins', 'mr-collins-father', 'Mr Collins Father'],
+    ['harriet', 'harriet-s-spaniel', "Harriet's Spaniel"], // the id has lost the apostrophe
+    ['walter', 'quill', 'The Walter Cousin'],
+    ['walter', 'quill', 'Walter Cousin'], // ends in a relation
+    ['cheshire', 'quill', 'The Cheshire Cat'],
+    ['tom', 'toms-ferryman', 'Tom‘s Ferryman'], // #6648
+    ['james', 'quill', 'James‘ Boat'],
+  ])('does not take %j for the %s, known as %j', (who, id, alias) => {
+    expect(speakerOf(who, [person(id, alias)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['madame', 'Madame Olenska'],
+    ['monsieur', 'Hercule Poirot'],
+    ['signora', 'Signora Bertolini'],
+    ['admiral', 'Admiral Crawford'],
+    ['brother', 'Brother Cadfael'],
+    ['sister', 'Sister Clodagh'],
+    ['nurse', 'Nurse Thingummy'],
+    ['husband', "Angela's Husband"],
+    ['male', 'Unknown male'],
+    ['unknown', 'Unknown male'],
+    ['van', 'Luther Van Dross'],
+    ['weston', 'Mr. Weston'], // a surname behind a title is shared by a family
+    ['stanfort', 'M. Stanfort'],
+    ['e', 'Mr. E.'],
+    ['k', 'Josef K'], // an initial
+  ])('leaves %j, which is no name of the member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['waiter', 'The Waiter'], // a whole alias, its article aside
+    ['the-waiter', 'The Waiter'],
+    ['admiral', 'Admiral'],
+    ['mr-weston', 'Mr. John Weston'],
+    ['frank', 'Mr. Frank Churchill'],
+    ['samuel', 'Samuel S. Smith'], // an initial, not a possessive
+  ])('reads %j as the one member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it('takes a middle initial for no possessive', () => {
+    const cast = [
+      person('samuel-s-smith', 'Samuel S. Smith'),
+      person('samuel-jones', 'Samuel Jones'),
+    ];
+    expect(speakerOf('samuel', cast)).toEqual(['samuel', 1]);
+  });
+
+  /* A form that cannot name its member by part still makes that part doubtful. */
+  it.each([
+    ['weston', person('mr-weston', 'Mr. Weston', 'Weston'), person('mrs-weston', 'Mrs. Weston')],
+    ['collins', person('mr-collins', 'Mr. Collins', 'Collins'), person('quill', 'Mr Collins Father')],
+    ['lady', person('quill', 'The Lady'), person('lady-otway', 'Lady Otway')],
+  ])('leaves %j, which two members have, though only one may match it', (who, a, b) => {
+    expect(speakerOf(who, [a, b])).toEqual([who, 1]);
+  });
+
+  /* A member a form cannot name still has its words: leaving them out would hand the
+     name to whoever is left. */
+  it.each([
+    ['anne', person('anne-of-cleves', 'Anne of Cleves'), person('anne-boleyn', 'Anne Boleyn')],
+    ['james', person('james-fingers-malone', "James 'Fingers' Malone"), person('james-carter', 'James Carter')],
+    ['tom', person('quill', "Tom (Harriet's brother)"), person('tom-jones', 'Tom Jones')],
+    ['vicar', person('vicar-of-st-peter-s', "Vicar of St Peter's"), person('the-vicar', 'The Vicar')],
+    [
+      'solicitor',
+      person('brenda-s-solicitor', "Brenda's Solicitor"),
+      person('the-soliciter', 'The Soliciter', 'The Solicitor'),
+    ],
+    ['sam', person('sam-brace', 'Sam Brace'), person('sam-brace-s-wife', "Sam Brace's Wife")],
+  ])('leaves %j, which two members have, one of them in a description', (who, a, b) => {
+    expect(speakerOf(who, [a, b])).toEqual([who, 1]);
+  });
+
+  it('counts the words of an id that no name or alias spells', () => {
+    const cast = [person('tom-gorse', 'Tom'), person('ann-gorse', 'Ann Gorse')];
+    expect(speakerOf('gorse', cast)).toEqual(['gorse', 1]);
+  });
+
+  it('does not reach the narrator through its id', () => {
+    expect(speakerOf('the-narrator')).toEqual(['the-narrator', 1]);
+  });
+
+  it('resolves split.who too', () => {
+    const u: Entry[] = [
+      [1, 'Word0', 'harriet', { split: { start: 'said', who: 'gorse' } }],
+      ...short.reply.slice(1),
+    ];
+    const result = rebuildWith(CAST, u);
+    expect(result.sentences.slice(0, 2).map((s) => s.characterId)).toEqual([
+      'harriet-smith',
+      'old-man-gorse',
+    ]);
+    expect(result.unknownSpeakers).toBe(0);
+  });
+
+  /* #6593: the roster and the reply may write one name in different alphabets. */
+  const RU_CAST = [
+    person('колобов', 'Аркадий Колобов'),
+    person('жанна-щукина', 'Жанна Щукина'),
+    person('mikhail-tsvetkov', 'Mikhail Tsvetkov'),
+  ];
+
+  it.each([
+    ['kolobov', 'колобов'],
+    ['arkadiy', 'колобов'],
+    ['zhanna-shchukina', 'жанна-щукина'],
+    ['kолобов', 'колобов'], // a Latin k
+    ['цветков', 'mikhail-tsvetkov'],
+    ['михаил-цветков', 'mikhail-tsvetkov'],
+  ])('reads %j as %s across the two alphabets', (who, id) => {
+    expect(speakerOf(who, RU_CAST)).toEqual([id, 0]);
+  });
+
+  it('leaves a name two members romanise alike, and keeps what matches as written', () => {
+    const cast = [person('quill', 'Пётр Сёмин'), person('nib', 'Павел Семин')];
+    expect(speakerOf('semin', cast)).toEqual(['semin', 1]);
+    expect(speakerOf('сёмин', cast)).toEqual(['quill', 0]);
+  });
+
+  it('judges a romanised word generic by the word as it was written', () => {
+    const cast = [person('quill', 'Ю. Орехов')];
+    expect(speakerOf('orekhov', cast)).toEqual(['quill', 0]);
+    expect(speakerOf('yu', cast)).toEqual(['yu', 1]); // the initial `ю`
+  });
+
+  it('never reads a fixed id written with a Cyrillic letter as a member', () => {
+    const cast = [person('quill', 'Quill', 'Narrator')];
+    expect(speakerOf('narrаtor', cast)).toEqual(['narrаtor', 1]);
+  });
+
+  it('leaves a Cyrillic name that no member of an English cast has', () => {
+    expect(speakerOf('колобов')).toEqual(['колобов', 1]);
+  });
+
+  it('accepts a reply that names a Cyrillic cast in Latin letters on every line', () => {
+    const u = short.reply.map(([n, w]): Entry => [n, w, 'kolobov']);
+    const result = rebuildWith(RU_CAST, u);
+    expect(result.unknownSpeakers).toBe(0);
+    expect(result.sentences.every((s) => s.characterId === 'колобов')).toBe(true);
+  });
+
+  /* #6593: a Russian title, rank, relation or role is no personal name, in either alphabet. */
+  it.each([
+    ['капитан', 'Капитан Орлов'],
+    ['kapitan', 'Капитан Орлов'],
+    ['господин', 'Господин Орлов'],
+    ['уэстон', 'Миссис Уэстон'], // a surname behind a title is shared by a family
+    ['ueston', 'Миссис Уэстон'],
+    ['мать', 'Мать Веры'],
+    ['mat', 'Мать Веры'],
+    ['веры', 'Мать Веры'], // the name after a relation says whose
+    ['тётя', 'Тётя Маша'],
+    ['тетя', 'Тётя Маша'],
+    ['старик', 'Старик Ефим'],
+  ])('leaves %j, which is no name of the Russian member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  /* The id is romanised and no name spells it, so it is a form of its own. */
+  it.each([
+    ['kapitan', 'kapitan-orlov', 'Капитан Орлов'],
+    ['mat', 'mat-very', 'Мать Веры'],
+    ['very', 'mat-very', 'Мать Веры'],
+    ['missis', 'missis-ueston', 'Миссис Уэстон'],
+    ['ueston', 'missis-ueston', 'Миссис Уэстон'],
+  ])('leaves %j, though the member %j spells it in the id', (who, id, name) => {
+    expect(speakerOf(who, [person(id, name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['капитан-орлов', 'Капитан Орлов'],
+    ['kapitan-orlov', 'Капитан Орлов'],
+    ['орлов', 'Капитан Орлов'],
+    ['orlov', 'Капитан Орлов'],
+    ['мать-веры', 'Мать Веры'],
+    ['mat-very', 'Мать Веры'],
+    ['маша', 'Тётя Маша'], // no genitive follows an aunt
+    ['орлов', 'Аркадий Орлов'],
+    ['mat', 'Mat Orlov'], // romanised Russian words count for a member written in Cyrillic
+  ])('reads %j as the one Russian member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it('rejects a reply that gives another captain\'s lines to a bare `kapitan`', () => {
+    const cast = [person('kapitan-orlov', 'Капитан Орлов'), person('vera', 'Вера')];
+    const u = short.reply.map(([n, w], i): Entry => [n, w, i < 2 ? 'kapitan' : 'vera']);
+    const result = rehydrateUnitsStage2(short.body, 7, short.units, stage2UnitsSchema.parse({ u }), cast);
+    expect(rejected(result)).toMatchObject({ reason: 'unknown-speaker', unknownSpeakers: 2 });
+  });
+
+  /* #6593: the Russian words leave a German, French or Spanish name alone. */
+  it.each([
+    ['könig', 'Der König'],
+    ['capitaine', 'Le Capitaine'],
+    ['capitán', 'El Capitán'],
+    ['nina', 'Nina Weber'],
+    ['franz', 'Franz König'],
+    ['könig', 'Franz König'],
+  ])('reads %j as the one member known as %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it.each([
+    ['горничная', 'Горничная Даша'],
+    ['прапорщик', 'Прапорщик Сидоров'],
+    ['комиссар', 'Комиссар Волков'],
+    ['мачеха', 'Мачеха Инга'],
+    ['прокурор', 'Прокурор Волков'],
+    ['prokuror', 'Прокурор Волков'],
+    ['орлова', 'Младший брат Орлова'], // a relation behind another word says whose too
+    ['orlova', 'Младший брат Орлова'],
+    ['князь', 'Иван Князь'],
+    ['лейтенант', 'Старший лейтенант'],
+    ['старший', 'Старший лейтенант'],
+    ['петин', 'Дядя Петин друг'], // the genitive stands before the relation
+  ])('leaves %j, which may be somebody other than the member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['nina', 'Нина Петрова'],
+    ['нина', 'Нина Петрова'],
+    ['франц', 'Франц Король'],
+    ['frants', 'Франц Король'],
+    ['иван', 'Иван Князь'], // the surname is a title word, the first name is not
+    ['даша', 'Горничная Даша'],
+    ['младший-брат-орлова', 'Младший брат Орлова'],
+  ])('still reads %j as the one Russian member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  /* #6593: a Russian name that ends in a listed word, behind an adjective or ending in a
+     relation, is a description. */
+  it.each([
+    ['больной', 'Больной ребёнок'],
+    ['bolnoy', 'Больной ребёнок'],
+    ['военный', 'Военный врач'],
+    ['voennyy', 'Военный врач'],
+    ['пожилая', 'Пожилая женщина'],
+    ['высокий', 'Высокий мужчина'],
+    ['петров', 'Петров-сын'],
+    ['petrov', 'Петров-сын'],
+    ['петин', 'Петин друг'],
+    ['ильин', 'Ильин отец'],
+    ['koroleva', 'Анна Королёва'], // Latin letters cannot tell the surname from a queen
+    ['королева', 'Королева Анна'],
+  ])('leaves %j, which describes the member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['bolnoy', 'bolnoy-rebenok', 'Больной ребёнок'],
+    ['petrov', 'petrov-syn', 'Петров-сын'],
+  ])('leaves %j, though the member %j spells it in the id', (who, id, name) => {
+    expect(speakerOf(who, [person(id, name)])).toEqual([who, 1]);
+  });
+
+  it.each([
+    ['королёва', 'Анна Королёва'],
+    ['королёва', 'Капитан Королёва'],
+    ['кузина', 'Анна Кузина'],
+    ['kuzina', 'Анна Кузина'],
+  ])('reads the surname %j as the one Russian member %j', (who, name) => {
+    expect(speakerOf(who, [person('quill', name)])).toEqual(['quill', 0]);
+  });
+
+  it('counts a member as written in Cyrillic when only an alias is', () => {
+    const cast = [person('kapitan-orlov', 'The Stranger', 'Капитан Орлов')];
+    expect(speakerOf('kapitan', cast)).toEqual(['kapitan', 1]);
+  });
+
+  it('compares tag evidence with the resolved id', () => {
+    const who = (i: number) => (i % 2 ? 'claypole' : 'harriet');
+    const units = short.units.map((unit, i) => ({
+      ...unit,
+      evidence: i % 2 ? 'harriet-smith' : 'noah-claypole',
+    }));
+    const u = short.reply.map(([n, w], i): Entry => [n, w, who(i)]);
+    const result = rehydrateUnitsStage2(short.body, 7, units, stage2UnitsSchema.parse({ u }), CAST);
+    expect(rejected(result).reason).toBe('shifted');
+  });
+});
+
+describe('classifyEchoes of a line that opens with punctuation (#6490)', () => {
+  it.each([
+    ['“Leave it,”', '“'],
+    ['«Reste ici.»', '«'],
+    ['¿Vienes mañana?', '¿'],
+    ['—Ya voy.', '—'],
+    ['... and then nothing.', '...'],
+  ])('counts the unit %s as own for the echo %s', (unit, echo) => {
+    expect(classes([unit, 'He left.'], [echo, 'He'])).toEqual(['own', 'own']);
+  });
+
+  const quoted = (count: number) => Array.from({ length: count }, (_, i) => `“Word${i}.”`);
+  const marked = (lines: string[]) => lines.map((line) => (line.startsWith('“') ? '“' : line.split(' ')[0]));
+  const kinds = (lines: string[]) => classes(lines, marked(lines));
+
+  it('counts a run of three such echoes neither way and a longer one as strays', () => {
+    const narration = Array.from({ length: 12 }, (_, i) => `Line${i} was read.`);
+    expect(kinds([...quoted(3), ...narration]).slice(0, 3)).toEqual(Array(3).fill('silent'));
+    expect(kinds([...quoted(4), ...narration]).slice(0, 4)).toEqual(Array(4).fill('stray'));
+  });
+
+  it('counts them as strays when short runs make up more than a fifth of the lines', () => {
+    const block = (i: number) => [`“Go${i}.”`, `“No${i}.”`, `Line${i} was read.`];
+    const lines = Array.from({ length: 6 }, (_, i) => block(i)).flat();
+    expect(kinds(lines).filter((k) => k === 'stray')).toHaveLength(12);
+  });
+
+  /* Two quoted lines, then a narrated one, `blocks` times, padded with narration to `total`. */
+  const pairs = (blocks: number, total: number) => {
+    const lines = Array.from({ length: blocks }, (_, i) => [
+      `“Go${i}.”`,
+      `“No${i}.”`,
+      `Line${i} was read.`,
+    ]).flat();
+    while (lines.length < total) lines.push(`Pad${lines.length} was read.`);
+    return kinds(lines).filter((k) => k === 'silent').length;
+  };
+
+  it('allows a fifth of the lines and no more', () => {
+    expect(pairs(4, 40)).toBe(8);
+    expect(pairs(5, 40)).toBe(0);
+  });
+
+  it('allows three in a call too short for its fifth to be three', () => {
+    const lines = ['“Go.”', '“No.”', 'He left.', '“Now.”', 'She sat.', 'It rained.'];
+    expect(kinds(lines).filter((k) => k === 'silent')).toHaveLength(2);
+    expect(kinds(['“A.”', '“B.”', '“C.”', 'He left.']).slice(0, 3)).toEqual(Array(3).fill('silent'));
+    expect(kinds(['“A.”', '“B.”', 'He left.', '“C.”', '“D.”']).filter((k) => k === 'stray')).toHaveLength(4);
+  });
+
+  it('rejects a long run of dialogue moved by one line that echoes only quote marks', () => {
+    const lines = [...Array.from({ length: 24 }, (_, i) => `Line${i} was read.`), ...quoted(24)];
+    const { body: long, units: many } = lineUnits(lines);
+    const echoes = marked(lines);
+    const u = many.map((_, i): Entry => [i + 1, echoes[i], i < 24 ? 'narrator' : i % 2 ? 'b' : 'a']);
+    expect(rejected(rebuild(long, many, u)).reason).toBe('echo-mismatch');
+  });
+
+  it('stays a stray when the line does not open with it', () => {
+    expect(classes(['He left.', '“Go.”'], ['“', 'Go'])).toEqual(['stray', 'own']);
+    expect(classes(['“Go.”', 'He left.'], ['—', 'He'])).toEqual(['stray', 'own']);
+  });
+
+  /* Every second line is speech, so no quote echo has a neighbour that opens alike. */
+  const { body, units } = lineUnits(
+    Array.from({ length: 20 }, (_, i) => (i % 2 ? `Word${i} was said.` : `“Word${i}.”`)),
+  );
+  const marks: Entry[] = units.map((_, i): Entry => [i + 1, i % 2 ? `Word${i}` : '“', 'a']);
+
+  it('accepts a reply that echoes the quote mark, leaving a silent echo out of the counts', () => {
+    expect(accepted(rebuild(body, units, marks)).echo).toEqual({
+      own: 20,
+      neighbour: 0,
+      stray: 0,
+    });
+  });
+
+  it('still rejects the same reply moved by one line', () => {
+    const u = marks.map((entry, i): Entry => [entry[0], (marks[i + 1] ?? entry)[1], 'a']);
+    expect(rejected(rebuild(body, units, u)).reason).toBe('echo-mismatch');
   });
 });
 
@@ -968,5 +2001,157 @@ describe('renderUnitLines', () => {
     expect(renderUnitLines(body, units)).toBe(
       '1: “Leave it,”\n2: said Wren.\n\n3: The kettle had already boiled [emphatic] twice.',
     );
+  });
+});
+
+describe('rehydrateUnitsStage2 opening marks of other languages (#6180)', () => {
+  const split = (line: string, start: string) => {
+    const { body, units } = lineUnits([line]);
+    const w = normaliseEcho(line)!;
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      { u: [[1, w, 'narrator', { split: { start, who: 'narrator' } }]] },
+      [],
+    );
+    return result.ok ? result.sentences.map((s) => s.text) : result.reason;
+  };
+
+  it.each([
+    ['Ana dudó, y Luis: ¿vienes o no?', 'vienes', ['Ana dudó, y Luis:', '¿vienes o no?']],
+    ['Ana dudó, y Luis: ¡ven ya!', 'ven', ['Ana dudó, y Luis:', '¡ven ya!']],
+    ['Paul dit «Venez avec moi', 'Venez', ['Paul dit', '«Venez avec moi']],
+    ['Paul dit « Venez avec moi', 'Venez', ['Paul dit', '« Venez avec moi']],
+    ['Er rief »Komm zu mir', 'Komm', ['Er rief', '»Komm zu mir']],
+    ['Er rief „Komm zu mir', 'Komm', ['Er rief', '„Komm zu mir']],
+    ['Er rief ‚Komm zu mir', 'Komm', ['Er rief', '‚Komm zu mir']],
+    ['»Geh«, sagte er, »komm mit', 'komm mit', ['»Geh«, sagte er,', '»komm mit']],
+    ['»Aber ich –«, sagte er, »komm mit', 'komm mit', ['»Aber ich –«, sagte er,', '»komm mit']],
+    ['»Er rief ›Komm zu mir‹ und lief«', 'Komm', ['»Er rief', '›Komm zu mir‹ und lief«']],
+    ['Il dit ‹ Venez avec moi', 'Venez', ['Il dit', '‹ Venez avec moi']],
+    /* A repeated `»` carries a quotation on: the `«` behind a space still opens. */
+    ['»Dijo la diosa: «Oh infeliz', 'Oh', ['»Dijo la diosa:', '«Oh infeliz']],
+    [
+      'Fin du discours. » Il ajouta : « Venez',
+      'Venez',
+      ['Fin du discours. » Il ajouta :', '« Venez'],
+    ],
+  ])('moves the opening mark with the second part: %s', (line, start, parts) => {
+    expect(split(line, start)).toEqual(parts);
+  });
+
+  it.each([
+    ['Er rief: »Geh«sagte er', 'sagte', ['Er rief: »Geh«', 'sagte er']],
+    ['Il cria « Va »puis sortit', 'puis', ['Il cria « Va »', 'puis sortit']],
+    ['»Geh« sagte er', 'sagte', ['»Geh«', 'sagte er']],
+    ['»Aber ich –« sagte er leise', 'sagte er', ['»Aber ich –«', 'sagte er leise']],
+    ['›Aber ich –‹ sagte er leise', 'sagte er', ['›Aber ich –‹', 'sagte er leise']],
+  ])('keeps a closing guillemet with the first part: %s', (line, start, parts) => {
+    expect(split(line, start)).toEqual(parts);
+  });
+});
+
+describe('rehydrateUnitsStage2 a guillemet left open on an earlier line (#6180)', () => {
+  it('does not make a later line’s opening mark a closing one', () => {
+    const { body, units } = lineUnits(['« Un long discours', 'Puis il dit »Venez avec moi']);
+    const result = rehydrateUnitsStage2(
+      body,
+      1,
+      units,
+      {
+        u: [
+          [1, 'Un', 'narrator'],
+          [2, 'Puis', 'narrator', { split: { start: 'Venez', who: 'narrator' } }],
+        ],
+      },
+      [],
+    );
+    expect(result.ok && result.sentences.map((s) => s.text)).toEqual([
+      '« Un long discours',
+      'Puis il dit',
+      '»Venez avec moi',
+    ]);
+  });
+});
+
+describe('buildStage2Units, a quote opening inside a quotation (#6180)', () => {
+  it.each([
+    ['zh', '「他说：「快走！」我就走了。」'],
+    ['ja', '「彼は言った：「早く行け！」私は去った。」'],
+  ])('gives the inner opening mark to the %s sentence it opens', (lang, line) => {
+    const units = texts(line, lang);
+    expect(units.filter((u) => u.endsWith('「'))).toEqual([]);
+    expect(units.some((u) => u.startsWith('「') && u !== units[0])).toBe(true);
+    expect(units.join('')).toBe(line);
+  });
+});
+
+describe('rehydrateUnitsStage2 splits in unspaced text', () => {
+  const split = (line: string, start: string) => {
+    const units: Stage2Unit[] = [
+      { id: 1, start: 0, end: line.length, paragraph: 0, kind: 'speech', unspaced: true },
+    ];
+    const w = normaliseEcho(line, true)!;
+    const result = rehydrateUnitsStage2(
+      line,
+      1,
+      units,
+      /* Two speakers: a split between one person's own words is simply left out. */
+      { u: [[1, w, 'narrator', { split: { start, who: 'unknown-male' } }]] },
+      [{ id: 'unknown-male', name: 'Unknown male' }],
+    );
+    if (!result.ok) return result.reason;
+    return result.sentences.map((s: ReviewSentence) => (s.review ? `review:${s.text}` : s.text));
+  };
+
+  it.each([
+    ['zh', '他走了，她却留下了。', '她却留下', ['他走了，', '她却留下了。']],
+    ['zh', '他走了她却留下了。', '她却留下', ['他走了', '她却留下了。']],
+    ['ja', '彼は去ったが彼女は残った。', '彼女は残', ['彼は去ったが', '彼女は残った。']],
+  ])('places a %s split that starts mid-clause: %s', (_lang, line, start, parts) => {
+    expect(split(line, start)).toEqual(parts);
+  });
+
+  it('ignores punctuation and tags in the copied characters', () => {
+    expect(split('他走了她说，好吧。', '她说好')).toEqual(['他走了', '她说，好吧。']);
+    expect(split('他走了[excited]她说好吧。', '她说好')).toEqual(['他走了', '她说好吧。']);
+  });
+
+  it.each(['「', '『', '（', '《'])('moves an opening %s with the second part', (mark) => {
+    expect(split(`他说道${mark}把火浇了`, '把火浇')).toEqual(['他说道', `${mark}把火浇了`]);
+  });
+
+  it('rejects characters that occur twice, overlapping or not', () => {
+    expect(split('他说好的好的。', '好的')).toBe('split-ambiguous');
+    expect(split('他笑哈哈哈。', '哈哈')).toBe('split-ambiguous');
+  });
+
+  it('marks the line for review when the characters are absent or empty', () => {
+    expect(split('他走了她留下。', '你好')).toEqual(['review:他走了她留下。']);
+    expect(split('他走了她留下。', '。')).toEqual(['review:他走了她留下。']);
+  });
+
+  it('keeps the line, unmarked, when the characters are how it starts', () => {
+    expect(split('他走了她留下。', '他走')).toEqual(['他走了她留下。']);
+  });
+});
+
+describe('buildStage2Units, a tag inside a line (#6493)', () => {
+  it.each([
+    ['es', '—No lo sé —dijo Ana—. Mañana veremos.', ['—No lo sé', '—dijo Ana—.', 'Mañana veremos.']],
+    ['fr', '— Je ne sais pas, dit Paul, nous verrons.', ['— Je ne sais pas,', 'dit Paul,', 'nous verrons.']],
+  ])('%s gives the tag a unit of its own', (lang, body, expected) => {
+    expect(texts(body, lang)).toEqual(expected);
+    expect(unitsOf(body, lang).map((u) => u.kind)).toEqual(['speech', 'tag', 'speech']);
+  });
+});
+
+describe('#6708 — a unit rebuilt from text with a tag beside its own space', () => {
+  it('saves the two words apart', () => {
+    const body = 'He was[emphatic]  very tired of it.';
+    const units = buildStage2Units(body, roster, conventionsFor('en')!);
+    const result = accepted(rebuild(body, units, [[1, 'He', 'narrator']]));
+    expect(result.sentences.map((s) => s.text)).toEqual(['He was very tired of it.']);
   });
 });

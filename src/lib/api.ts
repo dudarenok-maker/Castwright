@@ -86,6 +86,7 @@ import { FRONTEND_ACCOUNT_DEFAULTS } from './account-defaults';
 import { MAX_CLONE_TRANSCRIPT_CHARS } from './clone-transcript-limit';
 import { ANALYSIS_STREAM_FAILED, ANALYSIS_STREAM_NO_RESULT } from './analysis-stream-codes';
 import { endpointModelId, engineForModelId, parseEndpointModelId, type AnalysisEngine } from './model-id';
+import { AUDIO_TAGS } from './audio-tags';
 import { structuredOutputLabel } from './structured-output-label';
 import { wrongRouteSuffix } from './analyzer-endpoints';
 import { requestControlsLabelParts } from './extra-params';
@@ -97,6 +98,7 @@ import { initialSentences } from '../data/sentences';
 import { ANALYSIS_NORTHERN_STAR, MOCK_STAGED_COVER_CANDIDATES } from '../mocks/canned-data';
 import mockStagedCover from '../mocks/assets/staged-cover.jpg';
 import { MOCK_LIBRARY } from '../mocks/library';
+import { mockQueueRequest } from '../mocks/mock-queue';
 import { MOCK_SERIES_MEMORY } from '../mocks/series-memory';
 import {
   HOLLOW_TIDE_LIBRARY,
@@ -455,6 +457,8 @@ export interface SeriesRosterResponse {
    Each character also carries `sourceBookId`/`sourceBookTitle` provenance. */
 export interface SeriesCastResponse {
   characters: import('./types').Character[];
+  /* Titles of the series' books that cannot be read (#6601). An older server does not send it. */
+  unreadableBooks?: string[];
 }
 /* POST /api/books/:bookId/cast/add-from-roster — add a new local
    character pulled from a prior series-mate's cast. Used by the
@@ -602,6 +606,9 @@ export interface DesignQwenVoiceArgs {
       `<base>__<emotion>` with an emotion-augmented instruct; the server records
       it on `overrideTtsVoices.qwen.variants[emotion]`. Omit for the base voice. */
   emotion?: Emotion;
+  /** #6601 -- the series re-voice window: a book of the series that cannot be read does not
+      refuse the design; the character moves to a voice that book cannot be on. */
+  moveOffUnreadable?: boolean;
 }
 
 export interface DesignQwenVoiceResponse {
@@ -629,6 +636,8 @@ export interface PromoteQwenVoiceArgs {
 export interface PromoteQwenVoiceResponse {
   /** The committed (stable) voiceId. */
   voiceId: string;
+  /** #6429 — the voices of the book's rows: Keep may have moved other rows. */
+  castVoices?: CastVoice[];
   /** URL of the audition cached under the committed id. */
   url: string;
   /** srv-43 — immutable per-voice identity returned by the promote route.
@@ -644,6 +653,11 @@ export interface PromoteQwenVoiceResponse {
 export interface VoiceOverrideScope {
   scope?: 'series' | 'workspace' | 'book';
   bookId?: string;
+  /** The character of `bookId` the write starts at: more than one can be on the voice id (#6604). */
+  characterId?: string;
+  /** Series scope (#6609): the Qwen voice that character had before the first change that has not
+      reached the series yet, null for none. */
+  voiceBefore?: { voiceUuid?: string; libraryUuid?: string } | null;
 }
 export interface StreamArgs {
   bookId: string;
@@ -670,6 +684,8 @@ export interface StreamArgs {
         back to a synthetic per-line average. */
     duration?: string;
   }>;
+  /** Mock-only: false once `getChapters` returns another book's rows. */
+  holdsBook?: () => boolean;
   onTick: (ev: GenerationTick & { type: GenerationTick['type'] }) => void;
   /** Mock-only: number of chapters to keep in-flight in parallel. Mirrors the
       server's `GEN_WORKERS` (default 1 — see plan 87 archive). The
@@ -858,7 +874,7 @@ export interface SetVoiceOverrideResponse {
   castVoices?: CastVoice[];
 }
 
-async function mockSetVoiceOverride(
+export async function mockSetVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
   opts?: VoiceOverrideScope,
@@ -866,8 +882,14 @@ async function mockSetVoiceOverride(
   await wait(20);
   const prev = opts?.bookId ? MOCK_BOOK_STATES.get(opts.bookId) : undefined;
   if (!prev?.cast) return {};
+  const { bookId } = prev.state;
+  const start = prev.cast.characters.find((c) => c.id === opts?.characterId);
+  /* #6604 — "Not the same character" as the one the write starts at, on either row. */
+  const apart = (a: Character, b: Character) =>
+    !!a.notLinkedTo?.some((p) => p.bookId === bookId && p.characterId === b.id);
   const characters = prev.cast.characters.map((c) => {
     if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
+    if (start && (apart(start, c) || apart(c, start))) return c;
     if (!override) return { ...c, overrideTtsVoices: undefined };
     const { engine, name } = override;
     return { ...c, ttsEngine: engine, overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } } };
@@ -959,11 +981,13 @@ export async function mockImportManuscript({ text, file, fileName }: UploadArgs)
   /* #2254 notice A — mirrors MERGED_TURNS_DEGRADED (10) and TURN_IN_PARAGRAPH in
      server/src/analyzer/dialogue-structure/legibility.ts (source of truth), so e2e can
      seed the confirm-view merged-paragraph Heads-up without a server. */
+  const tagRun = `(?:\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*)*`;
+  const turnInParagraph = new RegExp(`[.!?…:]\\s+${tagRun}(?:—|–|-)\\s+${tagRun}(?=\\p{Lu})`, 'gu');
   const mockParagraphsMerged =
     mockLanguage === 'ru' &&
     effectiveText
       .split('\n')
-      .some((line) => (line.match(/[.!?…:]\s+(?:—|–|-)\s+(?=\p{Lu})/gu) ?? []).length >= 10);
+      .some((line) => (line.match(turnInParagraph) ?? []).length >= 10);
   const candidate = {
     format: (inferFormat(effectiveName ?? undefined) ?? 'markdown') as UploadResponse['format'],
     title,
@@ -1096,6 +1120,7 @@ function buildSolwayBayMockState(): BookStateResponse {
       author: 'Marin Vale',
       series: 'Northern Coast Trilogy',
       seriesPosition: 1,
+      language: 'en',
       isStandalone: false,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: true,
@@ -1151,6 +1176,7 @@ function buildNorthernStarMockState(): BookStateResponse {
       author: 'Marin Vale',
       series: 'Northern Coast Trilogy',
       seriesPosition: 2,
+      language: 'en',
       isStandalone: false,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: true,
@@ -1205,6 +1231,7 @@ function buildCarricksCompassMockState(): BookStateResponse {
       author: 'Marin Vale',
       series: 'Northern Coast Trilogy',
       seriesPosition: 3,
+      language: 'en',
       isStandalone: false,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: true,
@@ -1450,7 +1477,7 @@ export async function mockGetBookState(
       : MOCK_BOOK_STATES.get(bookId) ?? null;
   const withRevisions = stored
     ? {
-        ...stored,
+        ...mockWithSpeakers(stored),
         ...(hasMockRevisions(bookId) ? { revisions: getMockRevisions(bookId) } : {}),
         sliceRevisions: mockSliceRevisions(bookId, stored),
       }
@@ -1533,6 +1560,7 @@ export async function mockPutBookState(
 export function _resetMockBookStates(): void {
   MOCK_BOOK_STATES.clear();
   MOCK_EDIT_EPOCHS.clear();
+  MOCK_SEPARATED_UUIDS.clear();
   seedDefaultMockBookStates();
   // Coupled reset: sample overlay must clear whenever the state table does.
   _resetMockSample();
@@ -1932,11 +1960,50 @@ function safeOnTick(onTick: StreamArgs['onTick']): StreamArgs['onTick'] {
   };
 }
 
-function mockStreamGeneration({
+/* The server reads `completedSlugs` from the audio on disk, so a later
+   book-state read has to show a chapter the mock has rendered. */
+function mockMarkRendered(bookId: string, chapterId: number): void {
+  const prev = MOCK_BOOK_STATES.get(bookId);
+  const slug = prev?.state.chapters.find((c) => c.id === chapterId)?.slug;
+  if (!prev || !slug || prev.completedSlugs.includes(slug)) return;
+  MOCK_BOOK_STATES.set(bookId, { ...prev, completedSlugs: [...prev.completedSlugs, slug] });
+}
+
+/* The requested chapters of the mock's own copy of the book, as queued rows. */
+function mockStoredRows(
+  bookId: string,
+  chapterIds: number[] | undefined,
+): ReturnType<NonNullable<StreamArgs['getChapters']>> {
+  return (MOCK_BOOK_STATES.get(bookId)?.state.chapters ?? [])
+    .filter((c) => !c.excluded && chapterIds?.includes(c.id))
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      duration: c.duration,
+      state: 'queued' as const,
+      progress: 0,
+      characters: {},
+    }));
+}
+
+/* The server takes who speaks in each chapter from the saved manuscript. */
+function mockWithSpeakers(res: BookStateResponse): BookStateResponse {
+  const sentences = res.manuscriptEdits?.sentences;
+  if (!sentences?.length) return res;
+  const byChapter: Record<number, string[]> = {};
+  for (const s of sentences) {
+    const ids = (byChapter[s.chapterId] ??= []);
+    if (!ids.includes(s.characterId)) ids.push(s.characterId);
+  }
+  return { ...res, chapterCharacters: byChapter };
+}
+
+export function mockStreamGeneration({
   bookId,
   chapterIds,
   review,
   getChapters,
+  holdsBook,
   onTick: rawOnTick,
   mockGenConcurrency,
 }: StreamArgs): () => void {
@@ -1993,10 +2060,47 @@ function mockStreamGeneration({
      chapter; only that chapter's completion is asked about review. */
   const reviewChapterId = review && chapterIds?.length === 1 ? chapterIds[0] : null;
 
+  /* The server renders its own copy of the book, whatever the page shows. While
+     the page shows another book, advance the last rows seen of this one. */
+  let ownRows: ReturnType<NonNullable<StreamArgs['getChapters']>> = [];
+
   const tick = () => {
-    const chapters = getChapters?.() ?? [];
+    const elsewhere = holdsBook?.() === false;
+    /* A stream opened while another book is open has seen no rows of its own. */
+    if (elsewhere && ownRows.length === 0) ownRows = mockStoredRows(bookId, chapterIds);
+    const away = elsewhere && ownRows.length > 0;
+    const rows = away ? ownRows : (getChapters?.() ?? []);
+    if (holdsBook?.()) {
+      ownRows = rows.filter((c) => chapterIds?.includes(c.id)).map((c) => ({ ...c }));
+    }
+    /* The server renders only what was asked for. With more than one worker the
+       mock stands in for the other streams too, so it takes any queued row. */
+    const chapters =
+      targetK === 1 && chapterIds?.length ? rows.filter((c) => chapterIds.includes(c.id)) : rows;
     const inFlight = chapters.filter((c) => c.state === 'in_progress');
     const queued = chapters.filter((c) => c.state === 'queued');
+
+    /* #6420 — e2e knob: fail this stream's in-flight chapter, once, in the
+       server's order (queue_paused for a storm, chapter_failed, idle). */
+    const win = window as unknown as {
+      __mockGenFailure?: Pick<
+        Parameters<StreamArgs['onTick']>[0],
+        'errorCode' | 'errorReason' | 'remediation'
+      >;
+    };
+    const failure = win.__mockGenFailure;
+    const failed = failure && inFlight.find((c) => chapterIds?.includes(c.id));
+    if (failure && failed) {
+      delete win.__mockGenFailure;
+      if (failure.errorCode === 'recycle-storm') {
+        mockQueueRequest('/api/queue/pause', { method: 'POST', body: '{"paused":true}' });
+        onTick({ type: 'queue_paused', errorCode: 'recycle-storm' });
+      }
+      onTick({ type: 'chapter_failed', chapterId: failed.id, ...failure });
+      onTick({ type: 'idle' });
+      clearInterval(handle);
+      return;
+    }
 
     if (inFlight.length === 0 && queued.length === 0) {
       onTick({ type: 'idle' });
@@ -2023,6 +2127,8 @@ function mockStreamGeneration({
          pre-canned duration when present; falls back to a synthetic
          ~5 s-per-line value otherwise. */
       const isComplete = nextProgress >= 1;
+      if (away) Object.assign(active, { progress: nextProgress, state: isComplete ? 'done' : 'in_progress' });
+      if (isComplete) mockMarkRendered(bookId, active.id);
       const mockDurationSec =
         active.duration && active.duration !== '00:00'
           ? parseDuration(active.duration)
@@ -2071,6 +2177,7 @@ function mockStreamGeneration({
     const slotsToFill = Math.max(0, targetK - stillInFlight);
     const toPromote = queued.slice(0, Math.min(slotsToFill, queued.length));
     for (const nextUp of toPromote) {
+      if (away) nextUp.state = 'in_progress';
       onTick({
         type: 'progress',
         chapterId: nextUp.id,
@@ -2405,9 +2512,11 @@ async function realSetVoiceOverride(
   override: BaseVoice | null,
   opts?: VoiceOverrideScope,
 ): Promise<SetVoiceOverrideResponse> {
-  const body: { override: BaseVoice | null; scope?: string; bookId?: string } = { override };
+  const body: { override: BaseVoice | null } & VoiceOverrideScope = { override };
   if (opts?.scope) body.scope = opts.scope;
   if (opts?.bookId) body.bookId = opts.bookId;
+  if (opts?.characterId) body.characterId = opts.characterId;
+  if (opts?.voiceBefore !== undefined) body.voiceBefore = opts.voiceBefore;
   const res = await fetch(`/api/voices/${encodeURIComponent(voiceId)}/override`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -2476,10 +2585,15 @@ async function realSetVoiceOverrideLinked(
       body: JSON.stringify({ override }),
     },
   );
-  if (!res.ok)
-    throw new Error(
-      `Linked voice override failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = ((await res.json()) as { error?: string }).error ?? '';
+    } catch {
+      /* not json */
+    }
+    throw new Error(detail || `The voice could not be saved (${res.status}).`);
+  }
   return res.json();
 }
 
@@ -2488,7 +2602,7 @@ async function realDesignQwenVoice(
   characterId: string,
   args: DesignQwenVoiceArgs,
 ): Promise<DesignQwenVoiceResponse> {
-  const { persona, sampleVoiceId, modelKey, preview, emotion } = args;
+  const { persona, sampleVoiceId, modelKey, preview, emotion, moveOffUnreadable } = args;
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/design-voice`,
     {
@@ -2500,6 +2614,7 @@ async function realDesignQwenVoice(
         modelKey,
         ...(preview ? { preview: true } : {}),
         ...(emotion ? { emotion } : {}),
+        ...(moveOffUnreadable ? { moveOffUnreadable: true } : {}),
       }),
     },
   );
@@ -2583,8 +2698,8 @@ async function realPromoteQwenVoice(
   }
   /* srv-43: voiceUuid is now in the promote response so the drawer can
      stamp the in-memory voice and /sample resolves the uuid-keyed cache. */
-  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string };
-  return { voiceId: data.voiceId ?? '', url: data.url ?? '', voiceUuid: data.voiceUuid };
+  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string; castVoices?: CastVoice[] };
+  return { voiceId: data.voiceId ?? '', url: data.url ?? '', voiceUuid: data.voiceUuid, castVoices: data.castVoices };
 }
 
 async function realDiscardQwenPreview(
@@ -7229,7 +7344,7 @@ export interface CastDesignCallbacks {
   onHeartbeat?: (e: { characterId: string }) => void;
   /** A character was designed + persisted; `voiceId` is the bespoke qwen name.
       srv-43: `voiceUuid` is present when the single-design SSE path emits it. */
-  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean }) => void;
+  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean; castVoices?: CastVoice[] }) => void;
   /** fe-32 — a designed emotion VARIANT was persisted (bulk job). */
   onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt'; castVoices?: CastVoice[] }) => void;
   /** A character was skipped (already had a Qwen voice when its turn came). */
@@ -7258,6 +7373,7 @@ export interface CastDesignCallbacks {
     characterId?: string;
     voiceUuid?: string;
     separated?: boolean;
+    castVoices?: CastVoice[];
   }) => void;
   /** Single-design sub-phase tick (honest progress). */
   onPhase?: (e: { characterId: string; phase: DesignPhase }) => void;
@@ -7272,8 +7388,10 @@ export interface CastDesignCallbacks {
         resolve the uuid-keyed cache entry before the next cast refetch. */
     voiceUuid?: string;
     /** #4067 — the design first separated a declined row onto a voice of its own
-        (new uuid, qwen slot renamed, variants dropped); see SingleDesignEvent. */
+        (new uuid, qwen slot renamed); see SingleDesignEvent. `castVoices` then bring
+        the emotion variants that moved with it (#6867). */
     separated?: boolean;
+    castVoices?: CastVoice[];
   }) => void;
   /** Single-design (re)subscribe seed — replayed once on reload re-attach so the
       slice can open a single snapshot at the right character + phase. */
@@ -7389,6 +7507,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             voiceId: e.voiceId,
             voiceUuid: e.voiceUuid,
             separated: e.separated,
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
           });
         break;
       case 'preview_ready':
@@ -7405,6 +7524,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             persona: e.persona ?? '',
             voiceUuid: e.voiceUuid,
             separated: e.separated,
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
           });
         break;
       case 'progress':
@@ -7421,7 +7541,11 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
         break;
       case 'character_designed':
         if (typeof e.characterId === 'string' && typeof e.voiceId === 'string')
-          cb.onCharacterDesigned?.({ characterId: e.characterId, voiceId: e.voiceId });
+          cb.onCharacterDesigned?.({
+            characterId: e.characterId,
+            voiceId: e.voiceId,
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
+          });
         break;
       case 'variant_designed':
         if (
@@ -7465,6 +7589,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
           characterId: e.characterId,
           voiceUuid: e.voiceUuid,
           separated: e.separated,
+          ...(e.castVoices ? { castVoices: e.castVoices } : {}),
         });
         break;
       default:
@@ -7759,6 +7884,21 @@ export interface SidecarHealth {
      SudachiPy). Present only when it ran; also on `unreachable` replies, since
      it runs before the sidecar is spawned. */
   coquiExtras?: { status: 'installing' | 'installed' | 'failed'; message: string };
+  /* #6426 — the server stopped trying to restart the unreachable voice engine. */
+  ttsDown?: boolean;
+  /* `ttsDown` because of a code-43 trip, which the restart route cannot recover. */
+  ttsTripped?: boolean;
+  /** Set with `ttsTripped` when the RAM limit caused the last exit (#6775). */
+  ttsRamLimit?: boolean;
+  /* #6319 — where the graphics card library for Whisper stands. Present only
+     when Whisper is set to the card and there is something to say. */
+  whisperGpu?: {
+    status: 'missing' | 'installing' | 'installed' | 'failed' | 'not-working';
+    message: string;
+  };
+  /* #6319 — the voice engine's own answer: can Whisper use the card. null on an
+     older sidecar, or when it is set to the CPU. */
+  asrGpuReady?: boolean | null;
   /* Load-state surface added when the sidecar grew /load + /unload endpoints
      (see server/tts-sidecar/main.py). Older sidecars don't ship these, so
      the proxy defaults them to `false` / `null` and the UI can treat them
@@ -7979,6 +8119,15 @@ async function realGetSidecarHealth(): Promise<SidecarHealth> {
      parse from the Node route as having come from the sidecar layer, so
      the UI's distinguisher logic stays clean. */
   return { ...body, proxy: body.proxy ?? 'sidecar' };
+}
+
+/* #6319 — start the Whisper install (only the graphics card library when that
+   is all that is missing). A refusal carries the server's own sentence. */
+async function realInstallWhisper(): Promise<void> {
+  const res = await fetch('/api/whisper/install', { method: 'POST' });
+  if (res.ok) return;
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  throw new Error(body?.error ?? `The install could not be started (HTTP ${res.status}).`);
 }
 
 /* fs-23 — Model Manager inventory. The Node route does the FS sizing + probe
@@ -8276,6 +8425,7 @@ export function buildMockAppInfo(releaseNotes: string): AppInfo {
     releaseNotes,
     /* e2e-only: see mockGetSetupReadiness's container hatch. */
     container: globalThis.sessionStorage?.getItem('mock-container') === 'true',
+    plainFolder: false,
     hardware: { platform: 'win32', arch: 'x64', appleSilicon: false, label: 'Windows (x64)' },
     devices: { kokoro: 'cuda', coqui: 'cuda', qwen: 'cuda' },
     devicesState: 'ready',
@@ -8540,7 +8690,7 @@ async function realTestSyncFolderPath(path: string): Promise<SyncFolderProbeResu
   return res.json();
 }
 
-async function mockPutGeminiKey(key: string | null): Promise<UserSettings> {
+export async function mockPutGeminiKey(key: string | null): Promise<UserSettings> {
   await wait(50);
   /* apiKeyStatus is marked readonly in the generated type, but the mock
      needs to flip it from save to save. Rebuild the cached fixture via a
@@ -9229,35 +9379,67 @@ export interface PortableImportResult {
   targetPath: string;
   importedFiles: number;
   conflict?: { strategy: 'rename' | 'overwrite' | 'fail'; renamedTo?: string };
+  restored: 'complete' | 'no-cast' | 'not-confirmed';
 }
 
-async function realExportPortable(bookId: string): Promise<Blob> {
+/* #6396 — a refused export or import shows the server's own sentence: `message`,
+   or `error` when there is no `message` (`book_busy`). */
+async function portableRefusal(res: Response, fallback: string): Promise<Error> {
+  const text = await res.text().catch(() => '');
+  let body: { message?: unknown; error?: unknown } | null = null;
+  try {
+    body = JSON.parse(text) as { message?: unknown; error?: unknown } | null;
+  } catch {
+    /* not JSON: the fallback below */
+  }
+  const sentence = [body?.message, body?.error].find((s) => typeof s === 'string' && s !== '');
+  if (typeof sentence === 'string') return new Error(sentence);
+  console.error(`${fallback} ${text.slice(0, 500) || res.statusText}`);
+  return new Error(fallback);
+}
+
+export interface PortableExport {
+  blob: Blob;
+  /** Set when the backup lacks the book's confirmed cast (#6714). */
+  missingCast?: NonNullable<
+    ApiPaths['/api/books/{bookId}/export/portable']['get']['responses'][200]['headers']['X-Backup-Missing-Cast']
+  >;
+}
+
+async function realExportPortable(bookId: string): Promise<PortableExport> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/export/portable`);
   if (!res.ok)
-    throw new Error(
-      `Portable export failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
-  return res.blob();
+    throw await portableRefusal(res, `The server couldn't export this book (${res.status}).`);
+  const flag = res.headers.get('X-Backup-Missing-Cast') as PortableExport['missingCast'] | null;
+  return { blob: await res.blob(), missingCast: flag ?? undefined };
 }
 
 async function realImportPortable(file: File): Promise<PortableImportResult> {
   const form = new FormData();
   form.append('file', file, file.name);
   const res = await fetch(`/api/import/portable`, { method: 'POST', body: form });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`Portable import failed (${res.status}): ${detail || res.statusText}`);
-  }
+  if (!res.ok)
+    throw await portableRefusal(res, `The server couldn't import this backup (${res.status}).`);
   return res.json();
 }
 
-async function mockExportPortable(_bookId: string): Promise<Blob> {
+async function mockExportPortable(_bookId: string): Promise<PortableExport> {
   await wait(120);
   /* Tiny valid empty-zip (EOCD only) so a real save-as click does
      trigger a browser download under VITE_USE_MOCKS=true. */
-  return new Blob([new Uint8Array([0x50, 0x4b, 0x05, 0x06].concat(Array(18).fill(0)))], {
-    type: 'application/zip',
-  });
+  /* #6714 — e2e specs seed `window.__mockPortableMissingCast` to reach the
+     missing-cast warning, which only the real server can otherwise produce. */
+  const missingCast =
+    typeof window !== 'undefined'
+      ? (window as unknown as { __mockPortableMissingCast?: PortableExport['missingCast'] })
+          .__mockPortableMissingCast
+      : undefined;
+  return {
+    missingCast,
+    blob: new Blob([new Uint8Array([0x50, 0x4b, 0x05, 0x06].concat(Array(18).fill(0)))], {
+      type: 'application/zip',
+    }),
+  };
 }
 
 async function mockImportPortable(file: File): Promise<PortableImportResult> {
@@ -9268,6 +9450,7 @@ async function mockImportPortable(file: File): Promise<PortableImportResult> {
     targetPath: `(mock workspace)/${baseTitle}`,
     importedFiles: 5,
     conflict: { strategy: 'rename', renamedTo: `${baseTitle} (imported)` },
+    restored: 'complete',
   };
 }
 
@@ -9652,7 +9835,7 @@ const mockSidecarVenvMissing: BlockerDiagnosis = {
   cause: 'venv-missing',
   message: 'Voice engine runtime not set up.',
   remediation:
-    'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, 16 GB for AMD and 2 GB for CPU.',
+    'Set up the voice engine runtime — a one-time download that takes about 8 GB of disk space for NVIDIA, up to 19 GB for AMD and 2 GB for CPU.',
   action: { kind: 'venv-bootstrap', label: 'Set up the voice engine runtime' },
 };
 
@@ -9664,6 +9847,13 @@ const mockFfmpegMissingInContainer: BlockerDiagnosis = {
   remediation: 'Install ffmpeg with the button.',
   action: { kind: 'ffmpeg-install', label: 'Install ffmpeg' },
 };
+
+/** As the server's setup-readiness route derives it from the config (#6319). */
+function mockSpeechCheckMode(): SetupReadiness['speechCheck']['mode'] {
+  if (!MOCK_CONFIG_VALUES['qa.asr.enabled']?.effective) return 'off';
+  const device = String(MOCK_CONFIG_VALUES['qa.asr.device']?.effective ?? '');
+  return device.trim().toLowerCase().startsWith('cuda') ? 'gpu' : 'cpu';
+}
 
 export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
   if (window.location.hash.includes('setup=notready')) {
@@ -9694,12 +9884,14 @@ export async function mockGetSetupReadiness(): Promise<SetupReadiness> {
           analyzer: mockBlocker('fail'),
         },
         info: { gpu: 'CPU — no GPU detected', vramTotalMb: null },
+        speechCheck: { mode: mockSpeechCheckMode(), library: 'not-needed' },
       }
     : {
         ready: true,
         completedAt: '2026-06-12T00:00:00.000Z',
         blockers: { sidecar: mockBlocker('pass'), ffmpeg: mockBlocker('pass'), tts: mockBlocker('pass'), analyzer: mockBlocker('pass') },
         info: { gpu: 'cuda · 1.2 / 8.0 GB reserved', vramTotalMb: 8192 },
+        speechCheck: { mode: mockSpeechCheckMode(), library: 'missing' },
       };
 }
 
@@ -9836,6 +10028,19 @@ export async function mockGetSidecarHealth(): Promise<SidecarHealth> {
         ? 'cuda'
         : null,
     ...seeded,
+  };
+}
+
+/* #6319 — moves a seeded Whisper graphics card line to "installing". */
+async function mockInstallWhisper(): Promise<void> {
+  await wait(80);
+  const seeded = (globalThis as unknown as { __SEED_SIDECAR_HEALTH__?: Partial<SidecarHealth> })
+    .__SEED_SIDECAR_HEALTH__;
+  if (!seeded?.whisperGpu) return;
+  seeded.whisperGpu = {
+    status: 'installing',
+    message:
+      'Downloading what Whisper needs to run on the graphics card (about 600 MB). Until it is done, Whisper runs on the CPU.',
   };
 }
 
@@ -10306,7 +10511,7 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
   };
   if (g.__SEED_ANALYZER_CATALOG__) return g.__SEED_ANALYZER_CATALOG__;
   const capabilities = { ...(source.analyzerCapabilitiesByModel ?? {}), ...(g.__SEED_ANALYZER_CAPABILITIES__ ?? {}) };
-  const entry = (id: string, engine: AnalyzerCatalogEntry['engine'], model: string, mode: StructuredOutputMode, droppedIfSchema: string[], offered: readonly MockReasoningLevel[]): AnalyzerCatalogEntry => {
+  const entry = (id: string, engine: AnalyzerCatalogEntry['engine'], model: string, mode: StructuredOutputMode, droppedIfSchema: string[], offered: readonly MockReasoningLevel[], shortMode?: StructuredOutputMode): AnalyzerCatalogEntry => {
     const serverUrl = mockServerUrlFor(id, source).replace(/\/+$/, '');
     const stored = capabilities[id];
     const record = stored && stored.serverUrl.replace(/\/+$/, '') === serverUrl ? stored : undefined;
@@ -10315,7 +10520,13 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
     /* The levels the Test probes besides the control's: Ollama tests all six (named ones included);
        Gemini and endpoints test what they offer, less `model-default`. */
     const otherTestableLevels = engine === 'local' ? 5 : offered.filter((l) => l !== 'model-default').length;
-    const outcome = record?.structuredOutput[mode]?.[level] ?? (mode === 'off' && record?.control.ok ? 'accepted' : undefined);
+    const verdict = (m: StructuredOutputMode) => {
+      const outcome = record?.structuredOutput[m]?.[level] ?? (m === 'off' && record?.control.ok ? 'accepted' : undefined);
+      return outcome && record ? { outcome, outcomeTestedAt: record.testedAt } : {};
+    };
+    /* #6658 — the server's `auto` on a gemini- model: the short stage-2 reply has its own mode. */
+    const shortReply = shortMode ? { mode: shortMode, label: structuredOutputLabel(shortMode, [], record, level), ...verdict(shortMode) } : undefined;
+    const modeLabel = structuredOutputLabel(mode, dropped, record, level);
     return {
       id,
       label: model,
@@ -10325,11 +10536,11 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
       structuredOutput: {
         mode,
         dropped,
-        label: structuredOutputLabel(mode, dropped, record, level),
-        ...(outcome ? { outcome } : {}),
-        ...(outcome && record ? { outcomeTestedAt: record.testedAt } : {}),
+        label: shortReply && shortReply.outcome !== 'rejected' ? `${modeLabel} (short replies: ${shortReply.label})` : modeLabel,
+        ...verdict(mode),
+        ...(shortReply ? { shortReply } : {}),
       },
-      testPlan: { configured: mode === 'off' ? 1 : 2, all: 1 + otherTestableLevels + 2, attempts: engine === 'local' ? 1 : 3 },
+      testPlan: { configured: (mode === 'off' ? 1 : 2) + (shortMode ? 1 : 0), all: 1 + otherTestableLevels + 2, attempts: engine === 'local' ? 1 : 3 },
       offeredReasoningLevels: [...offered],
       requestControlLabelParts: requestControlsLabelParts(
         engine === 'local' ? 'ollama' : engine,
@@ -10343,7 +10554,7 @@ export async function mockGetAnalyzerModels(_refresh = false, source: MockCatalo
     groups: [
       { kind: 'ollama', id: 'ollama', label: 'Local Ollama', status: 'ok', models: [entry('qwen3.5:4b', 'local', 'qwen3.5:4b', 'schema', [], mockOllamaOffered('qwen3.5:4b', capabilities))] },
       source.apiKeyStatus === 'set'
-        ? { kind: 'gemini', id: 'gemini', label: 'Gemini API', status: 'ok', models: [entry('gemini-3.5-flash-lite', 'gemini', 'gemini-3.5-flash-lite', 'json', [], MOCK_GEMINI_LEVELS['gemini-3.5-flash-lite'])] }
+        ? { kind: 'gemini', id: 'gemini', label: 'Gemini API', status: 'ok', models: [entry('gemini-3.5-flash-lite', 'gemini', 'gemini-3.5-flash-lite', 'json', [], MOCK_GEMINI_LEVELS['gemini-3.5-flash-lite'], 'schema')] }
         : { kind: 'gemini', id: 'gemini', label: 'Gemini API', status: 'fallback', models: [] },
       ...(source.analyzerEndpoints ?? []).map((e) => ({
         kind: 'endpoint' as const,
@@ -10362,7 +10573,8 @@ export async function mockTestAnalyzerModel(body: AnalyzerModelTestRequest): Pro
   await wait(60);
   const seeded = (globalThis as unknown as { __SEED_TEST_OUTCOME__?: 'enforced' | 'ignored' | 'rejected' }).__SEED_TEST_OUTCOME__ ?? 'enforced';
   const catalog = await mockGetAnalyzerModels(false);
-  const mode = catalog.groups.flatMap((x) => x.models).find((m) => m.id === body.modelId)?.structuredOutput.mode ?? 'schema';
+  const configured = catalog.groups.flatMap((x) => x.models).find((m) => m.id === body.modelId)?.structuredOutput;
+  const modes = configured ? [configured.mode, ...(configured.shortReply ? [configured.shortReply.mode] : [])] : (['schema'] as const);
   const level = mockLevelKey(body.modelId);
   const record: ModelCapabilityRecord = {
     serverUrl: mockServerUrlFor(body.modelId, MOCK_USER_SETTINGS),
@@ -10371,7 +10583,7 @@ export async function mockTestAnalyzerModel(body: AnalyzerModelTestRequest): Pro
     structuredOutput:
       body.scope === 'all'
         ? { schema: { [level]: seeded }, json: { [level]: 'accepted' }, off: { [level]: 'accepted' } }
-        : { [mode]: { [level]: mode === 'schema' ? seeded : 'accepted' } },
+        : Object.fromEntries(modes.map((m) => [m, { [level]: m === 'schema' ? seeded : 'accepted' }])),
     reasoning: { [level]: 'accepted' },
   };
   Object.assign(MOCK_USER_SETTINGS, {
@@ -10869,6 +11081,16 @@ export interface VoiceLibraryUsageEntry {
   characterName: string;
   /** Set when the book uses a saved copy of the deleted clone (#4952). */
   viaCopy?: { voiceUuid: string; name: string };
+  /** Set when the character has no such voice of her own and plays it through her
+      link to this one (#6610). */
+  viaLink?: { bookId: string; characterId: string };
+}
+/** Who uses the voice. A yes sends `usageDigest` back; `listChanged` when the list is
+    no longer the one that was answered (#6610). */
+export interface VoiceLibraryUsageReport {
+  usage: VoiceLibraryUsageEntry[];
+  usageDigest: string;
+  listChanged?: boolean;
 }
 export interface VoiceLibraryPatch {
   name?: string;
@@ -10904,6 +11126,16 @@ export type CloneEngineSlot =
   ApiPaths['/api/voice-library/{voiceUuid}/assign']['post']['responses']['200']['content']['application/json']['written'][number];
 export type AssignLibraryVoiceResult =
   ApiPaths['/api/voice-library/{voiceUuid}/assign']['post']['responses']['200']['content']['application/json'];
+type AssignLibraryVoicePost = ApiPaths['/api/voice-library/{voiceUuid}/assign']['post'];
+export type AssignLibraryVoiceBody = Omit<
+  AssignLibraryVoicePost['requestBody']['content']['application/json'],
+  'modelKey'
+> & { modelKey?: TtsModelKey };
+export type AssignLibraryVoiceConfirm = NonNullable<AssignLibraryVoiceBody['confirm']>;
+/* #4948 — what the assign route's 409 carries besides its sentence; the real and
+   mock calls put these on the Error they throw. */
+export type AssignLibraryVoiceRefusal =
+  AssignLibraryVoicePost['responses'][409]['content']['application/json'];
 export type UnassignLibraryVoiceResult =
   ApiPaths['/api/voice-library/{voiceUuid}/assign']['delete']['responses']['200']['content']['application/json'];
 
@@ -10966,9 +11198,10 @@ export class VoiceLibraryScanBlindError extends Error {
 
 async function realDeleteVoiceLibrary(
   voiceUuid: string,
-  opts?: { confirm?: boolean },
-): Promise<VoiceLibraryDeleteResult | { usage: VoiceLibraryUsageEntry[] }> {
-  const qs = opts?.confirm ? '?confirm=1' : '';
+  opts?: { confirm?: boolean; usageDigest?: string },
+): Promise<VoiceLibraryDeleteResult | VoiceLibraryUsageReport> {
+  const yes = { confirm: '1', ...(opts?.usageDigest ? { usageDigest: opts.usageDigest } : {}) };
+  const qs = opts?.confirm ? `?${new URLSearchParams(yes)}` : '';
   const res = await fetch(`/api/voice-library/${encodeURIComponent(voiceUuid)}${qs}`, {
     method: 'DELETE',
   });
@@ -10977,10 +11210,13 @@ async function realDeleteVoiceLibrary(
     if (body?.code === 'scan_blind') throw new VoiceLibraryScanBlindError(body.error);
     return body;
   }
-  if (!res.ok)
-    throw new Error(
-      `Voice library delete failed (${res.status}): ${(await res.text()) || res.statusText}`,
+  if (!res.ok) {
+    const failure = new Error(
+      (await failureSentence(res)) ?? 'The voice could not be deleted. Try again.',
     );
+    /* #6857 — 404: already gone. The delete flow tells it by this code. */
+    throw res.status === 404 ? Object.assign(failure, { code: 'not_found' }) : failure;
+  }
   return res.json();
 }
 
@@ -11071,7 +11307,7 @@ async function realPromoteToLibrary(body: {
 
 async function realAssignLibraryVoice(
   voiceUuid: string,
-  body: { bookId: string; characterId: string; modelKey?: TtsModelKey },
+  body: AssignLibraryVoiceBody,
 ): Promise<AssignLibraryVoiceResult> {
   const res = await fetch(`/api/voice-library/${encodeURIComponent(voiceUuid)}/assign`, {
     method: 'POST',
@@ -11084,13 +11320,20 @@ async function realAssignLibraryVoice(
      fallback below would produce, matching realDeleteVoiceLibrary's 409
      handling above. */
   if (res.status === 409) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error((err as { error?: string }).error || 'Voice library assign failed.');
+    const err = (await res.json().catch(() => ({}))) as Partial<AssignLibraryVoiceRefusal>;
+    const { code, needs, engine, seriesBooks, seriesDigest, listChanged, picked } = err;
+    throw Object.assign(new Error(err.error || 'Voice library assign failed.'), {
+      code,
+      needs,
+      engine,
+      seriesBooks,
+      seriesDigest,
+      listChanged,
+      picked,
+    });
   }
   if (!res.ok)
-    throw new Error(
-      `Voice library assign failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+    throw new Error((await failureSentence(res)) ?? `Voice library assign failed (${res.status}).`);
   return res.json();
 }
 
@@ -11336,11 +11579,12 @@ export async function mockRetryCloneEngine(
    409 usage path the real DELETE route returns. */
 export async function mockDeleteVoiceLibrary(
   voiceUuid: string,
-  opts?: { confirm?: boolean },
-): Promise<VoiceLibraryDeleteResult | { usage: VoiceLibraryUsageEntry[] }> {
+  opts?: { confirm?: boolean; usageDigest?: string },
+): Promise<VoiceLibraryDeleteResult | VoiceLibraryUsageReport> {
   await wait(60);
-  if (voiceUuid === 'lib-used' && !opts?.confirm) {
-    return { usage: MOCK_VOICE_LIBRARY_USAGE };
+  const usageDigest = 'mock-usage';
+  if (voiceUuid === 'lib-used' && !(opts?.confirm && opts.usageDigest === usageDigest)) {
+    return { usage: MOCK_VOICE_LIBRARY_USAGE, usageDigest };
   }
   mockVoiceLibraryEntries = mockVoiceLibraryEntries.filter((e) => e.voiceUuid !== voiceUuid);
   return { deleted: true };
@@ -11605,13 +11849,254 @@ export function _mockAssignAdvisory(
   return otherBlock ? _mockAdvisoryMessage(otherBlock, entry, otherEngine) : undefined;
 }
 
+type MockSeriesBook = NonNullable<AssignLibraryVoiceRefusal['seriesBooks']>[number];
+
+/* The uuids "Only this book" made: a row on one is kept different on purpose. */
+const MOCK_SEPARATED_UUIDS = new Set<string>();
+
+/* #4948 — the mock's mirror of the route's confirming mode, over MOCK_BOOK_STATES.
+   Approximations: "the same person" is a matching id or name, no row borrows
+   another's voice, no voice file can be missing, and no state file can be damaged. */
+function _mockAssignConfirmed(
+  entry: VoiceLibraryEntry,
+  body: AssignLibraryVoiceBody,
+  confirm: AssignLibraryVoiceConfirm,
+): AssignLibraryVoiceResult {
+  const picked = MOCK_BOOK_STATES.get(body.bookId);
+  const row = picked?.cast?.characters.find((c) => c.id === body.characterId);
+  if (!picked?.cast || !row) throw new Error('That character is no longer in this book.');
+  if (entry.consent?.revokedAt) throw new Error('Consent for this voice has been revoked.');
+
+  const uuid = entry.voiceUuid;
+  const written = _mockAssignWrittenSlots(entry);
+  const routedFor = (c: Character) => c.ttsEngine ?? _mockRoutedEngine(body.modelKey);
+  const engineFor = (c: Character): CloneEngineSlot => {
+    const routed = routedFor(c);
+    return routed === 'coqui' && written.includes('coqui') ? 'coqui' : 'qwen';
+  };
+  const needsSwitch = (c: Character) => engineFor(c) !== routedFor(c);
+  const replaces = (c: Character): MockSeriesBook['replaces'] => {
+    const { qwen, coqui } = c.overrideTtsVoices ?? {};
+    const held = [
+      qwen?.libraryUuid !== uuid ? qwen : undefined,
+      written.includes('coqui') && coqui?.libraryUuid !== uuid && coqui?.libraryUuid
+        ? coqui
+        : undefined,
+    ].find(Boolean);
+    if (!held) return null;
+    if (!held.libraryUuid) return 'designed';
+    return held.provenance === 'cloned' ? 'clone' : 'my_voice';
+  };
+
+  const engine = engineFor(row);
+  const block = entry.provenance === 'cloned' ? _mockClonedAssignBlock(entry, engine) : null;
+  if (block) throw new Error(_mockBlockMessage(block, entry, engine));
+
+  const { state } = picked;
+  const others = state.isStandalone
+    ? []
+    : [...MOCK_BOOK_STATES.values()]
+        .filter(
+          (b) =>
+            b.state.bookId !== body.bookId &&
+            !b.state.isStandalone &&
+            b.state.author === state.author &&
+            b.state.series === state.series,
+        )
+        .sort((a, b) => (a.state.seriesPosition ?? 0) - (b.state.seriesPosition ?? 0));
+  const series = others.flatMap((book) => {
+    const rows = (book.cast?.characters ?? []).filter(
+      (c) => c.id === row.id || c.name === row.name,
+    );
+    if (rows.length === 0) return [];
+    const keptApart = rows.some(
+      (c) =>
+        c.declinedVoiceFrom?.includes(body.bookId) ||
+        (!!row.voiceUuid && c.declinedVoiceUuids?.includes(row.voiceUuid)) ||
+        (!!c.voiceUuid &&
+          c.voiceUuid !== row.voiceUuid &&
+          !row.declinedVoiceUuids?.includes(c.voiceUuid) &&
+          MOCK_SEPARATED_UUIDS.has(c.voiceUuid)),
+    );
+    const plays = rows.every((c) => c.overrideTtsVoices?.[engineFor(c)]?.libraryUuid === uuid);
+    const entryState: MockSeriesBook['state'] = !book.state.castConfirmed
+      ? 'not_confirmed'
+      : !state.language || book.state.language !== state.language
+        ? 'other_language'
+        : keptApart
+          ? 'kept_different'
+          : plays
+            ? 'same'
+            : 'differs';
+    const found: MockSeriesBook = {
+      bookId: book.state.bookId,
+      title: book.state.title,
+      state: entryState,
+      replaces: plays ? null : (rows.map(replaces).find(Boolean) ?? null),
+      switchEngine: rows.some(needsSwitch),
+      borrows: false,
+    };
+    return [{ book, rows, found }];
+  });
+
+  const all = confirm.series === 'all';
+  const rewritten = all ? series.filter((s) => s.found.state === 'differs') : [];
+  /* As the route's digest: the picked row's voices, then the list (JSON has no line break). */
+  const pickedPart = JSON.stringify(row.overrideTtsVoices ?? null);
+  const seriesDigest = `${pickedPart}\n${JSON.stringify(
+    series.map((s) => [s.found, s.rows.map((c) => c.overrideTtsVoices)]),
+  )}`;
+  const sent = confirm.seriesDigest;
+  const rowChanged = sent !== undefined && sent.split('\n')[0] !== pickedPart;
+  const listChanged = rowChanged || (all && sent !== undefined && sent !== seriesDigest);
+  const stale = listChanged || (all && sent === undefined && series.length > 0);
+  const answered: AssignLibraryVoiceConfirm = stale ? {} : confirm;
+  const needs: NonNullable<AssignLibraryVoiceRefusal['needs']> = [];
+  const hasVoice = replaces(row) !== null;
+  if ((hasVoice || rewritten.some((s) => s.found.replaces)) && !answered.replace) {
+    needs.push('replace');
+  }
+  if ((needsSwitch(row) || rewritten.some((s) => s.found.switchEngine)) && !answered.switchEngine) {
+    needs.push('switch_engine');
+  }
+  if (answered.series === undefined && series.some((s) => s.found.state === 'differs')) {
+    needs.push('series');
+  }
+  if (stale || needs.length > 0) {
+    const message = rowChanged
+      ? `"${row.name}" changed voice while you were choosing, so nothing was assigned yet. Check it again.`
+      : listChanged
+        ? 'The books changed while you were choosing, so nothing was assigned yet. Check the list again.'
+        : 'Confirm this assignment before it is made.';
+    throw Object.assign(new Error(message), {
+      code: 'confirm_needed' as const,
+      needs,
+      engine: routedFor(row),
+      seriesBooks: series.map((s) => s.found),
+      seriesDigest,
+      picked: {
+        hasVoice,
+        switchEngine: needsSwitch(row),
+        overrideTtsVoices: row.overrideTtsVoices ?? {},
+      },
+      ...(listChanged ? { listChanged: true } : {}),
+    });
+  }
+
+  const withVoice = (c: Character): Character => {
+    const slot = { libraryUuid: uuid, provenance: entry.provenance };
+    const next: Character = {
+      ...c,
+      overrideTtsVoices: {
+        ...c.overrideTtsVoices,
+        qwen: { ...slot, name: `qwen-${uuid}` },
+        ...(written.includes('coqui') ? { coqui: { ...slot, name: `xtts-${uuid}` } } : {}),
+      },
+      ttsEngine: engineFor(c),
+      voiceState: c.voiceState === 'locked' ? 'locked' : 'tuned',
+    };
+    delete next.matchFactors;
+    return next;
+  };
+  const save = (book: BookStateResponse, ids: string[], change: (c: Character) => Character) =>
+    MOCK_BOOK_STATES.set(book.state.bookId, {
+      ...book,
+      cast: {
+        ...book.cast,
+        characters: (book.cast?.characters ?? []).map((c) =>
+          ids.includes(c.id) ? change(c) : c,
+        ),
+      },
+    });
+
+  let character = withVoice(row);
+  if (confirm.series === 'book' && series.length > 0) {
+    /* Later books are kept apart by the new uuid alone. */
+    const position = state.seriesPosition;
+    const apart = series
+      .filter((s) => {
+        const theirs = s.book.state.seriesPosition;
+        const later = position != null && theirs != null && theirs > position;
+        return s.found.state === 'differs' && !later;
+      })
+      .map((s) => s.found.bookId);
+    const voiceUuid = makeSecureUuid();
+    MOCK_SEPARATED_UUIDS.add(voiceUuid);
+    character = {
+      ...character,
+      voiceUuid,
+      ...(row.voiceUuid
+        ? { declinedVoiceUuids: [...(row.declinedVoiceUuids ?? []), row.voiceUuid] }
+        : {}),
+      ...(apart.length
+        ? { declinedVoiceFrom: [...(row.declinedVoiceFrom ?? []), ...apart] }
+        : {}),
+    };
+  }
+  if (all) {
+    const shared = { voiceId: row.voiceId ?? row.id, voiceUuid: row.voiceUuid ?? makeSecureUuid() };
+    const shares = series.filter(
+      (s) => s.found.state === 'differs' || s.found.state === 'same',
+    );
+    const books = new Set([body.bookId, ...shares.map((s) => s.found.bookId)]);
+    const uuids = new Set([row.voiceUuid, ...shares.flatMap((s) => s.rows.map((c) => c.voiceUuid))]);
+    /* Marks against what now shares the voice go, on every row written. */
+    const unmarked = (c: Character): Character => {
+      const next = { ...c };
+      const from = c.declinedVoiceFrom?.filter((id) => !books.has(id));
+      const voices = c.declinedVoiceUuids?.filter((u) => !uuids.has(u));
+      if (from?.length) next.declinedVoiceFrom = from;
+      else delete next.declinedVoiceFrom;
+      if (voices?.length) next.declinedVoiceUuids = voices;
+      else delete next.declinedVoiceUuids;
+      return next;
+    };
+    character = unmarked({ ...character, ...shared });
+    for (const s of shares) {
+      save(s.book, s.rows.map((c) => c.id), (c) => ({
+        ...unmarked(s.found.state === 'differs' ? withVoice(c) : c),
+        ...shared,
+      }));
+    }
+  }
+  save(picked, [row.id], () => character);
+
+  const otherSlot = otherCloneEngineSlot(engine);
+  const otherBlock =
+    entry.provenance === 'cloned' ? _mockClonedAssignBlock(entry, otherSlot) : null;
+  return {
+    updated: 1,
+    written,
+    character,
+    ...(otherBlock ? { warning: _mockAdvisoryMessage(otherBlock, entry, otherSlot) } : {}),
+    ...(all
+      ? {
+          books: [
+            { bookId: body.bookId, title: state.title, outcome: 'assigned' as const },
+            ...series.map(({ found }) => ({
+              bookId: found.bookId,
+              title: found.title,
+              outcome:
+                found.state === 'differs'
+                  ? ('assigned' as const)
+                  : found.state === 'same'
+                    ? ('unchanged' as const)
+                    : ('left_alone' as const),
+            })),
+          ],
+        }
+      : {}),
+  };
+}
+
 export async function mockAssignLibraryVoice(
   voiceUuid: string,
-  body: { bookId: string; characterId: string; modelKey?: TtsModelKey },
+  body: AssignLibraryVoiceBody,
 ): Promise<AssignLibraryVoiceResult> {
   await wait(60);
   const entry = mockVoiceLibraryEntries.find((e) => e.voiceUuid === voiceUuid);
   if (!entry) throw new Error(`No voice-library entry "${voiceUuid}".`);
+  if (body.confirm) return _mockAssignConfirmed(entry, body, body.confirm);
   const guardError = _mockAssignGuardError(entry, body.modelKey);
   if (guardError) throw new Error(guardError);
 
@@ -11893,6 +12378,7 @@ const real = {
   subscribeSingleDesign: realSubscribeSingleDesign,
   getSingleDesignStatus: realGetSingleDesignStatus,
   getSidecarHealth: realGetSidecarHealth,
+  installWhisper: realInstallWhisper,
   getModelInventory: realGetModelInventory,
   removeModel: realRemoveModel,
   getGpuQueueState: realGetGpuQueueState,
@@ -12249,6 +12735,7 @@ const mock = {
   subscribeSingleDesign: mockSubscribeSingleDesign,
   getSingleDesignStatus: mockGetSingleDesignStatus,
   getSidecarHealth: mockGetSidecarHealth,
+  installWhisper: mockInstallWhisper,
   getModelInventory: mockGetModelInventory,
   removeModel: mockRemoveModel,
   getGpuQueueState: mockGetGpuQueueState,

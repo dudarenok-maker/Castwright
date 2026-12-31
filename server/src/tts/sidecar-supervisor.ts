@@ -21,7 +21,12 @@ import {
   rearmSidecarParent,
 } from './spawn-sidecar.js';
 import { resolveSidecarPort } from './sidecar-owner.js';
-import { readRestartBreadcrumb, type RestartBreadcrumbDevice } from './restart-breadcrumb.js';
+import {
+  readRestartBreadcrumb,
+  RAM_LIMIT_REASON,
+  RAM_LIMIT_ADVICE,
+  type RestartBreadcrumbDevice,
+} from './restart-breadcrumb.js';
 
 /** One code-43 streak trip, as handed to onTrip/tripEvent(). `devices` is the
     sidecar's own pre-crash device enumeration (see restart-breadcrumb.ts) —
@@ -31,6 +36,8 @@ export interface RestartTrip {
   card: unknown;
   residentEngines: string[];
   devices?: RestartBreadcrumbDevice[];
+  /** Set when the last exit of the streak was the hard RAM limit (#6775). */
+  ramLimit?: boolean;
 }
 
 async function defaultRecycleSidecar(host: string, port: number): Promise<boolean> {
@@ -63,14 +70,16 @@ const DEFAULT_MAX_CONSECUTIVE_FAILURES = 5;
    tracks code-43 self-exits ONLY, on a pure time-window basis, regardless of
    how long each child lived (§W2.5).
 
-   Intentionally metric-agnostic: it counts EVERY code-43 exit — a per-card
+   Intentionally metric-agnostic: it counts every code-43 exit — a per-card
    VRAM/floor breach (Wave 2 §W2.2), a host-RAM ceiling breach, or a manual
-   POST /recycle — not just per-card structural breaches. A cluster of 3
-   otherwise-healthy recycles in the 10-minute window trips the same hold-down
-   as a genuinely undersized device pin. This is deliberate (see the plan's
-   Task 9 on-box checklist, which exercises the non-card-specific trigger
-   explicitly) and low-risk (3 legitimate recycles in 10 minutes is itself
-   abnormal) — not a bug if a recycle-storm trips this. */
+   or chapter-boundary POST /recycle — except the one the generation route
+   asks for between two batches (#6728, see setPlannedRecycle): that is at most
+   one per chapter, and counting it let healthy renders reach the trip. So a
+   cluster of 3 otherwise-healthy counted recycles in the 10-minute window
+   trips the same hold-down as a genuinely undersized device pin. This is
+   deliberate (see the plan's Task 9 on-box checklist, which exercises the
+   non-card-specific trigger explicitly) and low-risk (3 such recycles in 10
+   minutes is itself abnormal) — not a bug if a recycle-storm trips this. */
 const RESTART43_STREAK_WINDOW_MS = 600_000; // 10 min
 const RESTART43_STREAK_TRIP_COUNT = 3;
 /* How often to poll an ADOPTED (already-listening, not-owned) sidecar for
@@ -178,6 +187,10 @@ export interface SidecarSupervisor {
       sidecar-health.ts). Safe to call when nothing is tripped/exhausted —
       resets an empty streak and respawns as normal (when not held). */
   resetAndRespawn: () => Promise<void>;
+  /** #6728 — one-shot: true keeps the NEXT child exit, if it is code 43, off the
+      code-43 streak. Set before POSTing /recycle; false withdraws it when the
+      POST was not accepted. Any child exit or new spawn/adopt clears it. */
+  setPlannedRecycle: (expected: boolean) => void;
   /** #433 — park the engine because its runtime is missing or being worked on.
       While parked nothing spawns and nothing counts as a failure,
       withSidecarHeld and resetAndRespawn reject with `reason`, and recycling()
@@ -254,6 +267,13 @@ export function registerActiveSupervisor(s: SidecarSupervisor | null): void {
     "a sidecar exists": use current() / recycling() for that. (#3043 M4) */
 export function getActiveSupervisor(): SidecarSupervisor | null {
   return _activeSupervisor;
+}
+
+/** #6426 — true once the supervisor has stopped trying to bring the sidecar
+    back (respawn budget spent, or the code-43 streak held it down), so waiting
+    for readiness cannot succeed until someone restarts the voice engine. */
+export function isTtsGivenUp(supervisor = getActiveSupervisor()): boolean {
+  return supervisor !== null && (supervisor.exhaustedEvent() || supervisor.tripEvent() !== null);
 }
 
 /* Synchronous in-flight guard (module-level). Set before the first `await`
@@ -335,6 +355,8 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
   /* code-43-specific streak state — see RESTART43_STREAK_WINDOW_MS above. */
   let restart43Timestamps: number[] = [];
   let restart43Trip: RestartTrip | null = null;
+  /* #6728 — see setPlannedRecycle. */
+  let plannedRecycle = false;
   /* True while a watchdog loop is polling an adopted sidecar's port. Guards
      against starting a second loop if the adopt callback fires again before
      the first loop has released. */
@@ -404,6 +426,7 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
 
   async function spawnOnce(expectedOwnedPid: number | null = null): Promise<void> {
     if (stopped || held || parkedReason !== null) return;
+    plannedRecycle = false; // meant for an earlier process.
     const base = await buildOpts();
     if (parkedReason !== null) return; // parked while the settings were being read.
     /* spawnSidecar returns null for several distinct reasons. The BENIGN
@@ -577,14 +600,14 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
         sinceHealthMs = 0;
         const health = await healthProbeFn(info.host, info.port);
         if (!health.reachable || !health.looksLikeSidecar) continue; // transient /health miss — let TCP own liveness
-        const ceiling = adoptCommittedCeilingMb();
+        const ceiling = adoptCommittedCeilingMb(health);
         const overCeiling =
           ceiling > 0 && health.committedMb !== null && health.committedMb >= ceiling;
         if (health.recyclePending || overCeiling) {
           await drainThenRespawn(
             health.recyclePending
               ? 'reports recycle_pending'
-              : `is leak-saturated (committed ${Math.round(health.committedMb ?? 0)}MB ≥ ${ceiling}MB)`,
+              : `is leak-saturated (committed ${Math.round(health.committedMb ?? 0)}MB ≥ ${Math.round(ceiling)}MB)`,
           );
           return;
         }
@@ -599,6 +622,8 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
        the pid you should expect to still see tearing down :port" (log-only,
        see spawnOnce/scheduleRespawnAttempt). */
     const exitedPid = handle?.pid ?? null;
+    const planned = plannedRecycle;
+    plannedRecycle = false;
     if (stopped) {
       /* Shutdown — don't resurrect. But a hold's exit-wait may still be
          pending: stop() during an install hold sets `stopped` and the held
@@ -632,7 +657,7 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
       isRecycling = true;
       return;
     }
-    if (code === 43) {
+    if (code === 43 && !planned) {
       const now = nowFn();
       restart43Timestamps = restart43Timestamps.filter((t) => now - t <= RESTART43_STREAK_WINDOW_MS);
       restart43Timestamps.push(now);
@@ -642,14 +667,18 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
           card: breadcrumb?.card ?? null,
           residentEngines: breadcrumb?.residentEngines ?? [],
           devices: breadcrumb?.devices,
+          ...(breadcrumb?.reason === RAM_LIMIT_REASON ? { ramLimit: true } : {}),
         };
         handle = null;
         isRecycling = true;
         warn(
           `[sidecar] supervisor: ${restart43Timestamps.length} code-43 self-exits in ` +
             `${RESTART43_STREAK_WINDOW_MS / 60_000} minutes (card=${JSON.stringify(restart43Trip.card)}) — ` +
-            `this device assignment looks structurally too small. Holding TTS down (no further ` +
-            `respawn attempts) until the assignment changes and the server restarts.`,
+            (restart43Trip.ramLimit
+              ? `the last one was the RAM limit. Holding TTS down (no further respawn ` +
+                `attempts). ${RAM_LIMIT_ADVICE}`
+              : `this device assignment looks structurally too small. Holding TTS down (no further ` +
+                `respawn attempts) until the assignment changes and the server restarts.`),
         );
         try {
           onTrip?.(restart43Trip);
@@ -733,7 +762,9 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
         throw new SidecarHoldRefusedError(
           tripped
             ? 'The voice engine is held down after repeated crash-loop exits (code-43 streak) — ' +
-                'fix the device assignment and restart the server before installing.'
+                (restart43Trip?.ramLimit
+                  ? `the last one was the RAM limit. Before installing: ${RAM_LIMIT_ADVICE}`
+                  : 'fix the device assignment and restart the server before installing.')
             : 'The voice engine gave up restarting after repeated failures — ' +
                 'use "Restart sidecar" (or restart the server) before installing.',
         );
@@ -834,6 +865,9 @@ export function createSidecarSupervisor(opts: SidecarSupervisorOpts): SidecarSup
       return consecutiveFailures > maxConsecutiveFailures;
     },
     resetAndRespawn,
+    setPlannedRecycle(expected) {
+      plannedRecycle = expected;
+    },
     withSidecarHeld,
     park(reason) {
       parkedReason = reason;

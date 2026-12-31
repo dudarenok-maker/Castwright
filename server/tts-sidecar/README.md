@@ -9,12 +9,12 @@ torch dependency tree doesn't leak into Node tooling.
 | Component | Version | Notes |
 |---|---|---|
 | **Python** | **3.12** (exactly) | bootstrap probes for 3.12 and refuses anything else; venv stamped `cp312` |
-| **PyTorch** | **`torch==2.11.0` + `torchaudio==2.11.0`** (matched pair, pinned in `requirements/nvidia-cuda.txt`) | needed by Coqui + Qwen (Kokoro doesn't use torch); the sidecar does its audio I/O with the stdlib `wave` module and NumPy and never calls `torchaudio`'s loader, so torchaudio's 2.9 backend removal doesn't affect it (no torchcodec) |
-| → NVIDIA GPU | PyPI default = CUDA-bundled wheel; or pre-install `--index-url https://download.pytorch.org/whl/cu128` for **CUDA 12.8** | ~2.5 GB |
-| → CPU / macOS | PyPI default = CPU / MPS build | |
+| **PyTorch** | **`torch==2.14.1+cu132` + `torchaudio==2.11.1+cu132`** on NVIDIA (matched pair, pinned in `requirements/nvidia-cuda.txt`; macOS takes 2.14.1 / 2.11.1 from PyPI and needs Apple Silicon (M1 or newer) and macOS 14 or newer; `cpu.txt` uses 2.14.1 / 2.11.1) | needed by Coqui + Qwen (Kokoro doesn't use torch); the sidecar does its audio I/O with the stdlib `wave` module and NumPy and never calls `torchaudio`'s loader, so torchaudio's 2.9 backend removal doesn't affect it (no torchcodec) |
+| → NVIDIA GPU | **CUDA 13.2** build from `https://download.pytorch.org/whl/cu132`, with six NVIDIA libraries; driver 580 or newer, GTX 16 / RTX 20 series or newer | about 3.5 GB of downloads on the first update |
+| → CPU / macOS | CPU / MPS build (`whl/cpu` index on Linux, PyPI on Windows and macOS) | |
 | coqui-tts | **`==0.27.5`**, pinned in `install-coqui.mjs` (`base.txt` carries no `coqui-tts` line), **no `[codec]` extra** | 0.27.5 dropped its transitive torch (torch now explicit). `[codec]` is avoided in the manifest, but torchcodec is still installed by `install-coqui.mjs` (next row). Pinned because 0.28.0 and later store the XTTS weights in the Hugging Face cache, where neither weights detector looks (#6136); raising the pin means updating both. A version that moves the XTTS reference loader is also caught by `install-coqui.mjs`'s post-install verification step (#1967) and, failing that, by a raise at derive time |
 | **torchcodec** | **not in the manifest; installed by `install-coqui.mjs`** (opt-in Coqui only, `--no-deps`) | coqui-tts 0.27.5 presence-checks torchcodec at **import** on torch≥2.9 (`find_spec`, not a functional import) and raises `ImportError` without it. It need only be PRESENT: XTTS's own reference loader — the one thing in this codebase that would otherwise reach `torchaudio.load` — is patched out on the clone path (`xtts_audio_io.py`, #1967), and stock inference uses manifest-speaker latents, so torchcodec's FFmpeg decode path (which can't load its shared libs against a static FFmpeg 8 build) is never actually invoked. Standard engines (Kokoro/Qwen) don't get it. See #1586, #1967 |
-| kokoro-onnx | `>=0.5.0,<0.6.0` (plain, **no `[gpu]`**) | overlay lands core `onnxruntime` (CPU); `install-ort.mjs` swaps in `onnxruntime-gpu` on the nvidia profile. `[gpu]` is avoided — it coexists with the core dep and can silently leave CPU onnxruntime winning. No torch |
+| kokoro-onnx | `>=0.5.0,<0.6.0` (plain, **no `[gpu]`**) | overlay lands core `onnxruntime` (CPU); `install-ort.mjs` swaps in `onnxruntime-gpu>=1.32,<1.33` on the nvidia profile. `[gpu]` is avoided — it coexists with the core dep and can silently leave CPU onnxruntime winning. No torch |
 | transformers | `>=5.15.1,<5.16` | Qwen (`qwen-tts-hf`) needs 5.15.1 or later; 5.16 moves `rope_theta`, which can break other models in the same process. Coqui needs the stand-in in `coqui_compat.py` on this range (#1228) |
 
 ## Accelerator profiles (NVIDIA / AMD / CPU / Apple)
@@ -28,17 +28,44 @@ profile** knob (a change rebuilds the venv).
 
 | Profile | Overlay | torch | Kokoro (ONNX) |
 |---|---|---|---|
-| `nvidia` (default) | `nvidia-cuda.txt` | PyPI CUDA wheel | `onnxruntime-gpu` |
-| `cpu` / `apple` | `cpu.txt` / nvidia-cuda | PyPI cpu/mps wheel | `onnxruntime` (CPU/CoreML) |
-| `amd` *(experimental preview)* | `amd-rocm.txt` | **ROCm** preview wheels (repo.radeon.com), pre-installed by `install-torch.mjs` | **CPU** — see below |
+| `nvidia` (default) | `nvidia-cuda.txt` | `cu132` wheel from PyTorch's index | `onnxruntime-gpu` |
+| `cpu` / `apple` | `cpu.txt` / nvidia-cuda | cpu/mps wheel | `onnxruntime` (CPU/CoreML) |
+| `amd` *(experimental preview)* | `amd-rocm.txt` | **ROCm** build (Windows and the Linux container), pre-installed by `install-torch.mjs` | **CPU** — see below |
 
 **AMD notes:** Qwen/Coqui run on **ROCm** torch (`torch.version.hip` → reported as
 `rocm` in `/health`). Kokoro runs on **CPU**: DirectML was validated on-box and
 **cannot run the Kokoro model** (the `onnxruntime-directml` ConvTranspose op fails;
-see `side-16` / #819). The AMD install is **best-effort with a CPU fallback** — if the
-alpha ROCm wheels fail to install, the bootstrap degrades to a working CPU install
-(writes `.accelerator-fallback.json`, stamps `cpu`) rather than failing. AMD is an
-experimental preview pending beta validation on a ROCm-supported card.
+see `side-16` / #819). A new AMD install is **best-effort with a CPU fallback** — if the
+ROCm build fails to install, the bootstrap degrades to a working CPU install
+(writes `.accelerator-fallback.json`, stamps `cpu`) rather than failing. An update of a
+working AMD runtime that fails before torch changes stops and leaves it as it was. A failure
+after the new torch is installed also keeps the runtime; update again to finish. AMD is
+an experimental preview: tried on Windows on a built-in Radeon 780M, not on a separate AMD
+card. The app installed, designed Qwen voices and rendered a short chapter there, taking
+about 1.4 times as long as the audio lasts
+([results](https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md)).
+Coqui spoke three test lines there, run directly and not through the app, taking about 8 times as long as the audio lasts.
+
+| AMD install | torch | torchaudio | Source |
+|---|---|---|---|
+| Windows | `2.11.0+rocm7.14.1` | `2.11.0+rocm7.14.1` | `https://repo.amd.com/rocm/whl-multi-arch` |
+| Linux container | `2.14.1+rocm7.14` | `2.11.1+rocm7.14` | `https://download.pytorch.org/whl/rocm7.14` |
+
+Linux outside a container gets no ROCm build.
+
+- **Cards:** Radeon RX 7000 and 9000, some Radeon PRO cards and recent Ryzen AI chips
+  ([AMD's matrix](https://rocm.docs.amd.com/en/docs-7.14.1/compatibility/compatibility-matrix.html)).
+  RX 6000 cards are not on AMD's list, but their files are included, so they may work. RX
+  Vega 56/64, Radeon VII and the graphics in older Ryzen chips run on the CPU.
+- **Drivers:** Windows 11 25H2 with Adrenalin 26.6.4 (older Windows versions may not work;
+  an older driver may still work, as it did here). Linux `amdgpu`
+  30.10.0 to 31.40.1.
+- **Windows path limit:** the runtime's folder may have at most 76 characters, so the
+  Castwright folder may have 51 (git install or plain folder) or 71 (versioned install).
+  Turning on Windows long paths (`LongPathsEnabled` = 1 under
+  `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`) should lift it; not tested.
+- **Disk:** about 11 GB on Windows, about 19 GB in the Linux container. The temporary
+  download cache holds a second copy while it installs (container peak: about 38 GB).
 
 ## Python version
 
@@ -57,80 +84,71 @@ Confirm it's available — `py -3.12 --version` should print `Python 3.12.x`.
 
 > **Upgrading from an older install (pre-3.12 venv)?** A venv is bound to the
 > Python it was built with, so a 3.11 venv can't be upgraded in place. Delete it
-> and re-bootstrap (`Remove-Item -Recurse -Force .venv`). Your books and designed
+> and re-bootstrap (`Remove-Item -Recurse -Force server\tts-sidecar\.venv`). Your books and designed
 > voices are **safe** — they live in the workspace dir, not the venv. The app
 > detects a mismatched venv and guides you to reinstall.
 
 ## One-time setup
 
-From the repo root, on Windows / PowerShell. Note: we invoke the venv's
-`python.exe` directly instead of `Activate.ps1`, so this works under the
-default `Restricted` execution policy.
+Run the setup script from the repo root, with Python 3.12. It creates
+`server/tts-sidecar/.venv`, finds your graphics card, installs the packages
+(a few GB on NVIDIA) and records what it built.
 
 ```powershell
-cd server\tts-sidecar
-# Use the Python 3.12 launcher explicitly so the venv binds to 3.12.
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-# Install everything, including PyTorch. torch + torchaudio are now EXPLICIT,
-# pinned to the matched 2.11.0 pair (recent coqui-tts no longer pulls torch
-# transitively; the sidecar does its audio I/O with the stdlib wave module and
-# NumPy and never calls torchaudio's loader, so torchaudio's 2.9 backend removal
-# doesn't affect it —
-# no torchcodec in this base install; opt-in Coqui installs it separately, see the
-# deps table above). On Windows / Linux x86_64 PyPI gives the CUDA-bundled wheel; on macOS
-# the CPU/MPS build. No separate torch step is needed for the common case.
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# Windows / PowerShell
+node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
 ```
 
-The CUDA-bundled torch download is ~2.5 GB.
+```bash
+# macOS / Linux
+node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
+```
 
-If the venv was created against the wrong Python (e.g. 3.11/3.14), delete the
-folder first: `Remove-Item -Recurse -Force .venv`.
+Don't build the venv with `pip` by hand: Kokoro then runs on the CPU. If `.venv`
+was made by hand, press **Rebuild the runtime** in the Model Manager. If the app
+does not start, or `.venv` was made for another Python (e.g. 3.11/3.14), delete
+it first: `Remove-Item -Recurse -Force server\tts-sidecar\.venv`.
 
-### Forcing a specific torch build (optional)
+### Choosing the CPU (optional)
 
-The requirements install pulls the PyPI-default `torch==2.11.0` (CUDA-bundled on
-Windows/Linux, CPU/MPS on macOS), which is what most setups want. If you need a
-**specific** build — e.g. CPU-only torch on a GPU box, or a particular CUDA
-toolkit — pre-install the **matched 2.11.0 pair** BEFORE the requirements (pip then
-leaves the `==2.11.0` pins satisfied):
+To set up for the CPU on a machine with a graphics card, set `ACCELERATOR` for
+the script. If `.venv` already exists, delete it first.
 
 ```powershell
-# CPU-only (smaller; no CUDA libs):
-.\.venv\Scripts\python.exe -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cpu
-# …then:
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# Windows / PowerShell (lasts until you close the window)
+$env:ACCELERATOR = "cpu"
+node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
 ```
+
+```bash
+# Linux
+ACCELERATOR=cpu node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
+```
+
+On Linux the script finds the card with `lspci`.
+NVIDIA card but no `lspci`, or WSL: put `ACCELERATOR=nvidia` in front of the
+command.
+
+The commands further down that start with `.\.venv\` are run from
+`server\tts-sidecar`.
 
 ## GPU install (NVIDIA)
 
-XTTS v2 on CPU runs at real-time factor ~3× (one second of audio ≈ three
-seconds of compute). On a modern NVIDIA GPU with the CUDA PyTorch wheel
-plus `COQUI_HALF=1` and `COQUI_DEEPSPEED=1`, RTF drops to ~0.1–0.2× —
-**10–25× faster** for the same code path.
+XTTS v2 on CPU is slow: on one Windows laptop the first line, 7 seconds of
+audio, took 58 seconds, about 18 of them loading the model. On a modern NVIDIA
+GPU with the CUDA PyTorch wheel plus `COQUI_HALF=1` and `COQUI_DEEPSPEED=1`,
+RTF drops to ~0.1–0.2×.
 
-**On Windows / Linux x86_64 the default requirements install already gives you a
-CUDA-bundled torch** (the PyPI-default wheel), so GPU works out of the box — no
-separate step. You only need the explicit index below to pick a **specific** CUDA
-toolkit version.
+The setup script (see [One-time setup](#one-time-setup)) gives you the CUDA 13.2
+(`cu132`) build of torch. It needs NVIDIA driver
+580 or newer and a GTX 16 series, RTX 20 series or newer card; on an older card
+Kokoro runs on the CPU. Run `nvidia-smi` to see your driver version.
 
-### Picking a specific CUDA build (e.g. CUDA 12.8)
+Whisper on the graphics card is optional. It needs one CUDA 12 library that is not
+part of the runtime (about 600 MB); the app downloads it when Whisper is set to the
+graphics card. On Linux on ARM Whisper runs on the CPU.
 
-PyTorch ships per-CUDA wheels behind `--index-url`. Pre-install the **matched
-2.11.0 pair** for your toolkit BEFORE the requirements (pip then leaves the
-`==2.11.0` pins satisfied). Run `nvidia-smi` first to confirm a GPU.
-
-```powershell
-# Replace any default torch first if you want to switch CUDA builds:
-.\.venv\Scripts\python.exe -m pip uninstall -y torch torchaudio
-# CUDA 12.8 (the validated pair):
-.\.venv\Scripts\python.exe -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-# (for a different CUDA toolkit, swap cu128 for the matching index from pytorch.org/get-started/previous-versions)
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-The CUDA download is ~2.5 GB. After install, flip the env (in `server/.env`):
+After install, flip the env (in `server/.env`):
 
 ```
 COQUI_DEVICE=cuda
@@ -147,7 +165,8 @@ Restart the sidecar (`npm run tts:sidecar`). The startup log should show:
 
 Run `nvidia-smi` while a synth is in flight — `python.exe` should appear
 with ~2–3 GB of VRAM and >50% GPU-Util. If it doesn't, the venv still has
-the CPU wheel; re-run the uninstall + install above.
+the CPU wheel: delete `server\tts-sidecar\.venv` and run the
+[setup script](#one-time-setup) again.
 
 ### GPU clock / power floor (keep the card from down-clocking)
 
@@ -254,6 +273,8 @@ dozen Windows-specific bugs that have to be worked around manually. The
 procedure below is the _actually-working_ recipe we figured out the hard
 way. Plan ~30 min wall time the first time.
 
+> **Note:** the sidecar now installs PyTorch built for CUDA 13.2. This recipe was written for CUDA 12 builds and has not been tried with the new one.
+
 #### Prerequisites
 
 1. **NVIDIA CUDA Toolkit 12.4** — must match the torch wheel's CUDA major.
@@ -275,6 +296,7 @@ way. Plan ~30 min wall time the first time.
 3. **`wheel` package in the sidecar venv** — pip needs `bdist_wheel` to
    build deepspeed from source, and a fresh `python -m venv` skips it:
    ```powershell
+   cd server\tts-sidecar
    .\.venv\Scripts\python.exe -m pip install wheel
    ```
 
@@ -367,12 +389,11 @@ new accounts. Compared to XTTS:
 
 ### Install
 
-The Python deps land via `requirements.txt` (already added). The model
+The Python packages come with [One-time setup](#one-time-setup). The model
 weights (~330 MB) are gitignored and downloaded by a helper script:
 
 ```powershell
 cd server\tts-sidecar
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 powershell -ExecutionPolicy Bypass -File scripts\install-kokoro.ps1
 ```
 
@@ -525,8 +546,19 @@ $resp.Headers['X-Sample-Rate']
 ## Environment
 
 - `COQUI_LANGUAGE` (default `en`) — language code passed to XTTS.
-- `COQUI_DEVICE` (default `auto`) — `cpu`, `cuda`, or `auto`. `auto` picks
-  `cuda` when `torch.cuda.is_available()`, else falls back to `cpu`.
+- `COQUI_DEVICE` (default `auto`) — `cpu`, `cuda`, `cuda:N`, `mps`, or `auto`.
+  `auto` picks `cuda`, then `mps` (Apple Silicon), then `cpu`. With capacity
+  admission on (the default), Coqui is admitted on the processor when the
+  computer has no graphics device and no card is pinned, and always when this is
+  `cpu`, Macs included. A full card, a card that is present but cannot report its
+  memory, a Mac short of memory, or a pin to a card that is missing still answers
+  `noCapacity`. A model already loaded on Apple Silicon asks only for its working
+  memory. Metal's cache of earlier work is emptied when a model is unloaded and,
+  with nothing booked there and no Qwen batch running, before a request is
+  refused. When this is `auto` or `mps`, or `QWEN_DEVICE` is `auto` or names
+  `mps`, the sidecar sets `PYTORCH_ENABLE_MPS_FALLBACK=1`, so an operation
+  Metal lacks runs on the processor. One tester has run
+  Coqui on a Mac, an M5 Pro, on `mps` (#6399).
 - `COQUI_HALF` (default: on when device=cuda, forced off on cpu) — fp16
   weight cast. ~30–50% faster on GPU, no audible quality loss in practice.
   Set `COQUI_HALF=0` to fall back to fp32 if a specific voice degrades.
@@ -534,7 +566,7 @@ $resp.Headers['X-Sample-Rate']
   enables DeepSpeed-inference for the XTTS GPT autoregressive decoder.
   Roughly doubles GPU throughput. Best-effort: if deepspeed isn't installed
   the sidecar logs a warning and continues in vanilla mode.
-- `PRELOAD_COQUI` (default `1`) — load XTTS at startup so the first
+- `PRELOAD_COQUI` (default `0`) — load XTTS at startup so the first
   /synthesize doesn't pay the 30–60s model-load cost on top of the synth.
   Set `0` for lazy load during protocol iteration.
 - `KOKORO_MODEL_PATH` (default `voices/kokoro/kokoro-v1.0.onnx`) —
@@ -561,17 +593,22 @@ $resp.Headers['X-Sample-Rate']
   the committed slope flattens. CPU-only flag — a no-op if the leak is on the CUDA
   allocator side. The `SIDECAR_RESTART_MB` process-recycle remains the backstop
   regardless.
-- `SIDECAR_RECYCLE_SOFT_MB` (default `0`/off) — **side-11 item 2: soft recycle at
-  the chapter boundary.** Once committed-private crosses this threshold the
+- `SIDECAR_RESTART_MB`, `SIDECAR_VRAM_RECYCLE_SOFT_MB`, `SIDECAR_VRAM_RESTART_MB`
+  — the memory guards (committed RAM; reserved VRAM soft and hard). Unset or `0` =
+  automatic (70% of total RAM, at least 32 GB; 90% and 98% of the card), `-1` = off, any other
+  value = MB. The per-card VRAM check (98% of each card) does not read these.
+- `SIDECAR_RECYCLE_SOFT_MB` (default `0`/off) — **side-11 item 2: soft recycle
+  between batches or chapters.** Once committed-private crosses this threshold the
   sidecar sets `recycle_pending: true` in `/health` (it does **not** exit). The
-  generation worker reads that at each chapter boundary and POSTs `/recycle` to
-  trigger a CLEAN recycle (drain → respawn) — so the leak-forced recycle lands
-  *between* chapters and *earlier* than the hard `SIDECAR_RESTART_MB` ceiling
+  generation worker reads that between batches and at each chapter boundary and
+  POSTs `/recycle` to trigger a CLEAN recycle (drain → respawn) — so the
+  leak-forced recycle lands *between* batches or chapters and *earlier* than the
+  hard `SIDECAR_RESTART_MB` ceiling
   (which fires late, after RTF has degraded, and can drain mid-chapter). Set it a
   few GB **below** `SIDECAR_RESTART_MB`. Opt-in (default off) until a live GPU run
   tunes it; the hard ceiling stays the untouched backstop. `POST /recycle` reuses
   the hard watchdog's drain→exit path verbatim (idempotent), and `/health` also
-  carries `committed_mb` for boundary-decision observability.
+  carries `committed_mb` for recycle-decision observability.
 - `SIDECAR_PARENT_PID` / `SIDECAR_PARENT_START_MS` (unset by default; **the server sets them**,
   not an operator) — the pid and start time (ms since the epoch) of the Castwright server that
   spawned this sidecar (#4054). When set, `parent_watch.py` waits on that process. When it dies the

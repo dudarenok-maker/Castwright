@@ -75,7 +75,7 @@ function reset() {
   rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(root, 'books'), { recursive: true });
 }
-const empty = { followers: [], heldElsewhere: false, holderBookIds: new Set<string>(), unreadableDirs: [] };
+const empty = { books: [], waiting: [], followers: [], heldElsewhere: false, holderBookIds: new Set<string>(), unreadableDirs: [] };
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'voice-uuid-fork-test-'));
@@ -373,6 +373,18 @@ describe('namedQwenVoices (#3992 P10-2, #4026)', () => {
    or sits where the walk will never look, and it would drop out as "no such
    book". scanVoiceHolders (decides a separation / link) refuses; namedQwenVoices
    (decides a delete) is null; legacyKeyHolderBookIds (planning) stays lenient. */
+/* #6665 -- the books are read together; the answer is still in listing order. */
+describe('the order of the other books (#6665)', () => {
+  it('follows the library listing', async () => {
+    reset();
+    const self = book('Self', 'self-id', [{ id: 'c', voiceId: 'v' }]);
+    for (const [title, id] of [['One', ONE_ID], ['Two', TWO_ID], ['Three', THREE_ID]])
+      book(title, id, [{ id: 'c', voiceId: 'v' }]);
+    /* Listed by folder name: One, Three, Two. */
+    expect(await legacyKeyHolderBookIds(self, 'v')).toEqual([ONE_ID, THREE_ID, TWO_ID]);
+  });
+});
+
 describe('a book moved during the walk (#5426)', () => {
   /* After the walk lists `listedDir`, run `fn` once (a rename of a book folder). */
   async function afterListing(listedDir: string, fn: () => void) {

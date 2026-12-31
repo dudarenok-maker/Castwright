@@ -12,6 +12,7 @@ import { buildCharacterRegenEvent } from '../lib/change-log';
 import { REVISION_COPY, activeBookId } from './revisions-thunks';
 import { selectHoldsBook } from './open-book';
 import { selectHoldsChapterRows } from './loaded-book-slice';
+import { renderedStampsStale } from './rendered-stamps-refresh';
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 
@@ -86,6 +87,7 @@ export function restoreUnrecordedPreview(preview: PreviewRegenCtx) {
     try {
       await api.restorePreviousUnrecorded({ bookId: preview.bookId, chapterId: preview.previewChapterId });
       close();
+      dispatch(renderedStampsStale({ bookId: preview.bookId, chapterId: preview.previewChapterId }));
     } catch (err) {
       const code = err instanceof RevisionOpFailure ? err.code : 'network';
       const [kind, message] =

@@ -269,7 +269,7 @@ function ChangeLogEntry({ event }: { event: ChangeLogEvent }) {
   return (
     <div className="grid grid-cols-[auto_1fr_auto] gap-3 px-4 py-2.5 hover:bg-ink/2 transition-colors">
       <span
-        className="w-7 h-7 rounded-full grid place-items-center text-white shrink-0 mt-0.5"
+        className={`w-7 h-7 rounded-full grid place-items-center ${t.ink ?? 'text-white'} shrink-0 mt-0.5`}
         style={{ background: t.color }}
       >
         {t.icon}

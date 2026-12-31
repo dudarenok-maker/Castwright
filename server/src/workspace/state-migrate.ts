@@ -27,8 +27,10 @@
  *
  * Pairs with docs/features/archive/27-book-state-persistence.md. */
 
+import { readFile } from 'node:fs/promises';
 import type { BookStateJson } from './scan.js';
 import { writeJsonAtomic, readJsonWithRecovery } from './state-io.js';
+import { onRecheck } from './rename-optional.js';
 import { withStateJsonLock } from './file-lock.js';
 
 /** The shape writeStateJsonAtomic accepts. Identical to BookStateJson except
@@ -182,6 +184,19 @@ export async function updateStateJsonLocked(
  *  fast-fail diagnostic. */
 export async function readStateJsonWithRecovery(path: string): Promise<BookStateJson | null> {
   return readJsonWithRecovery<BookStateJson>(path, STATE_RECOVERY_READ);
+}
+
+/** `readStateJsonWithRecovery` for a backup (#6714): a main that cannot be read
+ *  is asked for again after a short wait first, so a file briefly hidden
+ *  (OneDrive, antivirus) is not answered from the older `.bak.1`. */
+export async function readStateJsonOnRecheck(path: string): Promise<BookStateJson | null> {
+  await onRecheck(() =>
+    readFile(path).then(
+      () => true,
+      () => false,
+    ),
+  );
+  return readStateJsonWithRecovery(path);
 }
 
 /** The options of that read, shared with the one reader that must not go through

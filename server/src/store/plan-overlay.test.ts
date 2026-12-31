@@ -227,6 +227,14 @@ describe('overlayPlanOntoCast', () => {
     });
   });
 
+  it('#6610: a Qwen slot and voiceUuid cleared on disk during the run both stay off; a uuid of an unvoiced row is filled in', () => {
+    const roster = [{ id: 'a', name: 'A', voiceUuid: 'L', overrideTtsVoices: { qwen: { name: 'qwen-L' } } }];
+    const overlaid = (row: object) =>
+      overlay({ current: [{ id: 'a', name: 'A', ...row }], plan: planOf(join('a', 'a')), roster }).characters[0];
+    expect(overlaid({ overrideTtsVoices: {} })).not.toHaveProperty('voiceUuid');
+    expect(overlaid({})).toMatchObject({ voiceUuid: 'L', overrideTtsVoices: { qwen: { name: 'qwen-L' } } });
+  });
+
   it('item 13: a new row already in current takes its user-owned fields from current', () => {
     const current: PriorRow[] = [{ id: 'newt', name: 'Newt', tone: 'dry', voice: 'edited' }];
     const ledger: RunAddedLedger = { newt: { state: 'run-owned', fp: fp(current[0]) } };

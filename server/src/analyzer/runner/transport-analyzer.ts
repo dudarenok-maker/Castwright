@@ -14,6 +14,7 @@ import {
   nonStoryClassificationSchema,
   stage2UnitsSchema,
   stage2UnitsGrammarSchema,
+  stage2UnitsWordGrammarSchema,
   type Stage2UnitsOutput,
   type Stage1Output,
   type Stage1ChapterOutput,
@@ -24,9 +25,11 @@ import {
   type EscalationOutput,
   type NonStoryClassificationOutput,
 } from '../../handoff/schemas.js';
+import { normaliseBookLanguage } from '../../tts/language.js';
 import type { Analyzer, StageCall } from '../types.js';
 import type { StageRunner } from './stage-runner.js';
 import { stripReasoningControlTokens } from './parse.js';
+import { readUnitsLineByLine } from './units-lines.js';
 
 export class TransportAnalyzer implements Analyzer {
   constructor(readonly runner: StageRunner) {}
@@ -79,8 +82,12 @@ export class TransportAnalyzer implements Analyzer {
         key: stage2UnitsHandoffKey(chapterId, call.stage2CallSeq),
         skillName: 'per_chapter_stage2_units',
         promptMd,
-        grammarSchema: stage2UnitsGrammarSchema,
+        /* #6593 — a Russian spoken line opens with a dash; the echo has to name its word. */
+        grammarSchema:
+          normaliseBookLanguage(call.language) === 'ru' ? stage2UnitsWordGrammarSchema : stage2UnitsGrammarSchema,
         validationSchema: stage2UnitsSchema,
+        salvage: (raw) => readUnitsLineByLine(raw, call.inputBody ?? ''),
+        shortReply: true,
       },
       call,
     );

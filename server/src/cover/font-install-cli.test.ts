@@ -184,4 +184,64 @@ process.loadEnvFile = (path) => {
     expect(r.output).toContain('NotoSerifJP-Regular.otf: sha256 mismatch');
     expect(asked.filter((url) => url.startsWith('/mirror/'))).toEqual([]);
   });
+
+  /* #6548 — Pinokio stops an Install or Update on output that matches one of these,
+     and both run the command with --best-effort. */
+  const PINOKIO_STOPS = /error:|errno /i;
+
+  const textFile = (text: string): string => {
+    const path = join(temp(), 'file.mjs');
+    writeFileSync(path, text);
+    return path;
+  };
+  /* A fetch that fails the way a socket does, with a cause. */
+  const failingFetch = () =>
+    pathToFileURL(
+      textFile(`globalThis.fetch = async () => {
+  throw new TypeError('socket error: errno 104', { cause: new Error('read ECONNRESET') });
+};
+`),
+    ).href;
+
+  it.each([
+    [
+      'a missing manifest',
+      () => ({ args: ['--manifest', join(temp(), 'none.json')] }),
+      'Error - ENOENT',
+    ],
+    [
+      'a manifest that is not JSON',
+      () => ({ args: ['--manifest', textFile('not json')] }),
+      'SyntaxError - ',
+    ],
+    [
+      'a manifest of the wrong shape',
+      () => ({ args: ['--manifest', textFile('{}')] }),
+      'TypeError - ',
+    ],
+    [
+      'a download that is rejected',
+      () => ({ args: ['--manifest', writeManifest()], preload: failingFetch() }),
+      'socket error - errno=104',
+    ],
+  ])('--best-effort prints nothing that stops Pinokio for %s', async (_case, setup, shown) => {
+    const { args, preload } = setup() as { args: string[]; preload?: string };
+    const env = { COVER_FONTS_DIR: temp() };
+
+    const r = await runCli([...args, '--best-effort'], { env, preload });
+
+    expect(r, r.output).toMatchObject({ code: 0 });
+    expect(r.output).not.toMatch(PINOKIO_STOPS);
+    expect(r.output).toContain(shown);
+    expect(r.output).toContain('WARNING');
+  });
+
+  it('without --best-effort a failure is printed as it is', async () => {
+    const r = await runCli(['--manifest', join(temp(), 'none.json')], {
+      env: { COVER_FONTS_DIR: temp() },
+    });
+
+    expect(r, r.output).toMatchObject({ code: 1 });
+    expect(r.output).toContain('Error: ENOENT');
+  });
 });

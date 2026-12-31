@@ -9,7 +9,7 @@
 // it points at. These tests load pinokio.js for real and assert the layout.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 
 const LAUNCHER_DIR = path.resolve(__dirname, '..'); //         .../pinokio-scripts
@@ -42,7 +42,7 @@ const STATES = [
   { installed: true, running: false, url: null, resetting: true },
 ];
 const stubInfo = (s) => ({
-  exists: () => s.installed, // pinokio.js ANDs node_modules + server/.env
+  exists: () => s.installed, // pinokio.js needs node_modules, server/.env, dist/ and the completion marker (or the pre-change migration)
   running: (script) =>
     Boolean(
       {
@@ -122,11 +122,15 @@ test('icon path declared in pinokio.js resolves to a committed asset', () => {
 test('install and update fetch the cover fonts after the build, best-effort (#4013)', () => {
   for (const name of ['install', 'update']) {
     const steps = require(path.join(LAUNCHER_DIR, `${name}.js`)).run.map((s) => s.params);
-    const build = steps.findIndex((p) => p.message === 'npm run build');
     const fonts = steps.findIndex(
       (p) => p.message === 'node dist/cover/font-install-cli.js --best-effort',
     );
-    assert.ok(build >= 0 && fonts > build, `${name}.js: the font step must follow the build`);
+    // Both scripts have two build steps: the helper one and its fallback (#6548).
+    const suffix = name === 'install' ? ' --retry-action Install' : '';
+    for (const message of [`node pinokio-scripts/lib/run-step.js build${suffix}`, 'npm run build']) {
+      const build = steps.findIndex((p) => p.message === message);
+      assert.ok(build >= 0 && fonts > build, `${name}.js: the font step must follow "${message}"`);
+    }
     assert.equal(steps[fonts].path, '../server');
     assert.equal(steps[fonts].conda.path, '../env');
   }
@@ -188,4 +192,128 @@ test('install.js falls back to bare npm ci, under the negated condition, next to
     NPM_CI_PAIRS.map(([, fallback]) => fallback),
     'install.js has a bare npm ci outside the guarded fallbacks',
   );
+});
+
+// #6548 — Pinokio reads no exit code, so Install and Update run these steps through
+// run-step.js, which prints the line that stops them. Same fallback rule as npm ci above.
+const STEP_HELPER_EXISTS =
+  "exists('lib/run-step.js') || exists('pinokio-scripts/lib/run-step.js')";
+const BUILD_STEP = ['build', 'npm run build'];
+const VENV_STEP = ['venv', 'node server/tts-sidecar/scripts/bootstrap-venv.mjs python'];
+const LAN_CERTS_STEP = ['lan-certs', 'node scripts/setup-lan-certs.mjs --best-effort'];
+const stepPairs = (steps, suffix) =>
+  steps.map(([name, fallback]) => [
+    name,
+    `node pinokio-scripts/lib/run-step.js ${name}${suffix}`,
+    fallback,
+  ]);
+// Update has no certificate step, and the helper's default button is already Update.
+const STEP_PAIRS = {
+  install: stepPairs([BUILD_STEP, VENV_STEP, LAN_CERTS_STEP], ' --retry-action Install'),
+  update: stepPairs([BUILD_STEP, VENV_STEP], ''),
+};
+
+test('install.js and update.js run their build, venv and certificate steps through run-step.js, with a bare fallback next to each (#6548)', () => {
+  for (const [script, pairs] of Object.entries(STEP_PAIRS)) {
+    const steps = scriptSteps(script);
+    for (const [, helper, fallback] of pairs) {
+      const at = steps.findIndex((s) => s.params.message === helper);
+      assert.ok(at >= 0, `${script}.js: no "${helper}" step`);
+      assert.equal(steps[at].method, 'shell.run');
+      assert.equal(steps[at].when, `{{${STEP_HELPER_EXISTS}}}`);
+      assert.equal(steps[at].params.path, '..');
+      const next = steps[at + 1];
+      assert.ok(next, `${script}.js: no step after "${helper}"`);
+      assert.equal(next.method, 'shell.run');
+      assert.equal(next.when, `{{!(${STEP_HELPER_EXISTS})}}`, `${script}.js: "${fallback}" fallback condition`);
+      assert.deepEqual(next.params, { ...steps[at].params, message: fallback });
+    }
+  }
+});
+
+test('install.js and update.js have no bare build, venv or certificate step outside the guarded fallbacks (#6548)', () => {
+  for (const [script, pairs] of Object.entries(STEP_PAIRS)) {
+    const bare = scriptSteps(script)
+      .map((s) => s.params.message)
+      .filter((m) => m && !m.includes('run-step.js'))
+      .filter((m) => /npm run build|bootstrap-venv\.mjs|setup-lan-certs\.mjs/.test(m));
+    assert.deepEqual(
+      bare,
+      pairs.map(([, , fallback]) => fallback),
+      `${script}.js`,
+    );
+  }
+});
+test('run-step.js runs the same commands as the install.js fallbacks (#6548)', () => {
+  const { STEPS } = require('./run-step.js');
+  for (const [name, , fallback] of STEP_PAIRS.install) {
+    assert.equal([STEPS[name].command, ...STEPS[name].args].join(' '), fallback, name);
+  }
+});
+
+// #6538 — Install and Reset maintain the two files the menu reads. The names come
+// from pinokio.js's own source, so a rename on one side only goes red.
+const PINOKIO_SOURCE = readFileSync(path.join(REPO_ROOT, 'pinokio.js'), 'utf8');
+const rootFile = (constant) => {
+  const found = PINOKIO_SOURCE.match(new RegExp(`^const ${constant} = '([^']+)';`, 'm'));
+  assert.ok(found, `pinokio.js: no ${constant} constant`);
+  return `../${found[1]}`;
+};
+const MARKER_PATH = rootFile('MARKER');
+const STARTED_PATH = rootFile('STARTED');
+const assertRemoves = (step, file, label) => {
+  assert.equal(step.method, 'fs.rm', label);
+  assert.equal(step.params.path, file, label);
+};
+// Pinokio ignores an empty fs.write and creates no file.
+const assertWrites = (step, file, label) => {
+  assert.equal(step.method, 'fs.write', label);
+  assert.equal(step.params.path, file, label);
+  assert.ok(typeof step.params.text === 'string' && step.params.text.length > 0, `${label}: empty text`);
+};
+const writesOf = (steps, file) => steps.filter((s) => s.method === 'fs.write' && s.params.path === file);
+
+test('install.js removes any old marker first, then records that an install began (#6538)', () => {
+  const steps = scriptSteps('install');
+  assertRemoves(steps[0], MARKER_PATH, 'install.js step 0 must remove the marker');
+  assertWrites(steps[1], STARTED_PATH, 'install.js step 1 must write the started file');
+});
+
+test('install.js writes the marker as its very last step and nowhere else (#6538)', () => {
+  const steps = scriptSteps('install');
+  assertWrites(steps.at(-1), MARKER_PATH, 'the last install.js step must write the marker');
+  assert.equal(writesOf(steps, MARKER_PATH).length, 1, 'only the last step may write the marker');
+});
+
+test('reset.js removes the marker first, records that it began, then reinstalls (#6538)', () => {
+  const steps = scriptSteps('reset');
+  assertRemoves(steps[1], MARKER_PATH, 'reset.js step 1 must remove the marker');
+  assertWrites(steps[2], STARTED_PATH, 'reset.js step 2 must write the started file');
+  assert.equal(writesOf(steps, MARKER_PATH).length, 0, 'reset.js must not write the marker');
+  assert.equal(steps.at(-1).method, 'script.start');
+  assert.deepEqual(steps.at(-1).params, { uri: 'install.js' });
+});
+
+// #6562 — a computer this release cannot run on is refused while its runtime is still there.
+test('reset.js runs the guard first, before every step that removes or writes (#6562)', () => {
+  const steps = scriptSteps('reset');
+  assert.equal(steps[0].method, 'shell.run', 'reset.js step 0 must be the guard');
+  assert.equal(steps[0].when, undefined);
+  assert.deepEqual(steps[0].params, {
+    path: '..',
+    conda: { path: 'env', python: '3.12' },
+    message: 'node pinokio-scripts/lib/reset-guard.js',
+  });
+  assert.ok(existsSync(path.join(LAUNCHER_DIR, 'lib', 'reset-guard.js')));
+  const changing = steps.flatMap((s, i) => (['fs.rm', 'fs.write'].includes(s.method) ? [i] : []));
+  assert.ok(changing.length > 0 && Math.min(...changing) > 0, 'a step changes the app before the guard');
+});
+
+test('install.js and reset.js use exactly the file names pinokio.js reads (#6538)', () => {
+  for (const name of ['install', 'reset']) {
+    const used = scriptSteps(name)
+      .filter((s) => ['fs.write', 'fs.rm'].includes(s.method) && s.params.path.includes('castwright'))
+      .map((s) => s.params.path);
+    assert.deepEqual([...new Set(used)].sort(), [STARTED_PATH, MARKER_PATH].sort(), `${name}.js`);
+  }
 });

@@ -33,14 +33,17 @@ import {
   CharacterGoneError,
   SeriesCloneRefusedError,
   hasDeclineMarker,
+  nameUnreadableSeriesBook,
   readRowForDesign,
 } from './qwen-voice.js';
 import { applyOverrideToCastFiles, hasClonedSlotAmongMatches } from './voices.js';
+import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import { markDesignBusy, clearDesignBusy, designBusyKind, isAnalysisBusy } from '../tts/design-lock.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
+import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
 
 export const singleDesignRouter = Router();
 
@@ -175,6 +178,8 @@ async function runSingleDesign(
         persona,
         voiceUuid,
         separated,
+        /* #6867 — the row that moved keeps its emotions: only this says which. */
+        ...(separated ? { castVoices: await castVoicesAfterWrite(job.bookDir) } : {}),
       });
       return;
     }
@@ -191,6 +196,8 @@ async function runSingleDesign(
       { engine: 'qwen', name: voiceId },
       seriesShared ? seriesFilter : undefined,
       job.bookDir,
+      undefined,
+      { bookDir: job.bookDir, characterId: job.characterId },
     );
     if (updated === 0 && skipped.length > 0) {
       endJob(job, {
@@ -208,6 +215,8 @@ async function runSingleDesign(
       url,
       voiceUuid,
       separated,
+      /* #6429 — the design may have moved other rows of this book. */
+      castVoices: await castVoicesAfterWrite(job.bookDir),
     });
   } catch (e) {
     /* #3992 — the character vanished between the read above and the fork/mint. */
@@ -223,7 +232,9 @@ async function runSingleDesign(
         type: 'error',
         code: 'clone_protected',
         characterId: job.characterId,
-        ...(e.separated && e.voiceUuid ? { voiceUuid: e.voiceUuid, separated: true } : {}),
+        ...(e.separated && e.voiceUuid
+          ? { voiceUuid: e.voiceUuid, separated: true, castVoices: await castVoicesAfterWrite(job.bookDir) }
+          : {}),
         message: `"${job.characterName}" has a consented cloned voice on this character, or a linked one elsewhere in the series — the design was not persisted.`,
       });
       return;
@@ -242,7 +253,9 @@ async function runSingleDesign(
       name: (e as Error)?.name,
       message: (e as Error)?.message,
     });
-    const message = requestFailureMessageFs(e, (e as Error).message || 'Voice design failed.');
+    /* A file that does not parse: the parser's own sentence says nothing to the user. */
+    const own = e instanceof SyntaxError ? '' : (e as Error).message;
+    const message = requestFailureMessageFs(e, own || 'Voice design failed.');
     /* #2260 FINAL ROUND (B2) nit — 'design_failed' left this event unable to
        reach the Help entry `helpHrefForFailureCode` (src/lib/router.ts) links
        for a lock-contention failure, same as the analysis path's own
@@ -380,7 +393,9 @@ singleDesignRouter.post(
        on the new uuid (#4069). A refusal there answers `clone_protected` and
        writes nothing, at the cost of one GPU render; applyOverrideToCastFiles
        below stays as the residual-window backstop. */
-    if (
+    let cloned: boolean;
+    try {
+      cloned =
       !preview &&
       (characterHasClonedSlot(character) ||
         (!hasDeclineMarker(character) &&
@@ -391,8 +406,14 @@ singleDesignRouter.post(
             located.state?.castConfirmed === true ? (seriesInfo ?? undefined) : undefined,
             undefined,
             bookDir,
-          ))))
-    ) {
+            undefined,
+            { bookDir, characterId },
+          ).catch((e) => nameUnreadableSeriesBook({ bookId, bookDir, characterId }, e)))));
+    } catch (e) {
+      if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
+      throw e;
+    }
+    if (cloned) {
       return res.status(409).json({
         error: `"${character.name ?? characterId}" has a consented cloned voice on this character, or a linked one elsewhere in the series, and cannot be designed on Qwen without silently retargeting it off that clone.`,
         code: 'clone_protected',

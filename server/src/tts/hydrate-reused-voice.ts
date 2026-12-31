@@ -21,6 +21,7 @@
 
 import type { TtsEngine } from './index.js';
 import { characterHasClonedSlot, libraryVoiceForEngine } from './clone-engines.js';
+import { qwenStorageKey } from './voice-mapping.js';
 
 /* fs-25 — the per-engine override slot, carrying optional Qwen emotion
    `variants`. Declared here so the reuse-carry path is type-honest: a reused
@@ -203,6 +204,34 @@ export async function resolveReusedVoiceFields(
   return null;
 }
 
+/** The `variants` of a Qwen slot for a row on `key`: an emotion's file is `<key>__<emotion>`, and one
+    with no such file is left out. */
+export async function emotionsOnKey(
+  variants: OverrideSlot['variants'],
+  key: string,
+  fileThere: (key: string) => Promise<boolean>,
+): Promise<OverrideSlot['variants']> {
+  const names = Object.keys(variants ?? {}).map((emotion) => [emotion, `${key}__${emotion}`]);
+  const there = await Promise.all(names.map(([, name]) => fileThere(name)));
+  const kept = names.filter((_, i) => there[i]).map(([emotion, name]) => [emotion, { name }]);
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
+/** #6821 -- `overrides` hold the Qwen slot of `source`: a `row` on another key takes only the
+    emotions that have a file under its own (a copied book has). `fileThere` is asked for no other
+    row. */
+async function withEmotionsOnKey(
+  overrides: OverrideMap,
+  source: ResolvedReusedVoice,
+  row: Pick<ReuseHydratable, 'id' | 'voiceId' | 'voiceUuid'>,
+  fileThere: (key: string) => Promise<boolean>,
+): Promise<OverrideMap> {
+  const slot = overrides.qwen;
+  const key = qwenStorageKey(row, row.id);
+  if (!slot?.variants || slot.libraryUuid || key === qwenStorageKey(source, source.linkId)) return overrides;
+  return { ...overrides, qwen: { ...slot, variants: await emotionsOnKey(slot.variants, key, fileThere) } };
+}
+
 /** Return a shallow copy of `character` enriched with the source book's
     `ttsEngine` + `overrideTtsVoices` + `voiceStyle` + `voiceUuid` when it's a reuse missing
     its own bespoke voice; otherwise return the character unchanged. Merges
@@ -213,6 +242,8 @@ export async function hydrateCharacterVoice<T extends ReuseHydratable>(
   load: CastLoader,
   /** #6304 — the row's voiceUuid names a voice of its own, so it is not a leftover. */
   ownsUuid = false,
+  /** #6821 — is there a voice file for this key? "Cannot tell" counts as yes. */
+  fileThere: (key: string) => Promise<boolean> = async () => true,
 ): Promise<T & Pick<ReuseHydratable, 'ttsEngine' | 'overrideTtsVoices' | 'voiceStyle' | 'voiceUuid'>> {
   const resolved = await resolveReusedVoiceFields(character, load);
   if (!resolved) return character;
@@ -245,8 +276,12 @@ export async function hydrateCharacterVoice<T extends ReuseHydratable>(
   const hydrated = {
     ...character,
     ttsEngine: character.ttsEngine ?? resolved.ttsEngine ?? null,
-    overrideTtsVoices: mergedOverrides,
-    voiceStyle: character.voiceStyle ?? resolved.voiceStyle,
+    overrideTtsVoices: await withEmotionsOnKey(mergedOverrides, resolved, { ...character, voiceUuid }, fileThere),
+    /* #6867 -- the source's persona describes the source's voice: a row on a voice of its own gets
+       none, and that voice's own json has it. */
+    voiceStyle:
+      character.voiceStyle ??
+      (ownsUuid && character.voiceUuid !== resolved.voiceUuid ? undefined : resolved.voiceStyle),
     voiceUuid,
   };
   if (!voiceUuid) delete hydrated.voiceUuid;

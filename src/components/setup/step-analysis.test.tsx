@@ -87,6 +87,7 @@ const readiness: SetupReadiness = {
     },
   },
   info: { gpu: '', vramTotalMb: null },
+  speechCheck: { mode: 'off', library: 'not-needed' },
 };
 
 function makeStore(

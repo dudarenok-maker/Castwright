@@ -30,6 +30,8 @@ import { chaptersActions, previewChapterComplete } from './chapters-slice';
 import { changeLogActions } from './change-log-slice';
 import { notificationsActions } from './notifications-slice';
 import { retryQueueEntry } from './queue-thunks';
+import { queueActions } from './queue-slice';
+import { bookMetaActions } from './book-meta-slice';
 import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
 import { isTakeDetailsPending } from '../lib/take-details-pending';
 import type { ActiveStreamSnapshot, ChaptersState } from './chapters-slice';
@@ -112,6 +114,11 @@ interface OpenHandle {
      event with the full list — keeps the activity feed from drowning in
      per-chapter audit rows on long runs. */
   completedChapterIds: number[];
+  /** #6420 -- ids the latest `resume_from` named: already on disk and not rendered by this stream,
+      so their replayed chapter_complete stays out of the rollup. */
+  resumedChapterIds: Set<number>;
+  /** #6724 -- the resumed ids whose replayed chapter_complete has not arrived yet. */
+  replayPending: Set<number>;
   /** #3436 -- the "generation started" log line is held until the server accepts the stream (its first
       tick), so a 409 `book_busy` refusal, which ran nothing, leaves no line. */
   startedPending: boolean;
@@ -333,6 +340,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
          store, not over any view's props, so generation continues after the
          Generate view unmounts. */
       getChapters: () => store.getState().chapters.chapters,
+      holdsBook: () => selectHoldsChapterRows(store.getState(), bookId),
       /* Each stream binds its own composite key so a tick is always
          attributable to the right (book, chapter) even with several streams
          running. */
@@ -346,6 +354,8 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       modelKey,
       chapterIds: ids,
       completedChapterIds: [],
+      resumedChapterIds: new Set(),
+      replayPending: new Set(),
       startedPending: true,
       review: opts.review != null,
       queueEntryId: opts.queueEntryId ?? null,
@@ -369,7 +379,21 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       }
     }
     if (selectHoldsChapterRows(store.getState(), handle.bookId)) {
-      dispatch(chaptersActions.applyGenerationTick(ev));
+      /* #6724 -- the first chapter_complete for a resumed id is its replay. A row
+         not yet done finished unheard, so it is not marked and is read again. */
+      const replayed =
+        ev.type === 'chapter_complete' &&
+        ev.chapterId != null &&
+        handle.replayPending.delete(ev.chapterId) &&
+        store.getState().chapters.chapters.find((c) => c.id === ev.chapterId)?.state === 'done';
+      dispatch(chaptersActions.applyGenerationTick(replayed ? { ...ev, replayed } : ev));
+    } else if (
+      ev.type === 'chapter_complete' ||
+      (ev.type === 'chapter_failed' && isTakeDetailsPending(ev))
+    ) {
+      /* #5609 — a read of this book under way may predate the render, and this
+         tick cannot be applied: mark it, so the loader reads again. */
+      dispatch(bookMetaActions.markNeedsFullRead({ bookId: handle.bookId }));
     }
     handleTickFor(key, ev);
   };
@@ -409,8 +433,11 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
         }),
       );
     }
-    if (ev.type === 'chapter_complete' && ev.chapterId != null) {
-      if (sliceMatchesHandle) {
+    if (ev.type === 'resume_from') {
+      handle.resumedChapterIds = new Set(ev.resumeFromCompletedChapterIds);
+      handle.replayPending = new Set(ev.resumeFromCompletedChapterIds);
+    } else if (ev.type === 'chapter_complete' && ev.chapterId != null) {
+      if (sliceMatchesHandle && !handle.resumedChapterIds.has(ev.chapterId)) {
         /* Accumulate — do NOT dispatch a per-chapter event. The rollup goes
            out once on close (run drain / pause). De-dupe so a retry tick or
            re-emitted SSE message doesn't double-count. */
@@ -520,6 +547,26 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
           }),
         );
       }
+      /* #6420 -- the server pauses the queue for a storm; mark it now, so a sibling chapter
+         closing before the next snapshot claims nothing. If its pause write failed it has not
+         paused, and the next snapshot undoes the mark. */
+      if (ev.errorCode === 'recycle-storm' && handle.queueEntryId) {
+        dispatch(queueActions.markPaused());
+      }
+      /* #6420 -- recycle-storm and vram-spill need the user to act, so they toast
+         with the "What to do:" line and help link, in any book. */
+      if (ev.errorCode === 'recycle-storm' || ev.errorCode === 'vram-spill') {
+        dispatch(
+          notificationsActions.pushToast({
+            kind: 'error',
+            message: `Chapter ${ev.chapterId} failed — ${ev.errorReason ?? 'Synthesis failed.'}`,
+            dedupeKey: `${ev.errorCode}:${bookId}:${ev.chapterId}`,
+            ...(ev.remediation
+              ? { remediation: { text: ev.remediation, errorCode: ev.errorCode } }
+              : {}),
+          }),
+        );
+      }
       /* Language-unset is deterministic and book-wide: N concurrent workers
          of the same book can each hit it independently, so route through a
          per-book, TTL-bounded suppression map rather than opening the guard
@@ -579,6 +626,18 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
           kind: 'error',
           message: ev.errorReason ?? 'Generation halted.',
           dedupeKey: 'generation-stream',
+        }),
+      );
+    } else if (ev.type === 'queue_paused') {
+      /* #6420 -- the queue pause is workspace-wide, so any book. Mark it in the store before the
+         `idle` that follows, or the dispatcher claims the next chapter first. */
+      dispatch(queueActions.markPaused());
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'error',
+          message:
+            'Queue paused — the voice engine kept restarting while rendering a chapter. Restart the voice engine, then resume the queue.',
+          dedupeKey: 'queue-paused-by-server',
         }),
       );
     } else if (ev.type === 'warning' && ev.message) {

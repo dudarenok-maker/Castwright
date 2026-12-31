@@ -87,7 +87,7 @@ export function createCastDesignMiddleware(): Middleware {
 
     /* #4067 — mirror the uuid a single design landed on. `separated` is the server
        saying it separated a declined row first (new uuid, qwen slot renamed to
-       `qwen-<uuid>`, variants dropped): mirror exactly that, even for a row that had
+       `qwen-<uuid>`): mirror that without its old variants (the answer's `castVoices` bring those that moved with it), even for a row that had
        no uuid before, which the uuid alone cannot distinguish from a first mint.
        Otherwise a first mint keeps the legacy name. */
     const mirrorVoiceUuid = (characterId: string, voiceUuid: string, separated?: boolean): void => {
@@ -119,11 +119,16 @@ export function createCastDesignMiddleware(): Middleware {
         dispatch(castDesignActions.tick({ bookId, currentName: name, lastTickAt: Date.now() })),
       onHeartbeat: () =>
         dispatch(castDesignActions.heartbeat({ bookId, lastTickAt: Date.now() })),
-      onCharacterDesigned: ({ characterId, voiceId }) => {
+      onCharacterDesigned: ({ characterId, voiceId, castVoices }) => {
         /* Mirror the persisted override into the cast slice so the row flips
-           "Needs voice" → "Designed" live. */
+           "Needs voice" → "Designed" live. #6429 — and take the rows the design moved. */
         if (holdsBook(bookId)) {
-          dispatch(castActions.setQwenOverrideName({ characterId, voiceId }));
+          (dispatch as AppDispatch)(
+            takeCastVoices(before, castVoices, () =>
+              dispatch(castActions.setQwenOverrideName({ characterId, voiceId })),
+            ),
+          );
+          before = castRows();
         }
         dispatch(castDesignActions.charDone({ bookId, lastTickAt: Date.now() }));
       },
@@ -237,6 +242,7 @@ export function createCastDesignMiddleware(): Middleware {
     const buildSingleCallbacks = (
       bookId: string,
       controller: AbortController,
+      before = castRows(),
     ): CastDesignCallbacks => ({
       signal: controller.signal,
       /* Reload re-attach: open the single snapshot from the server replay. */
@@ -260,15 +266,19 @@ export function createCastDesignMiddleware(): Middleware {
         ),
       onHeartbeat: () =>
         dispatch(castDesignActions.heartbeat({ bookId, lastTickAt: Date.now() })),
-      onCharacterDesigned: ({ characterId: cid, voiceId, voiceUuid, separated }) => {
+      onCharacterDesigned: ({ characterId: cid, voiceId, voiceUuid, separated, castVoices }) => {
         /* Mirror the persisted override into the cast slice so the row flips
            "Needs voice" → "Designed" live. (The `designed` event may carry an
            extra `url` now — ignored; we don't auto-play on first design in v1.) */
         if (holdsBook(bookId)) {
-          dispatch(castActions.setQwenOverrideName({ characterId: cid, voiceId }));
-          /* srv-43: mirror the voiceUuid so "Play 12s" right after a first design
-             resolves the uuid-keyed cache entry without waiting for a cast refetch. */
-          if (voiceUuid) mirrorVoiceUuid(cid, voiceUuid, separated);
+          (dispatch as AppDispatch)(
+            takeCastVoices(before, castVoices, () => {
+              dispatch(castActions.setQwenOverrideName({ characterId: cid, voiceId }));
+              /* srv-43: mirror the voiceUuid so "Play 12s" right after a first design
+                 resolves the uuid-keyed cache entry without waiting for a cast refetch. */
+              if (voiceUuid) mirrorVoiceUuid(cid, voiceUuid, separated);
+            }),
+          );
         }
         dispatch(
           notificationsActions.pushToast({
@@ -285,10 +295,14 @@ export function createCastDesignMiddleware(): Middleware {
            is satisfied by 'done', so it will dispatch clear() as before. */
         dispatch(castDesignActions.settle({ bookId, lastTickAt: Date.now() }));
       },
-      onPreviewReady: ({ characterId: cid, name, previewVoiceId, previewUrl, persona, voiceUuid, separated }) => {
+      onPreviewReady: ({ characterId: cid, name, previewVoiceId, previewUrl, persona, voiceUuid, separated, castVoices }) => {
         /* #3992 — the server forks a declined row's shared uuid BEFORE the preview,
            so a Cancel (which never approves) must still learn the new uuid here. */
-        if (voiceUuid && holdsBook(bookId)) mirrorVoiceUuid(cid, voiceUuid, separated);
+        if (voiceUuid && holdsBook(bookId)) {
+          (dispatch as AppDispatch)(
+            takeCastVoices(before, castVoices, () => mirrorVoiceUuid(cid, voiceUuid, separated)),
+          );
+        }
         dispatch(
           castDesignActions.previewReady({
             bookId,
@@ -324,10 +338,14 @@ export function createCastDesignMiddleware(): Middleware {
           }
         }, SUMMARY_LINGER_MS);
       },
-      onError: ({ code, message, characterId: cid, voiceUuid, separated }) => {
+      onError: ({ code, message, characterId: cid, voiceUuid, separated, castVoices }) => {
         /* #4074 — a refused design whose uuid step had separated the row: the server
            kept the separation, so mirror it as a `designed` would. */
-        if (cid && voiceUuid && separated && holdsBook(bookId)) mirrorVoiceUuid(cid, voiceUuid, separated);
+        if (cid && voiceUuid && separated && holdsBook(bookId)) {
+          (dispatch as AppDispatch)(
+            takeCastVoices(before, castVoices, () => mirrorVoiceUuid(cid, voiceUuid, separated)),
+          );
+        }
         const fail = (): void => {
           dispatch(castDesignActions.halt({ bookId, lastTickAt: Date.now() }));
           dispatch(

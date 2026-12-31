@@ -18,14 +18,14 @@ run for hours (until the *host*-RAM recycle fired) instead crept past the 8 GB
 card and **stalled** — GPU pinned at 100% util but crawling.
 
 - **User:** generation no longer stalls indefinitely on a VRAM blow-up. If
-  reserved VRAM creeps toward the card it recycles cleanly at a chapter boundary
+  reserved VRAM creeps toward the card it recycles cleanly between batches or chapters
   (no dropped chapters); the spill that caused the crawl can't recur silently.
 - **Technical:** the leak watchdog now watches **two** pressures — host
-  committed RAM (side-11) *and* reserved VRAM — each with soft (clean boundary
+  committed RAM (side-11) *and* reserved VRAM — each with soft (clean
   recycle) + hard (self-exit) tiers. A Qwen reload no longer stacks a second
   model copy. `/health` + `/debug/memory` expose VRAM headroom.
 - **Architectural:** the VRAM soft signal **reuses the existing
-  `recycle_pending` flag**, so the server's chapter-boundary recycle
+  `recycle_pending` flag**, so the server's clean recycle
   ([[158-sidecar-soft-recycle-boundary]]) drives it unchanged — no new server
   signal, no generation.ts change.
 
@@ -64,10 +64,11 @@ unload that fails to free is visible.
 **Lever B — VRAM-keyed recycle.** `_cuda_vram_mb()` returns
 (allocated, reserved, total). New thresholds `_vram_recycle_soft_threshold_mb` /
 `_vram_restart_threshold_mb` default to 90% / 98% of device total (auto-scale),
-overridable via `SIDECAR_VRAM_RECYCLE_SOFT_MB` / `SIDECAR_VRAM_RESTART_MB`. The
+overridable via `SIDECAR_VRAM_RECYCLE_SOFT_MB` / `SIDECAR_VRAM_RESTART_MB`
+(`0` = automatic, `-1` = off, #6775). The
 watchdog gains two branches (evaluated after both host branches, keyed on
 **reserved**, reusing the generic `_should_restart` / `_should_soft_recycle`):
-soft → `recycle_pending` (clean boundary recycle), hard → `_schedule_restart_exit`
+soft → `recycle_pending` (clean recycle), hard → `_schedule_restart_exit`
 labelled "reserved VRAM". `/health` adds `vram_reserved_mb` / `vram_total_mb`
 (forwarded as `vramReservedMb` / `vramTotalMb`); `/debug/memory` cuda block adds
 `total_mb`.
@@ -90,7 +91,7 @@ which DO apply on Windows.
   lock) may call it.
 - The VRAM soft branch sets the SAME `_recycle_pending` flag as the host soft
   branch (`_memory_watchdog`) — do NOT add a parallel server signal; the
-  boundary recycle reads `recycle_pending` only.
+  clean recycle reads `recycle_pending` only.
 - Both HARD branches (host then VRAM) are evaluated, each with `continue`,
   BEFORE either soft branch, so a hard ceiling never races the soft signal.
 - VRAM branches are guarded on `vram_reserved is not None` so a CUDA-less host
@@ -121,7 +122,7 @@ Manual acceptance (live GPU — pending, requires a sidecar restart):
 3. Drive a long generation; watch `/debug/memory` cuda + the watchdog log. With
    NVCP sysmem fallback disabled, an over-card allocation OOMs cleanly (recycle
    catches it) rather than the 100%-util crawl.
-4. Lower `SIDECAR_VRAM_RECYCLE_SOFT_MB` and confirm a clean boundary recycle
+4. Lower `SIDECAR_VRAM_RECYCLE_SOFT_MB` and confirm a clean recycle
    fires (VRAM resets) without dropping queued chapters.
 
 ## Ship notes

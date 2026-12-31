@@ -4,6 +4,7 @@
    knows the LOCAL_TTS_URL env var; the frontend doesn't, so the indirection
    lives here. */
 
+import { RAM_LIMIT_ADVICE } from '../tts/restart-breadcrumb.js';
 import { Router } from 'express';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +24,13 @@ import {
 import { detectCoquiInstallStateOnDisk, coquiWeightsPresent } from '../tts/coqui-install-detect.js';
 import { setLastKnownCoquiVersion } from '../tts/coqui-version-state.js';
 import { asrEnabled } from '../tts/segment-asr-qa.js';
-import { getActiveSupervisor, SidecarHoldRefusedError } from '../tts/sidecar-supervisor.js';
+import {
+  getActiveSupervisor,
+  isTtsGivenUp,
+  SidecarHoldRefusedError,
+} from '../tts/sidecar-supervisor.js';
 import { getCoquiExtrasNotice } from '../tts/coqui-extras-autoinstall.js';
+import { getWhisperGpuNotice } from '../tts/whisper-gpu-notice.js';
 import { setLastKnownVram } from '../gpu/vram-state.js';
 import {
   setLastKnownEngineDevices,
@@ -158,6 +164,9 @@ interface SidecarHealthBody {
      an older sidecar → false / null below. */
   asr_loaded?: boolean;
   asr_device?: string | null;
+  /* #6319 — whether Whisper can use the card. null while the sidecar cannot
+     say (or the setting does not ask for it); absent on an older sidecar. */
+  asr_gpu_ready?: boolean | null;
   /* #2131 — the name of the Whisper model that last failed to load in this
      running sidecar process. Sticky engine state, not a lint of the config
      (owner decision 1): cleared when a load succeeds, empty again after any
@@ -167,8 +176,8 @@ interface SidecarHealthBody {
   asr_load_failed_model?: string | null;
   device?: string | null;
   /* side-14 — per-engine device ground-truth. Sidecar values are normalised
-     families ('cuda' | 'mps' | 'cpu') or null while unknowable; devices_state
-     tracks the startup probe ('pending' until torch is imported in the
+     families ('cuda' | 'rocm' | 'directml' | 'mps' | 'cpu') or null while
+     unknowable; devices_state tracks the startup probe ('pending' until torch is imported in the
      background, 'ready', or 'error' when torch is missing/broken). Absent on an
      older sidecar → null. */
   devices?: Record<string, string | null>;
@@ -176,10 +185,11 @@ interface SidecarHealthBody {
   /* side-11 item 2 — SOFT recycle signal. `recycle_pending` flips true once the
      sidecar's committed-private memory crosses SIDECAR_RECYCLE_SOFT_MB (below the
      hard ceiling); the generation worker reads it off this poll and triggers a
-     clean boundary recycle. `committed_mb` is the figure behind that decision
+     clean recycle between batches or chapters. `committed_mb` is the figure
+     behind that decision
      (may be null when psutil can't read it). `recycle_pending` ALSO flips true
      when reserved VRAM crosses the VRAM soft ceiling (plan 159) — the server
-     can't tell the two pressures apart and doesn't need to; the boundary recycle
+     can't tell the two pressures apart and doesn't need to; the recycle
      is identical. `vram_reserved_mb` / `vram_total_mb` are the VRAM figures
      behind that decision (observability). `qwen_design_ever_loaded` is true when
      the VoiceDesign model has been resident at any point in this sidecar process —
@@ -428,6 +438,8 @@ export interface SidecarHealthResult {
   asrEnabled?: boolean;
   asrLoaded?: boolean;
   asrDevice?: string | null;
+  /* #6319 — forwarded from asr_gpu_ready; null on an older sidecar too. */
+  asrGpuReady?: boolean | null;
   /* #2131 — the sidecar's sticky record of the Whisper model that last
      failed to load, forwarded from the body's asr_load_failed_model. null
      when no load has failed, on an older sidecar, or on wire garbage
@@ -548,6 +560,7 @@ export async function probeSidecarHealth(): Promise<SidecarHealthResult> {
       asrEnabled: asrEnabled(),
       asrLoaded: body.asr_loaded === true,
       asrDevice: typeof body.asr_device === 'string' ? body.asr_device : null,
+      asrGpuReady: typeof body.asr_gpu_ready === 'boolean' ? body.asr_gpu_ready : null,
       /* #2131 — forward the name of the model that last failed to load. A
          non-empty string passes through; everything else (the sidecar's own
          null for "no failure", an absent key on an older sidecar, non-string
@@ -612,7 +625,25 @@ sidecarHealthRouter.get('/health', async (_req: Request, res: Response) => {
      (not in probeSidecarHealth, which /api/diagnostics reuses) and is attached
      to unreachable replies too: the install runs BEFORE the sidecar is up. */
   const coquiExtras = getCoquiExtrasNotice();
-  res.json({ ...(await probeSidecarHealth()), ...(coquiExtras ? { coquiExtras } : {}) });
+  const health = await probeSidecarHealth();
+  /* #6426 — tell the UI the supervisor has stopped trying, so it can say so before a render is
+     started. Only while unreachable: a sidecar that answers is usable whatever the supervisor says.
+     `ttsTripped` marks a code-43 trip, which POST /restart refuses, so the UI offers no button. */
+  const supervisor = getActiveSupervisor();
+  const ttsDown = health.status === 'unreachable' && isTtsGivenUp(supervisor);
+  const ttsTripped = ttsDown && !!supervisor?.tripEvent();
+  const ttsRamLimit = ttsTripped && !!supervisor?.tripEvent()?.ramLimit;
+  /* #6319 — where Whisper's graphics card library stands. Not part of the probe
+     either: it is this server's own state, known without the voice engine. */
+  const whisperGpu = await getWhisperGpuNotice(health);
+  res.json({
+    ...health,
+    ...(coquiExtras ? { coquiExtras } : {}),
+    ...(whisperGpu ? { whisperGpu } : {}),
+    ...(ttsDown ? { ttsDown } : {}),
+    ...(ttsTripped ? { ttsTripped } : {}),
+    ...(ttsRamLimit ? { ttsRamLimit } : {}),
+  });
 });
 
 /* POST /api/sidecar/load — proxies to the sidecar's /load endpoint with a
@@ -657,6 +688,8 @@ sidecarHealthRouter.post('/load', async (req: Request, res: Response) => {
       {
         engine,
         signal: controller.signal,
+        qwenTier:
+          engine !== 'qwen' ? undefined : (req.body as { model?: unknown } | undefined)?.model === '1.7b' ? '1.7b' : '0.6b',
         onOutsidePhase: (state) => {
           if (state === 'start') {
             spentMs += Date.now() - sliceStart;
@@ -814,13 +847,16 @@ sidecarHealthRouter.post('/restart', async (_req: Request, res: Response) => {
        can't recover a trip by killing-and-waiting (a tripped supervisor has
        nothing to kill and nothing will respawn) unless it explicitly calls
        resetAndRespawn(), which the branch below does. */
-    if (supervisor.tripEvent()) {
+    const trip = supervisor.tripEvent();
+    if (trip) {
       return res.status(409).json({
         ok: false,
         error:
           'The sidecar is held down after repeated crash-loop exits (code-43 streak) — ' +
           'no automatic respawn is coming. Restarting via this route cannot recover it; ' +
-          'the current device assignment needs fixing and the server restarted.',
+          (trip.ramLimit
+            ? `the last exit was the RAM limit. ${RAM_LIMIT_ADVICE}`
+            : 'the current device assignment needs fixing and the server restarted.'),
       });
     }
     /* Plain (non-code-43) exhaustion: consecutiveFailures exceeded the cap and

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from '../analyzer/dialogue-structure/parser.js';
+import { foldMinorCast } from '../analyzer/fold-minor-cast.js';
 import { runStructureEngine } from './analysis.js';
 
 const CASTS: Record<string, Record<string, string>> = {
@@ -34,7 +35,7 @@ const CASES: Case[] = [
   ['behind a colon, no verb', 'zh', '王明：“好，”李华答道：“是。”', [null, 'anne']],
   ['dash in front of the clause', 'zh', '“走吧，”——王明说道：“快。”', ['tom', 'tom']],
   // A gap ending in a colon stops an earlier tag, with or without a listed verb.
-  ['unlisted verb', 'zh', '王明問道：「好嗎？」李华說：「好。」', ['tom', null]],
+  ['unlisted verb', 'zh', '王明問道：「好嗎？」李华曰：「好。」', ['tom', null]],
   ['no verb', 'zh', '王明说道：“走吧。”李华：“好。”', ['tom', null]],
   ['no colon', 'zh', '王明说道：“走吧。”天很黑。“快。”', ['tom', 'tom']],
   // Every other language has no colon rule: the answers below are the ones from
@@ -69,8 +70,9 @@ describe('speech tags on both sides of a speech (#6491)', () => {
     );
     expect(speech.map((s) => s.speaker?.characterId ?? null)).toEqual(expected);
 
-    /* The model answers as the tags read; where they name nobody it answers `anne`. */
-    const answers = expected.map((id) => id ?? 'anne');
+    /* The model answers `narrator` where the tags name somebody, so only the tag can
+       name the speaker; where they name nobody it answers `anne`. */
+    const answers = expected.map((id) => (id === null ? 'anne' : 'narrator'));
     const sentences = speech.map((s, i) => ({
       id: i + 1,
       chapterId: 1,
@@ -84,6 +86,52 @@ describe('speech tags on both sides of a speech (#6491)', () => {
       stage1: { characters, chapters: [{ id: 1, title: 'One' }] },
       conventions,
     }).examined.sentences;
-    expect(out.map((s) => s.characterId)).toEqual(answers);
+    expect(out.map((s) => s.characterId)).toEqual(expected.map((id) => id ?? 'anne'));
+  });
+});
+
+/* #6492 — the fold after the engine exempts only `narrator` from the minor-speaker
+   buckets, so the engine writes that id for narration a model gave to `char-narrator`. */
+describe('narration a model gave to char-narrator, through the fold (#6492)', () => {
+  it('stays with the narrator, not with an unknown bucket', () => {
+    const conventions = conventionsFor('en')!;
+    const characters = [
+      ['char-narrator', 'Narrator'],
+      ['tom', 'Tom'],
+      ['anne', 'Anne'],
+    ].map(([id, name]) => ({
+      id,
+      name,
+      role: '',
+      color: '#111111',
+      gender: 'neutral' as const,
+    }));
+    const lines: Array<[string, string]> = [
+      ['char-narrator', 'The rain fell all night.'],
+      ...['One', 'Two', 'Three'].flatMap((word): Array<[string, string]> => [
+        ['tom', `"${word}," said Tom.`],
+        ['anne', `"${word}," said Anne.`],
+      ]),
+      ['char-narrator', 'The road was empty.'],
+    ];
+    const body = lines.map(([, line]) => line).join('\n\n');
+    const sentences = lines.map(([characterId, line], i) => ({
+      id: i + 1,
+      chapterId: 1,
+      characterId,
+      confidence: 0.9,
+      text: line.startsWith('"') ? line.split('"')[1] : line,
+    }));
+    const examined = runStructureEngine({
+      sentences,
+      body,
+      stage1: { characters, chapters: [{ id: 1, title: 'One' }] },
+      conventions,
+    }).examined.sentences;
+    const folded = foldMinorCast(characters, examined, { language: 'en' });
+    expect([folded.sentences[0], folded.sentences[7]].map((s) => s.characterId)).toEqual([
+      'narrator',
+      'narrator',
+    ]);
   });
 });

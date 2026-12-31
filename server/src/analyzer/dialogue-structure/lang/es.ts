@@ -1,4 +1,5 @@
 import type { LanguageConventions } from '../types.js';
+import { AUDIO_TAG_RUN } from '../../../parsers/audio-tags.js';
 
 export const es: LanguageConventions = {
   language: 'es',
@@ -15,7 +16,7 @@ export const es: LanguageConventions = {
      reason — see the design spec's Appendix B finding 1.) Same reasoning
      covers the `DASH` constants in dialogue-structure/{parser,legibility}.ts
      and aligner.ts's 7-char atom. */
-  dialogueOpen: /^\s*(?:&mdash;|&ndash;|[-–—])\s*/iu,
+  dialogueOpen: new RegExp(`^\\s*${AUDIO_TAG_RUN}(?:&mdash;|&ndash;|[-–—])\\s*`, 'iu'),
   quotePairs: [['«', '»'], ['“', '”']],
   // #2279 — `"…"` added for digital/converted texts that lost their curly
   // glyphs. Secondary tier (#2288 M2): only fills gaps between primary runs.
@@ -23,8 +24,25 @@ export const es: LanguageConventions = {
   speechVerbStems: [
     'dijo', 'pregunt', 'respond', 'susurr', 'grit', 'murmur', 'exclam', 'contest', 'añad', 'insist',
     'coment', 'cont', 'interrump', 'observ', 'manifest', 'asegur', 'afirm', 'ment', 'advier', 'advert',
+    /* #6681 — these hold a stem above later in the word, where it does not count. Past
+       forms of `lamentar` and `argumentar`: the bare stems open `lamentable` and
+       `argumento`. */
+    'maldijo', 'predijo', 'bendijo', 'contradijo', 'repregunt', 'reafirm', 'lamentó', 'lamentaba',
+    'lamentaron', 'argumentó', 'argumentaba', 'argumentaron',
+    'complementó', 'desmentir', 'desmentí', 'lamenta$', 'lamentan$', 'lamentar$', 'lamentes',
+    'lamentando', 'lamentándo', 'lamentase', 'lamentaría', 'argumenta$', 'argumentan$',
+    'argumentar$', 'argumentando', 'lamentado$',
   ],
-  beatVerbStems: ['asint', 'sonri', 'suspi', 'frunc', 'rí', 'encogi'],
+  beatVerbStems: [
+    'asint', 'sonri', 'suspi', 'frunc', 'rí', 'encogi', 'sonrí', 'reirí', 'sonreirí',
+    /* #6681 — these hold `rí` above later in the word, and are as weak a sign as it. */
+    'diría', 'juraría', 'rogaría', 'negaría', 'explicaría', 'confesaría', 'aconsejaría',
+    'protestaría', 'prometería', 'llamaría', 'hablaría', 'refería', 'profería', 'sugerí', 'inquirí',
+  ],
+  determiners: [
+    'su', 'sus', 'mi', 'mis', 'tu', 'tus', 'nuestro', 'nuestra', 'nuestros', 'nuestras', 'vuestro',
+    'vuestra', 'este', 'esta', 'ese', 'esa', 'aquel', 'aquella',
+  ],
   nameStemmer: (t) => t,
   minStemLength: 3,
   pronouns: {
@@ -34,4 +52,5 @@ export const es: LanguageConventions = {
   },
   addresseePrepositions: ['a'],
   tagClauseConjunctions: ['y', 'pero'],
+  articles: ['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas'],
 };

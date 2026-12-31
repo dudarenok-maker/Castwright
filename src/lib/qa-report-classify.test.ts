@@ -154,10 +154,10 @@ describe('speaker check off (#4454)', () => {
   /* The report buildAudioQaReport emits for a book scored with the check on, switched off, then
      restructured (the real rewriteChapterSlugs delete op) and re-rendered with no embeddings (pinned
      by the server test 'a book scored, then restructured and re-rendered with the check off ...'):
-     the book-level centroids file survived, so NOTHING is pending and the whole roster counts as
-     checked, but no current chapter holds a verdict. */
+     the book-level centroids file survived, so NOTHING is pending; no line is measured, so nobody
+     counts as checked, and no current chapter holds a verdict. */
   it('(b) gate off + restructured and re-rendered with the check off (centroids outlive the verdicts) reads gateOff, not checkedSoFar', () => {
-    const r = neverScored({ charactersPending: [] });
+    const r = neverScored({ charactersPending: [], charactersChecked: 0 });
     expect(classifyVoiceMatch(r).kind).toBe('gateOff');
     expect(line(r)).toBe('· Voice match — Render-integrity QA is off');
   });

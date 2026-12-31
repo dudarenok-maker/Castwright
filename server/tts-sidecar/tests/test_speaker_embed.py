@@ -394,3 +394,61 @@ def test_load_uses_model_name_without_a_cache(monkeypatch, tmp_path) -> None:
         "source": _SPK_REPO,
         "run_opts": {"device": "cpu"},
     }
+
+
+# #6759: a load counts as a use, so the idle check leaves a just-loaded model.
+
+
+def _wire_spk_load(monkeypatch, *, fail_on_cuda: bool = False):
+    """An engine on a fake clock, long idle, whose stubbed load takes 300 s.
+    Returns (engine, clock)."""
+    clock = [1000.0]
+
+    def from_hparams(**kw):
+        clock[0] += 300.0  # a first load can outlast the 120 s TTL
+        if fail_on_cuda and kw["run_opts"]["device"] == "cuda":
+            raise RuntimeError("cuDNN library mismatch")  # non-poison
+        return _FakeModel()
+
+    _install_speechbrain_stub(monkeypatch, from_hparams=from_hparams)
+    _stub_torch_cuda(monkeypatch, available=True)
+    monkeypatch.setattr(main, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
+    eng = main.SpeakerEngine()
+    eng.device = eng._requested_device = "cuda"
+    return eng, clock
+
+
+@pytest.mark.parametrize("fail_on_cuda", [False, True], ids=["cuda", "cpu-fallback"])
+def test_a_load_after_a_long_idle_survives_the_next_idle_check(monkeypatch, fail_on_cuda):
+    eng, _clock = _wire_spk_load(monkeypatch, fail_on_cuda=fail_on_cuda)
+    asyncio.run(eng.ensure_loaded())
+    assert eng.device == ("cpu" if fail_on_cuda else "cuda")
+    assert eng.maybe_free_idle(120.0) is False
+    assert eng._model is not None
+
+
+@pytest.mark.parametrize("fail_on_cuda", [False, True], ids=["cuda", "cpu-fallback"])
+def test_a_freshly_loaded_model_is_still_freed_once_it_idles_past_the_ttl(monkeypatch, fail_on_cuda):
+    eng, clock = _wire_spk_load(monkeypatch, fail_on_cuda=fail_on_cuda)
+    asyncio.run(eng.ensure_loaded())
+    clock[0] += 121.0
+    assert eng.maybe_free_idle(120.0) is True
+    assert eng._model is None
+
+
+@pytest.mark.parametrize("fail_on_cuda", [False, True], ids=["cuda", "cpu-fallback"])
+def test_the_stamp_is_written_before_the_model_is_published(monkeypatch, fail_on_cuda):
+    """The watchdog runs on another thread, so the order matters."""
+    eng, clock = _wire_spk_load(monkeypatch, fail_on_cuda=fail_on_cuda)
+    seen = []
+
+    class Spy(main.SpeakerEngine):
+        def __setattr__(self, name, value):
+            if name == "_model" and value is not None:
+                seen.append(self._last_used)
+            object.__setattr__(self, name, value)
+
+    eng.__class__ = Spy
+    asyncio.run(eng.ensure_loaded())
+    assert seen == [clock[0]]

@@ -62,6 +62,8 @@ def _wire(monkeypatch, qwen, devices_fn, steps=None):
     monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
     monkeypatch.setattr(main, "SPK", object())
     monkeypatch.setattr(main, "ASR", object())
+    # NVML ignores CUDA_VISIBLE_DEVICES, so this would read the box's real card.
+    monkeypatch.setattr(main.PlacementController, "_foreign_pid_holds_device", staticmethod(lambda key: None))
     # The PRODUCTION controller (real own_resident_tier hook, real ladder, real
     # _is_resident, which is blind to _base17); only the probe/footprints/ledger
     # are swapped. This is what makes the tests red on `main` by eviction, and
@@ -225,7 +227,8 @@ def test_the_credit_lands_only_on_the_card_base17_is_on(monkeypatch):
     out = {}
 
     async def body():
-        assert main._is_resident("qwen") is None
+        # #6417: the resident 1.7B alone holds Qwen to its card.
+        assert main._is_resident("qwen") == "cuda:0"
         async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True) as a:
             out["a"] = a
             out["held"] = (pc.ledger.reserved_mb("cuda:0"), pc.ledger.reserved_mb("cuda:1"))
@@ -255,10 +258,10 @@ def test_own_resident_tier_resolver(monkeypatch):
     only06._base = object()  # Qwen is on a card, but the 1.7B-Base is not loaded
     monkeypatch.setitem(main.ENGINES, "qwen", only06)
     assert main._own_resident_tier("qwen", "1.7b", {}) == (None, 0, None)
-    # #4237: a mint with ONLY the 0.6B resident credits it, protecting no tier
-    assert main._own_resident_tier("qwen", "1.7b", {"op": "mint"}) == (None, 1200, "cuda:0")
+    # #4237: a mint with ONLY the 0.6B resident credits it; #6417: and protects it
+    assert main._own_resident_tier("qwen", "1.7b", {"op": "mint"}) == ("qwen.base", 1200, "cuda:0")
     only06._base_weights_mb = BASE_MB
-    assert main._own_resident_tier("qwen", "1.7b", {"op": "mint"}) == (None, BASE_MB, "cuda:0")
+    assert main._own_resident_tier("qwen", "1.7b", {"op": "mint"}) == ("qwen.base", BASE_MB, "cuda:0")
     assert main._own_resident_tier("qwen", "0.6b", {"op": "mint"}) == (None, 0, None)
     assert main._own_resident_tier("qwen", "1.7b", {}) == (None, 0, None)
 
@@ -424,18 +427,50 @@ def test_m4_a_credited_0_6b_freed_mid_ladder_is_not_counted_twice_for_a_mint(mon
     assert booked == 0
 
 
-def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch):
-    """Same resident state as m1, no `op`: free 2588 + 3900 - 409 = 6079 < 6144."""
+@pytest.mark.parametrize("op", ["mint", "design"])
+def test_a_0_6b_freed_mid_ladder_shrinks_the_credit_and_does_not_drop_it(monkeypatch, op):
+    """A ladder step frees another engine's 2500 MiB while the 0.6B is unloaded
+    from outside. The mint's 1.7B-Base / the design's VoiceDesign stays resident
+    and keeps its credit, so the re-probe fits (#4102)."""
+    mint = op == "mint"
+    qwen = _fake_qwen(resident=mint, design_mb=0 if mint else BASE17_MB, base_mb=BASE_MB)
+    other = [2500]
+    card = lambda: _tight_card(qwen, other_mb=400 + other[0])()
+
+    def free_other_and_the_06b():
+        other[0] = 0
+        qwen._base = None
+        return True
+
+    steps = lambda device_key, engine: [main.EvictStep("other", None, free_other_and_the_06b)]
+    pc = _wire(monkeypatch, qwen, card, steps=steps)
+    monkeypatch.setattr(pc, "reserve_mb", lambda: 409)
+
+    adm, booked = (_mint if mint else _design)(pc)
+
+    assert adm == {"device": "cuda:0"}
+    assert booked == 6144
+
+
+def test_m5_a_plain_1_7b_synth_does_not_receive_the_0_6b_credit(monkeypatch, caplog):
+    """Same resident state as m1, no `op`: free 2588 + 3900 - 409 = 6079 < 6144.
+    #6417 — it does not fit beside the 0.6B, so Node's retry is admitted with a
+    warning that names the need without the 0.6B credit."""
     qwen = _fake_qwen(weights_mb=3900, base_mb=BASE_MB)
     pc = _tight_wire(monkeypatch, qwen)
+    nvml_loads: list = []
+    monkeypatch.setattr(main, "_load_pynvml", lambda: nvml_loads.append("load"))
 
     async def body():
-        async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True) as adm:
+        async with pc.reservation("qwen", "1.7b", {}, cpu_capable=False, heavy=True, retry=True) as adm:
             return adm
 
-    adm = asyncio.run(body())
-    assert adm == {"noCapacity": {"neededMb": 6144 - 3900, "deviceKey": "cuda:0"}}
+    with caplog.at_level(logging.WARNING, logger="sidecar"):
+        adm = asyncio.run(body())
+    assert adm == {"device": "cuda:0"}
+    assert [m for m in caplog.messages if f"needs {6144 - 3900} MiB" in m]
     assert qwen._base17 is not None
+    assert nvml_loads == [], "the test reached the real NVML, which ignores CUDA_VISIBLE_DEVICES"
 
 
 def test_m6_a_mint_after_design_full_cast_is_admitted_evicts_voicedesign_and_keeps_the_0_6b(monkeypatch):
@@ -504,22 +539,26 @@ def test_d3_another_admissions_ladder_cannot_evict_voicedesign_under_the_hold(mo
 def test_d4_design_resolver(monkeypatch):
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(resident=False, design_mb=3900))
     assert main._own_resident_tier("qwen", "1.7b", DESIGN) == ("qwen.design", 3900, "cuda:0")
-    # the resident 0.6B audition base is credited beside it (measured, else the constant)
+    # the resident 0.6B audition base is credited beside it (measured, else the
+    # constant), and #6417 protects it too
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(resident=False, design_mb=3900, base_mb=BASE_MB))
-    assert main._own_resident_tier("qwen", "1.7b", DESIGN) == ("qwen.design", 3900 + BASE_MB, "cuda:0")
+    assert main._own_resident_tier("qwen", "1.7b", DESIGN) == (
+        ("qwen.design", "qwen.base"), 3900 + BASE_MB, "cuda:0"
+    )
     unmeasured_base = _fake_qwen(resident=False, design_mb=3900, base_mb=1)
     unmeasured_base._base_weights_mb = 0
     monkeypatch.setitem(main.ENGINES, "qwen", unmeasured_base)
     assert main._own_resident_tier("qwen", "1.7b", DESIGN)[1] == 3900 + 1200
     # a mint credits the resident 0.6B beside the 1.7B-Base (#4237); a plain synth does not
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(True, weights_mb=3900, base_mb=BASE_MB))
-    assert main._own_resident_tier("qwen", "1.7b", MINT) == ("qwen.base17", 3900 + BASE_MB, "cuda:0")
+    assert main._own_resident_tier("qwen", "1.7b", MINT) == (("qwen.base17", "qwen.base"), 3900 + BASE_MB, "cuda:0")
     assert main._own_resident_tier("qwen", "1.7b", {}) == ("qwen.base17", 3900, "cuda:0")
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(resident=False, design_mb=0))
     assert main._own_resident_tier("qwen", "1.7b", DESIGN) == (None, 0, None)
-    # VoiceDesign cold, only the 0.6B resident (#4237): protect None, the measured 0.6B alone
+    # VoiceDesign cold, only the 0.6B resident (#4237): the measured 0.6B alone,
+    # protected (#6417)
     monkeypatch.setitem(main.ENGINES, "qwen", _fake_qwen(resident=False, design_mb=0, base_mb=BASE_MB))
-    assert main._own_resident_tier("qwen", "1.7b", DESIGN) == (None, BASE_MB, "cuda:0")
+    assert main._own_resident_tier("qwen", "1.7b", DESIGN) == ("qwen.base", BASE_MB, "cuda:0")
     unmeasured = _fake_qwen(resident=False, design_mb=1)
     unmeasured._design_weights_mb = 0
     monkeypatch.setitem(main.ENGINES, "qwen", unmeasured)
@@ -741,6 +780,85 @@ def test_base17_weights_are_measured_at_load(monkeypatch):
     monkeypatch.setattr(main, "_maybe_compile_codec", lambda m, t: None)
     q._ensure_base17_loaded()
     assert q._base17_weights_mb == 3900
+
+
+def _wire_cold_load(monkeypatch, q):
+    """Let `q._ensure_base17_loaded()` run its cold path with no torch or model.
+    Returns the object the stubbed loader hands back."""
+    import types
+
+    loaded = object()
+    q._cold_load_lock = threading.Lock()
+    q._device_pref = "cuda:0"
+    q._ensure_device_resolved = lambda: None
+    monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))
+    monkeypatch.setattr(q, "_load_qwen_model", lambda name: loaded, raising=False)
+    monkeypatch.setattr(main, "_install_codec_timing", lambda m: None)
+    monkeypatch.setattr(main, "_maybe_compile_codec", lambda m, t: None)
+    monkeypatch.setattr(main, "_reclaim_host_and_vram", lambda: None)
+    return loaded
+
+
+def test_a_load_after_a_long_idle_survives_the_next_idle_check(monkeypatch):
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    q._base17_last_used = 0.0
+    q._ensure_base17_loaded()
+    assert q.maybe_free_idle_base17(120.0) is False
+    assert q._base17 is loaded
+
+
+def test_a_load_after_a_long_idle_survives_a_watchdog_tick(monkeypatch):
+    main._render_leases.clear()
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    q._ensure_base17_loaded()
+    q.maybe_free_idle_design = lambda ttl: False
+    _run_one_watchdog_tick(monkeypatch, q)
+    assert q._base17 is loaded
+
+
+def test_a_freshly_loaded_base17_is_still_freed_once_it_idles_past_the_ttl(monkeypatch):
+    q = _fake_qwen(resident=False)
+    _wire_cold_load(monkeypatch, q)
+    q._ensure_base17_loaded()
+    q._base17_last_used -= 121.0
+    assert q.maybe_free_idle_base17(120.0) is True
+    assert q._base17 is None
+
+
+def test_the_stamp_is_written_before_the_model_is_published(monkeypatch):
+    seen = []
+
+    class Spy(main.QwenEngine):
+        def __setattr__(self, name, value):
+            if name == "_base17" and value is not None:
+                seen.append(self._base17_last_used)
+            object.__setattr__(self, name, value)
+
+    q = object.__new__(Spy)
+    q.__dict__.update(_fake_qwen(resident=False).__dict__)
+    _wire_cold_load(monkeypatch, q)
+    before = main.time.monotonic()
+    q._ensure_base17_loaded()
+    assert len(seen) == 1
+    assert seen[0] >= before
+
+
+def test_the_ttl_counts_from_the_end_of_a_slow_load(monkeypatch):
+    q = _fake_qwen(resident=False)
+    loaded = _wire_cold_load(monkeypatch, q)
+    clock = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+
+    def slow_load(_name):
+        clock[0] += 300.0  # a first load can outlast the 120 s TTL
+        return loaded
+
+    monkeypatch.setattr(q, "_load_qwen_model", slow_load, raising=False)
+    q._ensure_base17_loaded()
+    assert q.maybe_free_idle_base17(120.0) is False
+    assert q._base17 is loaded
 
 
 def test_unreadable_model_measures_zero_and_falls_back_to_the_constant(monkeypatch):

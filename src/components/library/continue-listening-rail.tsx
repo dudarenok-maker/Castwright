@@ -110,7 +110,15 @@ function ContinueCard({
           )}
 
           {/* Play badge */}
-          <span className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-white/20 group-hover:bg-white/35 group-active:bg-white/35 transition-colors grid place-items-center">
+          {/* The placeholder is pale, so without a cover the white icon gets a
+              dark backing, the same on both themes (#6806). */}
+          <span
+            className={`absolute bottom-2 right-2 w-7 h-7 rounded-full transition-colors grid place-items-center ${
+              showCover
+                ? 'bg-white/20 group-hover:bg-white/35 group-active:bg-white/35'
+                : 'bg-black/35 group-hover:bg-black/50 group-active:bg-black/50'
+            }`}
+          >
             <IconPlay className="w-3.5 h-3.5 text-white" />
           </span>
         </div>
@@ -144,7 +152,7 @@ function ContinueCard({
           e.stopPropagation();
           setMenuOpen((o) => !o);
         }}
-        className="absolute top-1.5 right-1.5 grid place-items-center min-h-[44px] min-w-[44px] fine-pointer:min-h-[32px] fine-pointer:min-w-[32px] rounded-full bg-ink/40 hover:bg-ink/60 text-white opacity-0 group-hover:opacity-100 coarse-pointer:opacity-70 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach transition-opacity"
+        className="absolute top-1.5 right-1.5 grid place-items-center min-h-[44px] min-w-[44px] fine-pointer:min-h-[32px] fine-pointer:min-w-[32px] rounded-full bg-black/60 hover:bg-black/75 text-white opacity-0 group-hover:opacity-100 coarse-pointer:opacity-70 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach transition-opacity"
       >
         <IconMore className="w-4 h-4" />
       </button>

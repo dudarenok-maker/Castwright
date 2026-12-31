@@ -13,22 +13,41 @@
    `series-prior-dedup.ts`), then for every member across the series it (a)
    unifies `voiceId` to one canonical key and (b) writes the voice override
    (`overrideTtsVoices[engine] = { name }`, `ttsEngine = engine`) — identical
-   field writes to `applyOverrideToCastFiles`. After this, the group shares a
-   key, so future plain series writes reach all of them too.
+   field writes to `applyOverrideToCastFiles`. After a Qwen write the group
+   shares a key, so future plain series writes reach all of them too. After a
+   write of another engine, or a clear, that holds only for the rows that got
+   the key (#6798, below).
 
-   Targets = the union of, across the source book + every confirmed series-mate:
-     - the source character itself,
-     - every character whose own key already equals the canonical key
-       (preserves the old voiceId-keyed propagation). The key is `voiceId ?? id`,
-       except for a row that only borrowed its link (#6243), whose key is its id;
-       such a row loses the link when this route writes it, and
-     - every character that name/alias-matches the source — UNLESS the pair is
-       marked `notLinkedTo` (the user's "intentionally different" escape hatch).
-   Fold buckets (`unknown-male`/`unknown-female`/`narrator`) never match by name.
+   Targets = across the source book + every confirmed series-mate, the rows that are the same
+   person as the source (`samePerson`, plan 317 part 4: name or alias, link chain, or the same
+   link id where that means one person) and are not kept apart by a "Don't reuse". An equal
+   link id alone is not enough (#6597). A link id is `voiceId ?? id`, except for a row that only
+   borrowed its link (#6243), whose link id is its own; such a row loses the link when this route
+   writes it, unless it keeps its ids (#6798, below). A pair marked `notLinkedTo` never matches,
+   whichever of these it would match by (#6604). Fold buckets
+   (`unknown-male`/`unknown-female`/`narrator`) never match by name.
+
+   The key is the source's link id. When a row outside the group has that link id, the key is
+   the own id of the topmost character of the source's link chain instead (`seriesGroupKey`).
+
+   A source with no Qwen voice may name one that a group row plays in any book (#6604); the rows
+   on disk prove it, and a cloned voice never counts. A voice with no uuid, the source's own
+   included (#6792), reaches the group as a copy of its file, as others may play that file too.
+
+   A voice of another engine, or a clear, says nothing about the Qwen voices of the group (#6798):
+   a row on another Qwen voice than the source's keeps its ids. So a later plain series write by
+   the source's `voiceId` passes over it. It used to reach it, as this route had put every row on
+   that id; sharing the `voiceId` alone could leave rows behind at the next design. The others get
+   the shared ids, so that a later design still reaches them together. A row with no slot and no
+   uuid keeps another link id than the source's while a voice file is under it: after a clear that
+   can be its own voice, and nothing on the row says if it is. Which rows those are is decided for every book before
+   the first is written: a row can have its voice through a link to another row of the group.
 
    Body: { override: { engine, name } | null }  (null clears the engine map).
-   Response: { canonicalVoiceId, updated: [{bookId,bookTitle,characterId}],
-   failed: [{bookId,bookTitle,error,reason?}] }. 207 when failed.length>0, else 200.
+   Response: { canonicalVoiceId, updated: [{bookId,bookTitle,characterId,saved}],
+   failed: [{bookId,bookTitle,error,reason?}], unreadableBooks: [title] }. 207 when `failed` or
+   `unreadableBooks` (#6601: books that are, or may be, in the series and cannot be read) has an
+   entry, else 200.
    A series whose matched mate is a repaired book (#3713) is refused whole (409 book_repaired_reload) on a
    request without the current repair epoch, before the source is written. */
 
@@ -40,16 +59,47 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { itemFailureReason, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
-import { normaliseNameKey } from '../util/safe-id.js';
-import { declinesVoice } from '../store/declined-voice.js';
-import { isDeclineSeparatedVoiceSync } from '../workspace/separated-voices.js';
+import {
+  declinerUuidsOf,
+  inGroup,
+  seriesGroupKey,
+  sourceChain,
+  splitChainTest,
+  type ChainRow,
+} from '../workspace/series-voice-group.js';
+import { RetryableForkError, voiceFileRenderedOutside } from '../workspace/voice-uuid-fork.js';
+import {
+  mintVoiceCopy,
+  notePreviewRowMoved,
+  VARIANT_EMOTIONS,
+  VoiceFilesMissingError,
+  type VoiceCopy,
+} from './qwen-voice.js';
+import { existsSync } from 'node:fs';
+import { nanoid } from 'nanoid';
+import { qwenVoicePtPath } from '../workspace/paths.js';
+import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
+import {
+  forgetSeparatedVoice,
+  isDeclineSeparatedVoiceSync,
+  markDeclineSeparatedVoice,
+  readSplitFromSync,
+  recordSeparatedVoice,
+  UNNAMED_OWN_STAMP,
+} from '../workspace/separated-voices.js';
+import { readCopiedFrom } from '../workspace/variant-base-rev.js';
+import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
   asRejoining,
   borrowsVoiceLink,
   hasSlot,
+  voiceFileGone,
   voiceLinkId,
   withoutVoiceLink,
 } from '../workspace/borrowed-voice-link.js';
+import { castAsRendered, normaliseCastCharacter } from '../tts/cast-as-rendered.js';
+import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
+import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { scanSeriesFullCharactersForBookId } from '../workspace/series-full-cast-scan.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import {
@@ -88,8 +138,6 @@ interface CastFile {
   characters: PersistedCharacter[];
 }
 
-const BUCKET_IDS = new Set(['unknown-male', 'unknown-female', 'narrator']);
-
 /* The consented-clone refusal in applyToBookLocked: the 207 failed entry carries
    reason: 'clone_protected' so the client need not match the sentence (#4104). */
 class CloneProtectedError extends Error {}
@@ -98,6 +146,53 @@ class CloneProtectedError extends Error {}
    the "Don't reuse" rules, the shared key, the name/alias match and `notLinkedTo`), re-run on
    the row as read inside its book's cast lock, among that read's rows. */
 type KeepRow = (c: PersistedCharacter, rows: PersistedCharacter[]) => boolean;
+
+/* #6585 -- the source's file is also somebody else's, so the written rows leave it: `copy` is
+   the voice they take instead (none when there is nothing to copy it for). */
+interface LeftVoice {
+  fromKey: string;
+  fromUuid?: string;
+  copy?: VoiceCopy;
+}
+
+/* #6604 -- the My voices slot another book's row has, which every written row takes whole. Set
+   only after the route read the entry and found it is not a clone. */
+interface HandedSlot {
+  name?: string;
+  libraryUuid: string;
+  provenance?: 'designed' | 'cloned' | 'imported';
+}
+
+/* #6604 -- the row of the group, and its book, that proves a voice the source does not have. */
+interface Holder {
+  row: PersistedCharacter;
+  bookDir: string;
+  rows: PersistedCharacter[];
+}
+
+/* The first row, in the order given, that plays exactly `asked` (lower case) and has no cloned
+   slot. */
+function findHolder(asked: string, candidates: Holder[]): Holder | undefined {
+  return candidates.find(({ row }) => {
+    if (!hasSlot(row) || characterHasClonedSlot(row)) return false;
+    const lib = row.overrideTtsVoices?.qwen?.libraryUuid;
+    return (lib ? `qwen-${lib}` : qwenStorageKey(row, row.id)).toLowerCase() === asked;
+  });
+}
+
+/* #6792 -- was the row given a voice, on any engine? `row` is as the render sees it: a linked
+   voice and the old single pick count, and so does a link that cannot be read (#6798). A Qwen
+   voice whose file is gone does not. */
+async function hasVoiceToLose(row: PersistedCharacter): Promise<boolean> {
+  if (Object.entries(row.overrideTtsVoices ?? {}).some(([e, v]) => e !== 'qwen' && v?.name)) return true;
+  if (!hasSlot(row)) return (await resolveVoiceForCopy(row)).kind === 'unreadable';
+  const lib = row.overrideTtsVoices?.qwen?.libraryUuid;
+  return !(await voiceFileGone(lib ? `qwen-${lib}` : qwenStorageKey(row, row.id)));
+}
+
+const cannotBeUsed = (c: PersistedCharacter): string =>
+  `"${c.name ?? c.id}" was not changed: the chosen voice cannot be used for this ` +
+  `character here. Design a voice for the character and try once more.`;
 
 function parseOverride(value: unknown): { engine: Engine; name: string } | null | 'invalid' {
   if (value === null) return null;
@@ -123,7 +218,7 @@ voiceOverrideLinkedRouter.post(
         .json({ error: 'Body must include `override: { engine, name }` or `override: null`.' });
     }
 
-    const updated: Array<{ bookId: string; bookTitle: string; characterId: string }> = [];
+    const updated: Array<{ bookId: string; bookTitle: string; characterId: string; saved: SavedRow }> = [];
     const failed: Array<{ bookId: string; bookTitle: string; error: string; reason?: 'clone_protected' }> = [];
     const writeBook = async (
       bookDir: string,
@@ -131,11 +226,27 @@ voiceOverrideLinkedRouter.post(
       canonicalVoiceId: string,
       canonicalVoiceUuid: string | undefined,
       keep: KeepRow,
+      name: string | undefined,
+      left: LeftVoice | undefined,
+      handOn: HandedSlot | undefined,
+      keepsIds: ReadonlySet<string> | undefined,
     ): Promise<void> => {
       try {
-        const wrote = await applyToBook(bookDir, w.ids, canonicalVoiceId, canonicalVoiceUuid, override, keep);
-        for (const id of wrote) {
-          updated.push({ bookId: w.bookId, bookTitle: w.bookTitle, characterId: id });
+        const wrote = await applyToBook(
+          bookDir,
+          w.ids,
+          canonicalVoiceId,
+          canonicalVoiceUuid,
+          override && name ? { ...override, name } : override,
+          keep,
+          left,
+          handOn,
+          keepsIds,
+        );
+        for (const { id, saved } of wrote) {
+          /* As after a design that moves a row: Keep still takes a preview waiting on the old key. */
+          if (left?.copy && saved.voiceUuid === left.copy.voiceUuid) await notePreviewRowMoved(left.fromKey, left.copy.key, w.bookId, id);
+          updated.push({ bookId: w.bookId, bookTitle: w.bookTitle, characterId: id, saved });
         }
       } catch (err) {
         /* #2292 (owner decision) — `applyToBook` writes inside that book's
@@ -159,7 +270,16 @@ voiceOverrideLinkedRouter.post(
        is then resolved AND written inside its OWN step (never a resolve in the
        loop body), so a rename of any one book lands before or after its write. */
     const sourceStep = await withBookOp(bookId, async (sourceLocated) => {
-      const sourceCast = await readJson<CastFile>(castJsonPath(sourceLocated.bookDir));
+      let sourceCast: CastFile | null;
+      try {
+        sourceCast = await readJson<CastFile>(castJsonPath(sourceLocated.bookDir));
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err;
+        console.warn(`[voice-override-linked] unreadable source cast: ${sourceLocated.bookDir}`, err);
+        return res.status(409).json({
+          error: `The cast of "${sourceLocated.state.title}" could not be read, so nothing was changed. Restore that book from a backup or parse it again, then try once more.`,
+        });
+      }
       if (!sourceCast?.characters?.length) {
         return res
           .status(409)
@@ -174,60 +294,49 @@ voiceOverrideLinkedRouter.post(
 
       /* #6243 -- a borrowing source is written under its own id, and with no slot of its own its
          uuid may be the lender's, so it is not spread. */
-      const canonicalVoiceId = voiceLinkId(asRejoining(source), sourceCast.characters);
+      const sourceLinkId = voiceLinkId(asRejoining(source), sourceCast.characters);
       const canonicalVoiceUuid =
         borrowsVoiceLink(asRejoining(source), sourceCast.characters) && !hasSlot(source)
           ? undefined
           : source.voiceUuid;
-      const sourceTokens = tokensFor(source);
-
       /* Series-mates (confirmed, same author+series, source book excluded). */
-      const siblings = await scanSeriesFullCharactersForBookId(bookId);
+      const { records: siblings, unreadable, unconfirmed } = await scanSeriesFullCharactersForBookId(bookId);
+      const unreadableBooks = [...new Set(unreadable.map((b) => b.bookTitle))].sort();
 
-      /* PR #4109 review pass 3 -- the uuids a decline-marked row holds, in every cast read here.
-         An OwnStamp record written before the decline flag existed counts as a "Don't reuse"
-         voice only when such a row holds it (separated-voices.ts). */
-      const declinerUuids = new Set(
-        [...sourceCast.characters, ...siblings.map((r) => r.character as PersistedCharacter)]
-          .filter((c) => !!c.voiceUuid && (c.declinedVoiceFrom ?? []).length > 0)
-          .map((c) => c.voiceUuid as string),
-      );
-      const keptApart = (u: string | undefined): boolean => !!u && isDeclineSeparatedVoiceSync(u, declinerUuids.has(u));
-
-      /* Is a candidate (in `candBookId`) kept out of the source's group by a "Don't reuse"? */
-      const declineApart = (cand: PersistedCharacter, candBookId: string): boolean => {
-        /* #3992 "Don't reuse" -- a declined pair never shares a voice, in either direction, and
-           this goes before the shared-key match: the decliner keeps the old voiceId, so that
-           match would otherwise stamp the new uuid back onto the book it declined. */
-        if (declinesVoice(source, { bookId: candBookId, voiceUuid: cand.voiceUuid })) return true;
-        if (declinesVoice(cand, { bookId, voiceUuid: source.voiceUuid })) return true;
-        /* PR #4007 pass 13 (owner decision): a voice "Don't reuse" created is never shared outside the
-           chain that moved with it. Only the decliner carries the marker, so its followers and a book
-           nobody declined would still match on the shared voiceId -- a "Don't reuse" uuid matches
-           only a row on that same uuid. PUT /override (#4067) scopes more widely: it keeps a row to
-           its uuid whenever ANY separated-voice record exists for it, so for a voice first designed
-           before Confirm the drawer's series Save reaches only the rows already on that uuid, while
-           this rebaseline unifies it. PR #4109 review pass 3 (owner decision): only a "Don't reuse"
-           voice is kept apart here, never one merely first designed before Confirm (whose record is
-           an OwnStamp), which unifies as on main. */
-        return source.voiceUuid !== cand.voiceUuid && (keptApart(source.voiceUuid) || keptApart(cand.voiceUuid));
+      /* The group decision (series-voice-group.ts). The decliner uuids and the link chains are
+         read once, here, before the walk over the books. */
+      const declinerUuids = declinerUuidsOf([
+        ...sourceCast.characters,
+        ...siblings.map((r) => r.character as PersistedCharacter),
+      ]);
+      /* #6712 -- a book whose cast is not confirmed neither joins the halves of a split voice nor
+         records a split. */
+      const { castConfirmed } = sourceLocated.state;
+      const chain = await sourceChain({
+        row: source as ChainRow,
+        bookId,
+        bookDir: sourceLocated.bookDir,
+        rows: sourceCast.characters as ChainRow[],
+      });
+      const groupSource = {
+        row: source,
+        bookId,
+        linkId: sourceLinkId,
+        chainOf: chain.chainOf,
+        linkIdOf: (row: PersistedCharacter, rows: PersistedCharacter[]) => voiceLinkId(asRejoining(row), rows),
+        declinerUuids,
+        splitChain: castConfirmed
+          ? await splitChainTest({ row: source as ChainRow, bookId, declinerUuids })
+          : undefined,
       };
 
-      /* Decide whether a candidate (in `candBookId`) is in the source's group. The scan below
-         calls it on the lock-free read, and each book's write calls it again on its in-lock row. */
-      const inGroup = (
-        cand: PersistedCharacter,
-        candBookId: string,
-        rows: PersistedCharacter[],
-      ): boolean => {
-        if (declineApart(cand, candBookId)) return false;
-        if (voiceLinkId(asRejoining(cand), rows) === canonicalVoiceId) return true; // shared write key
-        if (BUCKET_IDS.has(cand.id)) return false;
-        if (!intersects(tokensFor(cand), sourceTokens)) return false;
-        if (notLinkedToPair(source, candBookId, cand.id)) return false;
-        if (notLinkedToPair(cand, bookId, source.id)) return false;
-        return true;
-      };
+      /* #6597 -- the key the group gets, chosen from the same read the group is made from. */
+      const canonicalVoiceId = seriesGroupKey<PersistedCharacter>(chain.top.row, {
+        linkId: sourceLinkId,
+        books: chain.seriesBooks,
+        linkIdOf: groupSource.linkIdOf,
+        isMember: (c, inBookId, rows) => inGroup(groupSource, c, inBookId, rows),
+      });
 
       /* PR #4109 review passes 4 (🟠2) and 5 (🟠1) -- the scan above is lock-free, and a decline
          or a "Not the same character" locks only its own books, so either can land between the scan
@@ -238,11 +347,11 @@ voiceOverrideLinkedRouter.post(
       const stillInGroup =
         (candBookId: string): KeepRow =>
         (cand, rows) =>
-          inGroup(cand, candBookId, rows);
+          inGroup(groupSource, cand, candBookId, rows);
 
       /* Source book: the source char + any in-group sibling rows in the same book. */
       const sourceIds = sourceCast.characters
-        .filter((c) => inGroup(c, bookId, sourceCast.characters))
+        .filter((c) => inGroup(groupSource, c, bookId, sourceCast.characters))
         .map((c) => c.id);
       if (!sourceIds.includes(source.id)) sourceIds.push(source.id);
 
@@ -256,7 +365,7 @@ voiceOverrideLinkedRouter.post(
       }
       for (const rec of siblings) {
         const cand = rec.character as PersistedCharacter;
-        if (!inGroup(cand, rec.bookId, bookRows.get(rec.bookId) ?? [])) continue;
+        if (!inGroup(groupSource, cand, rec.bookId, bookRows.get(rec.bookId) ?? [])) continue;
         const entry = byBook.get(rec.bookId) ?? { bookTitle: rec.bookTitle, ids: [] };
         if (!entry.ids.includes(cand.id)) entry.ids.push(cand.id);
         byBook.set(rec.bookId, entry);
@@ -266,24 +375,192 @@ voiceOverrideLinkedRouter.post(
          the whole fan-out before the source (or any mate) is written. */
       if (await refuseUnreadRepairedBooks([...byBook.keys()], req, res)) return res;
 
+      /* #6604 -- a source with no Qwen voice may name one the same person has in the group. The
+         rows on disk prove the name, never the request: the source's book first, then the others.
+         The source's own key is looked for too: with no uuid it can be the other row's key.
+         #6792 -- a source on a My voice hands that on itself, as another book's row would. */
+      let holder: Holder | undefined;
+      const wanted = override?.engine === 'qwen' ? override.name.toLowerCase() : undefined;
+      const ownLibrary = !!source.overrideTtsVoices?.qwen?.libraryUuid;
+      if (wanted && (!hasSlot(source) || ownLibrary)) {
+        holder = findHolder(wanted, [
+          ...sourceCast.characters
+            .filter((c) => sourceIds.includes(c.id))
+            .map((row) => ({ row, bookDir: sourceLocated.bookDir, rows: sourceCast.characters })),
+          ...siblings
+            .filter((rec) => byBook.get(rec.bookId)?.ids.includes(rec.character.id))
+            .map((rec) => ({
+              row: rec.character as PersistedCharacter,
+              bookDir: rec.bookDir,
+              rows: bookRows.get(rec.bookId) ?? [],
+            })),
+        ].filter(({ row }) => !ownLibrary || row === source));
+      }
+      let handOn: HandedSlot | undefined;
+      const held = holder?.row.overrideTtsVoices?.qwen;
+      if (held?.libraryUuid) {
+        const entry = await readEntry(held.libraryUuid);
+        if (entry && !isCloneEntry(entry)) {
+          handOn = { name: held.name, libraryUuid: held.libraryUuid, provenance: held.provenance };
+        }
+        holder = undefined;
+      }
+      /* #6792 -- a file that is gone is no voice to take another row's for. */
+      if (holder && (await voiceFileGone(qwenStorageKey(holder.row, holder.row.id)))) holder = undefined;
+
+      /* #6585 -- the rows this write leaves on one voice must not leave it on a uuid somebody
+         else holds too, or the next design of one overwrites the other's. Then they take
+         another. A row with no uuid whose link id changes needs one too, to keep its voice, and
+         so does one whose old voice the request names (#6792), unless its file is gone. A
+         clone is refused below. A holder's voice (#6604) is judged in the source's place; one
+         with no uuid, or with a My voices entry's, always needs another. A handed-on My voice
+         stamps no uuid, unless the source that has it must leave a shared one (#6792). */
+      const voice = holder ?? { row: source, bookDir: sourceLocated.bookDir, rows: sourceCast.characters };
+      let uuid = handOn ? undefined : holder ? holder.row.voiceUuid : canonicalVoiceUuid;
+      let name = override?.name;
+      let left: LeftVoice | undefined;
+      const slot = voice.row.overrideTtsVoices?.qwen;
+      const sourceKey = qwenStorageKey(source, source.id);
+      const moves = holder
+        ? !holder.row.voiceUuid || (await isLibraryVoiceUuidOnRecheck(holder.row.voiceUuid))
+        : hasSlot(source) &&
+          !source.voiceUuid &&
+          !slot?.libraryUuid &&
+          (canonicalVoiceId !== (source.voiceId ?? source.id) ||
+            (wanted === sourceKey.toLowerCase() && !(await voiceFileGone(sourceKey))));
+      /* #6792 -- nor is a gone file a voice to stamp on the group, whatever the request calls it,
+         when a written row has a voice to lose for it. A My voice that is not handed on (`stays`)
+         reaches only the rows that are on it already, and counts as gone when its entry is gone too
+         (#6798): the render can make a clone's file again from its master, and an entry that cannot
+         be read may be such a clone. A slot marked as a clone is refused below. */
+      const stays =
+        !handOn && slot?.libraryUuid && name === `qwen-${slot.libraryUuid}` ? slot.libraryUuid : undefined;
+      const givenLibrary = handOn?.libraryUuid ?? stays;
+      const given = givenLibrary
+        ? `qwen-${givenLibrary}`
+        : moves
+          ? qwenStorageKey(voice.row, voice.row.id)
+          : qwenStorageKey({ voiceUuid: uuid, voiceId: canonicalVoiceId }, source.id);
+      if (
+        wanted &&
+        !(stays && ((await isLibraryVoiceUuidOnRecheck(stays)) || characterHasClonedSlot(voice.row))) && // #6665
+        (await voiceFileGone(given))
+      ) {
+        const written: PersistedCharacter[] = [];
+        for (const [ids, rows] of [
+          [sourceIds, sourceCast.characters] as const,
+          ...[...byBook].map(([id, b]) => [b.ids, bookRows.get(id) ?? []] as const),
+        ]) {
+          const shown = (await castAsRendered(rows as CastCharacter[])) as PersistedCharacter[];
+          const reached = (c: PersistedCharacter) =>
+            !stays || c.overrideTtsVoices?.qwen?.libraryUuid === stays;
+          written.push(...shown.filter((c) => ids.includes(c.id) && reached(c)));
+        }
+        if ((await Promise.all(written.map(hasVoiceToLose))).includes(true)) {
+          for (const [id, title] of [
+            [bookId, sourceLocated.state.title],
+            ...[...byBook].filter(([id]) => id !== bookId).map(([id, b]) => [id, b.bookTitle]),
+          ]) {
+            failed.push({ bookId: id, bookTitle: title, error: cannotBeUsed(source) });
+          }
+          return res.status(207).json({ canonicalVoiceId, updated, failed, unreadableBooks });
+        }
+      }
+      if ((handOn ? ownLibrary && source.voiceUuid : uuid || moves) && !characterHasClonedSlot(voice.row)) {
+        try {
+          const writes = new Map([...byBook].map(([id, b]) => [id, b.ids]));
+          writes.set(bookId, sourceIds);
+          const fromKey = qwenStorageKey(voice.row, voice.row.id);
+          /* #6601 -- a proposal a later design moved the row off, before it failed: the row's own
+             key holds that voice now. */
+          const asked = name?.toLowerCase();
+          if ((await readCopiedFrom(fromKey)).some((k) => k.toLowerCase() === asked)) name = fromKey;
+          if (moves || (await voiceFileRenderedOutside(voice.bookDir, voice.rows, voice.row, writes))) {
+            /* A clear leaves them no voice, so there is nothing to take. A request that names
+               the voice plays it, on a row with a slot or without. */
+            const sent = name?.toLowerCase();
+            /* A new design goes under the row's own key, beside a My voice its slot plays. */
+            const ownFile = sent === fromKey.toLowerCase() && fromKey !== `qwen-${slot?.libraryUuid}`;
+            const named = !!override && [fromKey, slot?.name].some((n) => n?.toLowerCase() === sent);
+            const played =
+              named ||
+              sourceCast.characters.some((c) => sourceIds.includes(c.id) && hasSlot(c)) ||
+              [...byBook].some(([id, b]) => bookRows.get(id)?.some((c) => b.ids.includes(c.id) && hasSlot(c)));
+            const copy = override ? await voiceToLeaveWith(voice.row, fromKey, played, ownFile) : undefined;
+            /* A "Don't reuse" voice stays one on the uuid it moves to. #6792 -- with no uuid there is
+               no record to ask, only the row's own mark (as mustSeparateOnDesign has it). */
+            const from = voice.row.voiceUuid;
+            const declined = from
+              ? isDeclineSeparatedVoiceSync(from, groupSource.declinerUuids.has(from))
+              : !!voice.row.declinedVoiceFrom?.length;
+            if (copy && declined) {
+              /* #6712 -- a book that cannot be read stays on the voice left here. */
+              const earlier = readSplitFromSync(from);
+              const splits = castConfirmed && (earlier.length || unreadable.length || unconfirmed.length);
+              const split = splits ? [fromKey, ...earlier] : undefined;
+              await markDeclineSeparatedVoice(copy.voiceUuid, split);
+            }
+            left = { fromKey, fromUuid: from, copy };
+            uuid = copy?.voiceUuid;
+            if (copy && named && (ownFile || !slot?.libraryUuid)) {
+              name = copy.key;
+            }
+          }
+        } catch (err) {
+          const error = `"${source.name ?? source.id}" shares a voice that could not be copied, so nothing was changed. ${requestFailureMessageFs(
+            err,
+            err instanceof Error ? err.message : String(err),
+          )}`;
+          for (const [id, title] of [
+            [bookId, sourceLocated.state.title],
+            ...[...byBook].filter(([id]) => id !== bookId).map(([id, b]) => [id, b.bookTitle]),
+          ]) {
+            failed.push({ bookId: id, bookTitle: title, error: itemFailureReason(err, error) });
+          }
+          return res.status(207).json({ canonicalVoiceId, updated, failed, unreadableBooks });
+        }
+      }
+
+      /* #6798 -- before the first write; this book is that one, and decides inside its lock. */
+      const keptIds = new Map<string, Set<string>>();
+      if (override?.engine !== 'qwen') {
+        for (const [id, { ids }] of byBook) {
+          keptIds.set(id, await rowsKeepingIds(bookRows.get(id) ?? [], new Set(ids), canonicalVoiceId, uuid, left));
+        }
+      }
+
       await writeBook(
         sourceLocated.bookDir,
         { bookId, bookTitle: sourceLocated.state.title, ids: sourceIds },
         canonicalVoiceId,
-        canonicalVoiceUuid,
+        uuid,
         stillInGroup(bookId),
+        name,
+        left,
+        handOn,
+        undefined,
       );
       return {
         canonicalVoiceId,
-        canonicalVoiceUuid,
+        canonicalVoiceUuid: uuid,
+        name,
+        left,
+        handOn,
+        keptIds,
         stillInGroup,
         byBook,
+        unreadableBooks,
         series: { author: sourceLocated.state.author, series: sourceLocated.state.series },
       };
+    }).catch((err) => {
+      /* #6601 -- the source could not be read or locked; the window shows this sentence. */
+      console.error(`[voice-override-linked] source=${bookId}/${characterId} failed`, err);
+      return res.status(500).json({ error: requestFailureMessageFs(err, 'The voice could not be saved.') });
     });
     if (sourceStep === BOOK_GONE) return res.status(404).json({ error: `Book "${bookId}" not found.` });
     if (!('byBook' in sourceStep)) return sourceStep;
-    const { canonicalVoiceId, canonicalVoiceUuid, stillInGroup, byBook, series } = sourceStep;
+    const { canonicalVoiceId, canonicalVoiceUuid, name, left, handOn, keptIds, stillInGroup, byBook, series, unreadableBooks } =
+      sourceStep;
 
     for (const [siblingBookId, { bookTitle, ids }] of byBook) {
       try {
@@ -303,6 +580,10 @@ voiceOverrideLinkedRouter.post(
           canonicalVoiceId,
           canonicalVoiceUuid,
           stillInGroup(siblingBookId),
+          name,
+          left,
+          handOn,
+          keptIds.get(siblingBookId),
         );
       });
       } catch (err) {
@@ -318,14 +599,145 @@ voiceOverrideLinkedRouter.post(
       }
     }
 
+    if (updated.length === 0) await left?.copy?.undo();
+
     console.log(
       `[voice-override-linked] source=${bookId}/${characterId} voiceId=${canonicalVoiceId} ` +
         `updated=${updated.length} failed=${failed.length}`,
     );
 
-    return res.status(failed.length > 0 ? 207 : 200).json({ canonicalVoiceId, updated, failed });
+    const incomplete = failed.length > 0 || unreadableBooks.length > 0;
+    return res.status(incomplete ? 207 : 200).json({ canonicalVoiceId, updated, failed, unreadableBooks });
   },
 );
+
+/* What a write left on a row, for the page that mirrors it. */
+interface SavedRow {
+  voiceUuid?: string;
+  qwen?: NonNullable<PersistedCharacter['overrideTtsVoices']>['qwen'];
+}
+
+/* #6585 -- the voice the written rows take when `row`'s is somebody else's too: a copy of its
+   file, or a new uuid with no file when it has none to copy (a My voice plays the library's
+   file, unless the request names the row's `ownFile`; a voice whose file is gone). A clone is
+   never copied, and a voice that cannot be read is not one that is gone, unless no written row
+   plays one (`played`). */
+async function voiceToLeaveWith(
+  row: PersistedCharacter,
+  key: string,
+  played: boolean,
+  ownFile: boolean,
+): Promise<VoiceCopy> {
+  if (ownFile || !row.overrideTtsVoices?.qwen?.libraryUuid) {
+    /* #6792: by the file, as a row with no uuid can be on an entry's by its link id. */
+    const fileId = key.slice('qwen-'.length);
+    if (await isLibraryVoiceUuidOnRecheck(fileId)) {
+      const entry = await readEntry(fileId);
+      if (!entry || isCloneEntry(entry)) {
+        throw new RetryableForkError('It is a My voices file that cannot be copied. Assign the character a voice again.');
+      }
+    }
+    try {
+      return await mintVoiceCopy(key, true, true);
+    } catch (e) {
+      if (!(e instanceof VoiceFilesMissingError)) throw e;
+      /* Only a file that is gone: not a voices folder that is away, nor an emotion left alone. */
+      const emotionLeft = VARIANT_EMOTIONS.some((emotion) => existsSync(qwenVoicePtPath(`${key}__${emotion}`)));
+      if (emotionLeft || (played && !(await voiceFileGone(key)))) {
+        throw new RetryableForkError('Its voice file could not be read. Check that the voices folder is there.');
+      }
+    }
+  }
+  const voiceUuid = nanoid();
+  await recordSeparatedVoice(voiceUuid, UNNAMED_OWN_STAMP);
+  return { voiceUuid, key: `qwen-${voiceUuid}`, emotions: [], undo: () => forgetSeparatedVoice(voiceUuid) };
+}
+
+/* #6585 -- `qwen`, with each name under the key left behind on the copy's. A variant the copy
+   does not carry goes. */
+export function onCopy(qwen: NonNullable<SavedRow['qwen']>, { fromKey, copy }: Pick<LeftVoice, 'fromKey' | 'copy'>): NonNullable<SavedRow['qwen']> {
+  const slot = { ...qwen } as NonNullable<SavedRow['qwen']> & { variants?: Record<string, { name: string }> };
+  if (slot.name === fromKey) slot.name = copy!.key;
+  const variants = Object.entries(slot.variants ?? {}).flatMap(([emotion, v]) => {
+    if (!v.name.startsWith(`${fromKey}__`)) return [[emotion, v] as const];
+    return copy!.emotions.includes(emotion) ? [[emotion, { ...v, name: `${copy!.key}__${emotion}` }] as const] : [];
+  });
+  if (variants.length) slot.variants = Object.fromEntries(variants);
+  else delete slot.variants;
+  return slot;
+}
+
+/* #6604 -- the holder's My voice slot on `c`. The row's emotion variants stay only when they
+   are this voice's. */
+function handedSlot(
+  c: PersistedCharacter,
+  handOn: HandedSlot,
+  asked: string,
+): NonNullable<SavedRow['qwen']> {
+  const prior = c.overrideTtsVoices?.qwen as
+    | (HandedSlot & { variants?: Record<string, { name: string }> })
+    | undefined;
+  const prefix = `qwen-${handOn.libraryUuid}__`.toLowerCase();
+  const variants = Object.entries(prior?.variants ?? {}).filter(
+    ([, v]) => prior?.libraryUuid === handOn.libraryUuid || v.name.toLowerCase().startsWith(prefix),
+  );
+  return {
+    name: handOn.name ?? asked,
+    libraryUuid: handOn.libraryUuid,
+    ...(handOn.provenance ? { provenance: handOn.provenance } : {}),
+    ...(variants.length ? { variants: Object.fromEntries(variants) } : {}),
+  };
+}
+
+/* #6798 -- is the row on another Qwen voice than the ids the group gets name? Then a write that
+   names no Qwen voice leaves its ids, `voiceId` too: with that shared but not the uuid, the next
+   design of the group would find rows of one id on two files. `shown` is the row as the render
+   sees it. A row whose voice file is gone has none, as in `hasVoiceToLose`. */
+async function hasOtherQwenVoice(
+  row: PersistedCharacter,
+  shown: PersistedCharacter,
+  rows: PersistedCharacter[],
+  voiceId: string,
+  voiceUuid: string | undefined,
+  left: LeftVoice | undefined,
+): Promise<boolean> {
+  /* A My voice plays whatever the ids say; the row's uuid is where its next design goes. */
+  if (shown.overrideTtsVoices?.qwen?.libraryUuid) {
+    return row.voiceUuid !== voiceUuid && !(left && row.voiceUuid === left.fromUuid);
+  }
+  const key = qwenStorageKey(shown, row.id);
+  const gone = await voiceFileGone(key);
+  if (!hasSlot(shown)) {
+    /* After a clear, or designed and not saved yet: the row's ids can still name its own file. With
+       no uuid nothing says that the old file under its link id is the row's: another link id than
+       the group's is kept, as that loses nothing, and the group's own is shared. */
+    const named = !!row.voiceUuid || (row.voiceId ?? row.id) !== voiceId;
+    if (gone || !named || borrowsVoiceLink(asRejoining(row), rows)) {
+      return (await resolveVoiceForCopy(shown)).kind === 'unreadable';
+    }
+  }
+  if (gone) return false;
+  /* #6585 -- a row on the file the source leaves goes along to the copy, unless there is none
+     because the source itself plays a My voice. */
+  if (left && key === left.fromKey) return !!left.copy && (await voiceFileGone(left.copy.key));
+  return key !== qwenStorageKey({ voiceUuid, voiceId }, row.id);
+}
+
+/* #6798 -- the rows among `ids` that keep their ids when no Qwen voice is written. */
+async function rowsKeepingIds(
+  rows: PersistedCharacter[],
+  ids: ReadonlySet<string>,
+  voiceId: string,
+  voiceUuid: string | undefined,
+  left: LeftVoice | undefined,
+): Promise<Set<string>> {
+  const kept = new Set<string>();
+  const shown = (await castAsRendered(rows as CastCharacter[])) as PersistedCharacter[];
+  for (const [i, c] of rows.entries()) {
+    if (ids.has(c.id) && (await hasOtherQwenVoice(c, shown[i], rows, voiceId, voiceUuid, left))) kept.add(c.id);
+  }
+  return kept;
+}
 
 /* Set voiceId + the voice override on the given character ids in ONE book.
    Returns the ids actually written (present in that book's cast).
@@ -381,19 +793,24 @@ export async function applyToBook(
   canonicalVoiceUuid: string | undefined,
   override: { engine: Engine; name: string } | null,
   keep?: KeepRow,
-): Promise<string[]> {
+  left?: LeftVoice,
+  handOn?: HandedSlot,
+  keepsIds?: ReadonlySet<string>,
+): Promise<Array<{ id: string; saved: SavedRow }>> {
   /* #1981 — the read is inside the lock; every guard/throw below (cloned-slot
      refusal, the reserved-prefix consent check) is a decision derived from
      THIS in-lock read of the target book. I3 — `canonicalVoiceId` /
-     `canonicalVoiceUuid` are NOT derived from it: they come from the route
-     handler's own unlocked read of the SOURCE book's character, computed
-     once above and threaded through every target book's write unchanged.
-     That is deliberate — the whole point is stamping the source's canonical
-     identity onto the series, not re-deriving it per target — but it does
-     leave a staleness window against a concurrent redesign of the source
-     between that unlocked read and a given target's write. Cross-book
-     propagation staleness is tracked on #2006, not fixed here. */
-  return withCastLock(bookDir, () => applyToBookLocked(bookDir, ids, canonicalVoiceId, canonicalVoiceUuid, override, keep));
+     `canonicalVoiceUuid` / `handOn` are NOT derived from it: they come from
+     the route handler's own unlocked reads (the source's row, or since #6604
+     the holder's), computed once above and threaded through every target
+     book's write unchanged. That is deliberate — the whole point is stamping
+     one identity onto the series, not re-deriving it per target — but it does
+     leave a staleness window against a concurrent redesign between that
+     unlocked read and a given target's write. Cross-book propagation
+     staleness is tracked on #2006, not fixed here. */
+  return withCastLock(bookDir, () =>
+    applyToBookLocked(bookDir, ids, canonicalVoiceId, canonicalVoiceUuid, override, keep, left, handOn, keepsIds),
+  );
 }
 
 async function applyToBookLocked(
@@ -403,7 +820,10 @@ async function applyToBookLocked(
   canonicalVoiceUuid: string | undefined,
   override: { engine: Engine; name: string } | null,
   keep?: KeepRow,
-): Promise<string[]> {
+  left?: LeftVoice,
+  handOn?: HandedSlot,
+  keepsIds?: ReadonlySet<string>,
+): Promise<Array<{ id: string; saved: SavedRow }>> {
   const cast = await readJson<CastFile>(castJsonPath(bookDir));
   if (!cast?.characters?.length) throw new Error('Cast on disk is empty');
   /* PR #4109 review passes 4 and 5 -- a row that left the group since the route's scan (a
@@ -475,8 +895,9 @@ async function applyToBookLocked(
        a target's own already-consented key gets accepted, but nothing today
        exercises that path, or (b) it matches
        `cloneStorageKey(engine, canonicalVoiceUuid)` — canonicalVoiceUuid is
-       READ from the SOURCE character's on-disk voiceUuid, not taken from
-       this request's body. That is weaker than "server-controlled": nothing
+       READ from an on-disk voiceUuid (the SOURCE character's, or since #6604
+       that of a group row that plays the name, or of the copy the server
+       made), not taken from this request's body. That is weaker than "server-controlled": nothing
        here stops a PRIOR request (e.g. `PUT /api/books/:bookId` with
        `slice:'cast'`, which persists the client's cast wholesale — voiceUuid
        is not in that route's `PRESERVED_DESIGN_FIELDS`) from having stamped
@@ -496,7 +917,10 @@ async function applyToBookLocked(
        resolution). Anything else is a foreign key — e.g.
        'xtts-<someone-else's-uuid>' (or a case-varied 'XTTS-<uuid>', folded
        away by the comparisons above) — that would otherwise render (and
-       consent-breach) another person's real cloned artifact. */
+       consent-breach) another person's real cloned artifact.
+
+       (c) #6604 — it is the key of `handOn`, a My voice a group row plays
+       whose entry the route read and found is not a clone. */
     if (override !== null && isCloneEngine(override.engine)) {
       const engine = override.engine;
       const prefix = `${manifestSlotFor(engine)}-`; // manifestSlotFor already returns lower-case
@@ -509,80 +933,90 @@ async function applyToBookLocked(
         const matchesCanonical =
           canonicalVoiceUuid !== undefined &&
           nameLower === cloneStorageKey(engine, canonicalVoiceUuid).toLowerCase();
-        if (!matchesOwnLibrary && !matchesCanonical) {
-          throw new Error(
-            `Character "${c.name ?? c.id}" — refusing to write "${override.name}" as its ${engine} ` +
-              `voice: it doesn't match this character's own consented voice.`,
-          );
+        const matchesHandedOn = handOn !== undefined && nameLower === `qwen-${handOn.libraryUuid}`.toLowerCase();
+        if (!matchesOwnLibrary && !matchesCanonical && !matchesHandedOn) {
+          throw new Error(cannotBeUsed(c));
         }
       }
     }
   }
 
-  const wrote: string[] = [];
+  /* #6798 -- the written rows whose ids stay: those the route found before its first write
+     (`keepsIds`), and those that have another Qwen voice only now. */
+  const keptNow =
+    override?.engine === 'qwen'
+      ? undefined
+      : await rowsKeepingIds(cast.characters, want, canonicalVoiceId, canonicalVoiceUuid, left);
+
+  const wrote: Array<{ id: string; saved: SavedRow }> = [];
   let dirty = false;
-  cast.characters = cast.characters.map((c) => {
-    if (!want.has(c.id)) return c;
+  cast.characters = cast.characters.map((stored) => {
+    if (!want.has(stored.id)) return stored;
+    /* #6798 -- the old single pick is a voice too: it goes into the map, not away. A Qwen one on a
+       linked row stays as it is: the link's voice wins over it, but not over a slot. */
+    const singleStays =
+      stored.overrideTtsVoice?.engine === 'qwen' &&
+      !!stored.matchedFrom?.bookId &&
+      override !== null &&
+      override.engine !== 'qwen';
+    const c = singleStays ? stored : (normaliseCastCharacter(stored as CastCharacter) as PersistedCharacter);
+    const keeps = !!keepsIds?.has(c.id) || !!keptNow?.has(c.id);
     /* #6243 -- a written row that only borrowed its link loses it, as before a design
-       (readRowForDesign): with no slot of its own, its uuid may be the lender's. */
+       (readRowForDesign): with no slot of its own, its uuid may be the lender's. #6798 -- so a
+       clear takes the link off a row that keeps its uuid too, or the next write would drop that. */
     let own = c;
-    if (borrowsVoiceLink(asRejoining(c), cast.characters)) {
+    const linkGoes = !keeps || (override === null && !!c.voiceUuid && hasSlot(c));
+    if (linkGoes && borrowsVoiceLink(asRejoining(c), cast.characters)) {
       own = withoutVoiceLink(c);
       if (!hasSlot(c)) delete own.voiceUuid;
     }
-    const next: PersistedCharacter = { ...own, voiceId: canonicalVoiceId };
-    /* #6283 — another row's id as `voiceId` reads as a borrowed link without this mark. */
-    delete next.ownVoiceId; // the rebaseline puts the row on the shared voice again
-    if (canonicalVoiceId === c.id) delete next.sharedVoiceId;
-    else next.sharedVoiceId = canonicalVoiceId;
-    if (canonicalVoiceUuid) next.voiceUuid = canonicalVoiceUuid;
+    /* #6585 -- nor is it left on the file the write is moving off. */
+    if (!keeps && left?.fromUuid && own.voiceUuid === left.fromUuid) {
+      own = { ...own };
+      delete own.voiceUuid;
+    }
+    const next: PersistedCharacter = { ...own };
+    if (!keeps) {
+      next.voiceId = canonicalVoiceId;
+      /* #6283 — another row's id as `voiceId` reads as a borrowed link without this mark. */
+      delete next.ownVoiceId; // the rebaseline puts the row on the shared voice again
+      if (canonicalVoiceId === c.id) delete next.sharedVoiceId;
+      else next.sharedVoiceId = canonicalVoiceId;
+      if (canonicalVoiceUuid) next.voiceUuid = canonicalVoiceUuid;
+    }
     if (override === null) {
       delete next.overrideTtsVoices;
+    } else if (handOn) {
+      next.overrideTtsVoices = { ...(c.overrideTtsVoices ?? {}), qwen: handedSlot(c, handOn, override.name) };
+      next.ttsEngine = override.engine;
+      /* #6456 -- an entry's uuid is never a row's: a later design would write the entry's file. */
+      if (next.voiceUuid === handOn.libraryUuid) delete next.voiceUuid;
     } else {
       /* Spread the existing slot (voices.ts:781's shape) so a re-baseline
-         doesn't drop libraryUuid/provenance for a designed/imported voice —
-         only `name` (and, for qwen, the resolver's storage key derived from
-         it) is what this write is meant to change. */
-      next.overrideTtsVoices = {
-        ...(c.overrideTtsVoices ?? {}),
-        [override.engine]: { ...(c.overrideTtsVoices?.[override.engine] ?? {}), name: override.name },
-      };
+         keeps what it does not change. #6429 -- except a library entry under a
+         name that is not its own: the render would still play the entry. A clone
+         is left to its own guard above. */
+      const slot = { ...(c.overrideTtsVoices?.[override.engine] ?? {}), name: override.name };
+      if (
+        slot.libraryUuid &&
+        slot.provenance !== 'cloned' &&
+        isCloneEngine(override.engine) &&
+        override.name !== cloneStorageKey(override.engine, slot.libraryUuid)
+      ) {
+        delete slot.libraryUuid;
+        delete slot.provenance;
+      }
+      next.overrideTtsVoices = { ...(c.overrideTtsVoices ?? {}), [override.engine]: slot };
       next.ttsEngine = override.engine;
     }
-    delete next.overrideTtsVoice; // fold away the legacy singular field
+    if (!singleStays) delete next.overrideTtsVoice; // fold away the legacy singular field
+    if (!keeps && left?.copy && next.overrideTtsVoices?.qwen && !next.overrideTtsVoices.qwen.libraryUuid) {
+      next.overrideTtsVoices = { ...next.overrideTtsVoices, qwen: onCopy(next.overrideTtsVoices.qwen, left) };
+    }
     dirty = true;
-    wrote.push(c.id);
+    wrote.push({ id: c.id, saved: { voiceUuid: next.voiceUuid, qwen: next.overrideTtsVoices?.qwen } });
     return next;
   });
   if (dirty) await writeJsonAtomic(castJsonPath(bookDir), cast);
   return wrote;
-}
-
-/* Cross-book match key, shared with plan-94 series-prior dedup +
-   cast-series-patch. Plan 219 moved it to the Unicode-exact `normaliseNameKey`
-   (was `[^a-z0-9]`, which erased Cyrillic). */
-function normaliseToken(s: string | undefined): string {
-  return normaliseNameKey(s);
-}
-
-function tokensFor(c: PersistedCharacter): Set<string> {
-  const out = new Set<string>();
-  const n = normaliseToken(c.name);
-  if (n) out.add(n);
-  for (const a of c.aliases ?? []) {
-    const t = normaliseToken(a);
-    if (t) out.add(t);
-  }
-  return out;
-}
-
-function intersects(a: Set<string>, b: Set<string>): boolean {
-  for (const t of a) if (b.has(t)) return true;
-  return false;
-}
-
-function notLinkedToPair(c: PersistedCharacter, otherBookId: string, otherCharacterId: string): boolean {
-  return (c.notLinkedTo ?? []).some(
-    (p) => p.bookId === otherBookId && p.characterId === otherCharacterId,
-  );
 }

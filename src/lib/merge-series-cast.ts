@@ -4,49 +4,130 @@
    book's cast — a character introduced in a later volume is invisible, and
    the principal-cast default reflects one book's line counts, not the series'.
 
-   Two characters collapse into one row when EITHER:
-     1. they share the series-override write key `voiceId ?? id` (the SAME key
-        the server's `applyOverrideToCastFiles` uses; the id alone for a row that
-        only borrowed its link, #6243), OR
-     2. they look like the same person by name/alias — `sameCharacterByNameAlias`
-        (plan 122): normalised name/alias token match, respecting the user's
-        `notLinkedTo` "intentionally different" markers and never matching a
-        fold bucket.
-   Never, though, when the server's own group would keep the two apart: a "Don't reuse"
-   decline between them, or a decliner's voice against another (see `keptApart` below).
-
-   Rule 2 is why a recurring character detected under divergent ids across
-   books ("Wren" / "Wren Sparrow", "Castor" / "bron-te") now reads as ONE
-   row even when the books never shared a voiceId. The keystone that keeps this
-   honest on APPROVE lives server-side: the rebaseline approve calls
-   `voice-override-linked`, which rediscovers the same name/alias group and
-   unifies their `voiceId` before propagating — so a single approve reaches
-   every collapsed book (see `src/modals/rebaseline-modal.tsx::runApprove` and
-   `server/src/routes/voice-override-linked.ts`).
+   One row is what one approve writes. The approve sends the row's first
+   character to `voice-override-linked`, which writes every row that is the same
+   person as THAT one, so a row holds the characters `samePerson` (plan 317
+   part 4) finds for its first one, and nobody only a third row ties to it. Two
+   rows the user keeps apart ("Not the same character", "Don't reuse") never
+   share a row, also when both are the same person as a third.
 
    The anchor is authoritative: anchor entries are first in the node list, so
-   the union root (lowest index) is always an anchor member when one is present
-   — its identity fields (name, colour, role) and id win, and for the open book
-   that id still matches redux. Line counts are summed across the whole series.
-   An already-designed Qwen voice on any member is carried onto the
-   representative so the modal's skip-already-approved logic fires even when the
-   anchor book hasn't been rebaselined yet. Inputs are never mutated. */
+   an anchor row's identity fields (name, colour, role) and id win, and for the
+   open book that id still matches redux. Line counts are summed across the
+   whole series. An already-designed Qwen voice on any member is carried onto
+   the representative so the modal's skip-already-approved logic fires even when
+   the anchor book hasn't been rebaselined yet. Inputs are never mutated.
+
+   #6604 — marks tell the modal what it can do with the carried voice. "Its own
+   book" is the book of the row's first character:
+     - `someWithoutVoice`: every book that has a Qwen voice has the same one, it
+       is not a clone, and some book has none. A book on a voice of another
+       engine is one that has none: approving replaces that voice.
+     - `voicesDifferNoneHere`: the books have different voices and its own book
+       has none, so the carried one is offered but not ticked.
+     - `clonedNoneHere`: the voice is a clone of a book that is not the opened
+       one. A clone is never offered: a designed voice is carried instead, if any.
+     - `linkedVoiceOnly`: the only voice reaches a row through its link, from a
+       row that is not here, so the server would refuse it.
+     - `keepsClone`: the opened book has a clone for the character, which no
+       approve replaces.
+     - `alsoReaches`: characters on other rows whose voice the approve would change too.
+     - `designReaches`: those whose voice a new design for the row changes, at once: it writes
+       the file they play. The window designs nothing for either kind of row on its own.
+     - `members`: the characters the row stands for, its first one first.
+
+   #6604 — every row gets a `rowKey`. Two rows kept apart can share an `id`, so
+   the window tells rows apart by the key; requests still use the `id`. */
 
 import type { Character } from './types';
-import { sameCharacterByNameAlias, type CharacterIdentity } from './cross-book-duplicates';
-import { asRejoining, borrowsVoiceLink } from './voice-status';
+import { declines, markedDifferent, nameKeysOf, samePerson, type PersonSide } from './same-person';
+import { asRejoining, borrowsVoiceLink, hasSlot } from './voice-status';
+import { withoutBorrowedVoice } from './saved-voices';
 
 /* #6243: whether a row borrowed its link is decided among its own book's rows. */
 function writeKey(c: Character, bookCast: Character[]): string {
   return borrowsVoiceLink(asRejoining(c), bookCast) ? c.id : (c.voiceId ?? c.id);
 }
 
-interface Node {
+/** The name of the Qwen voice a row plays, its own or one filled in from its link. The old
+    singular pick counts, as it does for `hasSlot`. */
+export function qwenVoiceName(c: Character): string | undefined {
+  const old = (c as { overrideTtsVoice?: { engine?: string; name?: string } | null })
+    .overrideTtsVoice;
+  return c.overrideTtsVoices?.qwen?.name ?? (old?.engine === 'qwen' ? old.name : undefined);
+}
+
+/** Does the row hold a clone, on any engine? The server never replaces one. */
+export const hasClone = (c: Character): boolean =>
+  Object.values(c.overrideTtsVoices ?? {}).some((slot) => slot?.provenance === 'cloned');
+
+interface Node extends PersonSide {
+  /** The character as the window got it, with what it takes from its link filled in. */
   c: Character;
+  /** `row` is the character as its book holds it: what the server decides by. */
+  row: Character;
   /** Home book of this entry — anchor rows use `anchorBookId`, siblings carry
       `sourceBookId` (stamped by GET /series-cast). Empty when unknown (tests /
       a book outside any series); the notLinkedTo guard simply can't fire then. */
   bookId: string;
+  /** The row only borrows its link, so a design first moves it off that voice. */
+  borrows: boolean;
+}
+
+/* The row plays the file of its uuid or link id: a design's, not a My voice or a clone. With no
+   voice of its own it can still do so, through its link. */
+const playsDesign = ({ c }: Node): boolean =>
+  hasSlot(c) && !c.overrideTtsVoices?.qwen?.libraryUuid && !hasClone(c);
+
+/* #6604 — the voice and the marks of one row. `nodes` are its members, the first one its own. */
+function carryVoice(
+  rep: Character,
+  nodes: Node[],
+  hasVoice: (n: Node) => boolean,
+  anchorBookId: string,
+): void {
+  const [first] = nodes;
+  if (nodes.some((n) => n.bookId === first.bookId && hasClone(n.c))) {
+    if (first.bookId === anchorBookId) rep.keepsClone = true;
+    else rep.clonedNoneHere = true;
+    return;
+  }
+  const names = new Set(nodes.map((n) => qwenVoiceName(n.c)).filter(Boolean));
+  if (names.size === 0) return;
+
+  /* A name is a clone's when any row that has it says so. */
+  const cloned = new Set(
+    nodes
+      .filter((n) => n.c.overrideTtsVoices?.qwen?.provenance === 'cloned')
+      .map((n) => qwenVoiceName(n.c)),
+  );
+  /* The server takes a voice for a row without one only from a row that holds it itself. */
+  const offerable = nodes.filter((n) => {
+    const name = qwenVoiceName(n.row);
+    return !!name && !cloned.has(name) && !hasClone(n.row);
+  });
+  const noneHere = !hasVoice(first);
+
+  if (!hasSlot(rep)) {
+    const from = offerable[0] ?? nodes.find((n) => qwenVoiceName(n.c))!;
+    const slot = from.c.overrideTtsVoices?.qwen ?? { name: qwenVoiceName(from.c)! };
+    rep.overrideTtsVoices = { ...rep.overrideTtsVoices, qwen: { ...slot } };
+    if (from.c.ttsEngine) rep.ttsEngine = from.c.ttsEngine;
+  }
+  const carried = qwenVoiceName(rep);
+  if (!carried) return;
+  if (noneHere && offerable.length === 0) {
+    if (nodes.some((n) => hasClone(n.c))) rep.clonedNoneHere = true;
+    else rep.linkedVoiceOnly = true;
+    return;
+  }
+  if (!hasSlot(first.row) && !offerable.some((n) => qwenVoiceName(n.row) === carried)) {
+    if (rep.ttsEngine !== 'qwen') rep.linkedVoiceOnly = true;
+    return;
+  }
+  if (names.size > 1 || cloned.size > 0) {
+    if (noneHere) rep.voicesDifferNoneHere = true;
+  } else if (!nodes.every(hasVoice)) rep.someWithoutVoice = true;
 }
 
 /**
@@ -59,13 +140,28 @@ export function mergeSeriesCast(
   siblings: Character[],
   anchorBookId = '',
 ): Character[] {
-  /* Anchors first so a component's lowest index — its union root — is an
-     anchor member whenever one exists (anchor identity wins). */
+  /* Anchors first, so a row's first node is an anchor whenever it has one. */
+  const own = anchor.map(withoutBorrowedVoice);
+  const siblingRows = new Map<string, Character[]>();
+  for (const c of siblings) {
+    const id = c.sourceBookId ?? '';
+    siblingRows.set(id, [...(siblingRows.get(id) ?? []), withoutBorrowedVoice(c)]);
+  }
+  const nodeOf = (c: Character, bookId: string, bookCast: Character[]): Node => {
+    const row = withoutBorrowedVoice(c);
+    return {
+      c,
+      row,
+      bookId,
+      linkId: writeKey(row, bookCast),
+      nameKeys: nameKeysOf(row),
+      borrows: borrowsVoiceLink(row, bookCast),
+    };
+  };
   const nodes: Node[] = [
-    ...anchor.map((c) => ({ c, bookId: anchorBookId })),
-    ...siblings.map((c) => ({ c, bookId: c.sourceBookId ?? '' })),
+    ...anchor.map((c) => nodeOf(c, anchorBookId, own)),
+    ...siblings.map((c) => nodeOf(c, c.sourceBookId ?? '', siblingRows.get(c.sourceBookId ?? '')!)),
   ];
-  const n = nodes.length;
 
   /* PR #4109 review pass 3 -- two rows the server's group (voice-override-linked `inGroup`)
      keeps apart never share a row here, or the row would carry the decliner's voice onto the
@@ -74,93 +170,161 @@ export function mergeSeriesCast(
      since only the decliner carries the marker and its followers sit on its uuid. The server
      also reads a separation record the client cannot see, so a "Don't reuse" voice whose
      decliner is not in this series cast (an unconfirmed book) still collapses here. */
-  const declinerUuids = new Set(
-    nodes
-      .filter((x) => !!x.c.voiceUuid && (x.c.declinedVoiceFrom ?? []).length > 0)
-      .map((x) => x.c.voiceUuid as string),
-  );
-  const declines = (row: Character, other: Node) =>
-    (!!other.bookId && (row.declinedVoiceFrom ?? []).includes(other.bookId)) ||
-    (!!other.c.voiceUuid && (row.declinedVoiceUuids ?? []).includes(other.c.voiceUuid));
+  /* `as`: the rows as shown, or as the server reads them. */
+  const declinerUuidsOf = (as: 'c' | 'row') =>
+    new Set(
+      nodes
+        .filter((x) => !!x[as].voiceUuid && (x[as].declinedVoiceFrom ?? []).length > 0)
+        .map((x) => x[as].voiceUuid as string),
+    );
+  const declinerUuids = { c: declinerUuidsOf('c'), row: declinerUuidsOf('row') };
+  const declineApart = (a: Node, b: Node, as: 'c' | 'row') =>
+    declines(a[as], b[as], b.bookId) ||
+    declines(b[as], a[as], a.bookId) ||
+    (a[as].voiceUuid !== b[as].voiceUuid &&
+      [a[as].voiceUuid, b[as].voiceUuid].some((u) => !!u && declinerUuids[as].has(u)));
   const keptApart = (a: Node, b: Node) =>
-    declines(a.c, b) ||
-    declines(b.c, a) ||
-    (a.c.voiceUuid !== b.c.voiceUuid &&
-      [a.c.voiceUuid, b.c.voiceUuid].some((u) => !!u && declinerUuids.has(u)));
+    markedDifferent(a, b) || declineApart(a, b, 'c') || declineApart(a, b, 'row');
 
-  /* Union-find; `parent[max] = min` so the root is always the lowest index. A union that
-     would put a kept-apart pair in one component is skipped, checked over both components'
-     members so no third row bridges the pair. */
-  const parent = nodes.map((_, i) => i);
-  const members = nodes.map((_, i) => [i]);
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  const union = (a: number, b: number) => {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra === rb) return;
-    if (members[ra].some((x) => members[rb].some((y) => keptApart(nodes[x], nodes[y])))) return;
-    const [lo, hi] = [Math.min(ra, rb), Math.max(ra, rb)];
-    parent[hi] = lo;
-    members[lo].push(...members[hi]);
+  /* The rows up a character's link chain that are here, nearest first. A loop ends it. */
+  const chainUp = (from: Node): Node[] => {
+    const out: Node[] = [];
+    for (let at: Node | undefined = from; at; ) {
+      const link: Character['matchedFrom'] = at.row.matchedFrom;
+      const id: string = link?.characterId ?? at.row.id;
+      at = link?.bookId
+        ? nodes.find((n) => n.bookId === link.bookId && n.row.id === id)
+        : undefined;
+      if (!at || at === from || out.includes(at)) break;
+      out.push(at);
+    }
+    return out;
+  };
+  /* By character, so that `asDesigned` finds the chain of the row it was made from. */
+  const chains = new Map(nodes.map((n) => [n.c, chainUp(n)]));
+  const chainOf = (n: Node) => chains.get(n.c)!;
+  const same = (a: Node, b: Node) => samePerson(a, b, chainOf);
+  /* A row speaks through a voice of its own, or through a link that leads to one. */
+  const hasVoice = (n: Node) => hasSlot(n.c) || chainOf(n).some((x) => hasSlot(x.c));
+
+  /* Quadratic, but the nodes are one series' cast rendered on modal open, not a hot loop. */
+  const rows: Node[][] = [];
+  for (const node of nodes) {
+    const row = rows.find((r) => same(r[0], node) && !r.some((m) => keptApart(m, node)));
+    if (row) row.push(node);
+    else rows.push([node]);
+  }
+
+  /* A row that only borrows its link leaves it, and the voice it had there, when it is designed. */
+  const asDesigned = (n: Node): Node =>
+    n.borrows ? { ...n, linkId: n.row.id, row: { ...n.row, voiceUuid: undefined } } : n;
+  const apart = (from: Node, to: Node) => markedDifferent(from, to) || declineApart(from, to, 'row');
+
+  /* Would an approve that starts at `from`, with a new design or without, write `to`? */
+  const reaches = (from: Node, to: Node) => {
+    /* The design of `from` moves such a row off their one voice, and off its link too. */
+    const moved = !!to.row.voiceUuid && to.row.voiceUuid === from.row.voiceUuid;
+    return [from, asDesigned(from)].some(
+      (f) => !apart(f, to) && (same(f, to) || (moved && same(f, asDesigned(to)))),
+    );
   };
 
-  /* Pass 1 — union by write key. Every earlier holder of the key is tried,
-     since a kept-apart pair can leave the key's rows in more than one component. */
-  const siblingCasts = new Map<string, Character[]>();
-  for (const c of siblings) {
-    const id = c.sourceBookId ?? '';
-    siblingCasts.set(id, [...(siblingCasts.get(id) ?? []), c]);
-  }
-  const castOf = (i: number) =>
-    i < anchor.length ? anchor : siblingCasts.get(nodes[i].bookId)!;
-  const keyHolders = new Map<string, number[]>();
-  for (let i = 0; i < n; i += 1) {
-    const k = writeKey(nodes[i].c, castOf(i));
-    const prev = keyHolders.get(k) ?? [];
-    for (const j of prev) union(j, i);
-    keyHolders.set(k, [...prev, i]);
-  }
+  /* The first design of a row with an old "Don't reuse" mark separates it, and takes along the rows
+     on its link id (its own id, when it only borrowed one): in its own book, and in a book where one
+     of them is linked to it. */
+  const rawLinkId = ({ row }: Node) => row.voiceId ?? row.id;
+  const goesAlong = (n: Node, to: Node): boolean => {
+    const from = asDesigned(n);
+    if (!n.row.declinedVoiceFrom?.length || rawLinkId(to) !== from.linkId) return false;
+    if (to.bookId === n.bookId) return !apart(from, to);
+    return nodes.some(
+      (x) => x.bookId === to.bookId && rawLinkId(x) === from.linkId && chainOf(x).includes(n),
+    );
+  };
 
-  /* Pass 2 — union by name/alias identity (respects notLinkedTo, skips buckets).
-     Quadratic, but n is one series' cast rendered on modal open, not a hot loop. */
-  const identityOf = (node: Node): CharacterIdentity => ({
-    bookId: node.bookId,
-    characterId: node.c.id,
-    name: node.c.name,
-    aliases: node.c.aliases,
-    notLinkedTo: node.c.notLinkedTo,
+  /* #6597 -- the row that left `n` behind on the file of `uuid`: up her link chain, or that of the
+     character she shares with on purpose, one who has a voice on another file. Nobody left a row
+     that has no slot on the file: one with no slot, or on a My voice. A row with a voice of
+     her own ends the walk, and a book that is not here tells nothing. The window's design of a row
+     on a My voice is not leaving (`designUuid`, which the types do not list). */
+  const leftBy = (n: Node, uuid: string): Node | undefined => {
+    if (!hasSlot(n.row) || n.row.overrideTtsVoices?.qwen?.libraryUuid) return undefined;
+    const { sharedVoiceId, voiceId, id } = n.row;
+    const shares = !!sharedVoiceId && sharedVoiceId === voiceId && sharedVoiceId !== id;
+    const host = shares
+      ? nodes.find((x) => x.row.id === sharedVoiceId && hasSlot(x.row) && x.row.voiceUuid === uuid)
+      : undefined;
+    for (const x of chainOf(host ?? n)) {
+      const slot = x.row.overrideTtsVoices?.qwen as { libraryUuid?: string; designUuid?: string } | undefined;
+      if (!hasSlot(x.row)) continue;
+      if (slot?.designUuid === uuid) return undefined;
+      if (x.row.voiceUuid !== uuid || slot?.libraryUuid) return x;
+      if (x.row.ownVoiceId && x.row.ownVoiceId === x.row.voiceId) return undefined;
+    }
+    return undefined;
+  };
+
+  /* Would a new design for `n` change what `to` plays? With a uuid it writes that uuid's file,
+     for everybody on it: no mark counts there, but a row that left the share is moved off first, and
+     so is one who was left behind, unless `n` was left by the same character or is the same person.
+     Without one the row gets a uuid together with the same person's rows on its link id. A row that left the
+     share and that `n` follows is one group with it, and gets the new voice too. When `n` itself
+     left the share, it keeps the uuid of its own voice, for the rows linked to it. */
+  const designChanges = (n: Node, to: Node): boolean => {
+    if (!playsDesign(to)) return false;
+    const from = asDesigned(n);
+    const { voiceUuid, voiceId, ownVoiceId } = to.row;
+    const left = !!ownVoiceId && ownVoiceId === voiceId;
+    const oneGroup = left && chainOf(n).includes(to);
+    const kept = n.borrows && hasSlot(n.row) ? n.row.voiceUuid : undefined;
+    if (kept && to.c.voiceUuid === kept && chainOf(to).includes(n)) return true;
+    const onUuid = from.row.voiceUuid;
+    if (onUuid) {
+      if (to.c.voiceUuid !== onUuid) return false;
+      if (oneGroup || !hasSlot(to.row)) return true;
+      return !left && (leftBy(n, onUuid) === leftBy(to, onUuid) || same(from, to));
+    }
+    if (voiceUuid) return false;
+    if (goesAlong(n, to)) return true;
+    if (to.linkId !== from.linkId) return false;
+    return oneGroup || (!to.borrows && !apart(from, to) && same(from, to));
+  };
+  /* `changed`, with the rows that have no voice of their own and speak through a changed one. */
+  const withFollowers = (changed: Set<Node>): Set<Node> => {
+    const follows = (n: Node) => {
+      if (changed.has(n) || hasSlot(n.row) || hasClone(n.c)) return false;
+      const at = chainOf(n).find((x) => changed.has(x) || hasSlot(x.row));
+      return !!at && changed.has(at);
+    };
+    return new Set([...changed, ...nodes.filter(follows)]);
+  };
+
+  const idCount = new Map<string, number>();
+  for (const [{ c }] of rows) idCount.set(c.id, (idCount.get(c.id) ?? 0) + 1);
+
+  /* Build one row per person. The first node's identity wins; every other member folds its
+     line count + (if the rep lacks one) its persona in. Fresh copies — never mutate the
+     source objects. */
+  return rows.map((row) => {
+    const [first] = row;
+    const rep: Character = { ...first.c, lines: 0, members: row.map((n) => n.c) };
+    for (const { c } of row) {
+      rep.lines = (rep.lines ?? 0) + (c.lines ?? 0);
+      if (!rep.voiceStyle && c.voiceStyle) rep.voiceStyle = c.voiceStyle;
+    }
+    carryVoice(rep, row, hasVoice, anchorBookId);
+    const others = (changed: (n: Node) => boolean): Character[] | undefined => {
+      const all = withFollowers(new Set(nodes.filter(changed)));
+      const out = nodes.filter((n) => all.has(n) && !row.includes(n));
+      return out.length > 0 ? out.map((n) => n.c) : undefined;
+    };
+    rep.alsoReaches = others((n) => !hasClone(n.c) && (n === first || reaches(first, n)));
+    rep.designReaches = others((n) => (n === first ? playsDesign(n) : designChanges(first, n)));
+    /* An anchor row keeps the plain id. */
+    rep.rowKey =
+      nodes.indexOf(first) >= anchor.length && idCount.get(rep.id)! > 1
+        ? `${rep.sourceBookId}::${rep.id}`
+        : rep.id;
+    return rep;
   });
-  for (let i = 0; i < n; i += 1) {
-    for (let j = i + 1; j < n; j += 1) {
-      if (find(i) === find(j)) continue;
-      if (sameCharacterByNameAlias(identityOf(nodes[i]), identityOf(nodes[j]))) union(i, j);
-    }
-  }
-
-  /* Build one row per component. The first node seen for a root is the root
-     itself (lowest index = anchor-most/earliest), so its identity wins; every
-     other member folds its line count + (if the rep lacks one) its Qwen voice
-     in. Fresh copies — never mutate the source objects. */
-  const order: number[] = [];
-  const repByRoot = new Map<number, Character>();
-  for (let i = 0; i < n; i += 1) {
-    const root = find(i);
-    const node = nodes[i];
-    const rep = repByRoot.get(root);
-    if (!rep) {
-      repByRoot.set(root, { ...node.c, lines: node.c.lines ?? 0 });
-      order.push(root);
-      continue;
-    }
-    rep.lines = (rep.lines ?? 0) + (node.c.lines ?? 0);
-    const repQwen = rep.overrideTtsVoices?.qwen;
-    const cQwen = node.c.overrideTtsVoices?.qwen;
-    if (!repQwen && cQwen) {
-      rep.overrideTtsVoices = { ...(rep.overrideTtsVoices ?? {}), qwen: cQwen };
-      if (node.c.ttsEngine) rep.ttsEngine = node.c.ttsEngine;
-    }
-    if (!rep.voiceStyle && node.c.voiceStyle) rep.voiceStyle = node.c.voiceStyle;
-  }
-
-  return order.map((root) => repByRoot.get(root)!);
 }

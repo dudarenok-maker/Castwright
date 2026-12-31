@@ -36,7 +36,7 @@ export function saveCastBeforeAssign(
 export function saveVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
-  opts: { bookId: string; scope?: 'book' },
+  opts: { bookId: string; scope?: 'book'; characterId?: string },
 ): (dispatch: AppDispatch, getState: () => RootState) => Promise<boolean> {
   return async (dispatch, getState) => {
     if (!(await dispatch(saveCastBeforeAssign(opts.bookId)))) {
@@ -55,6 +55,7 @@ export function saveVoiceOverride(
 export function markRenderedChaptersStale(
   characterId: string,
   characterName: string,
+  opts?: { lostVoice?: boolean },
 ): (dispatch: AppDispatch, getState: () => RootState) => void {
   return (dispatch, getState) => {
     const chapterIds = renderedChaptersForCharacter(
@@ -62,7 +63,8 @@ export function markRenderedChaptersStale(
       getState().chapters?.chapters ?? [],
     );
     if (chapterIds.length > 0) {
-      dispatch(uiActions.setStaleAudio({ characterId, characterName, chapterIds }));
+      const bookId = getState().loadedBook?.loadedBookId ?? undefined;
+      dispatch(uiActions.setStaleAudio({ characterId, characterName, chapterIds, bookId, ...opts }));
     }
   };
 }

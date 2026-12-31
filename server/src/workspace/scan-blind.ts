@@ -30,7 +30,7 @@
    began while it walked (the two walkers that take each book's book-op inside
    the walk, the cast fan-out `forEachMatchingCastCharacter` and the DELETE's
    `clearLibraryVoiceReferences`, instead re-list after a mid-walk move and
-   refuse only for an in-scope, confirmed book no per-book step handled:
+   refuse only for an in-scope book no per-book step handled:
    move-relist.ts), and when a listed book folder is
    gone by the time it is read. A folder moved outside the server (Explorer, a sync client) raises
    no epoch and is still not detected.
@@ -50,11 +50,14 @@ export const SCAN_BLIND_MESSAGE =
 export class ScanBlindError extends Error {
   /** Server-log-only specifics (e.g. `cannot list <absolute path>`). Never send to a client. */
   readonly detail: string;
+  /** The book whose file could not be read, when the walk knows it. A title, safe to send. */
+  readonly bookTitle?: string;
 
-  constructor(detail: string, options?: { cause?: unknown }) {
+  constructor(detail: string, options?: { cause?: unknown; bookTitle?: string }) {
     super(SCAN_BLIND_MESSAGE, options);
     this.name = 'ScanBlindError';
     this.detail = detail;
+    this.bookTitle = options?.bookTitle;
   }
 }
 

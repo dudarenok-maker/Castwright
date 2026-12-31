@@ -18,6 +18,7 @@ import './load-env.js';
    fires after this call, so every line in logs/server.log is stamped. */
 import { installTimestamps } from './logger.js';
 import { resolveRunDir, resolveLanCertPaths, resolveLogDir } from './app-dirs.js';
+import { releasesDirToPrune } from './upgrade/paths.js';
 installTimestamps();
 
 /* Install crash handlers ASAP — right after console is timestamp-patched — so a
@@ -36,12 +37,12 @@ import { describeCertlessHttpBind, selectBindHost } from './bind-host.js';
 installCrashHandlers();
 installExitLogging();
 
-import { createServer as createHttpServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app } from './app.js';
 import { createLanHttpsServer } from './proxy-protocol.js';
+import { createAppHttpServer } from './app-http-server.js';
 import { lanExposureWarning } from './lan-safety.js';
 import { ensureLanAuthToken } from './lan-auth.js';
 import { setLanRuntime } from './lan-runtime.js';
@@ -66,6 +67,7 @@ import { replayAllRestructureEditsJournals } from './workspace/restructure-edits
 import { sweepStaleStaging } from './workspace/portable-staging.js';
 import { sweepOrphanVariantFiles, sweepStaleDesignStaging } from './routes/qwen-voice.js';
 import { repairDuplicateBookIds } from './workspace/duplicate-bookid-sweep.js';
+import { pickUpAnalysisCache } from './workspace/analysis-cache-pickup.js';
 import { loadRepairedBookGate } from './workspace/repaired-book-gate.js';
 import { resetOrphanedQueueEntries } from './workspace/queue-boot.js';
 import { initDeviceTotalVram, getDeviceTotalVramMb } from './gpu/device-total.js';
@@ -107,6 +109,7 @@ import {
 import { enforceSingleSidecarOwner, releaseSidecarOwnership } from './tts/sidecar-owner.js';
 import { killLiveInstallChildren } from './tts/install-bootstrap-shared.js';
 import { ensureCoquiTextSplitPackages } from './tts/coqui-extras-autoinstall.js';
+import { ensureWhisperGpuLibraryAfterBoot } from './tts/whisper-gpu-notice.js';
 import { runAutoRevert } from './gpu/auto-revert.js';
 import { detectQwenInstallStateOnDisk } from './tts/qwen-install-detect.js';
 import { detectCoquiInstallStateOnDisk } from './tts/coqui-install-detect.js';
@@ -244,12 +247,25 @@ export { bootParkWithoutRuntime, bootParkForPythonRebuild };
     starts Coqui exactly as before. Once shutdown has begun (the reaper kills the
     install, so `ensure` returns), the supervisor is NOT started: `stop()` has
     already run, and `start()` would clear its stopped flag and spawn a sidecar
-    that nothing is left to stop (#4961 N6). */
+    that nothing is left to stop (#4961 N6).
+    #6319 — Whisper's graphics card library follows, however this ends, and then
+    every later runtime job; the start never waits for it. */
 export async function bootStartSidecarAfterCoquiExtras(
   supervisor: Pick<SidecarSupervisor, 'start'> &
     Partial<Pick<SidecarSupervisor, 'parked' | 'unparkAndStart'>>,
   ensure: BootExtras,
   isShuttingDown: () => boolean = () => false,
+): Promise<void> {
+  await ensureWhisperGpuLibraryAfterBoot(
+    () => startSidecarAfterExtras(supervisor, ensure, isShuttingDown),
+    isShuttingDown,
+  );
+}
+
+async function startSidecarAfterExtras(
+  supervisor: Parameters<typeof bootStartSidecarAfterCoquiExtras>[0],
+  ensure: BootExtras,
+  isShuttingDown: () => boolean,
 ): Promise<void> {
   /* #433 — called before anything is awaited, so its park is in place by the
      time this function first yields. */
@@ -378,6 +394,13 @@ async function main(): Promise<void> {
      not at module scope, so importing this module (index.test.ts) creates no folder. */
   enableFatalErrorReports(resolve(resolveLogDir(repoRoot), 'node-reports'));
   ensureWorkspace();
+
+  /* #6599 — copy the analysis cache of an older install into the library.
+     AWAITED, and first: before anything reads the cache, and before the upgrade
+     coordinator below prunes the old releases it is copied from. Never throws. */
+  await pickUpAnalysisCache(repoRoot, {
+    readLastRunVersion: async () => (await readUserSettings()).lastSeenAppVersion,
+  });
 
   /* #3711 — drop portable-bundle staging left behind by a crashed import. AWAITED,
      and before either listenWithAutoRebind() call below, so it finishes before the
@@ -633,6 +656,7 @@ async function main(): Promise<void> {
             // _sample_card) to runAutoRevert's own RevertDevice — undefined
             // stays undefined (an older breadcrumb), never coerced to [].
             devices: trip.devices?.map((d) => ({ idx: d.idx, uuid: d.uuid, freeMb: d.free_mb })),
+            ramLimit: trip.ramLimit,
           },
           { resetAndRespawn: () => sidecarSupervisor!.resetAndRespawn() },
         );
@@ -740,11 +764,8 @@ async function main(): Promise<void> {
      running any schema migration, records the new version, and flags the
      what's-new banner. AWAITED before listen so no request hits half-migrated
      data; the inner .catch keeps a backup/IO error from blocking startup (the
-     coordinator is idempotent and retries next boot). releasesDir is the parent
-     of repoRoot ONLY in a versioned-dir install (repoRoot == releases/vX.Y.Z),
-     else null — so prune is a no-op in a dev checkout. */
-  const releasesParent = dirname(repoRoot);
-  const releasesDir = basename(releasesParent) === 'releases' ? releasesParent : null;
+     coordinator is idempotent and retries next boot). releasesDir is null
+     outside a versioned-dir install, so prune deletes nothing there. */
   await runUpgradeCoordinator({
     appVersion: getAppVersion(),
     workspaceRoot: WORKSPACE_ROOT,
@@ -752,7 +773,7 @@ async function main(): Promise<void> {
     userSettingsPath: USER_SETTINGS_PATH,
     readLastSeenAppVersion: async () => (await readUserSettings()).lastSeenAppVersion,
     writeMeta: writeUpgradeMeta,
-    releasesDir,
+    releasesDir: releasesDirToPrune(repoRoot),
     log: (m) => console.log(m),
   })
     .then((r) => {
@@ -832,7 +853,7 @@ async function main(): Promise<void> {
       autoRebind,
     });
   } else {
-    const server = createHttpServer(app);
+    const server = createAppHttpServer(app);
     listenWithAutoRebind(server, {
       startPort: PORT,
       host: bindHost,

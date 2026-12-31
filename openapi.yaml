@@ -2510,6 +2510,14 @@ paths:
                 modelKey: { type: string }
                 preview: { type: boolean }
                 emotion: { type: string }
+                moveOffUnreadable:
+                  type: boolean
+                  description: |
+                    #6601 -- sent by the series re-voice window. When a book of the series cannot
+                    be read and may use the voice this base design would overwrite, the character
+                    (with the rows that follow it) first moves to a copy, so that book's voice file
+                    is left as it is. Without it such a design answers 500 and names the book
+                    (#6429). No effect on a variant or a preview.
       responses:
         '200':
           description: The designed voice
@@ -2521,7 +2529,7 @@ paths:
                   castVoices:
                     type: array
                     items: { $ref: '#/components/schemas/CastVoice' }
-                    description: "#6259 — the voices of the book's rows after an emotion variant was recorded. No other design carries it. Absent when they could not be read back."
+                    description: "#6259, #6429 — the voices of the book's rows after the design: an emotion variant was recorded, or other rows moved onto a copy of the voice they keep. Absent for a preview, and when the rows could not be read back."
         '400':
           description: persona, sampleVoiceId, modelKey or emotion missing/invalid
         '404':
@@ -2573,7 +2581,13 @@ paths:
           description: The promoted voice and its audition URL
           content:
             application/json:
-              schema: { type: object }
+              schema:
+                type: object
+                properties:
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "#6429 — the voices of the book's rows after Keep, which may have moved other rows. Absent when they could not be read back."
         '400':
           description: previewVoiceId, sampleVoiceId or modelKey missing/invalid
         '404':
@@ -3553,6 +3567,12 @@ paths:
         row is written with `scope: 'book'` + `bookId`: the path parameter is
         then a character id, and only that row of that book is written.
 
+        When a Qwen voice is written and the request names `characterId`
+        (#6609), a row that is not the same person as that character is passed
+        over, also when it has the same `voiceId`. If the character is linked
+        and had a Qwen voice, so is a row that plays another Qwen voice, the
+        character she is linked to included.
+
         When a repaired book (#3713) is in scope (the series for `scope:
         'series'`, any gated book for the workspace-wide walk), whether or
         not a voice match would write it, and the request lacks the current
@@ -3590,6 +3610,29 @@ paths:
                     scope, or the one book of `scope: 'book'`. Required for
                     both. With `book` or `workspace` it also names the book whose
                     `castVoices` the answer carries (#6259).
+                characterId:
+                  type: string
+                  description: |
+                    The character of `bookId` the write starts at (#6604).
+                    Two characters of a book can be on one voice id, and a
+                    character marked "Not the same character" as this one, or
+                    kept apart from it by "Don't reuse", is not written. Left
+                    out, or not in that book: the first of its characters on
+                    the voice id. Not read with `scope: 'book'`, where the
+                    path parameter names the character.
+                voiceBefore:
+                  description: |
+                    The Qwen voice `characterId` had before the first change
+                    that has not reached the series yet, null for none (#6609):
+                    the rows that play it change with her. Left out: her voice
+                    as it is on disk. Not read with `scope: 'book'` or without
+                    `characterId`.
+                  oneOf:
+                    - type: object
+                      properties:
+                        voiceUuid: { type: string }
+                        libraryUuid: { type: string }
+                    - type: 'null'
       responses:
         '204':
           description: >-
@@ -3668,8 +3711,8 @@ paths:
       description: |
         Name/alias-aware series voice write used by the rebaseline approve
         (plan 122). Writes the override to every member book of the
-        character's group. 207 when any book failed; the other books' writes
-        stand. A book with a consented cloned voice on a targeted row is
+        character's group. 207 when any book failed, or a book that is or may
+        be in the series cannot be read; the other books' writes stand. A book with a consented cloned voice on a targeted row is
         refused whole and reported with `reason: clone_protected`.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
@@ -3694,7 +3737,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LinkedVoiceOverrideResponse' }
         '207':
-          description: At least one book failed; see the failed entries
+          description: At least one book failed (see failed) or could not be read (see unreadableBooks)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LinkedVoiceOverrideResponse' }
@@ -3703,7 +3746,7 @@ paths:
         '404':
           description: Book or character not found
         '409':
-          description: Source book has no cast yet, or a repaired book needs a reload (book_repaired_reload)
+          description: Source book has no cast yet or its cast cannot be read, or a repaired book needs a reload (book_repaired_reload)
 
   # --- Voice library (fs-38 Wave 1) --------------------------------
   /api/voice-library:
@@ -3813,16 +3856,24 @@ paths:
       summary: Remove a voice library entry
       operationId: deleteVoiceLibraryEntry
       description: |
-        Refuses to delete a voice that is currently assigned to a
-        confirmed cast unless `confirm=1` is passed, surfacing the
-        blocking usage so the client can warn the user first.
+        Refuses to delete a voice that a character uses, in any book (also
+        one whose cast is not confirmed, or that waits to be analysed again),
+        and answers 409 with every such character, so the client can warn the
+        user first. The yes is `confirm=1` with the `usageDigest` of that
+        answer. When the characters have changed since, or `confirm=1` comes
+        without a digest, nothing is changed and the current list is sent.
       parameters:
         - { in: path, name: voiceUuid, required: true, schema: { type: string } }
         - in: query
           name: confirm
           required: false
           schema: { type: string, enum: ['1'] }
-          description: Pass '1' to delete despite in-use warnings.
+          description: Pass '1' to delete a voice that is in use. Needs `usageDigest`.
+        - in: query
+          name: usageDigest
+          required: false
+          schema: { type: string }
+          description: The `usageDigest` of the 409 that is being answered.
       responses:
         '200':
           description: |
@@ -3862,18 +3913,26 @@ paths:
           description: No library entry with that voiceUuid
         '409':
           description: |
-            Voice is assigned to one or more confirmed casts; retry with confirm=1 (`{ usage }`).
-            Or (#5426) `{ error, code: scan_blind }`: a book folder could not be listed, so the server
-            could not tell whether a book still uses the voice and refused the delete before erasing
-            anything. `error` is a fixed sentence that carries no path. The failure is transient and
-            the request is safe to repeat: there is nothing to do but retry.
+            A character uses the voice (`{ usage, usageDigest }`); retry with `confirm=1` and that
+            `usageDigest`. `listChanged` is set when a digest was sent and the list is another now.
+            Or (#5426) `{ error, code: scan_blind }`: the server could not tell whether a book still
+            uses the voice, and refused the delete before erasing anything. `error` is a fixed
+            sentence that carries no path. When a folder could not be listed, a retry is all there is
+            to do. When one book could not be read, `error` names it (its folder's name when its
+            state.json is what is damaged) and says whether to retry or how to repair it (#6610).
           content:
             application/json:
               schema:
                 oneOf:
                   - type: object
-                    required: [usage]
+                    required: [usage, usageDigest]
                     properties:
+                      usageDigest:
+                        type: string
+                        description: Names the listed characters. Send it back with `confirm=1`.
+                      listChanged:
+                        type: boolean
+                        description: The `usageDigest` that was sent named another list.
                       usage:
                         type: array
                         items:
@@ -3894,6 +3953,16 @@ paths:
                               properties:
                                 voiceUuid: { type: string }
                                 name: { type: string }
+                            viaLink:
+                              type: object
+                              required: [bookId, characterId]
+                              description: |
+                                Present when the character has no such voice of her own and plays it
+                                through her link to this one, who is listed too. The delete changes
+                                nothing on her: she plays what her link then gives (#6610).
+                              properties:
+                                bookId: { type: string }
+                                characterId: { type: string }
                   - type: object
                     required: [error, code]
                     properties:
@@ -4121,6 +4190,41 @@ paths:
                     for the cloned-voice wrong-engine 409 guard below; when absent
                     the guard falls back to the persisted account default
                     (`getResolvedTtsModelKey()`).
+                confirm:
+                  type: object
+                  description: |
+                    #4948 (plan 312) — opts into the asking mode. Without it the
+                    answers and writes are unchanged. With it (`{}` included) the
+                    server asks (409 `confirm_needed`) before it replaces a voice or
+                    moves the character to Qwen, writes `ttsEngine` and `voiceState`
+                    together with the voice, clears `matchFactors`, and answers the
+                    saved `character`. A character on an engine that cannot play the
+                    voice is moved to Qwen rather than refused.
+                  properties:
+                    replace:
+                      type: boolean
+                      description: Answers `replace` - a designed voice or another My voice may be replaced.
+                    switchEngine:
+                      type: boolean
+                      description: Answers `switch_engine` - the character may be moved to Qwen.
+                    series:
+                      type: string
+                      enum: [book, all]
+                      description: |
+                        Answers `series` - only this book, or all books in the series.
+                        `book` separates this character from the same person in the other
+                        books ("Don't reuse"). `all` gives the voice to this character and to
+                        every book listed `differs` (a `same` row gets the shared ids only;
+                        `kept_different`, `not_confirmed` and `other_language` books are left
+                        alone), all of them or none.
+                    seriesDigest:
+                      type: string
+                      description: |
+                        The `seriesDigest` of the `confirm_needed` answer being answered. When
+                        the picked character's voice has changed since, nothing is written and
+                        every question is asked again. `series` `all` must send it: without it,
+                        or when the listed books or the voices to be replaced have changed,
+                        the same happens.
       responses:
         '200':
           description: Character's overrideTtsVoices slot(s) updated
@@ -4131,6 +4235,25 @@ paths:
                 required: [updated, written]
                 properties:
                   updated: { type: integer }
+                  character:
+                    allOf:
+                      - { $ref: '#/components/schemas/Character' }
+                    description: The row as written. Only with `confirm`.
+                  books:
+                    type: array
+                    description: |
+                      The picked book first. With `confirm.series` `all`, one entry per book:
+                      `assigned` got the voice, `unchanged` already had it, `follows` is not
+                      written but borrows the voice from the picked character, `left_alone` is
+                      as before. With `book`, only when later books borrow the voice: the
+                      picked book and those, as `follows`.
+                    items:
+                      type: object
+                      required: [bookId, title, outcome]
+                      properties:
+                        bookId: { type: string }
+                        title: { type: string }
+                        outcome: { type: string, enum: [assigned, unchanged, follows, left_alone] }
                   written:
                     type: array
                     items: { type: string, enum: [qwen, coqui] }
@@ -4183,10 +4306,33 @@ paths:
                       never a 409 (see the cloned-voice per-engine-readiness 409
                       below, which blocks on the ROUTED engine instead of warning
                       about the other one).
+        '400':
+          description: |
+            `bookId` or `characterId` missing, `confirm` not an object, or
+            `confirm.series` other than `book` or `all`.
         '404':
           description: No library entry, book, or character matching the request
         '409':
           description: |
+            With `confirm` only: `code: confirm_needed` (an answer is missing;
+            `needs`, `engine` and `seriesBooks` say which; nothing was written),
+            `code: voice_files_missing` (a designed or imported voice's Qwen file
+            is gone), `code: book_busy` (an analysis or voice design is running
+            for the book) or `code: scan_blind` (the other books could not be read
+            in full; safe to repeat). The engine refusal below then does not apply: the server
+            asks to switch instead.
+
+            With `confirm`, and no `code`: a `state.json` that cannot be read, with no
+            usable backup, in a folder the series uses refuses the request and names the
+            folder relative to the library. One in any other folder is passed over.
+
+            With `confirm.series` `all` the whole request is refused, naming the book,
+            when any book of the plan has a running analysis or design (`book_busy`), a
+            cast that cannot be read (`scan_blind`), no book id, or a clone that cannot
+            be made ready there; `code: book_repaired_reload` for a repaired book not
+            reloaded yet; and, with no `code`, when the series changed while the voice
+            was being assigned (try again) or a book of the plan is gone.
+
             The entry's consent has been revoked, or (cloned entries only) the
             character would route to an engine that isn't clone-capable — cloned
             voices render on Qwen or Coqui XTTS v2, never on a third engine — or
@@ -4206,6 +4352,51 @@ paths:
                 required: [error]
                 properties:
                   error: { type: string }
+                  code: { type: string, enum: [confirm_needed, voice_files_missing, book_busy, scan_blind, book_repaired_reload] }
+                  needs:
+                    type: array
+                    items: { type: string, enum: [replace, switch_engine, series] }
+                  engine:
+                    type: string
+                    enum: [kokoro, qwen, coqui, gemini, piper]
+                    description: The engine the character renders on now.
+                  seriesDigest:
+                    type: string
+                    description: "With `confirm_needed`: names what was asked. Send it back as `confirm.seriesDigest`."
+                  listChanged:
+                    type: boolean
+                    description: "With `confirm_needed`: what `confirm.seriesDigest` named is out of date."
+                  picked:
+                    type: object
+                    description: "With `confirm_needed`: the picked character alone, as it is now."
+                    required: [hasVoice, switchEngine]
+                    properties:
+                      hasVoice:
+                        type: boolean
+                        description: It holds a voice that this one would replace.
+                      switchEngine:
+                        type: boolean
+                        description: It would be moved to Qwen.
+                      overrideTtsVoices:
+                        { $ref: '#/components/schemas/Character/properties/overrideTtsVoices' }
+                  seriesBooks:
+                    type: array
+                    description: The other books of the series that hold the same person, one entry per book.
+                    items:
+                      type: object
+                      required: [bookId, title, state, replaces, switchEngine, borrows]
+                      properties:
+                        bookId: { type: string }
+                        title: { type: string }
+                        state:
+                          type: string
+                          enum: [not_confirmed, other_language, kept_different, same, differs]
+                        replaces:
+                          type: string
+                          nullable: true
+                          enum: [designed, my_voice, clone, null]
+                        switchEngine: { type: boolean }
+                        borrows: { type: boolean }
     delete:
       summary: Remove a library voice's assignment from one character
       operationId: unassignVoiceLibraryEntry
@@ -4630,34 +4821,48 @@ paths:
 
   /api/books/{bookId}/export/portable:
     get:
-      summary: Stream the portable book bundle (plan 75)
+      summary: Download the portable book bundle (plan 75)
       operationId: exportPortableBook
       description: |
-        Plan 75 — returns a single `.zip` containing every artifact needed
-        to re-create the book on another machine: `state.json` +
-        manuscript file + every chapter's audio + cover image +
-        change-log + a `MANIFEST.json` envelope with schemaVersion +
-        hashes. Excludes the private `listen-progress.json` and any
+        Plan 75 — returns a single `.zip` backup of one book:
+        `state.json`, the manuscript file, each chapter's audio with its
+        segments and peaks, the cover, the change log, the restructured
+        chapter bodies (`manuscript-hints.json`), the cast files, the
+        text corrections (`manuscript-edits.json`) and a `MANIFEST.json`
+        envelope with schemaVersion and sha256 hashes of `state.json`,
+        the manuscript and the cover. Voice files and voice samples are
+        not in it. Excludes the private `listen-progress.json` and any
         `.previous.*` rollback files.
 
-        Internal layout:
+        Internal layout (entry names are relative to the root of the zip):
         ```
-        portable-book/
-          MANIFEST.json
-          state.json
-          manuscript.<ext>
-          cover.<ext>           (optional)
-          change-log.json       (optional)
-          audio/
-            <slug>.mp3
-            <slug>.peaks.json
-            <slug>.segments.json
+        MANIFEST.json
+        state.json
+        manuscript.<ext>
+        cover.jpg             (optional)
+        change-log.json       (optional)
+        manuscript-hints.json (optional)
+        cast.json             (optional)
+        cast-id-history.json  (optional)
+        cast-merges.json      (optional)
+        cast-merge-suggestions.json (optional)
+        cast-reuse-carryover.json   (optional)
+        manuscript-edits.json (optional — the text corrections)
+        audio/
+          <chapter-slug>.mp3         (or .m4a / .ogg, mirroring disk)
+          <chapter-slug>.segments.json
+          <chapter-slug>.peaks.json  (when present)
         ```
 
         Response `Content-Disposition` carries an `attachment` filename
         of `<book-title-slug>.portable.zip`. The bytes are
         byte-deterministic across runs for a fixed input (MANIFEST
         `exportedAt` aside).
+
+        The server also keeps a copy in the book's `exports/` folder. When
+        the cast was confirmed but the bundle has no `cast.json`, the
+        download is still served, no copy is written (an earlier one stays
+        as it was) and `X-Backup-Missing-Cast` is set.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       responses:
@@ -4667,11 +4872,28 @@ paths:
             Content-Disposition:
               schema: { type: string }
               description: 'attachment; filename="<slug>.portable.zip"'
+            X-Backup-Missing-Cast:
+              schema: { type: string, enum: [older-copy-kept, no-older-copy] }
+              description: >-
+                Present only when the bundle lacks a confirmed cast. Says
+                whether an earlier copy was on disk and was kept.
           content:
             application/zip:
               schema: { type: string, format: binary }
         '404':
           description: Book not found
+        '409':
+          description: >-
+            An interrupted chapter change of this book could not be finished
+            first. No bundle was built; try again in a moment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, message]
+                properties:
+                  error: { type: string, enum: [restructure_pending] }
+                  message: { type: string }
         '500':
           description: Build failed (manuscript missing, etc.)
 
@@ -4684,7 +4906,9 @@ paths:
         field carrying a `.zip` bundle produced by
         `GET /api/books/:bookId/export/portable`. The MANIFEST.json
         envelope must declare a `schemaVersion` this server understands
-        (currently 1).
+        (currently 1). The upload limit is 4 GB (413 above it); the file
+        is held on disk, not in memory, and the server allows one hour
+        for a request to arrive.
 
         Conflict handling (when a book directory already exists at the
         author/series/title path the bundle's state.json declares):
@@ -4695,13 +4919,29 @@ paths:
                                 imported bundle's state.json is rewritten
                                 with the new title and bookId so the
                                 library scan picks up a distinct entry.
-        - `overwrite` — writes into the existing directory, preserving
-                        files not in the bundle (e.g. the user's
-                        listen-progress.json).
-        - `fail`      — returns 409 without touching disk.
+        - `overwrite` — writes into the existing directory, which keeps
+                        its bookId, replacing files by path. Each chapter the
+                        bundle carries audio for has its take replaced whole.
+                        Other files not in the bundle are left in place (the
+                        user's listen-progress.json survives), with these
+                        exceptions. A local manuscript-hints.json the bundle
+                        does not carry is deleted. A bundle with cast.json or
+                        cast-reuse-carryover.json replaces the cast files as a
+                        set, removing the ones it does not carry. A bundle
+                        with a cast or text corrections removes the local
+                        pending script review, clears the analysis cache, and
+                        removes local text corrections it does not carry.
+                        Returns 409 (`book_busy`) while a long job runs on
+                        the book.
+        - `fail`      — returns 409 and imports nothing; the existing
+                        book is not changed.
 
-        Per-file atomic write: each entry lands in a `.tmp-<pid>-<ts>`
-        sibling before being renamed over its final path.
+        Every file the import keeps is first written under
+        `<workspace>/.staging/`. A new book is put in place by one folder
+        rename. An overwrite renames the staged files over the live ones
+        one by one and installs each chapter's audio take through the
+        take module, so it is not atomic as a whole: after a crash
+        part-way, import again with `onConflict=overwrite`.
       requestBody:
         required: true
         content:
@@ -4725,7 +4965,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [bookId, targetPath, importedFiles]
+                required: [bookId, targetPath, importedFiles, restored]
                 properties:
                   bookId: { type: string }
                   targetPath:
@@ -4737,6 +4977,13 @@ paths:
                     properties:
                       strategy: { type: string, enum: [rename, overwrite, fail] }
                       renamedTo: { type: string }
+                  restored:
+                    type: string
+                    enum: [complete, no-cast, not-confirmed]
+                    description: >-
+                      How complete the restore is. `no-cast`: the book's cast was
+                      confirmed but the bundle has no cast.json. `not-confirmed`:
+                      the cast was not confirmed, so the book is analysed again.
         '400':
           description: Bundle is malformed or missing required entries
           content:
@@ -4759,6 +5006,10 @@ paths:
             files that cannot be moved into place. A fixed, path-free sentence;
             nothing was replaced. Close any program using the book's folder,
             check free disk space and the folder's permissions, and retry.
+            Also `{ error: import_retry, message }` (#6396) when the bundle is
+            imported as a copy of a book in the library and one of the voices it
+            needs a copy of is being saved, or the library changed twice during
+            the import. Nothing was imported.
           content:
             application/json:
               schema:
@@ -4766,6 +5017,16 @@ paths:
                 properties:
                   error: { type: string }
                   code: { type: string, enum: [book_busy, take_repair_pending] }
+                  message: { type: string }
+        '413':
+          description: The bundle is larger than 4 GB. Nothing was imported.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, message]
+                properties:
+                  error: { type: string, enum: [bundle_too_large] }
                   message: { type: string }
         '500':
           description: |
@@ -5552,9 +5813,9 @@ paths:
         sets `voiceState` back to `generated` unless the voice is locked or tuned),
         and, when its voice is held by another book's character that is not a
         follower (or a book cannot be read), mints a fresh `voiceUuid`, copies the
-        voice's base files to it (never an emotion variant), stamps it onto the
-        character and all its followers and drops their emotion variant slots; the
-        voice it left is appended to `declinedVoiceUuids`. A character with no
+        voice's files to it, emotion variants included, and stamps it onto the
+        character and all its followers, whose emotion variant slots follow (one
+        with no file is dropped); the voice it left is appended to `declinedVoiceUuids`. A character with no
         `voiceUuid` always gets one. If the follower set changed, or a book in it
         became unreadable, between the plan and the locked step, the request fails
         with a retry sentence. Any failure rolls every write back and removes the
@@ -5602,7 +5863,7 @@ paths:
                     description: The character's voiceUuid after the step (a fresh one when it was moved onto a voice of its own).
                   separated:
                     type: boolean
-                    description: True when the row was moved onto a voice of its own (the server renamed its qwen slot and dropped its variants); false when it already owned its voice and nothing moved. The client mirrors the fork only when true.
+                    description: True when the row was moved onto a voice of its own (the server renamed its qwen slot and its variants, see `castVoices`); false when it already owned its voice and nothing moved. The client mirrors the fork only when true.
                   movedCharacterIds:
                     type: array
                     items: { type: string }
@@ -6379,10 +6640,15 @@ paths:
                 additionalProperties: true
                 properties:
                   repairEpoch: { type: string, nullable: true }
+                  plainFolder:
+                    type: boolean
+                    description: |
+                      True when the server is not in a versioned install, where
+                      the in-app updater is off.
                   kokoroCpuReason:
                     type: string
                     nullable: true
-                    enum: [no-build, not-installed, null]
+                    enum: [no-build, not-installed, not-working, null]
                     description: |
                       Why Kokoro has no GPU support, as `RuntimeStatus.kokoroCpuReason`.
 
@@ -6770,7 +7036,7 @@ components:
         castVoices:
           type: array
           items: { $ref: '#/components/schemas/CastVoice' }
-          description: "variant_designed only (#6259) — the voices of the book's rows after the variant was recorded. Absent when they could not be read back."
+          description: "character_designed (#6429) and variant_designed (#6259) — the voices of the book's rows after the design. Absent when they could not be read back."
         reason:
           type: string
           enum: [already_cloned]
@@ -6882,12 +7148,18 @@ components:
             preview_ready / designed / error (`clone_protected` only) only. True when
             this design first separated a declined ("Don't reuse") row onto a voice of
             its own, which minted the
-            `voiceUuid`, renamed the row's qwen slot to `qwen-<voiceUuid>` and dropped
-            its emotion variants. The client mirrors exactly that when true; absent or
+            `voiceUuid` and renamed the row's qwen slot to `qwen-<voiceUuid>`. Its
+            emotion variants moved with it; a new base design then replaces them. The
+            client mirrors the new uuid and name when true and takes the variants from
+            `castVoices`, which all three then carry; absent or
             false, a `voiceUuid` the row had none of before is a plain first mint and
             the slot keeps its name (#4067).
         voiceId: { type: string, description: designed only. }
         url: { type: string, description: designed only. }
+        castVoices:
+          type: array
+          items: { $ref: '#/components/schemas/CastVoice' }
+          description: "designed (#6429), and preview_ready / error with `separated: true` (#6867) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back."
         code:
           type: string
           enum: [not_found, design_failed, unsupported_language, lock-contention, clone_protected, language_unset]
@@ -7565,6 +7837,22 @@ components:
               description: >-
                 ISO date of the Test that recorded `outcome` (A2: a merged record holds
                 verdicts from more than one Test). Absent when `outcome` is absent.
+            shortReply:
+              type: object
+              required: [mode, label]
+              description: >-
+                #6658 — the short stage-2 reply's mode, present only when it is not `mode`
+                (Gemini's `auto` setting on a `gemini-` model).
+              properties:
+                mode: { type: string, enum: [schema, json, 'off'] }
+                label: { type: string }
+                outcome:
+                  type: string
+                  enum: [enforced, ignored, rejected, accepted]
+                  description: The Test action's recorded outcome for this mode at the level a run sends.
+                outcomeTestedAt:
+                  type: string
+                  description: ISO date of the Test that recorded `outcome`.
         requestControlLabelParts:
           type: array
           items: { type: string }
@@ -8782,7 +9070,7 @@ components:
       properties:
         type:
           type: string
-          enum: [progress, chapter_assembling, chapter_verifying, chapter_recovering, chapter_preparing_voice, chapter_complete, chapter_failed, idle, resume_from, warning, chapter_awaiting_fallback_confirm, scoring_started, scoring_progress, scoring_complete]
+          enum: [progress, chapter_assembling, chapter_verifying, chapter_recovering, chapter_preparing_voice, chapter_complete, chapter_failed, idle, resume_from, warning, chapter_awaiting_fallback_confirm, scoring_started, scoring_progress, scoring_complete, queue_paused]
           description: |
             `chapter_assembling` is emitted between the last per-group synthesis
             tick and `chapter_complete`, while the server concatenates the PCM,
@@ -8824,14 +9112,18 @@ components:
             chapters keep flowing. See plan `docs/features/archive/102-global-queue-modal.md`.
             `scoring_started` / `scoring_progress` / `scoring_complete` (srv-36
             hardening) surface the voice-match background scoring pass:
-            `scoring_started` fires once when a scoreBook run begins, carrying
-            `charactersOnRoster`; `scoring_progress` fires once per character
+            `scoring_started` fires at most once per scoreBook run, before any
+            character is scored (not at all when there is nobody to score),
+            carrying `charactersOnRoster`; `scoring_progress` fires once per character
             resolved, carrying `characterId` (reusing the existing field above)
             plus updated `charactersChecked`/`charactersOnRoster`;
             `scoring_complete` fires once at the end, carrying final
             `charactersChecked`/`charactersOnRoster`/`mismatchCount`. Scoped to
             the book the stream handle belongs to (no separate `bookId` field
             needed — same as every other tick type here).
+            `queue_paused` is emitted after the server has paused the workspace
+            queue on its own (today only after a recycle storm); it carries
+            `errorCode` (the reason) and no `chapterId`.
         chapterId: { type: integer }
         characterId:
           type: string
@@ -8939,7 +9231,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/FailureCode'
           description: |
-            Only on `chapter_failed` — fs-19 stable machine code for the failure
+            On `chapter_failed` and `queue_paused` — fs-19 stable machine code for the failure
             class. Lets the frontend render the matching remediation + persist
             it without parsing `errorReason`.
         remediation:
@@ -9313,6 +9605,10 @@ components:
       required: [canonicalVoiceId, updated, failed]
       properties:
         canonicalVoiceId: { type: string }
+        unreadableBooks:
+          type: array
+          items: { type: string }
+          description: Titles of books that are, or may be, in the series and were not changed because they cannot be read.
         updated:
           type: array
           items:
@@ -9322,6 +9618,14 @@ components:
               bookId: { type: string }
               bookTitle: { type: string }
               characterId: { type: string }
+              saved:
+                type: object
+                description: >-
+                  What the write left on the row. A voice that somebody else also
+                  renders is copied first, so these can differ from what was sent.
+                properties:
+                  voiceUuid: { type: string, description: Absent when the row has none. }
+                  qwen: { type: object, additionalProperties: true, description: The row's Qwen slot. }
         failed:
           type: array
           items:
@@ -9381,6 +9685,12 @@ components:
         cast rows with the same values. An absent field means the row has none.
       properties:
         id: { type: string }
+        voiceId:
+          type: string
+          nullable: true
+          description: |
+            #6429 — the row's linked id. Null when it has none, for example after
+            a design dropped a borrowed one.
         ttsEngine: { $ref: '#/components/schemas/Character/properties/ttsEngine' }
         overrideTtsVoices: { $ref: '#/components/schemas/Character/properties/overrideTtsVoices' }
         voiceUuid: { $ref: '#/components/schemas/Character/properties/voiceUuid' }
@@ -10409,6 +10719,52 @@ components:
             whose mark counts is not treated as having only borrowed its
             `voiceId`. Server-owned: the whole-roster cast PUT takes it from
             disk and cannot set, change or clear it; re-analysis keeps it.
+        linkedVoice:
+          type: object
+          readOnly: true
+          required: [from]
+          properties:
+            from:
+              type: object
+              required: [bookId, characterId]
+              properties:
+                bookId: { type: string }
+                characterId: { type: string }
+            voiceUuid: { type: string }
+            ttsEngine: { type: string, enum: [coqui, gemini, piper, kokoro, qwen] }
+            voiceStyle: { type: string }
+            slots:
+              type: object
+              properties:
+                coqui:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                piper:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                kokoro:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                gemini:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+                qwen:
+                  type: object
+                  properties:
+                    name: { type: string }
+                    libraryUuid: { type: string }
+          description: |
+            Written by the server only: which voice values on this row came
+            through the link in `matchedFrom` (plan 317, #6608). A value that
+            differs from it is the character's own. Ignored in a request.
         tone:
           type: object
           properties:
@@ -10596,6 +10952,7 @@ components:
         - attribution-ungrounded
         - gpu-acceleration-unavailable
         - voice-not-designed
+        - voice-load-failed
         - cloned-voice-broken
         - lock-contention
         - cast-unreadable
@@ -11805,8 +12162,9 @@ components:
                 chapter, but a plain re-render with the check off does not;
                 the attempted marker is what flags such a chapter as
                 couldn't-be-embedded. Unlike
-                charactersChecked (the roster minus too-short verdicts, so a
-                never-scored book reports it whole) and charactersPending
+                charactersChecked (the roster characters with a measured line,
+                minus too-short verdicts, so a never-scored book can report it
+                whole; #6716) and charactersPending
                 (read from the book-level centroids file, which outlives a
                 restructure). #4454.
             charactersOnRoster: { type: integer }
@@ -11824,6 +12182,8 @@ components:
                 "charactersChecked < charactersOnRoster", which also stays
                 true forever for a terminally too-short character (nothing
                 left to resume for those). Frozen snapshot keys.
+                A character with no measured line (no usable embedding row in
+                any chapter) is never listed (#6716).
             charactersNeedingRerender:
               type: array
               items: { type: string }
@@ -11836,6 +12196,8 @@ components:
                 marker the cast no longer supports is in charactersPending
                 instead. The marker is per key, so a merged character's other
                 keys can be healthy. See #3680.
+                A key with no measured line is never listed, whatever marker it
+                holds (#6716).
             charactersNeedingRerenderChapters:
               type: object
               additionalProperties:
@@ -12181,7 +12543,7 @@ components:
 
     SetupReadiness:
       type: object
-      required: [ready, completedAt, blockers, info]
+      required: [ready, completedAt, blockers, info, speechCheck]
       properties:
         ready:
           type: boolean
@@ -12204,6 +12566,19 @@ components:
           properties:
             gpu: { type: string }
             vramTotalMb: { type: integer, nullable: true }
+        speechCheck:
+          type: object
+          required: [mode, library]
+          description: How the speech check is set. Never a blocker; `ready` does not read it.
+          properties:
+            mode:
+              type: string
+              enum: ['off', cpu, gpu]
+              description: "`off` when `qa.asr.enabled` is false; otherwise the kind of device Whisper is set to. `cpu` also when it is set to the card on a runtime that cannot use it."
+            library:
+              type: string
+              enum: [not-needed, present, missing, unsupported]
+              description: The graphics card library for Whisper on this machine, whatever `mode` is.
 
     SetupCompleteResponse:
       type: object
@@ -12286,13 +12661,14 @@ components:
         needsRebuild:
           type: string
           nullable: true
-          enum: [python, card, null]
+          enum: [python, card, torch, null]
           description: |
             `python`: the runtime was built for another Python, or its
-            interpreter is gone. `card`: in a container only, the installed
-            profile differs from `wantedProfile`. Null when neither applies.
-            A `fallback` naming `wantedProfile` suppresses `card` only; `python`
-            is still reported.
+            interpreter is gone. `torch`: on Windows only, an AMD runtime holds
+            a torch older than 2.10, which has a known security hole; nothing is
+            blocked. `card`: in a container only, the installed profile differs
+            from `wantedProfile`. Null when none applies. A `fallback` naming
+            `wantedProfile` suppresses `card` only; `python` is still reported.
         fallback:
           type: object
           nullable: true
@@ -12309,11 +12685,13 @@ components:
         kokoroCpuReason:
           type: string
           nullable: true
-          enum: [no-build, not-installed, null]
+          enum: [no-build, not-installed, not-working, null]
           description: |
             Why Kokoro runs on the CPU although the runtime is for an NVIDIA card.
             `no-build`: there is no GPU build of ONNX Runtime for this machine.
-            `not-installed`: its GPU support is not installed. Null otherwise,
+            `not-installed`: its GPU support is not installed. `not-working`:
+            the voice engine reports that Kokoro could not use the card, and no
+            other reason applies. Null otherwise,
             while Kokoro's voice files are not installed, while the voice engine
             reports the Kokoro package missing or failing to import, while a
             runtime job runs, and when the voice engine verified CUDA.

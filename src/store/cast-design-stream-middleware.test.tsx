@@ -184,6 +184,34 @@ describe('castDesignMiddleware', () => {
     expect(store.getState().castDesign.active?.done).toBe(2);
   });
 
+  it.each(['bulk', 'single'])(
+    'a base design (%s) takes the voices of the rows it moved from its answer (#6429)',
+    (kind) => {
+      const store = makeStore();
+      openBook(store, 'b1');
+      const shared = (id: string) =>
+        ({ id, name: id, voiceUuid: 'shared', overrideTtsVoices: { qwen: { name: 'qwen-shared' } } }) as never;
+      store.dispatch(castSlice.actions.setCharacters([shared('wren'), shared('sparrow')]));
+      const moved = { id: 'sparrow', voiceUuid: 'copy', overrideTtsVoices: { qwen: { name: 'qwen-copy' } } };
+      store.dispatch(
+        kind === 'bulk'
+          ? castDesignActions.designAllRequested({ bookId: 'b1', characterIds: ['wren'], modelKey: 'k' })
+          : castDesignActions.designSingleRequested({
+              bookId: 'b1',
+              characterId: 'wren',
+              name: 'Wren',
+              persona: 'p',
+              sampleVoiceId: 'wren',
+              modelKey: 'k',
+              mode: 'first',
+            }),
+      );
+      const { cb } = kind === 'bulk' ? startCalls[0] : singleStartCalls[0];
+      cb.onCharacterDesigned?.({ characterId: 'wren', voiceId: 'qwen-shared', castVoices: [moved] });
+      expect(store.getState().cast.characters.find((c) => c.id === 'sparrow')).toMatchObject(moved);
+    },
+  );
+
   it('idle: settles to done, toasts a summary, then clears after the linger', () => {
     const store = makeStore();
     store.dispatch(
@@ -623,6 +651,43 @@ describe('castDesignMiddleware', () => {
     const row = store.getState().cast.characters.find((c) => c.id === 'c1')!;
     expect(row.voiceUuid).toBe('u_forked');
     expect(row.overrideTtsVoices?.qwen?.variants).toBeUndefined();
+  });
+
+  /* #6867: the row keeps its emotions when it moves; only the answer says which. */
+  it.each(['a preview', 'a refusal'])('%s after the row moved shows the emotions that moved with it', (how) => {
+    const store = makeStore();
+    openBook(store, 'b1');
+    const slot = (key: string) => ({
+      qwen: { name: `qwen-${key}`, variants: { angry: { name: `qwen-${key}__angry` } } },
+    });
+    store.dispatch(
+      castSlice.actions.setCharacters([
+        { id: 'c1', name: 'Aria', voiceUuid: 'u_shared', overrideTtsVoices: slot('u_shared') } as never,
+      ]),
+    );
+    store.dispatch(
+      castDesignActions.designSingleRequested({
+        bookId: 'b1',
+        characterId: 'c1',
+        name: 'Aria',
+        persona: 'warm',
+        sampleVoiceId: 'char-c1',
+        modelKey: 'qwen3-tts',
+        mode: 'redesign',
+      }),
+    );
+    const moved = {
+      characterId: 'c1',
+      voiceUuid: 'u_forked',
+      separated: true,
+      castVoices: [{ id: 'c1', voiceUuid: 'u_forked', overrideTtsVoices: slot('u_forked') }] as never,
+    };
+    const { cb } = singleStartCalls[0];
+    if (how === 'a refusal') cb.onError?.({ code: 'clone_protected', message: 'refused', ...moved });
+    else cb.onPreviewReady?.({ name: 'Aria', previewVoiceId: 'p', previewUrl: '/x.mp3', persona: 'warm', ...moved });
+    const row = store.getState().cast.characters.find((c) => c.id === 'c1')!;
+    expect(row.voiceUuid).toBe('u_forked');
+    expect(row.overrideTtsVoices).toEqual(slot('u_forked'));
   });
 
   it('onPreviewReady without a voiceUuid leaves the row alone', () => {

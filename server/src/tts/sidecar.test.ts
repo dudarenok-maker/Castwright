@@ -18,7 +18,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { fetch as undiciFetch } from 'undici';
 import { SidecarTtsProvider, getCapacityWaiterCount } from './sidecar.js';
-import { NoCapacityError } from './tts-errors.js';
+import { NoCapacityError, VoiceLoadFailedError } from './tts-errors.js';
 import { isTransient } from './retry.js';
 import type { SynthesizeInput } from './index.js';
 
@@ -1000,5 +1000,61 @@ describe('capacity-aware admission retry (vram-aware placement, Task 8b)', () =>
     expect(err.transient).toBe(true);
     expect(err.status).toBe(500);
     expect(capacityProbeRead).not.toHaveBeenCalled();
+  });
+});
+
+describe('#6423 — a voice file that cannot load is a typed error', () => {
+  const calls = {
+    single: () => makeProvider().synthesize(SYNTH_INPUT),
+    batch: () =>
+      new SidecarTtsProvider({ url: 'http://localhost:9000/', engine: 'qwen' }).synthesizeBatch!({
+        items: [{ text: 'hello', voiceName: 'qwen-v1' }],
+        modelKey: 'qwen3-tts-0.6b',
+      }),
+  };
+
+  async function failWith(call: () => Promise<unknown>, body: unknown) {
+    stubFetch(async () => new Response(JSON.stringify(body), { status: 409 }));
+    return call().then(
+      () => null,
+      (e) => e,
+    );
+  }
+
+  for (const [name, call] of Object.entries(calls)) {
+    it(`${name}: a 409 voice_load_failed rejects with VoiceLoadFailedError, not transient`, async () => {
+      /* A long detail: the code must be read from the whole body, not the 240-character trim. */
+      const err = await failWith(call, {
+        detail: 'x'.repeat(400),
+        code: 'voice_load_failed',
+        voice: 'qwen-v1',
+      });
+      expect(err).toBeInstanceOf(VoiceLoadFailedError);
+      expect(err.name).toBe('VoiceLoadFailedError');
+      expect(err.message).toBe("Voice 'qwen-v1' could not be loaded.");
+      expect(err.voiceName).toBe('qwen-v1');
+      expect(err.characterNames).toEqual([]);
+      expect(err.status).toBe(409);
+      expect(isTransient(err)).toBe(false);
+      expect(err.transient).toBe(false);
+    });
+
+    it(`${name}: a 409 voice_not_designed is unchanged`, async () => {
+      const err = await failWith(call, {
+        detail: 'not designed',
+        code: 'voice_not_designed',
+        voice: 'qwen-v1',
+      });
+      expect(err.name).toBe('Error');
+      expect(err.message).toMatch(/^Local voice engine returned 409: /);
+      expect(err.status).toBe(409);
+      expect(err.transient).toBe(false);
+    });
+  }
+
+  it('a voice_load_failed answer with no voice keeps the generic error', async () => {
+    const err = await failWith(calls.single, { code: 'voice_load_failed', voice: '' });
+    expect(err.name).toBe('Error');
+    expect(err.message).toMatch(/^Local voice engine returned 409: /);
   });
 });

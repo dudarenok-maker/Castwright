@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { conventionsFor } from './lang/index.js';
 import { buildNameIndex } from './name-matcher.js';
 import { parseChapterStructure } from './parser.js';
+import { resolveWindows } from './windows.js';
 import { alignSentences } from './aligner.js';
 import { crossExamine, CONFIDENCE } from './cross-examine.js';
 import type { CrossExamineOpts } from './cross-examine.js';
@@ -251,7 +252,7 @@ describe('crossExamine — priorCharacterId (#1984 D18)', () => {
 });
 
 describe('crossExamine — hard invariants', () => {
-  it('INVARIANT: tag-name evidence is never overridden — model disagreement auto-corrects (real parser pipeline)', () => {
+  it('a strong tag fills the speaker when the model said narrator (real parser pipeline)', () => {
     const ru = conventionsFor('ru')!;
     const idx = buildNameIndex([{ id: 'anton', name: 'Антон' }], ru);
     const body = '— Привет, — сказал Антон.';
@@ -377,12 +378,12 @@ describe('A2 — weak tag-name is contestable', () => {
     expect(res.flags).toEqual([]); // confirmed, not flagged
   });
 
-  it('a STRONG tag disagreement still force-corrects (unchanged invariant)', () => {
+  it('a STRONG tag the model disagrees with keeps the model id and flags (#6492)', () => {
     const strong = { ...weakSpeechSpan, speaker: { characterId: 'anton', source: 'tag-name' as const } };
     const aligned = alignedWith('olga', [strong]);
     const res = crossExamine({ alignedPct: 100, aligned: [aligned] } as any, opts);
-    expect(res.sentences[0].characterId).toBe('anton'); // strong tag wins
-    expect(res.flags).toEqual([]);
+    expect(res.sentences[0].characterId).toBe('olga');
+    expect(res.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]);
   });
 });
 
@@ -506,7 +507,8 @@ describe('#2253 — dialogue-convention invariant (decideSentence)', () => {
   it('a speech span still wins — the invariant never overrides real evidence', () => {
     const s = mkText('olga', '— Не стоит');
     const res = run([aligned(s, [speechSpan({ characterId: 'anton', source: 'tag-name' })])], 100, DASH_OPTS);
-    expect(res.sentences[0].characterId).toBe('anton'); // strong tag-name still force-corrects
+    expect(res.sentences[0].characterId).toBe('olga');
+    expect(res.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]); // not the dash rescue
   });
 
   it('a rescued line has no speech span, so escalation drops it at grouping', () => {
@@ -617,7 +619,7 @@ describe('#2253 — flagged splits into flagged (conflict) and unresolved (no ve
 
 /* #6491 — the seam: parser anchoring through the aligner into the verdict. */
 describe('crossExamine — a Chinese paragraph with colon tags (#6491)', () => {
-  it('keeps the model\u2019s speaker on each introduced speech', () => {
+  it('gives each introduced speech to its tag where the model said narrator', () => {
     const zh = conventionsFor('zh')!;
     const zhIdx = buildNameIndex(
       [{ id: 'wang', name: '王明' }, { id: 'li', name: '李华' }],
@@ -625,8 +627,8 @@ describe('crossExamine — a Chinese paragraph with colon tags (#6491)', () => {
     );
     const body = '王明说道：“你来了。”李华答道：“我来了。”';
     const sentences = [
-      { id: 1, chapterId: 1, characterId: 'wang', text: '你来了。' },
-      { id: 2, chapterId: 1, characterId: 'li', text: '我来了。' },
+      { id: 1, chapterId: 1, characterId: 'narrator', text: '你来了。' },
+      { id: 2, chapterId: 1, characterId: 'narrator', text: '我来了。' },
     ] as SentenceOutput[];
     const alignment = alignSentences(sentences, parseChapterStructure(body, zhIdx), body);
     const result = crossExamine(alignment, {
@@ -635,5 +637,291 @@ describe('crossExamine — a Chinese paragraph with colon tags (#6491)', () => {
       alignmentFloorPct: 80,
     });
     expect(result.sentences.map((s) => s.characterId)).toEqual(['wang', 'li']);
+  });
+});
+
+/* #6492 — a speech tag fills a missing speaker; it no longer replaces a cast member. */
+describe('crossExamine — a tag against the model (#6492)', () => {
+  const cast: CrossExamineOpts = {
+    ...BASE_OPTS,
+    rosterIds: new Set(['anton', 'olga', 'narrator', MALE_BUCKET_ID, FEMALE_BUCKET_ID]),
+  };
+  const tagged = (model: string, strength?: 'weak') =>
+    run(
+      [
+        aligned(mkSentence(model), [
+          {
+            kind: 'speech',
+            start: 0,
+            end: 1,
+            speaker: { characterId: 'anton', source: 'tag-name', ...(strength ? { strength } : {}) },
+          },
+        ]),
+      ],
+      100,
+      cast,
+    );
+
+  it('strong tag, model names another cast member -> kept, marked for review', () => {
+    const res = tagged('olga');
+    expect(res.sentences[0].characterId).toBe('olga');
+    expect(res.sentences[0].confidence).toBe(CONFIDENCE.TAG_KEEP_FLAG);
+    expect(res.sentences[0].confidence).toBeLessThan(0.75);
+    expect(res.sentences[0].priorCharacterId).toBeUndefined();
+    expect(res.flags).toEqual([{ index: 0, reason: 'tag-keep-flag:olga-vs-anton' }]);
+    expect(res.reasons[0].bucket).toBe('flagged');
+    expect(res.report).toMatchObject({ flagged: 1, corrected: 0 });
+  });
+
+  it('strong tag, model says char-narrator (the other narrator id) -> the tag fills the speaker', () => {
+    const res = run(
+      [aligned(mkSentence('char-narrator'), [speechSpan({ characterId: 'anton', source: 'tag-name' })])],
+      100,
+      { ...cast, rosterIds: new Set([...cast.rosterIds, 'char-narrator']) },
+    );
+    expect(res.sentences[0].characterId).toBe('anton');
+    expect(res.reasons[0].reason).toBe('tag-correct:anton');
+  });
+
+  it.each(['narrator', MALE_BUCKET_ID, FEMALE_BUCKET_ID, 'stranger'])(
+    'strong tag, model says %s -> the tag fills the speaker',
+    (model) => {
+      const res = tagged(model);
+      expect(res.sentences[0].characterId).toBe('anton');
+      expect(res.sentences[0].confidence).toBe(CONFIDENCE.TAG_CORRECT);
+      expect(res.sentences[0].priorCharacterId).toBe(model);
+      expect(res.reasons[0]).toMatchObject({ reason: 'tag-correct:anton', bucket: 'corrected' });
+      expect(res.flags).toEqual([]);
+    },
+  );
+
+  it.each(['olga', 'narrator', MALE_BUCKET_ID, 'stranger'])(
+    'weak tag, model says %s -> kept, marked for review (unchanged)',
+    (model) => {
+      const res = tagged(model, 'weak');
+      expect(res.sentences[0].characterId).toBe(model);
+      expect(res.reasons[0].reason).toBe(`tag-weak-keep-flag:${model}-vs-anton`);
+    },
+  );
+
+  it.each([undefined, 'weak' as const])('agreement confirms (strength %s)', (strength) => {
+    const res = tagged('anton', strength);
+    expect(res.sentences[0].confidence).toBe(CONFIDENCE.TAG_CONFIRM);
+    expect(res.flags).toEqual([]);
+  });
+});
+
+/* #6492 — `char-narrator` is the narrator too, on every route that asks. */
+describe('crossExamine — a sentence already with char-narrator (#6492)', () => {
+  const opts: CrossExamineOpts = {
+    ...BASE_OPTS,
+    rosterIds: new Set([...ROSTER, 'char-narrator']),
+  };
+  const only = (spans: SpanEvidence[], alignedPct = 100) =>
+    run([aligned(mkSentence('char-narrator'), spans)], alignedPct, opts);
+
+  it('a narration line is confirmed and written as narrator', () => {
+    const res = only([narrationSpan()]);
+    expect(res.reasons[0]).toMatchObject({ reason: 'narration-confirm', bucket: 'confirmed' });
+    expect(res.sentences[0].characterId).toBe('narrator');
+    expect(res.flags).toEqual([]);
+  });
+
+  it('is not marked unproven where the structure proves nothing', () => {
+    const res = only([{ ...narrationSpan(), maybeSpeech: true }]);
+    expect(res.reasons[0].reason).toBe('narration-confirm');
+    expect(res.flags).toEqual([]);
+  });
+
+  it('below the alignment floor it is confirmed as narrator too, not demoted', () => {
+    const res = only([narrationSpan()], 10);
+    expect(res.reasons[0].reason).toBe('narration-confirm');
+    expect(res.sentences[0].characterId).toBe('narrator');
+  });
+});
+
+/* #6493 — the engine on lines with a tag inside them. Sentences here are invented. */
+describe('crossExamine — speech around a cut tag (#6493)', () => {
+  const roster = [
+    { id: 'ana', name: 'Ana' },
+    { id: 'juan', name: 'Juan' },
+    { id: 'marie', name: 'Marie' },
+  ];
+  /** Each entry is one sentence and the model's answer for it. */
+  const examine = (lang: string, body: string, answers: Array<[string, string]>) => {
+    const index = buildNameIndex(roster, conventionsFor(lang)!);
+    const paras = parseChapterStructure(body, index);
+    resolveWindows(paras, { ana: 'female', juan: 'male', marie: 'female' }, null);
+    const sentences = answers.map(
+      ([text, characterId], i): SentenceOutput => ({ id: i + 1, chapterId: 1, characterId, text }),
+    );
+    const res = crossExamine(alignSentences(sentences, paras, body, true), {
+      rosterIds: new Set(roster.map((c) => c.id)),
+      unknownBucketIds: new Set([MALE_BUCKET_ID, FEMALE_BUCKET_ID]),
+      alignmentFloorPct: 80,
+    });
+    return res.sentences.map((s, i) => ({
+      speaker: s.characterId,
+      confidence: s.confidence,
+      reason: res.reasons[i].reason,
+      flagged: res.flags.some((f) => f.index === i),
+    }));
+  };
+  type Says = 'narrator' | 'unknown' | 'right' | 'wrong';
+  const said = (says: Says, right: string, wrong: string) =>
+    ({ narrator: 'narrator', unknown: MALE_BUCKET_ID, right, wrong })[says];
+  /* What a name tag gives a speech piece, by what the model said. */
+  const tagged = (says: Says, right: string, wrong: string) =>
+    says === 'wrong'
+      ? { speaker: wrong, confidence: CONFIDENCE.TAG_KEEP_FLAG, reason: `tag-keep-flag:${wrong}-vs-${right}`, flagged: true }
+      : says === 'right'
+        ? { speaker: right, confidence: CONFIDENCE.TAG_CONFIRM, reason: `tag-confirm:${right}`, flagged: false }
+        : { speaker: right, confidence: CONFIDENCE.TAG_CORRECT, reason: `tag-correct:${right}`, flagged: false };
+  const EVERY: Says[] = ['narrator', 'unknown', 'right', 'wrong'];
+
+  describe.each([
+    ['es', '—¡Vete!—gritó Ana.', '¡Vete!', 'ana'],
+    ['fr', '— Non!—cria Marie.', 'Non!', 'marie'],
+  ])('%s: a dash closed up behind punctuation still names the speaker', (lang, body, text, right) => {
+    it.each(EVERY)('model says %s', (says) => {
+      expect(examine(lang, body, [[text, said(says, right, 'juan')]])).toEqual([
+        tagged(says, right, 'juan'),
+      ]);
+    });
+  });
+
+  describe.each([
+    ['es', '«No lo sé —añadió—, pero mañana veremos», dijo Ana.', 'No lo sé', 'pero mañana veremos', 'ana'],
+    ['fr', '«Je ne sais pas, ajouta-t-elle, nous verrons», dit Marie.', 'Je ne sais pas,', 'nous verrons', 'marie'],
+  ])('%s: an outer tag reaches both halves of a cut quotation', (lang, body, first, second, right) => {
+    it.each(EVERY)('model says %s', (says) => {
+      const answer = said(says, right, 'juan');
+      expect(examine(lang, body, [[first, answer], [second, answer]])).toEqual([
+        tagged(says, right, 'juan'),
+        tagged(says, right, 'juan'),
+      ]);
+    });
+  });
+
+  /* An earlier tag in the paragraph must not take a line its own tag speaks for. */
+  describe.each([
+    [
+      'es, pronoun',
+      'es',
+      '«Hola», dijo Ana.\n«¿Vienes?», preguntó Juan. «No lo sé —añadió—, pero mañana veremos», dijo ella.',
+      'No lo sé',
+      'pero mañana veremos',
+      'ana',
+    ],
+    [
+      'fr, pronoun',
+      'fr',
+      '« Bonjour », dit Marie.\n« Viens-tu ? » demanda Juan. « Je ne sais pas, répondit-elle, nous verrons. » Elle sourit.',
+      'Je ne sais pas,',
+      'nous verrons.',
+      'marie',
+    ],
+  ])('%s: a cut quotation behind another tag', (_name, lang, body, first, second, right) => {
+    it.each(EVERY)('model says %s', (says) => {
+      const answer = said(says, right, 'juan');
+      const expected =
+        says === 'wrong'
+          ? { speaker: 'juan', confidence: CONFIDENCE.PRONOUN_KEEP_FLAG, reason: `pronoun-keep-flag:juan-vs-${right}`, flagged: true }
+          : says === 'right'
+            ? { speaker: right, confidence: CONFIDENCE.PRONOUN_CONFIRM, reason: `pronoun-confirm:${right}`, flagged: false }
+            : { speaker: right, confidence: CONFIDENCE.PRONOUN_CORRECT, reason: `pronoun-correct:${right}`, flagged: false };
+      expect(examine(lang, body, [[first, answer], [second, answer]])).toEqual([expected, expected]);
+    });
+  });
+
+  describe.each([
+    [
+      'es',
+      '«¿Vienes?», preguntó Ana. «No lo sé —respondió—, pero mañana veremos», dijo Juan.',
+      'No lo sé',
+      'pero mañana veremos',
+    ],
+    [
+      'fr',
+      '« Viens-tu ? » demanda Marie. « Je ne sais pas, répondit-il, nous verrons », dit Juan.',
+      'Je ne sais pas,',
+      'nous verrons',
+    ],
+  ])('%s: the named closing tag of a cut quotation names both halves', (lang, body, first, second) => {
+    it.each(EVERY)('model says %s', (says) => {
+      const answer = said(says, 'juan', 'ana');
+      expect(examine(lang, body, [[first, answer], [second, answer]])).toEqual([
+        tagged(says, 'juan', 'ana'),
+        tagged(says, 'juan', 'ana'),
+      ]);
+    });
+  });
+
+  /* `replicó` is a verb only the cuts know, so this line was one piece before them. */
+  it.each(['narrator', MALE_BUCKET_ID])(
+    'a line cut at a newly known verb takes one turn, model says %s',
+    (answer) => {
+      const lines = [
+        '—¿Vienes? —preguntó Ana.',
+        '—¡No! —gritó Juan.',
+        '—¿No vienes? —replicó.—Te espero.',
+        '—Bien.',
+        '—Adiós.',
+      ];
+      const texts = ['¿No vienes?', 'Te espero.', 'Bien.', 'Adiós.'];
+      expect(
+        examine('es', lines.join('\n'), texts.map((t): [string, string] => [t, answer])),
+      ).toEqual(
+        ['ana', 'ana', 'juan', 'ana'].map((id) => ({
+          speaker: id,
+          confidence: CONFIDENCE.ALT_CORRECT_FLAG,
+          reason: `alt-correct-flag:${id}`,
+          flagged: true,
+        })),
+      );
+    },
+  );
+
+  /* Turn-taking: the two halves of the fourth line are one turn. */
+  describe.each([
+    [
+      'es',
+      [
+        '—¿Vienes? —preguntó Ana.',
+        '—¡Claro! —contestó Juan.',
+        '—Bien.',
+        '—No lo sé —dijo Juan—. Mañana veremos.',
+        '—Te espero.',
+        '—Adiós.',
+      ],
+      ['No lo sé', 'Mañana veremos.', 'Te espero.', 'Adiós.'],
+    ],
+    [
+      'fr',
+      [
+        '— Tu viens ? — demanda Ana.',
+        '— Bien sûr ! — répondit Juan.',
+        '— Bon.',
+        '— Je ne sais pas — dit Juan —. Nous verrons demain.',
+        '— Entre donc.',
+        '— Adieu.',
+      ],
+      ['Je ne sais pas', 'Nous verrons demain.', 'Entre donc.', 'Adieu.'],
+    ],
+  ])('%s: a cut line is one turn', (lang, lines, texts) => {
+    const right = ['juan', 'juan', 'ana', 'juan'];
+    const other = right.map((id) => (id === 'ana' ? 'juan' : 'ana'));
+    it.each(EVERY)('model says %s', (says) => {
+      const answers = texts.map((text, i): [string, string] => [text, said(says, right[i], other[i])]);
+      expect(examine(lang, lines.join('\n'), answers)).toEqual(
+        right.map((id, i) =>
+          says === 'wrong'
+            ? { speaker: other[i], confidence: CONFIDENCE.ALT_KEEP_FLAG, reason: `alt-keep-flag:${other[i]}-vs-${id}`, flagged: true }
+            : says === 'right'
+              ? { speaker: id, confidence: CONFIDENCE.ALT_CONFIRM, reason: `alt-confirm:${id}`, flagged: false }
+              : { speaker: id, confidence: CONFIDENCE.ALT_CORRECT_FLAG, reason: `alt-correct-flag:${id}`, flagged: true },
+        ),
+      );
+    });
   });
 });

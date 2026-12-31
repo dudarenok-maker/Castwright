@@ -1,5 +1,6 @@
 import type { ParagraphEvidence, SpanEvidence } from './types.js';
 import type { SentenceOutput } from '../../handoff/schemas.js';
+import { stripAudioTagsKeepingLines } from '../../parsers/audio-tags.js';
 
 /* Task 6. Maps the model's stage-2 `SentenceOutput[]` onto the parser's
    `ParagraphEvidence[]` span evidence. Pure: no I/O, no model calls.
@@ -61,6 +62,9 @@ export interface AlignedSentence {
   spans: SpanEvidence[];
   /** true when it overlaps BOTH a speech span and a tag/narration span */
   lumped: boolean;
+  /** #6841 — narration cut off the speech it shared a sentence with (`split-lumped.ts`).
+      The dash it opens with is the tag's, not a dialogue marker. */
+  cutNarration?: true;
 }
 
 export interface AlignmentResult {
@@ -164,6 +168,31 @@ export function buildNormalizedMap(raw: string): { text: string; rawStart: numbe
 
 function normalize(s: string): string {
   return buildNormalizedMap(s).text;
+}
+
+/* #6708 — a saved sentence has a space where its tag stood (`extractInlineEmotion`), so it
+   reads `“ Run!”`, or `know ”`, where the chapter reads `“Run!”`. */
+const SPACE_INSIDE_OPENER_RE = /(^|[\s([{—–-])(["'«»„“‘「『])[^\S\r\n]+(?=\S)/g;
+const SPACE_INSIDE_CLOSER_RE = /(\S)[^\S\r\n]+(["'«»“”‘’」』])(?=$|[\s.,;:!?)])/g;
+
+/** A sentence's normalized search text: without voice tags, which the body does not
+    hold, and without the saved spaces above only where the body has it so. A mark that
+    both opens and closes reads either way, so each side is tried alone and together. */
+function sentenceSearchText(sentence: string, normBody: string): string {
+  const bare = stripAudioTagsKeepingLines(sentence);
+  const asSaved = normalize(bare);
+  if (normBody.includes(asSaved)) return asSaved;
+  const opened = bare.replace(SPACE_INSIDE_OPENER_RE, '$1$2');
+  const closed = bare.replace(SPACE_INSIDE_CLOSER_RE, '$1$2');
+  const repaired = [
+    opened,
+    closed,
+    opened.replace(SPACE_INSIDE_CLOSER_RE, '$1$2'),
+    closed.replace(SPACE_INSIDE_OPENER_RE, '$1$2'),
+  ]
+    .map(normalize)
+    .find((candidate) => normBody.includes(candidate));
+  return repaired ?? asSaved;
 }
 
 /** The search term for one cached sentence.
@@ -581,7 +610,9 @@ export function alignSentences(
   // needle locates. `buildNeedle` decides, per sentence, whether the search may
   // prefer a dash-prefixed occurrence; when the gate is off every needle is the
   // plain normalized text, matching pristine pre-#2537 `main` behavior.
-  const needles = sentences.map((s) => buildNeedle(normalize(s.text), dashIsDialogueMarker));
+  const needles = sentences.map((s) =>
+    buildNeedle(sentenceSearchText(s.text, normBody), dashIsDialogueMarker),
+  );
   const located = locateNeedles(needles, normBody, true, dashAdjacencyFor(body, rawStart));
 
   const aligned: AlignedSentence[] = sentences.map((sentence, i) => {
@@ -666,7 +697,9 @@ export function locateSentenceRanges(
   // at a paragraph dash, the search that found it required one; see
   // `Needle`'s doc comment for when that happens vs. when a bare,
   // already-valid hit is kept instead.
-  const needles = sentences.map((s) => buildNeedle(normalize(s.text), dashIsDialogueMarker));
+  const needles = sentences.map((s) =>
+    buildNeedle(sentenceSearchText(s.text, normBody), dashIsDialogueMarker),
+  );
   const located = locateNeedles(needles, normBody, false, dashAdjacencyFor(body, rawStart));
 
   return located.map((m) =>

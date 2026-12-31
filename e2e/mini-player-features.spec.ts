@@ -8,7 +8,7 @@
  * the same flow through the real browser to lock the UI wiring +
  * audio-element behaviour. */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '@playwright/test';
 
 /* Serial within this file so the audio-element tests don't race each other
    under parallel-worker contention on Windows. Other spec files still run
@@ -310,3 +310,57 @@ test.describe('plan 69 — Share clip', () => {
     expect(captured ?? '').toMatch(/duration=30\.00/);
   });
 });
+
+/* #6455 — the player bar and its sleep menu are ink fills, which turn cream in
+   the dark theme. */
+for (const theme of ['light', 'dark'] as const) {
+  test(`#6455 — "Cancel timer" and the error line are readable in the ${theme} app theme`, async ({
+    page,
+  }) => {
+    await page.addInitScript((theme) => {
+      localStorage.setItem('persist:ui', JSON.stringify({ themeOverride: JSON.stringify(theme) }));
+    }, theme);
+    await openSolwayBay(page);
+    await startPlaybackFromStart(page);
+    await page.getByTestId('mini-player-sleep-toggle').click();
+    await page.getByTestId('mini-player-sleep-option-15').click();
+    await page.getByTestId('mini-player-sleep-toggle').click();
+    const cancel = page.getByTestId('mini-player-sleep-cancel');
+    await expect(cancel).toBeVisible();
+    const contrast = (target: Locator) =>
+      target.evaluate((el) => {
+        const ctx = document
+          .createElement('canvas')
+          .getContext('2d', { willReadFrequently: true })!;
+        const paint = (colour: string) => {
+          ctx.fillStyle = colour;
+          ctx.fillRect(0, 0, 1, 1);
+        };
+        const read = () => Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3));
+        const chain: Element[] = [];
+        for (let n: Element | null = el; n; n = n.parentElement) chain.unshift(n);
+        paint('#fff');
+        for (const n of chain) paint(getComputedStyle(n).backgroundColor);
+        const bg = read();
+        paint(getComputedStyle(el).color);
+        const lum = (rgb: number[]) =>
+          [0.2126, 0.7152, 0.0722].reduce((sum, weight, c) => {
+            const v = rgb[c] / 255;
+            return sum + weight * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+          }, 0);
+        const [hi, lo] = [lum(read()), lum(bg)].sort((x, y) => y - x);
+        return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+      });
+    const ratios: Record<string, number> = { cancel: await contrast(cancel) };
+    await cancel.hover();
+    ratios.cancelHovered = await contrast(cancel);
+    await page.locator('audio').dispatchEvent('error');
+    ratios.error = await contrast(page.getByText('Audio failed to load.'));
+    console.log(`player bar, ${theme}: ${JSON.stringify(ratios)}`);
+    for (const [name, ratio] of Object.entries(ratios)) {
+      /* The light theme's hover wash already costs AA; #6455 leaves it alone. */
+      const floor = theme === 'light' && name === 'cancelHovered' ? 3.7 : 4.5;
+      expect.soft(ratio, name).toBeGreaterThanOrEqual(floor);
+    }
+  });
+}

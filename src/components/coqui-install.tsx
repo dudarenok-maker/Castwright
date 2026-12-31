@@ -25,13 +25,31 @@ export interface CoquiInstallJob {
   updatedAt: number;
 }
 
-export function CoquiInstall({
-  status,
-  onInstalled,
-}: {
+interface CoquiInstallProps {
   status: { state: EngineHealthState; packageBroken: boolean; packageFault: PackageFault };
   onInstalled?: () => void;
-}) {
+  /* #6605 — the sidecar predicts Coqui will run on the processor. Only Model
+     Manager passes this. */
+  runsOnCpu?: boolean;
+}
+
+/* A fragment, so the note arriving after the first render doesn't remount the
+   card and drop a running install job. */
+export function CoquiInstall(props: CoquiInstallProps) {
+  return (
+    <>
+      <CoquiInstallCard {...props} />
+      {props.runsOnCpu && (
+        <p data-testid="coqui-cpu-slow" className="mt-2 text-xs text-amber-800">
+          Coqui will run on this computer&rsquo;s processor, so it is slow. A short line can take much
+          longer to make than to play.
+        </p>
+      )}
+    </>
+  );
+}
+
+function CoquiInstallCard({ status, onInstalled, runsOnCpu }: CoquiInstallProps) {
   const [job, setJob] = useState<CoquiInstallJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -184,9 +202,9 @@ export function CoquiInstall({
           <p className="text-sm font-semibold text-ink">Coqui XTTS v2 is not installed</p>
           <p className="mt-1 text-xs text-ink/60">
             Coqui XTTS v2 is an alternate engine — zero-shot voice cloning from a short reference clip,
-            plus ~30 baked multilingual voices. Installing pre-fetches the model (~1.8 GB) and it needs
-            ~3 GB VRAM to run. Optional: Kokoro and Qwen cover the defaults — install Coqui only if you
-            want its zero-shot cloning.
+            plus ~30 baked multilingual voices. Installing pre-fetches the model (~1.8 GB)
+            {runsOnCpu ? '.' : ' and it needs ~3 GB VRAM to run.'} Optional: Kokoro and Qwen cover the
+            defaults — install Coqui only if you want its zero-shot cloning.
           </p>
         </div>
         <PrimaryButton variant="dark" onClick={startInstall} disabled={busy} icon={false}>

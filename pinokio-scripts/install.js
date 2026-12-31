@@ -17,10 +17,22 @@ const CONDA = { path: 'env', python: '3.12' }; // conda env created at <app>/env
 // "the current execution folder", and this script sits one level below the app root.
 const HAS_RETRY_HELPER =
   "exists('lib/npm-ci-retry.js') || exists('pinokio-scripts/lib/npm-ci-retry.js')";
+// The same test for run-step.js (#6548). Pinokio reads no exit code, so a step run
+// through it prints the line that stops Install when the step fails. Each such step is a
+// pair: the helper, then the bare command for a release that does not ship it.
+const HAS_STEP_HELPER = "exists('lib/run-step.js') || exists('pinokio-scripts/lib/run-step.js')";
 
 module.exports = {
   run: [
-    // 1. conda env: Python 3.12 + ffmpeg + mkcert + a pinned Node. mkcert is here so
+    // The two files pinokio.js's menu reads (#6538). Before anything else, drop a marker
+    // left by an earlier Install and record that this one began; only the very last
+    // step writes the marker. Neither step runs Node.
+    { method: 'fs.rm', params: { path: '../.castwright-installed' } },
+    {
+      method: 'fs.write',
+      params: { path: '../.castwright-install-started', text: 'an install or reset has begun\n' },
+    },
+    // 1. conda env (the first command this script runs): Python 3.12 + ffmpeg + mkcert + a pinned Node. mkcert is here so
     //    the LAN-HTTPS default (phone/tablet listening + pairing) can auto-provision
     //    certs in step 7 — Pinokio runs `node dist/index.js` directly and never goes
     //    through start-app-prod.mjs's boot auto-provision, so the install must do it.
@@ -97,6 +109,17 @@ module.exports = {
     },
     // 4. Build dist/ + server/dist/.
     {
+      when: `{{${HAS_STEP_HELPER}}}`,
+      method: 'shell.run',
+      params: {
+        path: APP_ROOT,
+        conda: CONDA,
+        env: { NODE_ENV: '' },
+        message: 'node pinokio-scripts/lib/run-step.js build --retry-action Install',
+      },
+    },
+    {
+      when: `{{!(${HAS_STEP_HELPER})}}`,
       method: 'shell.run',
       params: { path: APP_ROOT, conda: CONDA, env: { NODE_ENV: '' }, message: 'npm run build' },
     },
@@ -115,6 +138,16 @@ module.exports = {
     //    the overlay (nvidia-cuda/cpu/amd-rocm) + installs torch. ~2.5 GB.
     //    `python` is the conda interpreter; bootstrap-venv creates a nested .venv.
     {
+      when: `{{${HAS_STEP_HELPER}}}`,
+      method: 'shell.run',
+      params: {
+        path: APP_ROOT,
+        conda: CONDA,
+        message: 'node pinokio-scripts/lib/run-step.js venv --retry-action Install',
+      },
+    },
+    {
+      when: `{{!(${HAS_STEP_HELPER})}}`,
       method: 'shell.run',
       params: {
         path: APP_ROOT,
@@ -133,9 +166,26 @@ module.exports = {
     //    exits 0 even if mkcert is unavailable (server falls back to loopback HTTP).
     //    conda: CONDA puts the step-1 mkcert on PATH. Each device still installs the
     //    mkcert root CA once (the pairing QR carries the CA fingerprint to pin).
+    //    mkcert prints `ERROR:` when it fails, which would stop Install although the
+    //    script exits 0: run-step.js holds this step's output and rewrites it.
     {
+      when: `{{${HAS_STEP_HELPER}}}`,
+      method: 'shell.run',
+      params: {
+        path: APP_ROOT,
+        conda: CONDA,
+        message: 'node pinokio-scripts/lib/run-step.js lan-certs --retry-action Install',
+      },
+    },
+    {
+      when: `{{!(${HAS_STEP_HELPER})}}`,
       method: 'shell.run',
       params: { path: APP_ROOT, conda: CONDA, message: 'node scripts/setup-lan-certs.mjs --best-effort' },
+    },
+    // Keep last: this marker is what tells the menu the install finished (#6538).
+    {
+      method: 'fs.write',
+      params: { path: '../.castwright-installed', text: 'install ran to its last step\n' },
     },
   ],
 };

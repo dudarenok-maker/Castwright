@@ -37,6 +37,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeSanitizedConstraintsFile } from './pip-constraints.mjs';
+import { venvMissingHint } from './venv-hint.mjs';
 import { isDirectlyInvoked } from '../../../scripts/lib/is-main-module.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -93,24 +94,7 @@ export function findVenvPython(env = process.env, sidecarDir = SIDECAR_DIR) {
   return null;
 }
 
-/* The advice lines printed under the FAIL line when the venv python is absent.
-   With SIDECAR_VENV_DIR set the venv lives outside the release folder and a
-   hand-built .venv would be ignored, so the advice is the launcher's. */
-export function venvMissingHint(env = process.env) {
-  if (env.SIDECAR_VENV_DIR) {
-    return [
-      'This install keeps its voice-engine venv at the path above (SIDECAR_VENV_DIR).',
-      'Reinstall or repair from the launcher, then re-run.',
-    ];
-  }
-  return [
-    'Create it first, then re-run:',
-    '  python -m venv .venv',
-    process.platform === 'win32'
-      ? '  .venv\\Scripts\\pip install -r requirements.txt'
-      : '  .venv/bin/pip install -r requirements.txt',
-  ];
-}
+export { venvMissingHint };
 
 function run(python, pyArgs, env) {
   const res = spawnSync(python, pyArgs, {

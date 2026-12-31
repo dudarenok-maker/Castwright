@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildVariantTasks, variantWorkCounts } from './variant-tasks';
 import type { Character } from './types';
+import { countMissingVariants } from './voice-status';
 
 /* A Qwen character with a designed base voice (and optional designed variants). */
 const based = (id: string, variants: Record<string, { name: string }> = {}) =>
@@ -83,5 +84,28 @@ describe('variantWorkCounts', () => {
       blockedTasks: 0,
       blockedChars: 0,
     });
+  });
+});
+
+describe('a voice from My voices (#4948)', () => {
+  const onMyVoice = (extra: object = {}) =>
+    ({
+      ...based('wren'),
+      overrideTtsVoices: { qwen: { name: 'qwen-lib-1', libraryUuid: 'lib-1' } },
+      ...extra,
+    }) as unknown as Character;
+  const used = new Map([['wren', new Set(['angry'])]]);
+  const lentBy = { matchedFrom: { bookId: 'b0', characterId: 'wren' } };
+
+  it('has no variant work, because the server refuses it', () => {
+    for (const c of [
+      onMyVoice(),
+      onMyVoice(lentBy),
+      onMyVoice({ ...lentBy, ownVoiceId: 'wren' }),
+      onMyVoice({ ...lentBy, sharedVoiceId: 'wren' }),
+    ]) {
+      expect(buildVariantTasks([c], used, isQwen)).toEqual([]);
+      expect(countMissingVariants(c, used.get('wren'))).toBe(0);
+    }
   });
 });

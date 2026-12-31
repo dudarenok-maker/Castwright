@@ -19,11 +19,10 @@ $testsDir = Join-Path $here "tests"
 if (-not (Test-Path $venvPython)) {
     Write-Host ""
     Write-Host "SKIP: sidecar pytest -- venv not found at $venvPython"
-    Write-Host "      Bootstrap once to enable this block in the gate:"
-    Write-Host "        cd server\tts-sidecar"
-    Write-Host "        py -3.12 -m venv .venv"
-    Write-Host "        .\.venv\Scripts\python.exe -m pip install -r requirements.txt"
-    Write-Host "        .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt   # pytest + httpx (tests)"
+    Write-Host "      Bootstrap once to enable this block in the gate, from the Castwright folder:"
+    Write-Host "        node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12"
+    Write-Host "        server\tts-sidecar\.venv\Scripts\python.exe -m pip install -r server\tts-sidecar\requirements-dev.txt   # pytest + httpx (tests)"
+    Write-Host '      For the CPU only, first run: $env:ACCELERATOR = "cpu"'
     Write-Host ""
     exit 0
 }

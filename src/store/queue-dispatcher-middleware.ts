@@ -205,8 +205,11 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
                catch" reasoning. The awaiting_confirm park is ALSO exempt from
                this streak, for the same reason — neither should pause
                unrelated books' queues. */
+            /* #6420 -- recycle-storm is exempt too: the server has already paused the queue
+               for it, so a trip would only raise a second "paused" toast. */
             if (
               !bookBusy &&
+              failure.errorCode !== 'recycle-storm' &&
               failure.errorCode !== 'voice-not-designed' &&
               failure.errorCode !== 'language-unset'
             ) {

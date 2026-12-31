@@ -13,6 +13,7 @@ import { KokoroInstall } from '../kokoro-install';
 import { QwenInstall } from '../qwen-install';
 import { CoquiInstall } from '../coqui-install';
 import { BlockerFixAction } from '../blocker-fix-action';
+import { SpeechCheckItem } from './speech-check-item';
 import {
   api,
   type SetupReadiness,
@@ -298,6 +299,13 @@ export function StepVoice({
               </>
             );
           })()}
+
+          <SpeechCheckItem
+            library={readiness.speechCheck.library}
+            mode={readiness.speechCheck.mode}
+            onInstalled={refetchBoth}
+            onSaved={onRefetch}
+          />
         </>
       )}
     </div>

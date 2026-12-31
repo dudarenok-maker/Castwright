@@ -44,6 +44,18 @@ vi.mock('../gpu/gpu-load.js', () => ({
 }));
 vi.mock('../gpu/sidecar-vram-sample.js', () => ({ maybeSampleSidecarEngine: async () => {} }));
 vi.mock('../gpu/capacity-retry.js', () => ({ withCapacityRetry: vi.fn() }));
+/* #6665 -- the next look notePreviewCarried makes for its preview's json finds nothing. */
+const hideCarried = vi.hoisted(() => ({ armed: false }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
+    const found = actual.existsSync(path);
+    if (!hideCarried.armed || !found || !(new Error().stack ?? '').includes('notePreviewCarried')) return found;
+    hideCarried.armed = false;
+    return false;
+  };
+  return { ...actual, default: { ...actual, existsSync }, existsSync };
+});
 /* #4072 — pauses the FIRST series-mint walk at Book Two (its state.json read, made
    outside any lock) until Book Two's row carries a uuid, or `ms` pass: the walk
    has stamped Book One and waits while a second mint's walk reaches Book Two first.
@@ -80,9 +92,12 @@ vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
 /* Review pass 4, 🟠3 — when armed, the next rename onto a non-preview name fails (the
    promote's own move, after a Keep's isolation has already carried the preview). */
 const failPromoteRename = vi.hoisted(() => ({ armed: false }));
+/* Every source `renameWithRetry` is asked to move. */
+const renameSources = vi.hoisted((): string[] => []);
 vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/atomic-rename.js')>();
   const renameWithRetry: typeof actual.renameWithRetry = async (from, to, ...rest) => {
+    renameSources.push(String(from));
     if (failPromoteRename.armed && String(from).includes('-preview-') && !String(to).includes('-preview-')) {
       failPromoteRename.armed = false;
       throw Object.assign(new Error('EBUSY: simulated'), { code: 'EBUSY' });
@@ -138,6 +153,11 @@ const bookDir = (t: string) => join(workspaceRoot, 'books', AUTHOR, SERIES, t);
 const castPath = (t: string) => join(bookDir(t), '.audiobook', 'cast.json');
 const statePath = (t: string) => join(bookDir(t), '.audiobook', 'state.json');
 const row = (t: string): Record<string, any> => JSON.parse(readFileSync(castPath(t), 'utf8')).characters[0];
+/** The emotions of the row that are not out of date (#4040), as every reader takes them. */
+const currentVariants = async (t: string) => {
+  const { dropStaleVariants } = await import('../workspace/variant-base-rev.js');
+  return (await dropStaleVariants([row(t)]))[0].overrideTtsVoices.qwen.variants;
+};
 function writeBook(t: Title, rows: Array<Record<string, unknown>>, confirmed = true) {
   mkdirSync(join(bookDir(t), '.audiobook'), { recursive: true });
   writeFileSync(
@@ -375,7 +395,7 @@ describe('F8 — an unconfirmed row already on an earlier book\'s uuid moves ont
     expect(readFileSync(pt('qwen-u1__angry')).equals(BOOK_ONE_ANGRY)).toBe(true);
     expect(readFileSync(castPath('Book One'), 'utf8')).toBe(one);
     expect(readFileSync(castPath('Book Two'), 'utf8')).toBe(two);
-    expect(row('Book Three').overrideTtsVoices.qwen.variants).toBeUndefined();
+    expect(await currentVariants('Book Three')).toBeUndefined();
   });
 
   it('a VARIANT design: lands on Book Three\'s own key; Book One\'s angry take is unchanged', async () => {
@@ -494,6 +514,28 @@ describe('#4072 — two concurrent base mints of one legacy series link end on o
     expect(row('Book Two').voiceUuid).toBe(u);
     expect(uuidBases()).toEqual([`qwen-${u}.pt`]);
     expect(readFileSync(pt('qwen-v_wren')).equals(LEGACY_PT)).toBe(true);
+  });
+
+  it('somebody else on the same link id does not adopt the mint in flight: each gets a uuid of their own', async () => {
+    seedLegacyDesigned(true);
+    writeBook('Book Three', [{ ...legacy, id: 'bryn', name: 'Bryn' }]);
+    /* The first walk is held before Book One, so Bryn's design reaches its mint while that one is in flight. */
+    holdWalk.statePath = resolve(statePath('Book One'));
+    holdWalk.castPath = join(workspaceRoot, 'never-there.json');
+    holdWalk.ms = 800;
+    holdWalk.reached = false;
+    const first = design('Book One').then((r) => r);
+    const reachedBy = Date.now() + 5000;
+    while (!holdWalk.reached && Date.now() < reachedBy) await new Promise((r) => setTimeout(r, 10));
+    expect(holdWalk.reached, 'first walk never reached its hold').toBe(true);
+    const bryn = request(app)
+      .post(`/api/books/${ids['Book Three']}/cast/bryn/design-voice`)
+      .send({ sampleVoiceId: 'v_wren', modelKey: QWEN_KEY });
+    const [a, b] = await Promise.all([first, bryn]);
+    expect(a.status, JSON.stringify(a.body)).toBe(200);
+    expect(b.status, JSON.stringify(b.body)).toBe(200);
+    expect(row('Book Three').voiceUuid).toBeTruthy();
+    expect(row('Book Three').voiceUuid).not.toBe(row('Book One').voiceUuid);
   });
 
   it('a design in an UNCONFIRMED book never registers a series mint: a concurrent confirmed mint does not adopt its uuid', async () => {
@@ -689,7 +731,7 @@ describe('F8 (review pass 2) — Design & compare isolates only when kept', () =
     expect(readFileSync(pt(`qwen-${own}`)).equals(previewed)).toBe(true);
     expect(readFileSync(pt('qwen-u1')).equals(BOOK_ONE_PT)).toBe(true);
     expect(readFileSync(pt('qwen-u1__angry')).equals(BOOK_ONE_ANGRY)).toBe(true);
-    expect(row('Book Three').overrideTtsVoices.qwen.variants).toBeUndefined();
+    expect(await currentVariants('Book Three')).toBeUndefined();
     expect(readFileSync(castPath('Book One'), 'utf8')).toBe(one);
     expect(readFileSync(castPath('Book Two'), 'utf8')).toBe(two);
   });
@@ -788,6 +830,34 @@ describe('F8 (review pass 3)', () => {
     expect(bytes('Book Two')).toBe(two);
   });
 
+  it('#6656: Keep of a preview with no manifest or master asks for no rename of either', async () => {
+    seedLegacyDesigned(false);
+    const prev = await design('Book Three', { preview: true });
+    const id = prev.body.voiceId as string;
+    expect(existsSync(join(qwenDir(), `${id}.json`))).toBe(false);
+    expect(existsSync(join(qwenDir(), `${id}__master.wav`))).toBe(false);
+    renameSources.length = 0;
+    const keep = await promote('Book Three', id);
+    expect(keep.status, JSON.stringify(keep.body)).toBe(200);
+    expect(renameSources.some((s) => s.endsWith(`${id}.pt`))).toBe(true); // the carry ran
+    expect(renameSources.filter((s) => s.endsWith(`${id}.json`) || s.endsWith(`${id}__master.wav`))).toEqual([]);
+  });
+
+  it('#6656: Keep carries a manifest and master that are there to the kept voice', async () => {
+    seedLegacyDesigned(false);
+    const prev = await design('Book Three', { preview: true });
+    const id = prev.body.voiceId as string;
+    const clip = Buffer.from('PREVIEW-CLIP');
+    writeFileSync(join(qwenDir(), `${id}.json`), '{"instruct":"previewed"}');
+    writeFileSync(join(qwenDir(), `${id}__master.wav`), clip);
+    const keep = await promote('Book Three', id);
+    expect(keep.status, JSON.stringify(keep.body)).toBe(200);
+    const kept = `qwen-${row('Book Three').voiceUuid}`;
+    expect(readFileSync(join(qwenDir(), `${kept}__master.wav`)).equals(clip)).toBe(true);
+    expect(JSON.parse(readFileSync(join(qwenDir(), `${kept}.json`), 'utf8')).instruct).toBe('previewed');
+    expect(readdirSync(qwenDir()).filter((f) => f.includes('-preview-'))).toEqual([]);
+  });
+
   it('D: a legacy row nobody else holds: Keep mints it a uuid (a preview mints none) and carries the preview', async () => {
     reset();
     writeBook('Book One', [{ id: 'other', name: 'Other', role: 'supporting', color: 'sky' }]);
@@ -857,6 +927,20 @@ describe('F8 (review pass 3)', () => {
     const own = row('Book Three').voiceUuid as string;
     expect(own).not.toBe('u1');
     expect(retry.body.voiceId).toBe(`qwen-${own}`);
+  });
+
+  it('the carried preview records where it came from though its json is hidden once (#6665)', async () => {
+    seedUuidDesigned();
+    const prev = await design('Book Three', { preview: true });
+    const manifest = (id: string) => join(qwenDir(), `${id}.json`);
+    writeFileSync(manifest(prev.body.voiceId), '{}');
+    failPromoteRename.armed = true;
+    hideCarried.armed = true;
+    expect((await promote('Book Three', prev.body.voiceId)).status).toBeGreaterThanOrEqual(500);
+    expect(hideCarried.armed).toBe(false); // the fault fired
+    const carried = readdirSync(qwenDir()).filter((f) => f.includes('-preview-') && f.endsWith('.json'));
+    expect(carried).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(qwenDir(), carried[0]), 'utf8')).carriedFrom).toBe(prev.body.voiceId);
   });
 
   /* Review pass 4, 🟠3 — the row reaches its new key by a REAL isolation: a Keep whose

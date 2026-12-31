@@ -9,6 +9,8 @@
    isMainModule guard at the bottom of index.ts keeps `main()` from running
    merely because this test imports the module). */
 
+import { setAfterRuntimeInstalled } from './tts/venv-bootstrap.js';
+import { registerWhisperInstall, WhisperInstallBootstrap } from './tts/whisper-install-bootstrap.js';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -786,7 +788,7 @@ describe('boot and auto-start (#433)', () => {
     expect(log).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['card', null] as const)('does not park for needsRebuild %s', (needs) => {
+  it.each(['card', 'torch', null] as const)('does not park for needsRebuild %s', (needs) => {
     vi.stubEnv('DISABLE_AUTOSTART_SIDECAR', undefined);
     const park = vi.fn();
     bootParkForPythonRebuild({ park }, needs, () => {});
@@ -897,14 +899,18 @@ describe('boot updates the runtime after an image update (#433)', () => {
     const bootstrap = new VenvBootstrap({
       repoRoot: root,
       findPythonFn: () => (opts.noPython ? null : { cmd: 'python3.12', args: [] }),
-      spawnFn: () => {
-        order.push(sup.parked() === UPDATING ? 'update (parked)' : 'update');
-        opts.onBootstrap?.();
+      spawnFn: (_cmd, args) => {
+        /* The driver check (#6319) passes and is not a bootstrap. */
+        const check = args.includes('--check');
+        if (!check) {
+          order.push(sup.parked() === UPDATING ? 'update (parked)' : 'update');
+          opts.onBootstrap?.();
+        }
         const child = Object.assign(new EventEmitter(), {
           stdout: new EventEmitter(),
           stderr: new EventEmitter(),
         });
-        queueMicrotask(() => child.emit('close', opts.exitCode ?? 0));
+        queueMicrotask(() => child.emit('close', check ? 0 : (opts.exitCode ?? 0)));
         return child as never;
       },
       getSupervisorFn: () => sup,
@@ -1330,5 +1336,59 @@ describe('boot marks the runtime as in use while the extras run (#6264)', () => 
     }
     seen.push(isBootInRuntime());
     expect(seen).toEqual([false, true, false]);
+  });
+});
+
+/* #6319 — the real server start reaches the Whisper library step. */
+describe('bootStartSidecarAfterCoquiExtras and the Whisper graphics card library (#6319)', () => {
+  afterEach(() => {
+    setAfterRuntimeInstalled(null);
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['a start that ran', 'none'],
+    ['a start left to a runtime job', 'left-to-job'],
+  ] as const)('looks for it after %s', async (_name, outcome) => {
+    vi.stubEnv('ASR_DEVICE', 'cuda');
+    const install = new WhisperInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => 'ready',
+      gpuLibraryFn: () => 'missing',
+    });
+    const startLibrary = vi.spyOn(install, 'startGpuLibrary').mockReturnValue({} as never);
+    registerWhisperInstall(install);
+
+    await bootStartSidecarAfterCoquiExtras(
+      { start: vi.fn(async () => {}) },
+      Object.assign(async () => {}, { runtimeUpdate: async () => outcome }),
+    );
+    await vi.waitFor(() => expect(startLibrary).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('main() picks up the analysis cache first (#6599)', () => {
+  /* main() cannot run here (it binds a port), so pin the order in its source. */
+  const source = readFileSync(fileURLToPath(new URL('./index.ts', import.meta.url)), 'utf8');
+
+  it.each([
+    'runUpgradeCoordinator({',
+    'bootRepairDuplicateBookIds();',
+    'fsckAllBooks()',
+    'replayAllRestructureEditsJournals()',
+    'listenWithAutoRebind(server',
+  ])('awaits the pick-up before %s', (later) => {
+    const main = source.slice(source.indexOf('async function main()'));
+    const pickup = main.indexOf('await pickUpAnalysisCache(repoRoot,');
+    expect(pickup, 'main() must await pickUpAnalysisCache(repoRoot)').toBeGreaterThan(-1);
+    expect(main.indexOf(later)).toBeGreaterThan(pickup);
+  });
+
+  /* Without it the pick-up falls back to the highest release below this one,
+     which is the wrong folder after a held-back update. */
+  it('tells the pick-up which version ran last', () => {
+    expect(source).toMatch(
+      /await pickUpAnalysisCache\(repoRoot, \{\s*readLastRunVersion: async \(\) => \(await readUserSettings\(\)\)\.lastSeenAppVersion,\s*\}\);/,
+    );
   });
 });

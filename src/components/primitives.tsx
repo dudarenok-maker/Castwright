@@ -35,8 +35,8 @@ export function PrimaryButton({
   const styles: Record<ButtonVariant, string> = {
     dark: 'bg-ink text-canvas hover:bg-ink-soft',
     ghost: 'bg-transparent text-ink border border-ink/15 hover:bg-ink/5',
-    danger: 'bg-magenta text-white hover:opacity-90',
-    peach: 'bg-peach text-ink hover:bg-peach/90',
+    danger: 'bg-magenta text-canvas hover:opacity-90',
+    peach: 'bg-peach text-on-peach hover:bg-peach/90',
   };
   const sizing = size === 'sm' ? 'pl-3.5 pr-1 py-1 text-xs' : 'pl-5 pr-1.5 py-1.5 text-sm';
   const dot = size === 'sm' ? 'w-5 h-5' : 'w-7 h-7';
@@ -65,17 +65,20 @@ export function PrimaryButton({
 
 type CheckboxAccent = 'magenta' | 'peach' | 'ink';
 
-const CHECKBOX_ACCENT_CLASSES: Record<CheckboxAccent, { checked: string; unchecked: string }> = {
+const CHECKBOX_ACCENT_CLASSES: Record<CheckboxAccent, { checked: string; unchecked: string; mark: string }> = {
   magenta: {
     checked: 'border-magenta bg-magenta',
+    mark: 'text-canvas',
     unchecked: 'border-ink/25 peer-hover:border-magenta/50 peer-focus-visible:ring-magenta/30',
   },
   peach: {
     checked: 'border-peach bg-peach',
+    mark: 'text-on-peach',
     unchecked: 'border-ink/25 peer-hover:border-peach/50 peer-focus-visible:ring-peach/30',
   },
   ink: {
     checked: 'border-ink bg-ink',
+    mark: 'text-canvas',
     unchecked: 'border-ink/25 peer-hover:border-ink/50 peer-focus-visible:ring-ink/30',
   },
 };
@@ -150,7 +153,7 @@ export function Checkbox({
           checked ? accentClasses.checked : accentClasses.unchecked
         }`}
       >
-        {checked && <IconCheck className="h-3.5 w-3.5 text-white" strokeWidth={3} />}
+        {checked && <IconCheck className={`h-3.5 w-3.5 ${accentClasses.mark}`} strokeWidth={3} />}
       </span>
     </span>
   );
@@ -299,7 +302,7 @@ export function VoiceSwatch({
           </svg>
           {onSelect && (
             <span
-              className={`absolute inset-0 grid place-items-center bg-ink/35 transition-opacity ${overlayVisible ? 'opacity-100' : 'opacity-0'}`}
+              className={`absolute inset-0 grid place-items-center bg-black/35 transition-opacity ${overlayVisible ? 'opacity-100' : 'opacity-0'}`}
             >
               {loading ? (
                 <IconSpinner className="w-5 h-5 text-white" />

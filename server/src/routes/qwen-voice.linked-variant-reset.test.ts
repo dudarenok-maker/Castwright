@@ -117,6 +117,14 @@ function writeBook(t: Title, rows: Array<Record<string, unknown>>) {
   writeFileSync(castPath(t), JSON.stringify({ characters: rows }));
 }
 
+/* What a Re-parse leaves: the cast in the carryover, and the book unconfirmed. */
+function reparse(t: Title) {
+  const statePath = join(bookDir(t), '.audiobook', 'state.json');
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
+  writeFileSync(statePath, JSON.stringify({ ...state, castConfirmed: false }));
+  renameSync(castPath(t), carryoverPath(t));
+}
+
 const legacy = {
   id: 'wren',
   name: 'Wren',
@@ -323,7 +331,7 @@ describe('#4040 — a linked voice’s base redesign makes the old emotion varia
   });
 
   it('a reparsed book whose variants live only in cast-reuse-carryover.json is stale too', async () => {
-    renameSync(castPath('Book C'), carryoverPath('Book C'));
+    reparse('Book C');
     expect((await promote('Book A', 'u_shared')).status).toBe(200);
     const { readPriorCastForMerge } = await import('./analysis.js');
     const prior = await readPriorCastForMerge(bookDir('Book C'));
@@ -333,7 +341,7 @@ describe('#4040 — a linked voice’s base redesign makes the old emotion varia
   });
 
   it('the startup sweep removes the stale variant files (no row counts as naming them) and keeps D’s', async () => {
-    renameSync(castPath('Book C'), carryoverPath('Book C'));
+    reparse('Book C');
     expect((await promote('Book A', 'u_shared')).status).toBe(200);
     const { sweepOrphanVariantFiles } = await import('./qwen-voice.js');
     expect(await sweepOrphanVariantFiles(-1)).toBeGreaterThan(0);
@@ -349,12 +357,14 @@ describe('#4040 — a linked voice’s base redesign makes the old emotion varia
     for (const t of LINKED) await expectCurrent(t, 'u_shared');
   });
 
-  it('a first-ever design (no file at the key yet) makes nothing stale', async () => {
+  /* #6867 -- an emotion is made from a base, so one that is there was made from a voice that is gone. */
+  it('a base design while only the file of the old base is missing makes the old emotions stale too', async () => {
     rmSync(pt('qwen-u_shared'), { force: true });
     rmSync(json('qwen-u_shared'), { force: true });
     const res = await design('Book A');
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    for (const t of LINKED) await expectCurrent(t, 'u_shared');
+    for (const t of LINKED) await expectStale(t, 'u_shared');
+    await expectCurrent('Book D', 'u_sep');
   });
 
   it('a preview design that is not promoted makes nothing stale', async () => {

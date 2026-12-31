@@ -16,8 +16,10 @@
 
   --color-peach: var(--peach);
   --color-peach-soft: var(--peach-soft);
+  --color-on-peach: var(--on-peach);
 
   --color-magenta: var(--magenta);
+  --color-cast-chip-end: var(--cast-chip-end);
 
   --color-purple-deep: var(--purple-deep);
 
@@ -105,9 +107,15 @@
   --ink: #0f0e0d;
   --ink-soft: #4a4440;
   --peach: #f79a83; /* peach = action accent */
+  /* Text and icons on a solid peach fill. Peach is the same in every theme,
+     so this must not be overridden by one (the light theme's --ink). */
+  --on-peach: #0f0e0d;
   --peach-soft: #fcded7;
   --magenta: #a43c6c; /* magenta = secondary / brand */
   --purple-deep: #3c194f; /* deep purple = series context */
+  /* Far end of the "Your cast" label's gradient. Its --canvas text is only
+     2.2:1 on peach on the light theme, so that theme ends darker. */
+  --cast-chip-end: #b84a3a;
 
   /* Brand v2 neutral ramp (BRAND_CHANGELOG decision 10 / guidelines §5) — one
      shared neutral vocabulary for app + brand. --ink-soft (above) adopted the
@@ -132,11 +140,13 @@
   --shadow-drawer: -24px 0 60px rgba(var(--ink-rgb), 0.12);
 
   /* Gradients ------------------------------------------------------------- */
+  /* The plain book cover. A cover is a picture with white words on it, so these
+     are fixed colours, not the theme-flipping tokens. */
   --gradient-cta: linear-gradient(
     180deg,
-    var(--ink) 0%,
-    var(--purple-deep) 45%,
-    var(--magenta) 75%,
+    #0f0e0d 0%,
+    #3c194f 45%,
+    #a43c6c 75%,
     var(--peach) 100%
   );
   --gradient-cta-horizontal: linear-gradient(90deg, var(--magenta), var(--purple-deep));
@@ -204,6 +214,9 @@
   --magenta-rgb: 229, 143, 184;
   --purple-deep-rgb: 184, 154, 214;
 
+  /* Dark --canvas text reads on peach itself. */
+  --cast-chip-end: var(--peach);
+
   /* Shadows — darker base + higher alpha for the deeper canvas. Inverts
      to a subtle light glow once --ink-rgb flips to near-white above. */
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.55), 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -213,8 +226,8 @@
 
   /* Gradients — the only one that needs flipping is the white→peach
      image wash; on dark canvas the white stop breaks the surface.
-     The CTA / progress / hero stops are all token-derived so they
-     repaint automatically against the inverted canvas. */
+     The progress / hero stops are token-derived so they repaint
+     automatically; the CTA (plain cover) keeps its colours. */
   --gradient-image-wash: linear-gradient(90deg, var(--canvas), var(--peach) 80%);
 }
 
@@ -485,7 +498,8 @@
 [data-theme='dark'] .text-rose-900\/70 {
   color: #fca5a5;
 }
-[data-theme='dark'] .text-rose-700 {
+[data-theme='dark'] .text-rose-700,
+[data-theme='dark'] .text-rose-700\/80 {
   color: #fca5a5;
 }
 [data-theme='dark'] .text-rose-300 {
@@ -529,6 +543,7 @@
 [data-theme='dark'] .text-red-900\/80 {
   color: #fca5a5;
 }
+[data-theme='dark'] .hover\:text-red-700:hover,
 [data-theme='dark'] .hover\:text-red-800:hover,
 [data-theme='dark'] .hover\:text-red-900:hover {
   color: #fecaca;
@@ -563,6 +578,10 @@
 [data-theme='dark'] .text-emerald-600 {
   color: #34d399;
 }
+/* The setup wizard's engine caveat (`components/setup/step-voice.tsx`). */
+[data-theme='dark'] .text-sky-700 {
+  color: #7dd3fc;
+}
 /* The failed-cast-detection retry panel (`src/views/analysing.tsx:1471–1538`)
    paints its body copy as `text-amber-800/80` and its "What to do:" remediation
    line as `text-amber-900/90`. Those alpha modifiers compile to their own
@@ -578,7 +597,7 @@
 [data-theme='dark'] .text-amber-700,
 [data-theme='dark'] .text-amber-700\/80,
 [data-theme='dark'] .text-amber-700\/60,
-[data-theme='dark'] .text-amber-600\/70 {
+[data-theme='dark'] .text-amber-700\/70 {
   color: #fbbf24;
 }
 [data-theme='dark'] .text-amber-900,
@@ -604,6 +623,10 @@
    amber-300 elsewhere sits on the dark canvas and stays light. */
 [data-theme='dark'] .mini-player-issue-button {
   color: #92400e;
+}
+/* Likewise the bar's `text-rose-300` playback error and "Cancel timer". */
+[data-theme='dark'] .mini-player-alert-text {
+  color: #881337;
 }
 
 /* Borders. The Books library uses border-rose-200 / border-ink/15 as
@@ -701,7 +724,7 @@ body {
 }
 ::selection {
   background: var(--peach);
-  color: var(--ink);
+  color: var(--on-peach);
 }
 .font-mono,
 code,
@@ -913,4 +936,9 @@ samp {
 }
 @media (prefers-reduced-motion: reduce) {
   .design-wave i, .design-fill i, .design-fill--indeterminate i { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+/* The admin trend mark: green-700 is faint on the dark card. */
+[data-theme='dark'] .text-green-700 {
+  color: #4ade80;
 }

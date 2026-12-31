@@ -72,8 +72,15 @@ def _pkg(line):
 
 
 def _pin(line):
-    """Exact `==` pin from a requirement line, or None."""
-    return line.split("==", 1)[1].strip() if "==" in line else None
+    """Exact `==` pin from a requirement line (local version kept, environment
+    marker dropped), or None."""
+    spec = line.split(";", 1)[0]
+    return spec.split("==", 1)[1].strip() if "==" in spec else None
+
+
+def _for_mac(line):
+    """True for a line whose marker selects macOS."""
+    return line.partition(";")[2].replace("'", '"').strip() == 'sys_platform == "darwin"'
 
 
 def test_torch_is_explicit():
@@ -87,28 +94,57 @@ def test_torch_is_explicit():
 
 
 def test_torch_and_torchaudio_are_a_matched_pair():
-    """torchaudio is tightly coupled to torch's exact version, so both must be
-    pinned to the SAME version. The old 2.8.0 "<2.9 keeps in-core I/O" rationale
-    no longer applies: the sidecar never calls torchaudio's loader (Kokoro is
-    ONNX; Qwen and the XTTS clone path read and write PCM directly via the
-    stdlib `wave` module + NumPy — see `xtts_audio_io.py`, #1967 — and stock
-    XTTS inference uses pre-computed manifest-speaker latents), so torchaudio's
-    2.9 backend removal doesn't touch us. We assert a matched pair at or above
-    the CVE-patched floor — torch >=2.10 clears CVE-2025-2999 (unpack_sequence)
-    and CVE-2025-3001 (lstm_cell). The "sidecar's own source never calls
-    torchaudio.load" invariant is enforced separately in
-    test_audio_io_invariant.py; that guard can't see into third-party packages,
-    which is why the XTTS clone path needed its own patch and its own test
-    (test_xtts_audio_io.py)."""
-    lines = _lines()
-    torch_pin = next((_pin(l) for l in lines if _pkg(l) == "torch"), None)
-    audio_pin = next((_pin(l) for l in lines if _pkg(l) == "torchaudio"), None)
-    assert torch_pin is not None, "torch must be pinned with == to a matched torchaudio"
-    assert audio_pin == torch_pin, \
-        f"torch ({torch_pin}) and torchaudio ({audio_pin}) must be the same pinned version"
-    major, minor = (int(x) for x in torch_pin.split(".")[:2])
-    assert (major, minor) >= (2, 10), \
-        "torch must stay >=2.10 (clears CVE-2025-2999 unpack_sequence + CVE-2025-3001 lstm_cell)"
+    """torchaudio is coupled to torch, so only the approved pair may be pinned:
+    torch 2.14.1 with torchaudio 2.11.1 (there is no torchaudio 2.14), on every
+    platform. nvidia-cuda.txt has one line per package off macOS and one for
+    macOS, because macOS has no +cu132 build; cpu.txt has one line per package
+    with no marker. The sidecar never calls torchaudio's loader (Kokoro is ONNX;
+    Qwen and the XTTS clone path read and write PCM with the stdlib `wave` module
+    + NumPy — see `xtts_audio_io.py`, #1967), so torchaudio's 2.9 backend removal
+    doesn't touch us. The torch floor of 2.13 closes the three alerts of #6319.
+    The "sidecar's own source never calls torchaudio.load" invariant is enforced
+    separately in test_audio_io_invariant.py and test_xtts_audio_io.py."""
+    pair = {"torch": "2.14.1", "torchaudio": "2.11.1"}
+    for overlay, markers in (
+        ("nvidia-cuda.txt", ('sys_platform != "darwin"', 'sys_platform == "darwin"')),
+        ("cpu.txt", ("",)),
+    ):
+        found = []
+        for line in _overlay_lines(overlay):
+            if _pkg(line) in pair:
+                assert _pin(line) is not None, f"{overlay}: {line!r} must be pinned with =="
+                version = _pin(line).split("+")[0]
+                if _pkg(line) == "torch":
+                    major, minor = (int(x) for x in version.split(".")[:2])
+                    assert (major, minor) >= (2, 13), f"{overlay}: {line!r}: torch must stay >=2.13"
+                found.append((_pkg(line), line.partition(";")[2].strip(), version))
+        assert sorted(found) == sorted(
+            (package, marker, version) for package, version in pair.items() for marker in markers
+        ), f"{overlay}: unapproved torch/torchaudio pair"
+
+
+def test_nvidia_torch_is_the_cu132_build():
+    """A plain pin is also satisfied by a CPU build or another CUDA build, so the
+    NVIDIA lines name the build. v1.16 and older install this file from PyPI
+    alone: with the local version pip stops there instead of installing a CPU
+    build. So neither file those updaters read may name an index (#6319)."""
+    packages = (OVERLAY_DIR.parent / "scripts" / "cuda-packages.mjs").read_text(encoding="utf-8")
+    build = re.search(r"TORCH_CUDA_BUILD = '([^']+)'", packages).group(1)
+    index = re.search(r"TORCH_CUDA_INDEX = '([^']+)'", packages).group(1)
+    assert build == "cu132"
+    assert index.rsplit("/", 1)[1] == build
+    assert f"--extra-index-url {index}" in _resolve(OVERLAY_DIR / "manual.txt")
+
+    lines = [l for l in _overlay_lines("nvidia-cuda.txt")
+             if _pkg(l) in ("torch", "torchaudio") and not _for_mac(l)]
+    assert len(lines) == 2
+    for line in lines:
+        assert _pin(line).endswith(f"+{build}"), f"{line!r} must end in +{build}"
+
+    for path in (REQ, OVERLAY_DIR / "nvidia-cuda.txt"):
+        own = [l.strip() for l in path.read_text(encoding="utf-8").splitlines()]
+        assert not [l for l in own if not l.startswith("#") and "index-url" in l], \
+            f"{path.name} must not have an index line"
 
 
 def test_no_torchcodec():

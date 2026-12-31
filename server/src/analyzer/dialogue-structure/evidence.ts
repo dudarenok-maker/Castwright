@@ -6,6 +6,8 @@ import { resolveWindows, type WindowRoster } from './windows.js';
 import { alignSentences, type AlignedSentence } from './aligner.js';
 import { provesNarrator, type WrappedLines } from './cross-examine.js';
 import { structureText } from '../wrapped-lines.js';
+import { MALE_BUCKET_ID, FEMALE_BUCKET_ID } from '../fold-minor-cast.js';
+import { NARRATOR_CHARACTER_IDS } from '../narrator-identity.js';
 import type { SentenceOutput } from '../../handoff/schemas.js';
 
 /* srv-59 Task 10 — recompute structural evidence fresh at script-review time
@@ -21,8 +23,6 @@ export interface EvidenceRosterChar {
   gender?: 'male' | 'female' | 'neutral';
   aliases?: string[];
 }
-
-const NARRATOR_ID = 'narrator';
 
 /* Mirrors analysis.ts findFirstPersonCharacter — a roster char whose aliases
    include the language's first-person pronoun. Reimplemented locally (not
@@ -44,7 +44,7 @@ function genderMapOf(roster: EvidenceRosterChar[]): WindowRoster {
    analysis.ts) — so we must surface no hints either. */
 const ALIGNMENT_FLOOR_PCT = 80;
 
-/** Pure classifier: returns exactly one of the three annotation strings, or
+/** Pure classifier: returns exactly one of the four annotation strings, or
     null when structure agrees with the current attribution (or the sentence
     didn't align at all, or is a lumped speech+tag sentence — the plan defines
     no annotation string for either case). */
@@ -53,6 +53,7 @@ function classifySentence(
   currentId: string,
   nameById: Map<string, string>,
   anchoredIds: Set<string>,
+  castIds: Set<string>,
   wrapped: WrappedLines | undefined,
 ): string | null {
   if (as.spans.length === 0) return null; // unaligned — skip
@@ -71,12 +72,15 @@ function classifySentence(
       // unanchored speech line already gets, rather than point the review at a
       // speaker who isn't there.
       if (!anchoredIds.has(x)) return '[structure: speech, speaker unproven]';
+      /* #6492 — the engine keeps a cast member against this evidence (tag, pronoun
+         or turn-taking), so the reviewer is not told to redirect the line either. */
+      if (castIds.has(currentId)) return `[structure: speech, structure names ${nameById.get(x) ?? x}]`;
       return `[structure: speech, tag→${nameById.get(x) ?? x}]`;
     }
     return '[structure: speech, speaker unproven]'; // unanchored speech — surfaces even if id matches
   }
   // only tag and/or narration spans → structure says narrator voice
-  if (currentId === NARRATOR_ID) return null; // agreement
+  if (NARRATOR_CHARACTER_IDS.includes(currentId)) return null; // agreement
   if (!provesNarrator(as, wrapped)) return null; // #6303 — may be a split quotation
   return '[structure: narration]';
 }
@@ -109,6 +113,9 @@ export function buildStructureEvidence(
     for (const s of p.spans)
       if (s.kind === 'speech' && s.speaker?.source === 'tag-name' && s.speaker.strength !== 'weak')
         anchoredIds.add(s.speaker.characterId);
+  /* Roster members who are speakers: not the narrator, not an unknown bucket. */
+  const castIds = new Set(roster.map((c) => c.id));
+  for (const id of [...NARRATOR_CHARACTER_IDS, MALE_BUCKET_ID, FEMALE_BUCKET_ID]) castIds.delete(id);
   const out = new Map<number, string>();
   // The map is built purely from `sentences`' own ids (as.sentence.id, where
   // `as` ranges over `alignment.aligned`, itself derived 1:1 from the
@@ -122,6 +129,7 @@ export function buildStructureEvidence(
       as.sentence.characterId,
       nameById,
       anchoredIds,
+      castIds,
       wrappedLines,
     );
     if (annotation !== null) out.set(as.sentence.id, annotation);

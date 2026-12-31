@@ -342,6 +342,11 @@ export function UploadView() {
           }}
           className={`relative w-full bg-white rounded-3xl border-2 border-dashed transition-all min-h-[140px] p-6 sm:p-12 text-center cursor-pointer ${busy ? 'opacity-60 cursor-wait' : ''} ${dragOver ? 'border-peach bg-peach/5 scale-[1.01]' : 'border-ink/15 hover:border-ink/30'}`}
           onClick={() => !busy && fileInputRef.current?.click()}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            if (!busy) fileInputRef.current?.click();
+          }}
           data-testid="dropzone"
           role="button"
           tabIndex={0}

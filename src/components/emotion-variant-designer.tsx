@@ -4,7 +4,7 @@
    first" hint (a variant is designed from the persona + an emotion clause, and
    only makes sense once the base identity is set). Neutral is the base, never a
    variant. #1954 — gated OFF entirely for a CLONED voice, matching the server's
-   409 `clone_protected`.
+   409 `clone_protected`, and for a voice from My voices (#4948).
 
    Each variant designs INDEPENDENTLY via the existing design route (Wave 3,
    `api.designQwenVoice` with `emotion`); designing one never blocks the others,
@@ -24,6 +24,7 @@ import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { buildCharacterHint } from '../lib/build-character-hint';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
 import { gradientForTtsVoice } from '../lib/voice-palette';
+import { onMyVoice } from '../lib/voice-status';
 import { useMarkCharacterStaleIfRendered } from '../lib/stale-chapters';
 import { IconPlay, IconSpinner, IconTrash } from '../lib/icons';
 import type { Character, Emotion, TtsModelKey, Voice } from '../lib/types';
@@ -140,6 +141,16 @@ export function EmotionVariantDesigner({
     );
   }
 
+  /* #6867 — the server refuses a design here; an emotion saved earlier can still be removed. */
+  const myVoice = onMyVoice(character);
+  const myVoiceHint = myVoice && (
+    <p data-testid="variant-my-voice-hint" className="text-xs text-ink/60 mt-2">
+      {character.name} uses a voice from My voices, so emotion variants are unavailable. Design a
+      new voice for this character to use them.
+    </p>
+  );
+  if (myVoiceHint && Object.keys(variants ?? {}).length === 0) return myVoiceHint;
+
   if (!baseDesigned) {
     return (
       <p data-testid="variant-gate-hint" className="text-xs text-ink/60 mt-2">
@@ -214,9 +225,10 @@ export function EmotionVariantDesigner({
 
   return (
     <div data-testid="variant-designer" className="mt-3">
+      {myVoiceHint}
       <div className="flex items-center justify-between mb-1.5">
         <span className="text-xs font-semibold text-ink/70">Emotion variants</span>
-        {remaining.length > 1 && (
+        {!myVoice && remaining.length > 1 && (
           <button
             type="button"
             onClick={designAll}
@@ -228,7 +240,7 @@ export function EmotionVariantDesigner({
         )}
       </div>
       <div className="grid grid-cols-2 gap-1.5">
-        {VARIANT_EMOTIONS.map(({ value, label }) => {
+        {VARIANT_EMOTIONS.filter((e) => !myVoice || variantVoiceId(e.value)).map(({ value, label }) => {
           /* Designed if the cast carries the variant OR we designed it this
              session — so the row flips to "Designed + Play" immediately,
              before the parent's redux round-trip lands. */

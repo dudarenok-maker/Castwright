@@ -281,10 +281,8 @@ def test_engine_actual_card_whisper_uses_requested_device_not_mutable_device():
     WhisperEngine instance (isinstance check, not a SimpleNamespace double)
     with a pristine cuda intent (`_requested_device`, frozen at __init__)
     that later landed on cpu (`_device`, mutated) must still be flagged.
-    Note: this fixture is deliberately synthetic. No production path currently
-    reaches a divergence between Whisper's requested and actual devices,
-    because /transcribe passes cpu_capable=False, so admission returns either
-    a GPU key or noCapacity. This test guards against a future regression."""
+    This fixture is synthetic; the production path that diverges the two is the
+    CPU fallback (#6319), covered at the end of this file."""
     eng = main.WhisperEngine()
     eng._requested_device = "cuda"
     eng._device = "cpu"
@@ -456,7 +454,7 @@ class _FakeSynthEngine(main.CoquiEngine):
         super().__init__()
         self.calls: list[tuple[str, str, str]] = []
 
-    def synthesize(self, model, voice, text, language=None):
+    def synthesize(self, model, voice, text, language=None, device=None):
         self.calls.append((model, voice, text))
         return main.SynthResult(pcm=b"\x00\x00", sample_rate=24000, substituted_from=None)
 
@@ -859,3 +857,20 @@ def test_coqui_idle_ttl_defaults_and_floors(monkeypatch):
     assert main._coqui_idle_ttl() == 30.0
     monkeypatch.setenv("COQUI_IDLE_TTL", "not-a-number")
     assert main._coqui_idle_ttl() == 30.0
+
+
+def test_whisper_cpu_fallback_is_reported_as_fell_back(monkeypatch):
+    """#6319: the card was asked for, the library cannot be used, the model is
+    loaded on the CPU, and the devices payload says so."""
+    monkeypatch.setenv("ASR_DEVICE", "cuda")
+    fake_mod = types.ModuleType("faster_whisper")
+    fake_mod.WhisperModel = lambda *a, **k: object()
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake_mod)
+    eng = main.WhisperEngine()
+    monkeypatch.setattr(eng, "gpu_ready", lambda: False, raising=False)
+
+    eng._ensure_loaded(device=eng.device_for_request())
+
+    card = main._engine_actual_card(eng)
+    assert card["family"] == "cpu"
+    assert card["fell_back"] is True

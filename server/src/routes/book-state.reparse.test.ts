@@ -21,15 +21,14 @@
         erased.
 
    Mirrors the tempdir + supertest pattern from book-state.test.ts. The
-   analysis cache (server/handoff/cache/<manuscriptId>.json) is a server-
+   analysis cache (<library>/.analysis-cache/<manuscriptId>.json) is a server-
    relative module constant — we write directly to it for cases that need
    a populated cache and clean up in afterAll. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
@@ -64,9 +63,7 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
   return { ...actual, withCastLock: vi.fn(actual.withCastLock) };
 });
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const SERVER_ROOT = resolve(__dirname, '..', '..');
-const CACHE_DIR = join(SERVER_ROOT, 'handoff', 'cache');
+let CACHE_DIR: string;
 
 const AUTHOR = 'Reparse Test';
 const SERIES = 'Standalones';
@@ -91,6 +88,8 @@ beforeAll(async () => {
      real, unmocked export. */
   const { bookStateRouter } = await import('./book-state.js');
   const { makeBookId } = await import('../workspace/paths.js');
+  CACHE_DIR = (await import('../workspace/paths.js')).analysisCacheDir();
+  mkdirSync(CACHE_DIR, { recursive: true });
   const { castAliasesRouter } = await import('./cast-aliases.js');
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   cachePath = join(CACHE_DIR, `${MANUSCRIPT_ID}.json`);
@@ -413,6 +412,35 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
     // analyzer-owned data is NOT carried.
     expect(c.lines).toBeUndefined();
     expect(c.evidence).toBeUndefined();
+  });
+
+  it('carries the linked-voice mark through the carryover unchanged (#6608)', async () => {
+    const linkedVoice = {
+      from: { bookId: 'b0', characterId: 'wren' },
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen' as const,
+      voiceStyle: 'warm, earnest',
+      slots: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    };
+    writeFileSync(castPath(), JSON.stringify({ characters: [{ ...{
+      id: 'wren',
+      name: 'Wren',
+      role: 'character',
+      color: '#abc',
+      voiceUuid: 'u_wren',
+      ttsEngine: 'qwen',
+      voiceStyle: 'warm, earnest',
+      matchedFrom: { bookId: 'b0', characterId: 'wren', bookTitle: 'One', confidence: 1 },
+      overrideTtsVoices: { qwen: { name: 'qwen-u_wren' }, kokoro: { name: 'af_heart' } },
+    }, linkedVoice }] }));
+
+    expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+
+    const carry = JSON.parse(readFileSync(carryoverPath(), 'utf8'));
+    expect(carry.characters[0].linkedVoice).toEqual(linkedVoice);
+    const { readPriorCastForMerge } = await import('./analysis.js');
+    const prior = await readPriorCastForMerge(bookDir);
+    expect((prior.rows[0] as Record<string, unknown>).linkedVoice).toEqual(linkedVoice);
   });
 
   it('refreshes the carryover from the CURRENT cast (no resurrection of a removed link)', async () => {

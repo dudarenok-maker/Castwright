@@ -1,7 +1,10 @@
 import type { LanguageConventions, ParagraphEvidence, SpanEvidence } from './types.js';
 import type { NameIndex } from './name-matcher.js';
 import { findIntroducerName, findRosterName, findSubjectName } from './name-matcher.js';
-import { splitEvidencedInteriorTurns } from './paragraph-recovery.js';
+import { splitEvidencedInteriorTurns, SENTENCE_END, type TagEnds } from './paragraph-recovery.js';
+import { hasStem } from './verb-stems.js';
+import { AUDIO_TAG_RUN } from '../../parsers/audio-tags.js';
+import { ruDialoguePieces } from './ru-dash-seams.js';
 import {
   holdsUnreadStraightSingle,
   mayHoldUnreadStraightSingle,
@@ -20,9 +23,159 @@ const TAG_OPEN = new RegExp(String.raw`([,!?…]|\.{3})\s*${DASH}\s*(?=\p{Ll})`,
 // ". — Uppercase" (inside a dialogue paragraph) → close tag, resume speech
 const SPEECH_RESUME = new RegExp(String.raw`([.!?…])\s*${DASH}\s*(?=\p{Lu})`, 'gu');
 
-function hasStem(text: string, stems: string[]): boolean {
-  const lower = text.toLowerCase();
-  return stems.some((s) => lower.includes(s));
+/* #6493 — es and fr mark a tag inside a line in ways TAG_OPEN misses: a dash with no
+   punctuation before it (`—X —dijo Ana—. Y`, also typed `--`), and in French commas
+   alone (`X, dit Paul, Y`). Only a clause that OPENS with a tag verb is cut. Such a tag
+   names no speaker (anchoring on it turned narration into speech through alternation):
+   its words go to the narrator, and the speech on both sides of it stays one turn. */
+const INLINE_DASH = String.raw`(?:--|—|–|(?<=[\s,.;:!?…»])-)`;
+/* es: the opening dash hugs the verb. fr also spaces it. */
+const INLINE_DASH_OPEN: Record<string, RegExp> = {
+  es: new RegExp(`(?<!-)${INLINE_DASH}(?=\\p{Ll})`, 'gu'),
+  fr: new RegExp(`(?<!-)${INLINE_DASH}\\s*(?=\\p{Ll})`, 'gu'),
+};
+/* es: the closing dash hugs the tag's last word. A single hyphen closes only where no
+   word goes on. */
+const INLINE_DASH_CLOSE: Record<string, RegExp> = {
+  es: /(?<=[^\s—–-])(?:--|—|–|-(?=[\s.,;:]|$))[.,;:]*/gu,
+  fr: /(?:--|—|–|(?<=\s)-(?=\s)|(?<=\p{L})-(?=[.,;:]|$))[.,;:]*/gu,
+};
+/* A turn resumed behind a full stop, for the dashes and capitals SPEECH_RESUME misses. */
+const INLINE_RESUME = /([.!?…])\s*(?:--\s*(?=[\p{Lu}¿¡«])|[—–-]\s*(?=[¿¡«]))/gu;
+/* Where a tag that no dash closes stops: a sentence end (not behind an initial or a
+   title), or a mark that only speech takes. */
+const UNCLOSED_TAG_END_RE =
+  /[¡¿!?]|(?<!(?<!\p{L})(?:\p{Lu}|Sr|Sra|Dr|Mme))[.…](?=\s+[\p{Lu}—–-])/u;
+/* fr with no dash: the mark a tag may follow, and the mark that ends it. */
+const FR_TAG_AFTER_RE = /(?:[,;!?…»]|\.{3})\s*(?=\p{Ll})/gu;
+/* A period behind a lone capital is an initial or `M.`. */
+const FR_TAG_END_RE = /[,;!?…»]|(?<!(?<![\p{L}])\p{Lu})\.(?=\s|$)|--|—|–/u;
+/* Inversion (`dit-il`, `demanda-t-elle`); `on`, `tu` and `vous` also occur in speech. */
+const FR_INVERTED_RE = /^(?:-t)?-(?:je|il|elle|ils|elles)(?![\p{L}-])/u;
+/* Without inversion: a third-person past form, then who speaks. */
+const FR_PAST_RE = /(?:a|it|ut|int|èrent|irent)$/u;
+const FR_SUBJECT_RE = /^\s+(?:(?:le|la|un|une|mon|ma|son|sa)\s|l['’]|M\.|Mme\s|Mlle\s|\p{Lu})/u;
+
+/* es speech verbs the embedded-quote lists do not hold, and the French pluperfect
+   incise (`avait-elle dit`). */
+const INLINE_EXTRA_STEMS: Record<string, string[]> = {
+  es: ['agreg', 'aclar', 'articul', 'alegó$', 'alega$', 'alegan$', 'alegab', 'alegando$', 'profir', 'rogó', 'rogab', 'mugi', 'mugí', 'terminó$'],
+  fr: ['proclam'],
+};
+const FR_PLUPERFECT_RE = /^(?:avait|a-t)-(?:il|elle|ils|elles)\s+(?:dit|répondu|ajouté|demandé)(?!\p{L})/u;
+
+/** The tag verb `text` opens with, behind any clitic pronouns, and what follows it. */
+function leadingTagVerb(
+  text: string,
+  lang: string,
+): { verb: string; rest: string; inverted: boolean } | null {
+  const clitics = EMBEDDED_QUOTE_CLITICS[lang];
+  let at = text;
+  for (let m = clitics.exec(at); m; m = clitics.exec(at)) at = at.slice(m[0].length);
+  const compound = lang === 'fr' ? FR_PLUPERFECT_RE.exec(at)?.[0] : undefined;
+  if (compound) return { verb: compound, rest: at.slice(compound.length), inverted: true };
+  /* `dicho sea de paso` is an aside, though `dicho` opens some tags. */
+  if (/^dicho sea(?!\p{L})/u.test(at)) return null;
+  const verb = /^\p{Ll}+/u.exec(at)?.[0];
+  const stems = [
+    ...EMBEDDED_QUOTE_TAG_STEMS[lang],
+    ...(EMBEDDED_QUOTE_POSTPOSED_STEMS[lang] ?? []),
+    ...INLINE_EXTRA_STEMS[lang],
+  ];
+  if (!verb || !embeddedQuoteWordStart([verb], stems)) return null;
+  const rest = at.slice(verb.length);
+  return { verb, rest, inverted: FR_INVERTED_RE.test(rest) };
+}
+
+type Cut = { at: number; to: 'tag' | 'speech'; dash?: number; inline?: true };
+
+/** #6493 — the extra cuts of an es or fr text; none for any other language. */
+function inlineTagCuts(text: string, lang: string): Cut[] {
+  const open = INLINE_DASH_OPEN[lang];
+  if (!open) return [];
+  const cuts: Cut[] = [];
+  for (const m of text.matchAll(open)) {
+    const after = text.slice(m.index + m[0].length);
+    if (m.index === 0 || !leadingTagVerb(after, lang)) continue;
+    const dash = /--|—|–/u.exec(after);
+    /* es: the next dash must close the tag, or the closing one was lost and the words
+       behind it may be speech. */
+    if (dash && lang === 'es' && !/[^\s—–-]$/u.test(after.slice(0, dash.index))) continue;
+    const end = dash ? null : UNCLOSED_TAG_END_RE.exec(after);
+    if (end && !/^[.…]/u.test(end[0])) continue;
+    cuts.push({ at: m.index, to: 'tag', inline: true });
+    if (end) cuts.push({ at: m.index + m[0].length + end.index + 1, to: 'speech', inline: true });
+  }
+  for (const m of text.matchAll(INLINE_DASH_CLOSE[lang]))
+    cuts.push({ at: m.index + m[0].length, to: 'speech', dash: m.index, inline: true });
+  for (const m of text.matchAll(INLINE_RESUME)) cuts.push({ at: m.index + m[1].length, to: 'speech', inline: true });
+  if (lang !== 'fr') return cuts;
+  for (const m of text.matchAll(FR_TAG_AFTER_RE)) {
+    const from = m.index + m[0].length;
+    const tag = leadingTagVerb(text.slice(from), lang);
+    if (!tag) continue;
+    if (!tag.inverted && !(FR_PAST_RE.test(tag.verb) && FR_SUBJECT_RE.test(tag.rest))) continue;
+    cuts.push({ at: from, to: 'tag', inline: true });
+    const end = FR_TAG_END_RE.exec(text.slice(from));
+    if (!end) continue;
+    cuts.push({ at: from + end.index + end[0].length, to: 'speech', inline: true });
+  }
+  return cuts;
+}
+
+/* A dash with no word between it and the tag's start is the one that opened it. */
+function mayCloseTag(cut: Cut, text: string, tagStart: number): boolean {
+  return cut.dash === undefined || /\p{L}/u.test(text.slice(tagStart, cut.dash));
+}
+
+/** #6804 — each tag clause inlineTagCuts finds, for paragraph recovery: from a tag cut to
+    the cut that resumes speech, or to the end of `text`. */
+function inlineTagClauses(text: string, lang: string): string[] {
+  const clauses: string[] = [];
+  let from: number | null = null;
+  for (const cut of inlineTagCuts(text, lang).sort((a, b) => a.at - b.at)) {
+    if (cut.to === 'tag') from ??= cut.at;
+    else if (from !== null && mayCloseTag(cut, text, from)) {
+      clauses.push(text.slice(from, cut.at));
+      from = null;
+    }
+  }
+  if (from !== null) clauses.push(text.slice(from));
+  return clauses;
+}
+
+/* #6804 — what ends a tag in a recovered turn: a sentence end, which leaves it unclosed, or a
+   dash, behind which speech goes on. A French tag with no dash also ends at a mark. */
+const TAG_STOP_RE = new RegExp(`${SENTENCE_END}|--|—|–|(?<=\\s)-(?=\\s)`, 'u');
+const BARE_TAG_STOP_RE = new RegExp(`${TAG_STOP_RE.source}|[,;!?»]`, 'u');
+
+/** #6804 — where the tags of `text` stop: see `TagEnds`. */
+function tagEnds(text: string, lang: string): TagEnds {
+  const tags = [...text.matchAll(TAG_OPEN)].map((m) => ({ at: m.index + m[0].length, bare: false }));
+  /* The dash tags are looked for here: inlineTagCuts drops an es one whose next dash does
+     not close it, which is what a next turn's dash looks like. */
+  for (const m of text.matchAll(INLINE_DASH_OPEN[lang])) {
+    const at = m.index + m[0].length;
+    if (leadingTagVerb(text.slice(at), lang)) tags.push({ at, bare: false });
+  }
+  for (const cut of inlineTagCuts(text, lang))
+    if (cut.to === 'tag' && !/^[—–-]/u.test(text.slice(cut.at))) tags.push({ at: cut.at, bare: true });
+  /* Behind the dash or mark that closed a tag; that dash itself can read as an opener. */
+  let closed = 0;
+  let byMark = false;
+  const ends = (unclosed: number | null): TagEnds => ({
+    unclosed,
+    resumed: byMark ? closed : null,
+  });
+  for (const { at, bare } of tags.sort((a, b) => a.at - b.at)) {
+    if (at <= closed) continue;
+    const stop = (bare ? BARE_TAG_STOP_RE : TAG_STOP_RE).exec(text.slice(at));
+    if (!stop) break;
+    if (/^[.…]/u.test(stop[0])) return ends(at + stop.index + 1);
+    closed = at + stop.index + stop[0].length;
+    byMark = /^[,;!?»]/u.test(stop[0]);
+  }
+  return ends(null);
 }
 
 /** Exported for Task 5: the pronoun classification of a tag clause that had
@@ -86,14 +239,19 @@ export function anchorSpansFromTags(
   const forward = (tag: SpanEvidence) =>
     introduces(tag) ? introducingClause(spanText(tag)) : spanText(tag);
   const applyTag = (tag: SpanEvidence, sp: SpanEvidence | null, text = spanText(tag)) => {
+    if (tag.noAnchor) return;
     if (!sp || sp.speaker || 'pendingPronoun' in sp) return;
     let name: string | null;
+    let pronounText: string | undefined;
     if (markers && introduces(tag)) {
       name = findIntroducerName(text, index, markers);
       // `对他道` names the person addressed, not the speaker.
       for (const marker of markers) text = text.replace(new RegExp(`${marker}[他她我]`, 'gu'), '');
     } else if (conv.addresseePrepositions) {
-      name = findSubjectName(text, index)?.id ?? null;
+      const subject = findSubjectName(text, index);
+      name = subject?.id ?? null;
+      /* #6679 — the pronoun that stopped the name, not the first one in the text. */
+      if (subject?.id === null) pronounText = subject.pronoun;
     } else {
       name = findRosterName(text, index);
     }
@@ -101,7 +259,8 @@ export function anchorSpansFromTags(
       const weak = 'weakTag' in tag; // set only on beat-only quote-gap tags (parseQuoteParagraph)
       sp.speaker = { characterId: name, source: 'tag-name', ...(weak ? { strength: 'weak' as const } : {}) };
     } else {
-      const { pronoun } = classifyPronoun(text, conv.pronouns);
+      /* The language's pronoun regexes want a boundary around the word. */
+      const { pronoun } = classifyPronoun(pronounText ? ` ${pronounText} ` : text, conv.pronouns);
       if (pronoun) (sp as SpanEvidence & { pendingPronoun?: ParsedTag['pronoun'] }).pendingPronoun = pronoun;
     }
   };
@@ -130,16 +289,40 @@ export function anchorSpansFromTags(
   for (const i of tagIdx) if (!introduces(spans[i])) applyTag(spans[i], precedingSpeech(i));
   /* A speech that stood in front of a colon tag is not an earlier tag's to take. */
   const beforeColonTag = new Set(colonIdx.map(precedingSpeech));
+  /* #6493 — what a line's own tag said covers the whole line before an earlier tag reaches. */
+  shareAcrossCuts(spans);
   for (const i of tagIdx) {
     /* A narration gap is here only for Chinese: `introduces` is false elsewhere. */
     const end = spans.findIndex(
-      (x, j) => j > i && (x.kind === 'tag' || (x.kind === 'narration' && introduces(x))),
+      (x, j) => j > i && ((x.kind === 'tag' && !x.noAnchor) || (x.kind === 'narration' && introduces(x))),
     );
     const following = spans
       .slice(i + 1, end < 0 ? spans.length : end)
       .filter((x) => x.kind === 'speech');
     for (const sp of following)
       if (!beforeColonTag.has(sp)) applyTag(spans[i], sp, forward(spans[i]));
+  }
+  shareAcrossCuts(spans);
+}
+
+/* #6493 — the pieces of one turn (`sameTurn`): whatever a tag said about one of them
+   holds for all. */
+function shareAcrossCuts(spans: SpanEvidence[]): void {
+  type Piece = SpanEvidence & { pendingPronoun?: ParsedTag['pronoun'] };
+  const turns: Piece[][] = [];
+  spans.forEach((span) => {
+    if (span.kind !== 'speech') return;
+    if (span.sameTurn) turns[turns.length - 1].push(span);
+    else turns.push([span]);
+  });
+  for (const turn of turns) {
+    const named = turn.find((s) => s.speaker)?.speaker;
+    const pending = turn.find((s) => s.pendingPronoun)?.pendingPronoun;
+    for (const piece of turn) {
+      if (piece.speaker) continue;
+      if (named) piece.speaker = { ...named };
+      else if (pending) piece.pendingPronoun = pending;
+    }
   }
 }
 
@@ -171,7 +354,10 @@ export function parseChapterStructure(
 ): ParagraphEvidence[] {
   const conv = index.conventions;
   const text = (opts?.recoverMidParagraphTurns ?? true)
-    ? splitEvidencedInteriorTurns(body, index)
+    ? splitEvidencedInteriorTurns(body, index, {
+        clauses: (turn) => inlineTagClauses(turn, conv.language),
+        tagEnds: (turn) => tagEnds(turn, conv.language),
+      })
     : body;
   const out: ParagraphEvidence[] = [];
   /* #6321 — decided once for the chapter, so that every line reads alike. */
@@ -216,28 +402,57 @@ export function parseChapterStructure(
     this is what makes it safe to call unconditionally on every quote run. */
 function parseDialogueSpans(text: string, base: number, openLen: number, index: NameIndex): SpanEvidence[] {
   const conv = index.conventions;
+  if (conv.language === 'ru') return parseRuDialogueSpans(text, base, openLen, index);
   const spans: SpanEvidence[] = [];
-  type Cut = { at: number; to: 'tag' | 'speech' };
   const cuts: Cut[] = [];
   for (const m of text.matchAll(TAG_OPEN)) cuts.push({ at: m.index! + m[1].length, to: 'tag' });
-  for (const m of text.matchAll(SPEECH_RESUME)) cuts.push({ at: m.index! + m[1].length, to: 'speech' });
+  for (const m of text.matchAll(SPEECH_RESUME)) {
+    /* #6493 — `J.-T.` is a name, not a turn resumed (es, fr). */
+    if (conv.language in INLINE_DASH_OPEN && /^\p{Lu}\.-\p{Lu}/u.test(text.slice(m.index - 1))) continue;
+    cuts.push({ at: m.index! + m[1].length, to: 'speech' });
+  }
+  /* #6493 — added last: the sort is stable, so where both start a tag at one place the
+     cut above wins and the tag goes on naming its speaker. */
+  cuts.push(...inlineTagCuts(text, conv.language));
   cuts.sort((a, b) => a.at - b.at);
 
+  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
+  const hasListedVerb = (tag: SpanEvidence): boolean =>
+    hasStem(text.slice(tag.start - base, tag.end - base), verbs, index);
   let state: 'speech' | 'tag' = 'speech';
   let segStart = openLen;
+  let inline = false;
+  /* #6493 — the speech resumed behind a tag goes on from the speech before it, where
+     the tag names nobody, only the es and fr cuts resume it, or the older verb lists do
+     not hold the tag's verb (so the line was one piece before the cuts). */
+  let resumedInline = false;
   const push = (end: number) => {
     if (end <= segStart) return;
-    spans.push({ kind: state, start: base + segStart, end: base + end });
+    const [before, tag] = [spans.at(-2), spans.at(-1)];
+    const sameTurn =
+      state === 'speech' &&
+      before?.kind === 'speech' &&
+      tag !== undefined &&
+      (tag.noAnchor || resumedInline || !hasListedVerb(tag));
+    spans.push({
+      ...(sameTurn ? { sameTurn: true as const } : {}),
+      kind: state,
+      start: base + segStart,
+      end: base + end,
+      ...(state === 'tag' && inline ? { noAnchor: true as const } : {}),
+    });
   };
   for (const cut of cuts) {
     if (cut.to === 'tag' && state === 'speech') {
       push(cut.at);
       state = 'tag';
       segStart = cut.at;
-    } else if (cut.to === 'speech' && state === 'tag') {
+      inline = cut.inline === true;
+    } else if (cut.to === 'speech' && state === 'tag' && mayCloseTag(cut, text, segStart)) {
       push(cut.at);
       state = 'speech';
       segStart = cut.at;
+      resumedInline = cut.inline === true;
     }
     /* a cut that doesn't match the current state is ignored — conservative */
   }
@@ -246,8 +461,15 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
   /* Validate tag spans: a "tag" with no speech/beat verb was a mis-toggle →
      downgrade: whole text reverts to a single unanchored speech span. */
   const tagSpans = spans.filter((s) => s.kind === 'tag');
-  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
-  if (tagSpans.some((t) => !hasStem(text.slice(t.start - base, t.end - base), verbs))) {
+  const opensWithVerb = (tag: string): boolean =>
+    conv.language in INLINE_DASH_OPEN &&
+    leadingTagVerb(tag.replace(/^(?:\s|--|[—–-])+/u, ''), conv.language) !== null;
+  if (
+    tagSpans.some((t) => {
+      const tag = text.slice(t.start - base, t.end - base);
+      return !hasStem(tag, verbs, index) && !opensWithVerb(tag);
+    })
+  ) {
     return [{ kind: 'speech', start: base + openLen, end: base + text.length }];
   }
 
@@ -255,13 +477,42 @@ function parseDialogueSpans(text: string, base: number, openLen: number, index: 
   return spans;
 }
 
+/** #6593 — a Russian line. All its speech is one turn, unless its tags point at two people. Only
+    a tag the verb lists hold names a speaker as before; of the other pieces, one names its
+    subject, weakly, and only where no listed tag speaks for the line. */
+function parseRuDialogueSpans(text: string, base: number, openLen: number, index: NameIndex): SpanEvidence[] {
+  const pieces = ruDialoguePieces(text, openLen, index, (word) =>
+    embeddedQuoteWordStart(embeddedQuoteFinite('ru', [embeddedQuoteNorm(word)]), EMBEDDED_QUOTE_TAG_STEMS.ru),
+  );
+  const listed = pieces.filter((p) => p.names === 'listed');
+  const speakers = new Set(
+    listed.map((p) => findSubjectName(text.slice(p.start, p.end), index)?.id ?? null),
+  );
+  const spans = pieces.map(({ kind, start, end, names }, i): SpanEvidence & { weakTag?: boolean } => ({
+    ...(kind === 'speech' && i > 0 && (speakers.size < 2 || pieces[i - 1].names !== 'listed')
+      ? { sameTurn: true as const }
+      : {}),
+    kind,
+    start: base + start,
+    end: base + end,
+    ...(names === 'describes' || (names === 'subject' && listed.length) ? { noAnchor: true as const } : {}),
+    ...(names === 'subject' && !listed.length ? { weakTag: true } : {}),
+  }));
+  anchorSpansFromTags(spans, text, base, index);
+  return spans;
+}
+
+const TAGS_BEFORE_DASH_RE = new RegExp(`^(?:\\s*(?=\\[)${AUDIO_TAG_RUN})?`, 'iu');
+
 function parseDashParagraph(
   line: string,
   base: number,
   index: NameIndex,
   openLen: number,
 ): ParagraphEvidence {
-  const spans = parseDialogueSpans(line, base, openLen, index);
+  /* #6593 — cut off first, so that the line reads as it does without its tag. */
+  const tags = TAGS_BEFORE_DASH_RE.exec(line)![0].length;
+  const spans = parseDialogueSpans(line.slice(tags), base + tags, openLen - tags, index);
   return { start: base, end: base + line.length, kind: 'dialogue', spans };
 }
 
@@ -552,7 +803,8 @@ function isGuardSentenceEnd(line: string, i: number): boolean {
     (defect A: the guard is inert where no primary run precedes the candidate),
     which is accepted, priced at <=21 of 1,164, and pinned in `parser.test.ts`.
  */
-function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], conv: LanguageConventions): boolean {
+function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], index: NameIndex): boolean {
+  const conv = index.conventions;
   /* #2346 defect B (#2427). A colon immediately before the candidate means the
      verb INTRODUCES what follows — `sagte er …: «…»`, the Latin analogue of
      CJK's `：`. Every test below assumes the opposite (that the verb ATTRIBUTES
@@ -585,7 +837,8 @@ function cutsATagClause(line: string, cand: QuoteRun, primaryRuns: QuoteRun[], c
   for (let i = cand.start - 1; i >= from; i--) {
     if (isGuardSentenceEnd(line, i)) { from = i + 1; break; }
   }
-  return hasStem(line.slice(from, cand.start), [...conv.speechVerbStems, ...conv.beatVerbStems]);
+  const verbs = [...conv.speechVerbStems, ...conv.beatVerbStems];
+  return hasStem(line.slice(from, cand.start), verbs, index);
 }
 
 /** Two-tier scan (#2288 M2, rule B). Primary-pair runs are found first and
@@ -614,7 +867,7 @@ function findQuoteRuns(
   line: string,
   pairs: Array<[string, string]>,
   secondary: Array<[string, string]>,
-  conv: LanguageConventions,
+  index: NameIndex,
 ): QuoteRun[] {
   const primaryRuns = scanQuoteRuns(line, pairs);
   if (!secondary.length) return primaryRuns;
@@ -633,7 +886,7 @@ function findQuoteRuns(
       }
     }
     if (straddles) continue;
-    if (cutsATagClause(line, c, primaryRuns, conv)) continue;
+    if (cutsATagClause(line, c, primaryRuns, index)) continue;
     out.push(c);
   }
   return out.sort((a, b) => a.start - b.start);
@@ -990,6 +1243,86 @@ function isEmbeddedNarrationQuote(line: string, run: QuoteRun, conv: LanguageCon
   return true;
 }
 
+/* What shows a short quoted piece to be a term: `「报仇」两个大字`, `「芦洲」号`, `匾“…”`. */
+const TERM_BEHIND_RE =
+  /^(?:[这這那]?[一二两兩三四五六七八九十几幾数數]?[个個]?大?字|[号號](?![哭啕叫])|之(?:文|义|義)|的(?:封条|封條|告示))/u;
+const TERM_AHEAD_RE = /(?:名曰|匾[额額]?|上[写寫]|[写寫][着著])$/u;
+/* A `…字` can as well be said (`发出“救命”两个字`), by more verbs than a list can hold: it
+   is a term only where a word of writing or reading stands right in front of it (or `匾`,
+   or `字样`, the wording of a paper). */
+const WRITTEN_RE =
+  /(?:(?:[写寫书書刻题題贴貼印绣繡看盯]|认[得识]|認[得識])[着著了过過见見到下上]?)(?:[这這那]?[一二两兩三四五六七八九十几幾数數]*[个個]?大?)?$/u;
+
+/* #6720 — three more signs in front of a `…字`: a pointing word, a word of thinking or
+   mentioning, and what stands on a thing one writes on. `说起` is left out: it holds a
+   verb of saying. `提起`, `提到` and `解释` are left out too: they are done aloud. A pointing
+   word counts where it follows such a word (or `以为` and the like): after any other verb
+   (`甩下那个“滚”字`) the piece may well be said. One that only opens its clause
+   (`那“滚”字出了口`) may be followed by any wording, so it counts only before `用得`, a
+   remark on the word itself. Voices come from a door, a wall, a cloth or a screen (and
+   `布` ends `瀑布`), so none of them counts; `里` counts for paper, a letter and a cover. */
+const MENTION_WORDS = '讲起|講起|想起|记起|記起|忘了|懂得|不懂';
+const POINTING_WORD = '(?:[这這那](?:个|個)?|此)';
+const MENTIONED_RE = new RegExp(
+  `(?:(?:${MENTION_WORDS}|以为|以為|觉得|覺得|认为|認為)${POINTING_WORD}` +
+    `|${MENTION_WORDS}` +
+    '|(?:(?:[纸紙信]|封面)[上里裡裏]|[碑牌]上)(?:只有|仍是|有|是))$',
+  'u',
+);
+const OPENING_POINTER_RE = new RegExp(`(?:^|[，,。！？!?；;：:\\n])\\s*${POINTING_WORD}$`, 'u');
+const REMARK_ON_WORD_RE = /^用[得的]/u;
+/* A sound let out in the same sentence voices the piece, whatever it points at. No 叫出: 叫
+   is a verb of saying. */
+const VOICED_RE = /(?:[发發]|迸|吐|[挤擠]|蹦|喝|[念唸])了?出|[脱脫]口|嚷|吼/u;
+
+/* The end of `text` behind its last `stop` mark. A loop: `/[^…]*$/` starts again at every
+   character, which is quadratic on a long clause. */
+function tailAfter(text: string, stop: RegExp): string {
+  let at = text.length;
+  while (at > 0 && !stop.test(text[at - 1])) at--;
+  return text.slice(at);
+}
+
+/** #6720 — a term quoted inside narration. It takes a positive sign of one: the narrator
+    reads a term, and a spoken line taken for a term overrules a model that had it right,
+    so whatever shows no sign stays speech. A `…字` known by a new sign alone is only
+    `mentioned`: it stays in the narration, and still ends the tag of the line beside it, as
+    the quoted piece did before. One with a written sign bounds nothing. */
+function isQuotedTerm(line: string, run: QuoteRun, index: NameIndex): 'written' | 'mentioned' | false {
+  const conv = index.conventions;
+  const interior = line.slice(run.start + run.openLen, run.end - run.closeLen);
+  if (!conv.quotedTermMaxChars || interior.length > conv.quotedTermMaxChars) return false;
+  /* Only the primary marks: a nested `‘…’` keeps its own reading. */
+  if (!conv.quotePairs.some(([open]) => line.startsWith(open, run.start))) return false;
+  if (/[。！？!?…，,；;：:—]/u.test(interior)) return false;
+  const left = line.slice(0, run.start);
+  const right = line.slice(run.end);
+  if (!/\p{L}$/u.test(left) || !/^[\p{L}。、]/u.test(right)) return false;
+  const sign = TERM_BEHIND_RE.exec(right)?.[0];
+  if (!sign && !TERM_AHEAD_RE.test(left)) return false;
+  const before = tailAfter(left, /[。！？!?；;\n」』”]/u);
+  const behind = /^[^。！？!?；;\n「『“]*/u.exec(right)![0];
+  const counted = sign?.endsWith('字') && !/^[字][样樣]/u.test(right.slice(sign.length - 1));
+  const clauseBefore = tailAfter(before, /[，,。！？!?；;：:]/u);
+  const clauseBehind = /^[^，,。！？!?；;：:]*/u.exec(behind)![0];
+  const pointedAt = (): boolean =>
+    MENTIONED_RE.test(left) ||
+    (OPENING_POINTER_RE.test(left) && REMARK_ON_WORD_RE.test(right.slice(sign!.length)));
+  const mentioned = counted && pointedAt() && !VOICED_RE.test(`${before} ${behind}`);
+  const written = WRITTEN_RE.test(left) || TERM_AHEAD_RE.test(left);
+  if (counted && !mentioned && !written) return false;
+  /* The opening mark stays in, so `却说“…”` is not read as a storyteller's opener. */
+  const mark = line.slice(run.start, run.start + run.openLen);
+  if (hasStem(`${before}${mark} ${behind}`, conv.speechVerbStems, index)) return false;
+  /* Beside one of the new signs, a smile or a nod in another clause says nothing about
+     the piece (`王明笑了，这“好人”二字用得妙`). */
+  const beside = mentioned
+    ? `${clauseBefore}${mark} ${clauseBehind}`
+    : `${before}${mark} ${behind}`;
+  if (hasStem(beside, conv.beatVerbStems, index)) return false;
+  return counted && !written ? 'mentioned' : 'written';
+}
+
 /** Quote-language (en, de) + embedded-quote (ru/fr «…») narration branch:
     scan the paragraph for quoted runs → `speech` (recursively re-parsed for
     an interior dash-tag, e.g. ru «…, — сказал X. — …»); gaps → `narration`,
@@ -1002,7 +1335,7 @@ function parseQuoteParagraph(
   straightSingle: boolean,
 ): ParagraphEvidence {
   const conv = index.conventions;
-  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, conv);
+  let runs = findQuoteRuns(line, conv.quotePairs, conv.secondaryQuotePairs, index);
   if (straightSingle) {
     /* #6321 — leftmost wins: a quotation in one kind of mark keeps what it nests. */
     let cursor = 0;
@@ -1017,18 +1350,43 @@ function parseQuoteParagraph(
   const spans: SpanEvidence[] = [];
   let cursor = 0;
   let emitted = 0;
+  /* The line as the verb and name searches read it: a mentioned term stays in its gap, but
+     is no verb and names nobody. Same length, so every offset holds. */
+  let read = line;
+  /* The same spans with each mentioned term still cutting the narration, as a piece of
+     speech that is not emitted: who speaks a line is searched here. The lines are the same
+     objects in both lists. */
+  const search: SpanEvidence[] = [];
+  let searched = 0;
+  const searchUpTo = (end: number): void => {
+    if (end > searched) search.push({ kind: 'narration', start: base + searched, end: base + end });
+  };
   for (const run of runs) {
     /* #6028: an embedded fragment stays inside the surrounding narration span —
        `cursor` does not advance, so the next gap starts where this one did. */
     if (isEmbeddedNarrationQuote(line, run, conv)) continue;
+    const term = isQuotedTerm(line, run, index);
+    const from = run.start + run.openLen;
+    const to = run.end - run.closeLen;
+    if (term) {
+      read = read.slice(0, from) + '□'.repeat(to - from) + read.slice(to);
+      if (term === 'mentioned') {
+        searchUpTo(run.start);
+        search.push({ kind: 'speech', start: base + from, end: base + to });
+        searched = run.end;
+      }
+      continue;
+    }
     emitted++;
     if (run.start > cursor) spans.push({ kind: 'narration', start: base + cursor, end: base + run.start });
-    const interiorStart = run.start + run.openLen;
-    const interiorEnd = run.end - run.closeLen;
-    spans.push(...parseDialogueSpans(line.slice(interiorStart, interiorEnd), base + interiorStart, 0, index));
-    cursor = run.end;
+    const inside = parseDialogueSpans(line.slice(from, to), base + from, 0, index);
+    spans.push(...inside);
+    searchUpTo(run.start);
+    search.push(...inside);
+    cursor = searched = run.end;
   }
   if (cursor < line.length) spans.push({ kind: 'narration', start: base + cursor, end: base + line.length });
+  searchUpTo(line.length);
 
   // Only a gap ADJACENT TO A REAL QUOTE RUN may be reclassified `narration`→`tag`.
   // When no run was emitted (none found, or every one skipped as embedded),
@@ -1037,11 +1395,11 @@ function parseQuoteParagraph(
   // reclassified, however many verb/beat stems ("smiled", "added", …) it
   // happens to contain.
   if (emitted > 0) {
-    for (const s of spans) {
+    for (const s of [...spans, ...search]) {
       if (s.kind !== 'narration') continue;
-      const gap = line.slice(s.start - base, s.end - base);
-      const hasSpeechVerb = hasStem(gap, conv.speechVerbStems);
-      const hasBeatVerb = hasStem(gap, conv.beatVerbStems);
+      const gap = read.slice(s.start - base, s.end - base);
+      const hasSpeechVerb = hasStem(gap, conv.speechVerbStems, index);
+      const hasBeatVerb = hasStem(gap, conv.beatVerbStems, index);
       if (!hasSpeechVerb && !hasBeatVerb) continue;
       s.kind = 'tag';
       // A beat-only reclassification is weak evidence: an English "Anton
@@ -1050,7 +1408,7 @@ function parseQuoteParagraph(
       if (!hasSpeechVerb) (s as SpanEvidence & { weakTag?: boolean }).weakTag = true;
     }
   }
-  anchorSpansFromTags(spans, line, base, index);
+  anchorSpansFromTags(search, read, base, index);
 
   const kind = spans.some((s) => s.kind === 'speech') ? 'dialogue' : 'narration';
   return { start: base, end: base + line.length, kind, spans };

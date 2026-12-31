@@ -1498,7 +1498,8 @@ describe('cast-design persona pre-pass', () => {
     const plan = await import('../tts/persona-gpu-plan.js');
     vi.spyOn(plan, 'preparePersonaBatch').mockResolvedValue({ onCpu: false, keepAlive: '5m' });
 
-    vi.useFakeTimers();
+    /* Only the heartbeat's interval: a design's own short waits (#6665) stay real. */
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
 
     const vs = await import('../analyzer/voice-style.js');
     vi.spyOn(vs, 'generateVoiceStylePersona').mockImplementation(async () => {

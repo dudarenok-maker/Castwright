@@ -15,6 +15,7 @@ import type { Request, Response } from '../http.js';
 import { probeSidecarHealth } from './sidecar-health.js';
 import { probeOllamaHealth } from './ollama-health.js';
 import { readGpuQueueState } from './gpu-queue.js';
+import { gpuLineLabel } from '../gpu/engine-device-state.js';
 import { probeFfmpeg } from '../diagnostics/ffmpeg.js';
 import { probeDiskSpace, DISK_WARN_GB, DISK_FAIL_GB } from '../diagnostics/disk.js';
 import {
@@ -126,7 +127,7 @@ export async function buildDiagnostics(opts?: { skip?: CheckId[] }): Promise<Dia
       const ratio = reserved != null && total != null && total > 0 ? reserved / total : null;
       const status: CheckStatus = ratio != null && ratio > 0.85 ? 'warn' : 'ok';
       const detail =
-        `cuda · ${fmtGb(reserved)} / ${fmtGb(total)} GB reserved` +
+        `${gpuLineLabel(sidecar.devices)} · ${fmtGb(reserved)} / ${fmtGb(total)} GB reserved` +
         (queue.queueDepth > 0 ? ` · ${queue.queueDepth} queued` : '');
       return {
         id: 'gpu',

@@ -22,6 +22,7 @@ const COPIED_VOICE_KEYS = [
   'borrowedVoice',
   'sharedVoiceId',
   'ownVoiceId',
+  'linkedVoice',
 ] as const satisfies readonly (keyof Character)[];
 
 /* Union two alias lists (case-insensitive dedup, original casing, first-seen
@@ -64,10 +65,12 @@ function unionAliases(a?: string[], b?: string[]): string[] | undefined {
   return out.length ? out : undefined;
 }
 
-/* #6283 — both voice marks stay with the `voiceId` a kept row keeps. */
+/* #6283, #6608 — both voice marks and the linked-voice record stay with the `voiceId` a kept row
+   keeps. */
 const keptMark = (existing: Character): Partial<Character> => ({
   ...(existing.sharedVoiceId ? { sharedVoiceId: existing.sharedVoiceId } : {}),
   ...(existing.ownVoiceId ? { ownVoiceId: existing.ownVoiceId } : {}),
+  ...(existing.linkedVoice ? { linkedVoice: existing.linkedVoice } : {}),
 });
 
 /* #6283 — the client half of the server's `withOwnVoice` (borrowed-voice-link.ts): a row on a
@@ -233,8 +236,11 @@ const keptBorrowed = (existing: Character, inc: Character): Partial<Character> =
 
 /* #4067 — the client half of the server's `withForkedUuid` (qwen-voice.ts): the
    row takes the new uuid, loses its qwen `variants`, and its qwen slot name
-   follows to `qwen-<uuid>` unless a `libraryUuid` keys it. Runs on an Immer draft. */
+   follows to `qwen-<uuid>` unless a `libraryUuid` keys it. Which variants moved with
+   it only the server knows (#6867): its `castVoices` bring them, and a row that has
+   the uuid already got them. Runs on an Immer draft. */
 function forkRow(c: Character, voiceUuid: string): void {
+  if (c.voiceUuid === voiceUuid) return;
   dropBorrowedSlot(c, 'qwen');
   c.voiceUuid = voiceUuid;
   const qwen = c.overrideTtsVoices?.qwen;
@@ -475,9 +481,9 @@ export const castSlice = createSlice({
       const c = s.characters.find((x) => x.id === characterId);
       if (!c) return;
       /* #3992 — a CHANGED uuid is a fork (the design-time separation of a
-         declined row): the server dropped the row's qwen `variants` with it
-         (their `<uuid>__<emotion>` files belong to the old uuid) and renamed its
-         slot, so the autosave spreads must not write either back (#4067). A first
+         declined row): the row's qwen `variants` name `<uuid>__<emotion>` files of
+         the old uuid, and the server renamed its slot, so the autosave spreads must
+         not write either back (#4067). A first
          mint (no uuid before) is not a fork by this test: the server keeps the
          legacy name. A row with no uuid that the design DID separate is not
          visible here; the design stream says so (`separated`) and dispatches
@@ -658,7 +664,11 @@ export const castSlice = createSlice({
        it walks manuscript-edits.json + the analysis cache to recompute
        lines / scenes; doing the merge in the reducer would risk drift
        against the persisted state. */
-    applyMerge: (s, a: PayloadAction<{ characters: Character[] }>) => {
+    applyMerge: (
+      s,
+      /* #5609 — the ids also rename the speaker in the chapter rows (chapters slice). */
+      a: PayloadAction<{ characters: Character[]; sourceId: string; targetId: string }>,
+    ) => {
       const { characters } = a.payload;
       if (!characters) return;
       /* Preserve voice-design + reuse fields on each surviving character —

@@ -34,17 +34,31 @@ After install you'll have a single command (`npm run start:prod`) that brings up
   - Windows: `winget install Gyan.FFmpeg`
   - macOS: `brew install ffmpeg`
   - Linux: `sudo apt install ffmpeg` (or `sudo dnf install ffmpeg`)
-- **~6 GB free disk** (Kokoro TTS weights ~1.1 GB + PyTorch ~2.5 GB + Node modules + the Python venv)
+- **~6 GB free disk** (Kokoro TTS weights ~1.1 GB + PyTorch ~2.5 GB + Node modules + the Python venv). An AMD card needs much more: see "Disk space on Windows" under AMD GPU, or the table in the Docker section.
 - **A GPU is optional but strongly recommended** (Kokoro on CPU is ~10× slower than on a modest GPU):
-  - Windows / Linux: an **NVIDIA GPU + recent drivers** (CUDA). The sidecar bootstrap pre-installs the CUDA (cu128) PyTorch build automatically, so GPU works out of the box; to pin a **different** CUDA index see "PyTorch / CUDA" below.
-  - macOS: **Apple Silicon (M-series)** is used automatically via Metal (`mps`) — no drivers, no CUDA, no config. Intel Macs fall back to CPU.
-  - **AMD GPU — experimental preview.** Auto-detected (or force with `ACCELERATOR=amd`); see "AMD GPU (experimental)" below. Qwen/Coqui run on **ROCm**, Kokoro on **CPU**, and a failed ROCm install **falls back to a working CPU install** automatically — so it never blocks setup.
+  - Windows / Linux: an **NVIDIA GPU with driver 580 or newer** (CUDA 13), GTX 16 series, RTX 20 series or newer. The sidecar bootstrap pre-installs the CUDA 13.2 (`cu132`) PyTorch build automatically, so GPU works out of the box. Older cards are not supported: Kokoro runs on the CPU on them. Whisper on the graphics card is optional and needs one more library (about 600 MB), which the app downloads when you choose the card (not on Linux on ARM, where Whisper runs on the CPU). Updating an NVIDIA install to 1.19.0 downloads about 3.5 GB; keep at least 15 GB free.
+  - macOS: a Mac needs **Apple Silicon (M1 or newer)** and **macOS 14 or newer**. The GPU is used automatically via Metal (`mps`) — no drivers, no CUDA, no config. The voice engine cannot be installed on an Intel Mac.
+  - **AMD GPU — experimental preview.** Auto-detected (or force with `ACCELERATOR=amd`); see "AMD GPU (experimental)" below. Qwen/Coqui run on **ROCm**, Kokoro on **CPU**, and a failed ROCm install **falls back to a working CPU install** automatically — so it never blocks setup. Without an NVIDIA card, any AMD graphics, also a chip built into a Ryzen processor, gets this setup; `ACCELERATOR=cpu` avoids it.
 
-> **PyTorch / CUDA.** `torch==2.11.0` + `torchaudio==2.11.0` (a matched pair) are explicit sidecar requirements (recent `coqui-tts` no longer pulls torch transitively) and install with `pip install -r requirements.txt` — used by the Coqui XTTS and Qwen engines (Kokoro uses ONNX Runtime, no torch). We **drop coqui-tts's `[codec]` extra** from the core install: the sidecar does its audio I/O with the stdlib `wave` module and NumPy — Kokoro is ONNX, Qwen and the XTTS clone path read and write PCM directly — and never calls torchaudio's loader, so torchaudio's 2.9 backend removal doesn't affect it. The opt-in Coqui add-on separately installs `torchcodec` (`--no-deps`, so it can't perturb the pinned torch) purely to satisfy `coqui-tts`'s import-time presence check — recent `coqui-tts` raises at *import* time unless `torchcodec` is merely **present** — and it is never invoked. On an NVIDIA box the bootstrap pre-installs the **cu128** build from the PyTorch index before the overlay (PyPI's default torch wheel is CPU-only on Windows, so a plain install would silently drop GPU); macOS uses the default CPU/MPS build. To pin a **different** CUDA build, pre-install the pair yourself before the requirements — e.g. `pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu128` (swap `cu128` for another CUDA index from pytorch.org, or use `…/whl/cpu` to force CPU-only).
+> **PyTorch / CUDA.** `torch==2.14.1+cu132` + `torchaudio==2.11.1+cu132` (a matched pair; macOS takes the same versions without `+cu132`) are explicit sidecar requirements (recent `coqui-tts` no longer pulls torch transitively) — used by the Coqui XTTS and Qwen engines (Kokoro uses ONNX Runtime, no torch). We **drop coqui-tts's `[codec]` extra** from the core install: the sidecar does its audio I/O with the stdlib `wave` module and NumPy — Kokoro is ONNX, Qwen and the XTTS clone path read and write PCM directly — and never calls torchaudio's loader, so torchaudio's 2.9 backend removal doesn't affect it. The opt-in Coqui add-on separately installs `torchcodec` (`--no-deps`, so it can't perturb the pinned torch) purely to satisfy `coqui-tts`'s import-time presence check — recent `coqui-tts` raises at *import* time unless `torchcodec` is merely **present** — and it is never invoked. On an NVIDIA box the bootstrap pre-installs that pair and six NVIDIA CUDA 13 libraries from `https://download.pytorch.org/whl/cu132`, in one pip call, before the overlay. The setup script in the install steps below does this for you: it finds your graphics card, picks the matching package list and, on NVIDIA, adds that index. Don't install the packages by hand: a runtime made that way runs Kokoro on the CPU ([why, and the fix](Troubleshooting#kokoro-runs-on-the-cpu-although-you-have-an-nvidia-card)).
 
-> **AMD GPU (experimental preview).** The installer detects an AMD GPU and selects the **`amd`** accelerator profile (or force it with `ACCELERATOR=amd` in `server/.env`, the first-run wizard, or the `#/advanced` **Accelerator profile** knob). On that profile **Qwen and Coqui run on ROCm** (alpha preview `torch` wheels from `repo.radeon.com`, pre-installed before the requirements) and **Kokoro runs on CPU** — DirectML was validated and **cannot run the Kokoro model** (its ConvTranspose op fails in `onnxruntime-directml`), so Kokoro stays on the CPU EP. Requirements: a **ROCm-supported AMD GPU** + a recent AMD driver (Windows: latest Adrenalin). Because the ROCm wheels are alpha previews, the install is **best-effort with an automatic CPU fallback** — if any AMD step fails, the bootstrap completes a working **CPU** install instead of erroring (it records `.accelerator-fallback.json` and the app reports it's running on CPU). The accelerator profile is stamped into the venv, so switching it later rebuilds the environment; your books and designed voices are untouched (they live in the workspace dir, not the venv). More detail: [`server/tts-sidecar/README.md`](https://github.com/dudarenok-maker/Castwright/blob/main/server/tts-sidecar/README.md#accelerator-profiles-nvidia--amd--cpu--apple).
+> **AMD GPU (experimental preview).** The installer detects an AMD GPU and selects the **`amd`** accelerator profile (or force it with `ACCELERATOR=amd` in `server/.env`, the first-run wizard, or the `#/advanced` **Accelerator profile** knob). The setup script in the install steps below doesn't read `server/.env`: for it, set `ACCELERATOR` in the terminal. On that profile **Qwen and Coqui run on ROCm** and **Kokoro runs on CPU** — DirectML was validated and **cannot run the Kokoro model** (its ConvTranspose op fails in `onnxruntime-directml`), so Kokoro stays on the CPU EP. It was tried on Windows on a built-in Radeon 780M, not on a separate AMD card: the app installed, designed Qwen voices and rendered a short chapter there, taking about 1.4 times as long as the audio lasts ([results](https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-30/6340-radeon-780m.md)). Coqui spoke three test lines there, run directly and not through the app, taking about 8 times as long as the audio lasts. The accelerator profile is stamped into the venv, so switching it later rebuilds the environment; your books and designed voices are untouched (they live in the workspace dir, not the venv). More detail: [`server/tts-sidecar/README.md`](https://github.com/dudarenok-maker/Castwright/blob/main/server/tts-sidecar/README.md#accelerator-profiles-nvidia--amd--cpu--apple).
+>
+> **What gets installed**, before the requirements:
+>
+> - **Windows:** `torch` 2.11.0+rocm7.14.1 and `torchaudio` 2.11.0+rocm7.14.1 from `https://repo.amd.com/rocm/whl-multi-arch`.
+> - **Docker (Linux):** `torch` 2.14.1+rocm7.14 and `torchaudio` 2.11.1+rocm7.14 from `https://download.pytorch.org/whl/rocm7.14`.
+> - **Linux outside a container:** no ROCm build is installed.
+>
+> **Cards and drivers.** AMD supports Radeon RX 7000 and 9000, some Radeon PRO cards and recent Ryzen AI chips; see [AMD's compatibility matrix](https://rocm.docs.amd.com/en/docs-7.14.1/compatibility/compatibility-matrix.html). RX 6000 cards are not on AMD's list, but their files are included, so they may work. RX Vega 56/64, Radeon VII and the graphics in older Ryzen chips run on the CPU. On Windows, AMD asks for **Windows 11 25H2 with Adrenalin 26.6.4**; it lists no other Windows version, so older ones may not work. An older driver may still work, as it did here. On Linux, AMD asks for `amdgpu` 30.10.0 to 31.40.1. With two Radeon devices (a card and a processor with built-in graphics, say) the app takes the first one, so you may have to choose the device yourself, for example `QWEN_DEVICE=cuda:1` in `server/.env`.
+>
+> **Windows path limit.** AMD's files have very long names. The voice engine runtime's folder may have at most 76 characters, which means the Castwright folder may have at most **51** characters for a git install or a plain folder, and **71** for a versioned install. With a longer path, a new install runs on the CPU, and an update of a working AMD runtime is refused without changing it (an update from inside v1.16 or older keeps the old PyTorch instead). Move Castwright to a shorter folder, or turn on Windows long paths, which should lift the limit (we have not tested an install with them on): in PowerShell run as administrator, `New-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force`, then restart the PC.
+>
+> **Disk space on Windows.** The AMD voice engine runtime takes about 11 GB. While it installs, a temporary cache holds a second copy of every download, so keep at least 20 GB free.
+>
+> **If the install fails.** A new install is **best-effort with an automatic CPU fallback** — if any AMD step fails, the bootstrap completes a working **CPU** install instead of erroring (it records `.accelerator-fallback.json` and the app reports it's running on CPU). When the setup script, a Pinokio update or the container's own update changes a working AMD runtime and fails before PyTorch changes, it stops and leaves the runtime as it was. A failure after the new PyTorch is installed also keeps the runtime; update again to finish.
 
-> **Upgrading an existing install?** A venv is bound to its Python, so a pre-3.12 (e.g. 3.11) venv can't be upgraded in place — the app detects the mismatch and asks you to reinstall fresh. Delete the old venv (`server/tts-sidecar/.venv`) and re-bootstrap; **your books and designed voices are safe** (they live in `WORKSPACE_DIR`, outside the install).
+> **Upgrading an existing install?** A venv is bound to its Python, so a pre-3.12 (e.g. 3.11) venv can't be upgraded in place — the app detects the mismatch and asks you to reinstall fresh. Delete the old venv (`server/tts-sidecar/.venv`) and re-bootstrap; **your books and designed voices are safe** (they live in your library folder, not in the venv). By default that folder is inside the Castwright folder, so don't delete the Castwright folder.
 
 > **Note for Linux deployers**: validated on Ubuntu 24.04+. The same scripts should work on any glibc Linux with `bash`, `curl`, and the prereqs above. 22.04 was previously listed; it is no longer validated, because its archive ffmpeg (4.4) sits below the 6.0 support floor. Snap-installed ffmpeg sometimes ends up at `/snap/bin/ffmpeg` instead of `/usr/bin/ffmpeg`; if `which ffmpeg` returns empty after `apt install`, prepend `/snap/bin` to your PATH.
 
@@ -96,14 +110,17 @@ Open PowerShell in the extracted folder, then run:
 npm ci
 npm --prefix server ci
 
-# 2. Bootstrap the Python sidecar (Python 3.12; installs PyTorch ~2.5 GB).
-cd server\tts-sidecar
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# 2. Set up the voice engine (Python 3.12; installs PyTorch ~2.5 GB or more).
+#    Run from the Castwright folder. The script finds your graphics card.
+#    To use the CPU instead, run this first (it lasts until you close the window):
+#      $env:ACCELERATOR = "cpu"
+#    If it stops part way, delete server\tts-sidecar\.venv and run it again.
+node server\tts-sidecar\scripts\bootstrap-venv.mjs py -3.12
 
 # 3. Fetch the Kokoro TTS weights (~1.1 GB, one-time download).
 #    Option A — in-app: start the app first, then Admin → Model Manager → Kokoro → Install (no terminal needed).
 #    Option B — terminal:
+cd server\tts-sidecar
 powershell -ExecutionPolicy Bypass -File scripts\install-kokoro.ps1
 cd ..\..
 
@@ -137,20 +154,23 @@ Open Terminal in the extracted folder, then run:
 npm ci
 npm --prefix server ci
 
-# 2. Bootstrap the Python sidecar (Python 3.12; installs PyTorch ~2.5 GB).
-cd server/tts-sidecar
-python3.12 -m venv .venv
-./.venv/bin/python -m pip install -r requirements.txt
+# 2. Set up the voice engine (Python 3.12; installs PyTorch ~2.5 GB or more).
+#    Run from the Castwright folder. Apple Silicon is found automatically.
+#    To set up for the CPU only, put ACCELERATOR=cpu in front of the command.
+#    If it stops part way, delete server/tts-sidecar/.venv and run it again.
+node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
 
 # 3. Fetch the Kokoro TTS weights (~1.1 GB).
 #    Option A — in-app: start the app first, then Admin → Model Manager → Kokoro → Install (no terminal needed).
 #    Option B — terminal:
+cd server/tts-sidecar
 bash scripts/install-kokoro.sh
 cd ../..
 
 # 4. Configure server.
 cp server/.env.example server/.env
-# Open server/.env and edit WORKSPACE_DIR (e.g. ~/Documents/audiobooks).
+# Open server/.env and edit WORKSPACE_DIR. Write the full path, for example
+# /Users/you/Documents/audiobooks. `~` doesn't work here.
 
 # 5. Run.
 npm run start:prod
@@ -159,6 +179,11 @@ npm run start:prod
 > **Apple Silicon TTS device**: no configuration needed — the sidecar auto-detects
 > the GPU (`mps`) and falls back to CPU. To force a specific device, set
 > `QWEN_DEVICE=cpu` (or `mps`) in `server/.env`.
+>
+> **Which voice engine to use on a Mac.** All three local engines run on one. On an M5 Pro
+> with 64 GB, Qwen made a chapter of 3 min 47 s in 1 min 44 s. Qwen makes 4 sentences at a
+> time on a Mac instead of 32: about as fast there, with less memory. You can change this with `QWEN_BATCH_SIZE` in `server/.env`. See
+> [Castwright on a Mac](Castwright-on-a-Mac).
 
 Open `http://localhost:8080` in your browser. If you have `mkcert` installed (see [Mobile + tablet access](#mobile--tablet-access-over-lan-https)), Castwright uses `https://localhost:8443` instead. The `[READY]` line in the terminal shows which one.
 
@@ -177,20 +202,24 @@ Open a terminal in the extracted folder, then run:
 npm ci
 npm --prefix server ci
 
-# 2. Bootstrap the Python sidecar (Python 3.12; installs PyTorch ~2.5 GB).
-cd server/tts-sidecar
-python3.12 -m venv .venv
-./.venv/bin/python -m pip install -r requirements.txt
+# 2. Set up the voice engine (Python 3.12; installs PyTorch ~2.5 GB or more).
+#    Run from the Castwright folder. The script finds your graphics card with lspci.
+#    NVIDIA card but no lspci, or WSL: put ACCELERATOR=nvidia in front of the command.
+#    To use the CPU instead, put ACCELERATOR=cpu in front of the command.
+#    If it stops part way, delete server/tts-sidecar/.venv and run it again.
+node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12
 
 # 3. Fetch the Kokoro TTS weights (~1.1 GB).
 #    Option A — in-app: start the app first, then Admin → Model Manager → Kokoro → Install (no terminal needed).
 #    Option B — terminal:
+cd server/tts-sidecar
 bash scripts/install-kokoro.sh
 cd ../..
 
 # 4. Configure server.
 cp server/.env.example server/.env
-# Edit WORKSPACE_DIR to a writable folder.
+# Open server/.env and edit WORKSPACE_DIR. Write the full path, for example
+# /home/you/Documents/audiobooks. `~` doesn't work here.
 
 # 5. Run.
 npm run start:prod
@@ -226,7 +255,7 @@ downloaded in the setup wizard, when you choose it, and stays on your disk.
   | Card | Runtime on disk | Free space to have while it installs |
   |---|---|---|
   | NVIDIA | about 8 GB | about 16 GB |
-  | AMD | about 16 GB | about 32 GB |
+  | AMD | about 19 GB (about 20 GB with Coqui) | about 38 GB |
   | None (CPU) | about 2 GB | about 4 GB |
 
 ### Install and start
@@ -306,7 +335,11 @@ Use the same `-f` options every time you run `docker compose`, updates included.
 ### AMD graphics card (experimental)
 
 This has not been tried on an AMD card yet. It passes `/dev/kfd` and `/dev/dri`
-to the containers, and uses Ollama's ROCm image.
+to the containers, and uses Ollama's ROCm image. The host needs AMD's `amdgpu`
+driver 30.10.0 to 31.40.1, and a card from
+[AMD's list](https://rocm.docs.amd.com/en/docs-7.14.1/compatibility/compatibility-matrix.html)
+(RX 6000 cards are not on it, but may work). RX Vega 56/64, Radeon VII and the
+graphics in older Ryzen chips run on the CPU.
 
 ```bash
 curl -fLO https://github.com/dudarenok-maker/Castwright/releases/latest/download/docker-compose.amd.yml
@@ -488,7 +521,8 @@ Short version — the full version lives on the [Troubleshooting](Troubleshootin
 - **Sidecar fails to load Kokoro** — usually an interrupted weights download; re-run `install-kokoro.sh` / `install-kokoro.ps1`.
 - **A voice model download stalls** — set `HF_HUB_DISABLE_XET=1` in `server/.env`, restart, and download again. It turns off the newer Hugging Face download path.
 - **Qwen fails to load after someone ran `pip uninstall qwen-tts`** — that deletes files of `qwen-tts-hf`, and Repair cannot fix it. Run `-m pip install --force-reinstall --no-deps qwen-tts-hf==0.1.1.post1` with the voice engine's Python, then restart. In an installed release, from the install folder, that Python is `venv\Scripts\python.exe` (Windows) or `venv/bin/python` (macOS / Linux). In a source checkout (including Pinokio), from the Castwright folder, it is `server\tts-sidecar\.venv\Scripts\python.exe` or `server/tts-sidecar/.venv/bin/python`.
-- **GPU not detected** — sidecar falls back to CPU and logs it; check driver/CUDA versions (NVIDIA), confirm `device=mps` in the log (Apple Silicon), or check for `.accelerator-fallback.json` (AMD preview).
+- **Kokoro runs on the CPU although you have an NVIDIA card** — usually a voice engine that was set up by hand. See [the fix](Troubleshooting#kokoro-runs-on-the-cpu-although-you-have-an-nvidia-card).
+- **GPU not detected** — sidecar falls back to CPU and logs it; check driver/CUDA versions (NVIDIA), confirm `device=mps` in the log (Apple Silicon), or check for `.accelerator-fallback.json` (AMD preview: update the driver; a folder path that is too long or a card without ROCm files also causes it; if speech hangs on a built-in Radeon and stays hung, restart the PC).
 - **"Cannot find module '../../dist/index.html'"** — the release zip ships `dist/` pre-built; re-extract if it's missing.
 - **Analysis fails immediately — "Gemini … returned an empty response"** — Gemini's recitation filter blocked a copyrighted-book chapter; switch to `GEMINI_MODEL=gemma-4-31b-it` or go fully local in Admin → Model Manager.
 
@@ -530,8 +564,8 @@ steps above). All knobs have safe defaults — set only what you need.
   `GPU_RESERVE_MB` (default `500`) caps the per-card VRAM safety cushion held
   back from admission.
 - `PRELOAD_COQUI` — `0` (default; Coqui loads on demand) or `1`.
-- `QWEN_BATCH_SIZE` (default `8`) and `QWEN_ATTN_IMPL` (default `sdpa`) — Qwen
-  tuning knobs.
+- `QWEN_BATCH_SIZE` (default `32`, or `4` on a Mac) and `QWEN_ATTN_IMPL` (default
+  `sdpa`) — Qwen tuning knobs.
 - `AUDIO_LOUDNORM_ENABLED` — `true` (default; two-pass EBU R128 at
   -16 LUFS / 11 LU / -1.5 dBTP) or `false` to opt out.
 
@@ -596,7 +630,7 @@ Castwright ships three **standard** voice engines that install automatically wit
 | Engine | Profile | What it does |
 |---|---|---|
 | **Kokoro** (default) | all boxes | High-quality preset-catalogue TTS; warms on demand (no longer eager-loaded by default — opt in with `PRELOAD_KOKORO=1`); ~1.1 GB weights. |
-| **Qwen3-TTS** | GPU only (NVIDIA / AMD) | Per-character bespoke voice design from the cast persona. `qwen-tts-hf` (the Transformers 5 build of `qwen-tts`) is included in `requirements/nvidia-cuda.txt` and `requirements/amd-rocm.txt`, so it installs with the standard `pip install -r requirements/<profile>.txt` step. Weights (~2.5 GB) are fetched separately (see below). |
+| **Qwen3-TTS** | GPU only (NVIDIA / AMD) | Per-character bespoke voice design from the cast persona. `qwen-tts-hf` (the Transformers 5 build of `qwen-tts`) is included in `requirements/nvidia-cuda.txt` and `requirements/amd-rocm.txt`, so the setup script installs it on an NVIDIA or AMD computer. Weights (~2.5 GB) are fetched separately (see below). |
 | **Whisper ASR** | all boxes | Speech-to-text QA gate (`faster-whisper` ships in `requirements/base.txt`). Off by default (`SEG_ASR_ENABLED=0`); model weights are fetched on first ASR load. |
 
 **Coqui XTTS v2** is an **optional add-on** (not in any requirements overlay). Install it from **Admin → Model Manager → Optional add-ons → Coqui → Install**. The in-app installer runs `pip install coqui-tts==0.27.5` constrained against `base.txt` to preserve the shared `transformers>=5.15.1,<5.16` lockstep; it also pulls `torchcodec` (present-only, required for `import TTS` to succeed on the CVE-pinned torch) and, for Chinese/Japanese synthesis, the extra text frontends `coqui-tts` doesn't (`pypinyin`, `cutlet`, `unidic-lite`). Existing Coqui installs from before this release are preserved across upgrades (pip-install never uninstalls).
@@ -605,7 +639,7 @@ Castwright ships three **standard** voice engines that install automatically wit
 
 ## Installing Qwen3-TTS weights
 
-On a GPU box the `qwen-tts-hf` Python package installs automatically with `pip install -r requirements/<profile>.txt`. The model weights (~2.5 GB) are a separate one-time download:
+On a GPU box the setup script installs the `qwen-tts-hf` Python package. The model weights (~2.5 GB) are a separate one-time download:
 
 **Recommended — install in-app (no terminal).** Start the app, open **Admin → Model Manager**, and click **Install** on the Qwen card. It downloads the Base + VoiceDesign models in the background with live progress; when it finishes, new books default to Qwen. The CLI below is equivalent for scripted / offline / CI setups.
 
@@ -625,7 +659,7 @@ node server/tts-sidecar/scripts/install-qwen3.mjs --flash-attn
 
 The installer checks any platform first: if `flash_attn` is already importable in the sidecar venv, it skips straight to telling you how to activate it — no reinstall attempt. Otherwise the path depends on your OS:
 
-- **Windows** installs a prebuilt wheel, but that specific wheel's own build tag is `cp311 + torch-2.6 + cu124` — it can't load on the sidecar's actual **cp312 + torch 2.11 + cu128** stack, so the script **auto-skips** and Qwen runs on SDPA instead. A native wheel for the real stack is tracked separately (side-22, #1001).
+- **Windows** installs a prebuilt wheel, but that specific wheel's own build tag is `cp311 + torch-2.6 + cu124` — it can't load on the sidecar's actual **cp312 + torch 2.14.1 + cu132** stack, so the script **auto-skips** and Qwen runs on SDPA instead. A native wheel for the real stack is tracked separately (side-22, #1001).
 - **Linux** attempts an unpinned `pip install flash-attn --no-build-isolation` build when the standalone NVIDIA CUDA Toolkit (`nvcc`) is on `PATH`; without the toolkit it skips cleanly rather than starting a doomed compile.
 - **macOS** always skips — no FA2 path there.
 
@@ -706,7 +740,16 @@ Build/sideload instructions for the app live in [`apps/android/README.md`](https
 
 ## Updating
 
-Upgrading is one click in the app: open **Account → Application updates**, pick
+First check which kind of install you have:
+
+- **Pinokio:** press **Update** in Pinokio. The rest of this section isn't for you.
+- **Docker:** see [Update](#update) in the Docker section.
+- **A releases install:** the folder holds a `.current-version` file and a `releases` folder with at least one `vX.Y.Z` folder in it (such as `v1.18.0`), and no `server` folder next to them. Update in the app, as described just below.
+- **One plain folder:** there is a `server` folder right inside it. This is what the Install steps in this guide make. The app can't update itself there. Follow [Updating a plain folder](#updating-a-plain-folder). An empty `releases` folder in it is left over from an update that failed.
+
+If you had a plain folder, updated it in the app and then saw an empty library, your books are still where they were, so don't delete anything. Follow [Updating a plain folder](#updating-a-plain-folder) and use the top folder (the one with `server` in it) as the old folder. In step 1, don't write down the path the app shows now; work it out as step 5 describes.
+
+In a releases install, upgrading is one click in the app: open **Account → Application updates**, pick
 the new `castwright-vX.Y.Z.zip`, confirm the version delta, and the app stages,
 validates, swaps, reinstalls dependencies, migrates your book data (with an
 automatic backup first), and restarts itself. No terminal commands.
@@ -716,8 +759,7 @@ lives in its own `releases/vX.Y.Z/` folder, a stable `launch.mjs` at the install
 root always runs the current one, and your data lives in shared siblings outside
 the release folders. An upgrade extracts the new release into a *fresh* folder and
 only flips a pointer once it's ready — the running version is never touched, so a
-failed upgrade just keeps running the previous one. A fresh install already ships
-this machinery, so there is nothing to convert.
+failed upgrade just keeps running the previous one.
 
 ```
 <install>/
@@ -733,6 +775,96 @@ Your account settings live in `~/.castwright/user-settings.json` (outside any
 install folder) and carry over automatically; copy your old `server/.env` into
 `releases/vX.Y.Z/server/.env` if you set custom keys.
 
+### From 1.16 on Windows with an NVIDIA card
+
+These steps are for an install folder that contains `releases` and `venv`.
+
+Version 1.16's updater can't replace the voice engine's packages on Windows with an NVIDIA card. One command makes it skip a step it doesn't need, and after that you can update in the app as usual. This also works if an update has already failed.
+
+We tested this from 1.16.0. On 1.15 or older, use the manual steps below instead; we haven't tested those from 1.15 or older.
+
+1. Restart the computer, and don't open Castwright until step 3.
+2. Open Windows PowerShell in the install folder (the one that contains `releases` and `venv`) and run:
+
+   ```powershell
+   if (-not (Test-Path venv\.req-hash)) { (Get-Content venv\.venv-stamp.json | Out-String | ConvertFrom-Json).reqHash | Set-Content venv\.req-hash }
+   ```
+
+3. Start Castwright and update to 1.18.0 with [`castwright-v1.18.0.zip`](https://github.com/dudarenok-maker/Castwright/releases/tag/v1.18.0). If Qwen didn't work before this, it still won't on 1.18.0; the next step repairs it.
+4. Update to the newest version.
+
+If the update to 1.18.0 still stops, use the manual steps below. This can happen if version 1.15 or older first set up your voice engine.
+
 ### Manual fallback (any version)
 
-The in-app flow is just orchestration — you can always swap by hand: `npm run stop:prod`, extract the new release into a new `releases/vX.Y.Z/`, set `.current-version`, `npm ci && npm --prefix server ci`, then `node launch.mjs`. Your `workspace/`, `venv/`, and `models/` are untouched.
+These steps are for an install folder that contains `releases` and `venv`.
+
+The in-app flow is just orchestration — you can always swap by hand. Put `castwright-vX.Y.Z.zip` in the install folder and replace `X.Y.Z` below with the new version.
+
+1. Restart the computer, and don't open Castwright until step 5.
+2. Extract the zip into `releases` and name the new folder `releases/vX.Y.Z`.
+3. Install the app's packages in that folder.
+4. From the install folder, update the voice engine's packages. Don't skip this step: the app does not do it by itself when it starts.
+5. Write the new version to `.current-version` and start the app.
+
+Run the lines below one at a time, and stop at the first error. The old version stays current until `.current-version` changes. If the voice engine step stops halfway, run it again before you go back to the old version.
+
+Windows (PowerShell), from the install folder:
+
+```powershell
+Expand-Archive castwright-vX.Y.Z.zip releases
+Rename-Item releases\castwright-vX.Y.Z vX.Y.Z
+Set-Location releases\vX.Y.Z
+npm ci
+npm --prefix server ci
+Set-Location ..\..
+$env:SIDECAR_VENV_DIR = "$PWD\venv"
+node releases\vX.Y.Z\server\tts-sidecar\scripts\bootstrap-venv.mjs python
+Set-Content .current-version X.Y.Z
+node launch.mjs
+```
+
+macOS / Linux, from the install folder. We haven't tested these commands.
+
+```bash
+unzip castwright-vX.Y.Z.zip -d releases
+mv releases/castwright-vX.Y.Z releases/vX.Y.Z
+(cd releases/vX.Y.Z && npm ci && npm --prefix server ci)
+SIDECAR_VENV_DIR="$PWD/venv" node releases/vX.Y.Z/server/tts-sidecar/scripts/bootstrap-venv.mjs python3
+echo X.Y.Z > .current-version
+node launch.mjs
+```
+
+Your `workspace/` and `models/` are untouched. `venv/` is updated in place.
+
+### Updating a plain folder
+
+A plain folder is one where you extracted the zip and ran the Install steps right there. It has a `server` folder inside. You set up the new version in a new folder and keep your library.
+
+> **Don't delete the old folder until you have done step 8.** Your books may be inside it.
+
+1. **Note where your library is, then stop the old Castwright.** While the old version is still running, open it on the same computer at a `localhost` address (`http://localhost:8080`, or `https://localhost:8443`), because other addresses shorten the path to `~\...`. Go to **Account → Workspace** and write down **Active workspace root** (the full path of your library) and **Source**. If Source is `override` and the **Workspace directory override** box holds a path that doesn't start with a drive letter or `/`, replace it with the full path you wrote down and save. Then open a terminal in the old folder and run `npm run stop:prod`.
+2. **Extract the new zip into a new folder**, not over the old one. Keep the old folder until the new one works.
+3. **Set up the new folder.** Check the Prerequisites at the top of this page, because a new version can need newer software. Then do steps 1 to 3 of the Install section for your system: [Windows](#install--windows), [macOS](#install--macos) or [Linux](#install--linux). For Kokoro in step 3, use the terminal command (Option B), or install it in the app after step 6. Don't start the app yet.
+4. **Instead of Install step 4, copy your old settings.** Copy `server/.env` from the old folder into the `server` folder of the new one. Only if you are updating from v1.18.0 or older: if the old folder has a `server/handoff` folder, copy that too, before you start the new version. It holds analysis progress, and without it a half-analysed book has to be analysed again. From v1.19.0, progress is kept in your library, so don't copy that folder. On macOS, press Cmd+Shift+. in Finder to see `.env`.
+5. **Tell the new version where your library is.** If Source in step 1 was `override`, you chose the folder in the app. That choice carries over by itself, so go to step 6. Otherwise open the new `server/.env` in a text editor, find the line that starts with `WORKSPACE_DIR=` and set it to the full path you wrote down, for example `WORKSPACE_DIR=C:\Castwright\castwright-workspace`. Add the line if it isn't there. Without this, the new version can open an empty library.
+
+   If you couldn't open the old version, or you already updated a plain folder inside the app, work the path out from the line in the old `server/.env`:
+   - `../castwright-workspace`, or no line: the `castwright-workspace` folder inside the old folder.
+   - `../audiobook-workspace` (the default up to v1.15.0): the `audiobook-workspace` folder inside the old folder.
+   - A path starting with `~`: Castwright doesn't read `~` as your home folder. Your library is inside the old folder, under `server`, in a folder named `~` (for example `server/~/Documents/audiobooks`).
+   - Any other path that doesn't start with a drive letter or `/`: it is counted from the old folder's `server` folder.
+   - A full path: keep it.
+
+   A folder you chose in the app carries over by itself. If it wasn't a full path, set the full path in **Account → Workspace** in the new version, then stop and start it.
+6. **Start the new version.** Run `npm run start:prod` in the new folder and check that your books are there. If the library is empty, stop it and check step 5.
+7. **Add the extras again.** If you used Coqui, install it again in **Admin → Model Manager**. Do the same for Qwen if its card says it isn't installed. Paired phones and tablets stay paired, because the pairing is kept in your library folder. One paired with version 1.15 or older needs pairing again, as does any device that can't get in.
+8. **Before you delete the old folder, make sure your library isn't inside it.** Compare your library's full path with the old folder's path.
+
+   > **You can lose your books here.** If your library is inside the old folder, deleting that folder deletes your books and voices.
+
+   If it is inside, move it out first:
+   - **You chose the folder in the app** (Source was `override`): in the new version, go to **Account → Workspace**, change the override to the full path where the library will be, and save. Then run `npm run stop:prod` in the new folder, move the library folder to exactly that path, and start Castwright.
+   - **Otherwise:** run `npm run stop:prod` in the new folder, move the library folder, change `WORKSPACE_DIR` in the new `server/.env` to its new full path, and start Castwright.
+
+   Check that your books are there. Only then delete the old folder.

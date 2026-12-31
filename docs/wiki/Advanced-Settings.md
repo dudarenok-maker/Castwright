@@ -116,7 +116,7 @@ This adds no setting to the numbered groups, so their knob count is unchanged.
 | Ollama structured output | "schema" sends the stage's JSON schema as Ollama `format`; "json" asks only for syntactically valid JSON; "off" sends no format. Every reply is still validated and retried once. | schema | schema, json, off | live | medium |
 | Gemini max output tokens | Per-request output-token cap for Gemini | 0 | 0–1048576 | live | medium |
 | Gemini temperature | Sampling temperature for cloud Gemini/Gemma analysis | 0.2 | 0–2, step 0.1 | live | medium |
-| Gemini structured output | "json" sets responseMimeType only; "schema" also sends the stage schema as responseJsonSchema (reduced to Gemini's supported keywords); "off" sends neither. | json | schema, json, off | live | medium |
+| Gemini structured output | "auto" sends short stage-2 replies on a gemini- model as "schema" and every other call as "json"; "schema" also sends the stage schema as responseJsonSchema (reduced to Gemini's supported keywords); "json" sets responseMimeType only; "off" sends neither. | auto | auto, schema, json, off | live | medium |
 | Gemini max input tokens per request | Per-request INPUT-token cap for cloud analyzer passes; body chunks are sized to this | 12000 | 1000–1000000 | live | medium |
 | Gemini thinking idle timeout (ms) | Silence allowed before a Gemini answer starts: the wait for the first chunk, and each gap between thought summaries. 0 = automatic: 2 min for thinking models, else the 45 s idle window | 0 | integer, 0–290000 | live | medium |
 | Gemini request ceiling (ms) | Absolute time limit for one Gemini analysis request attempt | 1800000 | integer, 60000–14400000 | live | medium |
@@ -147,7 +147,7 @@ This adds no setting to the numbered groups, so their knob count is unchanged.
 | Ending tail words | Trailing source words required present for "ending found" | 8 | integer | live | medium |
 | Min duplicated-sentence run | Smallest contiguous dup run flagged as repeat-loop | 4 | integer | live | medium |
 | Coverage-guard retries | Re-runs when stage-2 coverage fails; 0 disables the guard | 2 | integer | live | medium |
-| Stage-2 output shape | What the model returns when it attributes sentences. "full": every sentence with its text. "compact": speakers only, for sentences the server numbers; a reply that fails the checks is redone in full. "shadow": a measurement mode that also makes the compact call and a second full call, and keeps the first full call's result. "compact" and "shadow" apply to English books analysed by a local model or an OpenAI-compatible endpoint (not Gemini, for now), with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs (many PDFs have them; in most plain-text files they are joined first) | compact | full, shadow, compact | live | medium |
+| Stage-2 output shape | What the model returns when it attributes sentences. "full": every sentence with its text. "compact": speakers only, for sentences the server numbers; a reply that fails the checks is redone in full. "shadow": a measurement mode that also makes the compact call and a second full call, and keeps the first full call's result. "compact" and "shadow" apply to English, German, Spanish, French, Japanese, Chinese and Russian books analysed by a local model, English, German, Spanish and French books analysed by Gemini, and English books analysed by an OpenAI-compatible endpoint, with the dialogue-structure engine on and the attribution prompt unedited, to chapters without line breaks inside their paragraphs, or, in English only, whose broken lines can be joined first (PDFs and text files often have them) | compact | full, shadow, compact | live | medium |
 
 ## 3. Analyzer prompts & skills
 
@@ -269,9 +269,9 @@ app-pinnable, so it just reports what the daemon is currently doing.
 
 | Knob | What it does | Default | Range | Apply | Risk |
 |---|---|---|---|---|---|
-| Qwen batch size | Hard width cap for sentences packed per Qwen forward; 1 disables batching | 32 | integer, min 1 | live | medium |
+| Qwen batch size | Hard width cap for sentences packed per Qwen forward; 1 disables batching | 32 (4 on a Mac) | integer, min 1 | live | medium |
 | Qwen batch token budget | Variable-width packing budget; 0 = fixed-width only | 3600 | integer, min 0 | live | medium |
-| Qwen 1.7B batch size | Hard width cap for the 1.7B Quality tier | 32 | integer, min 1 | live | medium |
+| Qwen 1.7B batch size | Hard width cap for the 1.7B Quality tier | 32 (4 on a Mac) | integer, min 1 | live | medium |
 | Qwen 1.7B batch token budget | Packing budget for the 1.7B tier | 3600 | integer, min 0 | live | medium |
 | Qwen batch length bucketing | Sort batchable groups by length before slicing | `true` | boolean | live | medium |
 | Generation workers | Chapters synthesised concurrently by the generation queue | 1 | integer, 1–4 | restart · app | medium |
@@ -356,10 +356,10 @@ the table's risk column shows each correctly.
 | Speaker-embed (ECAPA) idle TTL (s) | Idle secs before freeing ECAPA model | 120 | integer, min 0 | restart · sidecar | high |
 | Coqui (XTTS) idle TTL (s) | Idle secs before a VRAM-starved op may reclaim resident XTTS (~3GB); no watchdog | 30 | integer, min 0 | restart · sidecar | high |
 | Disable torch MKLDNN | Curb variable-shape CPU host-RAM leak; no-op on CUDA | `false` | boolean | restart · sidecar | high |
-| Soft recycle threshold (MB committed RAM) | Clean chapter-boundary recycle trigger; 0 disables | 0 | integer, min 0 | restart · sidecar | high |
-| Hard restart threshold (MB committed RAM) | Sidecar self-exits at this RAM; 0 = auto (70% of total) | 0 | integer, min 0 | restart · sidecar | high |
-| Soft VRAM recycle threshold (MB reserved) | Recycle trigger; 0 = auto (90% of device VRAM) | 0 | integer, min 0 | restart · sidecar | high |
-| Hard VRAM restart threshold (MB reserved) | Self-exits to reset CUDA context; 0 = auto (98% of VRAM) | 0 | integer, min 0 | restart · sidecar | high |
+| Soft recycle threshold (MB committed RAM) | Clean recycle trigger (between batches or chapters); 0 disables | 0 | integer, min 0 | restart · sidecar | high |
+| Hard restart threshold (MB committed RAM) | Sidecar self-exits at this RAM; 0 = auto (70% of total, at least 32 GB), -1 = off ([how to change it](#changing-the-voice-engines-ram-limit)) | 0 | integer, min -1 | restart · sidecar | high |
+| Soft VRAM recycle threshold (MB reserved) | Recycle trigger; 0 = auto (90% of device VRAM), -1 = off | 0 | integer, min -1 | restart · sidecar | high |
+| Hard VRAM restart threshold (MB reserved) | Self-exits to reset CUDA context; 0 = auto (98% of VRAM), -1 = off (the per-card check stays on) | 0 | integer, min -1 | restart · sidecar | high |
 | Per-card VRAM free floor (MB) | Absolute free-VRAM floor before recycle | 1024 | integer, min 0 | restart · sidecar | **medium** |
 | GPU VRAM reserve cap (MB) | Ceiling on the per-device safety cushion held back from every capacity-aware GPU admission (actual cushion = min(5% of that device's own VRAM, this cap)) | 500 | integer, min 0 | restart · sidecar | high |
 
@@ -416,6 +416,40 @@ RAM/VRAM recycle-and-restart thresholds. See
 [Troubleshooting](Troubleshooting#gpu-capacity--vram-placement) if an op
 won't place on a card it should fit, or the eGPU drops off the bus.
 
+### Changing the voice engine's RAM limit
+
+The voice engine restarts itself when its memory use (committed RAM) reaches
+this limit. Automatic is 70% of your computer's RAM, and at least 32 GB. On a
+computer with 32 GB of RAM or less, that is not below the RAM it has: to restart
+earlier, set a lower value. To go higher, or to remove the limit:
+
+1. Open **Admin**, then **Advanced configuration**, and open the group **GPU
+   arbitration, memory & lifecycle**.
+2. Type a value in **Hard restart threshold (MB committed RAM)**. It is in MB
+   and replaces the automatic limit: `48000` is about 48 GB. `-1` means no
+   limit. `0` goes back to automatic.
+3. Click **Restart sidecar** in the banner that appears. If Castwright has
+   stopped restarting the voice engine, quit Castwright and start it again
+   instead.
+
+**If the field is greyed out and marked `.env`**, a `SIDECAR_RESTART_MB` line in
+`server/.env` is set. It wins over Settings.
+
+- To change the limit there, edit that line (`SIDECAR_RESTART_MB=48000`), save,
+  then quit Castwright and start it again.
+- To use the field instead, delete the line or put `#` in front of it, then quit
+  Castwright and start it again. If the line is `SIDECAR_RESTART_MB=0` (older
+  installs often have it), the **Clean up** button in the notice about leftover
+  defaults on the same page does this for you. It comments out every line that
+  only repeats a default. The field unlocks after you quit Castwright and start
+  it again; restarting only the voice engine is not enough.
+
+With a limit that is too high, or none, memory can run out: the computer can
+slow to a crawl, or the voice engine can crash.
+
+This limit is for the computer's RAM. **Hard VRAM restart threshold**
+(`SIDECAR_VRAM_RESTART_MB`) is a different limit, for the graphics card.
+
 ## 10. Analyzer rate limits
 
 <picture>
@@ -448,7 +482,7 @@ Per-model request, token and daily caps for Gemini models and OpenAI-compatible 
 
 | Knob | What it does | Default | Range | Apply | Risk |
 |---|---|---|---|---|---|
-| Structure engine | Deterministic dialogue-structure pass that corrects tag-proven attributions and derives honest confidence. Off = pre-engine behaviour. | `true` | boolean | live | medium |
+| Structure engine | Deterministic dialogue-structure pass that checks attributions against speech tags and derives honest confidence. Off = pre-engine behaviour. | `true` | boolean | live | medium |
 | Attribution escalation | Second-pass re-query of unresolved dialogue windows: 'local' (default) uses the configured analyzer, 'cloud' the Gemini-API Gemma model, 'off' disables. | `local` | off / local / cloud | live | medium |
 | Escalation windows per chapter | Cap on re-queried conversation windows per chapter. | 120 | integer, min 0 | live | low |
 | Escalation windows per book | Cap on re-queried conversation windows per full-book analysis. | 600 | integer, min 0 | live | low |

@@ -75,6 +75,7 @@ const unlinkAliasMock = vi.fn();
 const repointAliasMock = vi.fn();
 const getBookBusyMock = vi.fn(async (..._a: unknown[]): Promise<string[]> => []);
 const linkPriorMock = vi.fn();
+const deleteVoiceLibraryMock = vi.fn();
 
 vi.mock('../lib/api', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../lib/api')>();
@@ -208,6 +209,8 @@ vi.mock('../lib/api', async (importOriginal) => {
       getBookBusy: (...args: unknown[]) => getBookBusyMock(...args),
       /* The drawer's manual prior-book link (review pass 3, H). */
       linkPriorCharacter: (...args: unknown[]) => linkPriorMock(...args),
+      /* Delete on a My voices card (#6857). */
+      deleteVoiceLibrary: (...args: unknown[]) => deleteVoiceLibraryMock(...args),
     },
     AnalysisError: class extends Error {},
     ExportIncompleteError: class extends Error {
@@ -338,6 +341,7 @@ import type { RootState } from '../store';
 import { modelLabel } from '../lib/model-label';
 import type { AnalyzerCatalog } from '../lib/types';
 import { StaleAudioBanner } from './stale-audio-banner';
+import { deleteLibraryVoiceFlow } from '../store/delete-library-voice-flow';
 import { BooksRoute } from '../routes/index';
 import { AccountView } from '../views/account';
 import { createBookStateDisk } from '../test/book-state-disk';
@@ -1123,6 +1127,66 @@ describe('Layout — edits are gated while the slices do not hold the stage book
 
     expect(store.getState().chapters.chapters).toEqual([]);
     expect(store.getState().changeLog.events).toEqual([]);
+  });
+});
+
+/* #6857 — the yes to a delete lost its answer, and so did the read of the cast after it. The
+   server has cleared Eliza's voice; the page still holds it. */
+describe('Layout — a delete from My voices that lost its answer', () => {
+  const voiced = {
+    id: 'eliza', name: 'Eliza', role: '', color: 'narrator',
+    voiceUuid: 'lib-1', overrideTtsVoices: { qwen: { name: 'qwen-lib-1' } },
+  };
+
+  it.each([
+    ['the user goes back to the book', false],
+    ['the book is on screen', true],
+  ])('saves no cast before the book was read again: %s', async (_name, onScreen) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      getBookStateMock.mockResolvedValue(bookStateFor('b1', null, { cast: { characters: [voiced] } }));
+      const store = makeStore([persistenceMiddleware]);
+      /* Ready, not Confirm: Confirm saves its own voice match. */
+      const open = () =>
+        act(() => { store.dispatch(uiActions.openBook({ id: 'b1', status: 'complete' })); });
+      open();
+      renderLayoutAt(store, 'b1');
+      const row = () => store.getState().cast.characters[0];
+      await waitFor(() => expect(row()?.voiceUuid).toBe('lib-1'));
+      if (!onScreen) act(() => { store.dispatch(uiActions.goHome()); });
+
+      deleteVoiceLibraryMock.mockRejectedValue(new TypeError('Failed to fetch'));
+      getBookStateMock.mockRejectedValue(new TypeError('Failed to fetch'));
+      await act(async () => {
+        await store.dispatch(
+          deleteLibraryVoiceFlow({ voiceUuid: 'lib-1', usageDigest: 'd-1' }) as never,
+        );
+      });
+      if (!onScreen) open();
+      expect(await screen.findByTestId('book-loading')).toBeInTheDocument();
+
+      act(() => { store.dispatch(castActions.updateCharacter({ ...row(), color: 'peach' })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      const castPuts = () => putBookStateMock.mock.calls.filter(([, req]) => req.slice === 'cast');
+      expect(castPuts()).toEqual([]);
+      expect(screen.getByTestId('book-loading')).toBeInTheDocument();
+
+      /* The connection is back: Layout's own retry reads the book. */
+      getBookStateMock.mockResolvedValue(bookStateFor('b1', null));
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+      expect(row().voiceUuid).toBeUndefined();
+
+      act(() => { store.dispatch(castActions.updateCharacter({ ...row(), color: 'peach' })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(castPuts()).toHaveLength(1);
+      expect(JSON.stringify(castPuts())).not.toContain('lib-1');
+    } finally {
+      vi.mocked(console.error).mockRestore();
+      vi.mocked(console.warn).mockRestore();
+    }
   });
 });
 
@@ -7177,6 +7241,30 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
     expect(getBookStateMock.mock.calls.length).toBeGreaterThan(reads);
   });
 
+  it('sends no drawer merge while a queued save cannot be sent (#5609)', async () => {
+    getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
+    const unsent: Middleware = () => (next) => (action) =>
+      (action as { type?: string }).type === 'persistence/flushBook'
+        ? Promise.resolve({ failedSlices: ['manuscript'] })
+        : next(action);
+    const store = makeStore([unsent]);
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    mergeCharactersMock.mockClear();
+    const reads = getBookStateMock.mock.calls.length;
+    act(() => {
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    fireEvent.click(await screen.findByTestId('mock-profile-merge'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mergeCharactersMock).not.toHaveBeenCalled();
+    expect(getBookStateMock.mock.calls.length).toBe(reads);
+    expect(store.getState().ui.stage).toMatchObject({ openProfileId: 'eliza' });
+  });
+
   /* R55 (PR #4103 pass 5) — the server refuses a merge while an analysis runs (one started
      from another device, or seen by a stale tab). It takes the refused cast PUT's path: the
      read-only toast, the era latched so the cast reads as read-only, and no crash. */
@@ -7696,5 +7784,123 @@ describe('Layout mounts the banner for a Whisper model load failure (#2131)', ()
     expect(screen.queryByTestId('status-pill')).toBeNull(); // no engine pill: the new gate term is what mounts it
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss Whisper model notice' }));
     expect(screen.queryByText(/basee-layout-2131/)).not.toBeInTheDocument();
+  });
+});
+
+describe('Layout — the voice-engine-down banner needs no TTS controls (#6426)', () => {
+  afterEach(() => {
+    vi.mocked(api.getSidecarHealth).mockImplementation(async () => ({
+      status: 'unreachable',
+      url: '(test)',
+    }));
+  });
+
+  it('mounts on a book-less view with a cloud default engine when ttsDown is true', async () => {
+    vi.mocked(api.getSidecarHealth).mockImplementation(async () => ({
+      status: 'unreachable',
+      url: '(test)',
+      ttsDown: true,
+    }));
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-3.1-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Restart voice engine' })).toBeInTheDocument();
+    expect(screen.queryByText('Voice engines loaded:')).not.toBeInTheDocument();
+  });
+
+  it('passes ttsTripped through, so a trip offers no restart button', async () => {
+    vi.mocked(api.getSidecarHealth).mockImplementation(async () => ({
+      status: 'unreachable',
+      url: '(test)',
+      ttsDown: true,
+      ttsTripped: true,
+    }));
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-3.1-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText(/The voice engine is down/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Restart voice engine' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('passes ttsRamLimit through, so the banner names the RAM limit (#6775)', async () => {
+    vi.mocked(api.getSidecarHealth).mockImplementation(async () => ({
+      status: 'unreachable',
+      url: '(test)',
+      ttsDown: true,
+      ttsTripped: true,
+      ttsRamLimit: true,
+    }));
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-3.1-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText(/reached its RAM limit/)).toBeInTheDocument();
+  });
+});
+
+describe('Layout mounts the Whisper graphics card notice (#6319)', () => {
+  afterEach(() => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({ status: 'unreachable', url: '(test)' });
+  });
+
+  it('renders the line with no engine pill on screen', async () => {
+    vi.mocked(api.getSidecarHealth).mockResolvedValue({
+      status: 'reachable',
+      url: '(test)',
+      whisperGpu: { status: 'missing', message: 'Whisper needs one more download, layout test.' },
+    });
+    const store = makeStore();
+    store.dispatch(accountSlice.actions.setDefaultTtsModelKey('gemini-2.5-flash'));
+
+    render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={['/books']}>
+          <Routes>
+            <Route path="/books" element={<Layout />} />
+          </Routes>
+        </MemoryRouter>
+      </Provider>,
+    );
+
+    expect(await screen.findByText(/one more download, layout test/)).toBeInTheDocument();
+    expect(screen.queryByTestId('status-pill')).toBeNull();
+  });
+
+  it('re-reads health once an install has started', () => {
+    const source = readFileSync(join(process.cwd(), 'src', 'components', 'layout.tsx'), 'utf8');
+    const mount = source.indexOf('<TtsNoticeBanner');
+    const props = source.slice(mount, source.indexOf('/>', mount));
+    expect(props).toContain('onWhisperInstallStarted={ttsLifecycle.refreshHealth}');
   });
 });

@@ -2,8 +2,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { evictIdleQwenBase } from './evict-idle-tts.js';
 import { reconcileResidentQwenTiers } from '../tts/ensure-sidecar-loaded.js';
 
-/* #4102 — a variant mint (`purpose: 'mint'`) needs the 1.7B-Base resident, so
-   its capacity-retry lever must never post /unload {model:'1.7b'}. Drives the
+/* #4102 — a variant mint (`purpose: 'mint'`) needs the 1.7B-Base resident, and
+   #6417 — the two Qwen tiers never evict each other, so its capacity-retry
+   lever posts no Qwen /unload at all. Drives the
    REAL reconcile against a fetch-mocked sidecar so a keep-flag regression is
    seen as the unload it causes, not as a changed argument. */
 
@@ -44,11 +45,10 @@ const lever = (purpose: 'design' | 'mint') =>
   });
 
 describe('evictIdleQwenBase purpose "mint" (#4102)', () => {
-  it('never unloads the 1.7B-Base, frees only the 0.6B', async () => {
+  it('unloads neither Qwen tier', async () => {
     const unloads = sidecar({ qwen_loaded: true, qwen_base17_loaded: true });
-    await expect(lever('mint')).resolves.toBe(true);
-    expect(unloads).toEqual([{ engine: 'qwen' }]);
-    expect(unloads).not.toContainEqual({ engine: 'qwen', model: '1.7b' });
+    await expect(lever('mint')).resolves.toBe(false);
+    expect(unloads).toEqual([]);
   });
 
   it('control: a design still frees both bases (VoiceDesign stays protected by the decline)', async () => {

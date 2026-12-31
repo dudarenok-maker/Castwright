@@ -69,8 +69,9 @@ import type { Analyzer, StageCall } from '../src/analyzer/index.js';
 import { countTurnOpeners, turnInParagraphRegex, MERGED_TURNS_DEGRADED } from '../src/analyzer/dialogue-structure/legibility.js';
 import type { ParagraphEvidence, SpanEvidence } from '../src/analyzer/dialogue-structure/types.js';
 import { conventionsFor } from '../src/analyzer/dialogue-structure/lang/index.js';
-import { locateSentenceRanges } from '../src/analyzer/dialogue-structure/aligner.js';
+import { alignSentences, locateSentenceRanges } from '../src/analyzer/dialogue-structure/aligner.js';
 import { runStructureEngine } from '../src/routes/analysis.js';
+import { structureText } from '../src/analyzer/wrapped-lines.js';
 import { resolveCapacity } from '../src/analyzer/capacity.js';
 import { configValue } from '../src/config/resolver.js';
 import { allKnobs } from '../src/config/registry.js';
@@ -686,13 +687,18 @@ function firstDifference(control: EngineRun, saved: SavedCapture): ControlVoid |
   };
 }
 
-/** R4-1: replay the engine over one captured `raw`: control (= on) and off. No analyzer, no coverage guard. */
-export function replayChapter(saved: SavedCapture, body: string, conventions: Conventions, status: ChapterStatus): ChapterReplay {
-  const args = () => ({ sentences: structuredClone(saved.raw), body, stage1: saved.stage1, conventions });
-  const control = runStructureEngine(args()); // recovery on; the "on" arm is this same output, reused
-  const off = runStructureEngine({ ...args(), structureOptions: { recoverMidParagraphTurns: false } });
+/** R4-1: replay the engine over one captured `raw`: control (= on) and off. No analyzer, no coverage guard.
+    #6841 — the engine can store one sentence of `raw` in pieces. The control, and what is read from the capture's
+    `deterministic`, `final`, `reasons` and `flags`, count the pieces; on and off are compared a sentence of `raw`. */
+export function replayChapter(saved: SavedCapture, stored: string, conventions: Conventions, status: ChapterStatus): ChapterReplay {
+  const args = () => ({ sentences: structuredClone(saved.raw), body: stored, stage1: saved.stage1, conventions });
+  const control = runStructureEngine(args()); // recovery on
+  const pieces = control.alignment.aligned.map((a) => a.sentence);
+  const on = runStructureEngine({ ...args(), splitLumped: false });
+  const body = control.body; // every offset below belongs to this text, not to `stored` (#6708)
+  const off = runStructureEngine({ ...args(), splitLumped: false, structureOptions: { recoverMidParagraphTurns: false } });
   const diff = firstDifference(control, saved);
-  const onS = control.examined.sentences;
+  const onS = on.examined.sentences;
   const offS = off.examined.sentences;
   const n = Math.min(onS.length, offS.length);
   let changedAll = 0;
@@ -714,7 +720,7 @@ export function replayChapter(saved: SavedCapture, body: string, conventions: Co
   let escalationChanged = 0;
   const m = Math.min(saved.final.length, saved.deterministic.length);
   for (let i = 0; i < m; i++) if (saved.final[i]!.characterId !== saved.deterministic[i]!.characterId) escalationChanged++;
-  const onView: ParseView = { paras: control.paras, aligned: control.alignment.aligned };
+  const onView: ParseView = { paras: on.paras, aligned: on.alignment.aligned };
   const offView: ParseView = { paras: off.paras, aligned: off.alignment.aligned };
   const confident = emptyConfident();
   const changed: ChangedSentence[] = [];
@@ -732,14 +738,20 @@ export function replayChapter(saved: SavedCapture, body: string, conventions: Co
   };
   for (let i = 0; i < n; i++) {
     const turn = isTurnSentence(saved.raw[i]?.text ?? onS[i]!.text, conventions);
-    let cls: DecisionClass | null = null;
-    const classOf = (): DecisionClass => (cls ??= classifySentence(i, onView, offView, body, conventions));
     if (onS[i]!.characterId !== offS[i]!.characterId) {
       changed.push({
-        index: i, turn, cls: classOf(), onId: onS[i]!.characterId, offId: offS[i]!.characterId,
+        index: i, turn, cls: classifySentence(i, onView, offView, body, conventions), onId: onS[i]!.characterId, offId: offS[i]!.characterId,
         text: saved.raw[i]?.text ?? onS[i]!.text, range: rangeOf(i), lines: offLinesOf(i),
       });
     }
+  }
+  const piecesOn: ParseView = { paras: control.paras, aligned: control.alignment.aligned };
+  const piecesOff: ParseView =
+    pieces.length === saved.raw.length
+      ? offView
+      : { paras: off.paras, aligned: alignSentences(pieces, off.paras, body, conventions.dialogueOpen !== null).aligned };
+  for (let i = 0; i < pieces.length; i++) {
+    const turn = isTurnSentence(pieces[i]!.text, conventions);
     const det = saved.deterministic[i];
     if (!turn || !det || det.confidence < CONFIDENT_MIN_CONFIDENCE || flagged.has(i)) continue;
     const reason = saved.reasons[i]?.reason ?? '';
@@ -747,7 +759,7 @@ export function replayChapter(saved: SavedCapture, body: string, conventions: Co
     // R5-3: a confident reason outside the five gets a class decision before it is counted.
     if (key === null) throw new Error(`ch${saved.chapterId} sentence ${i}: unknown confident reason "${reason}" (confidence ${det.confidence}); add a class decision for it`);
     if (saved.final[i]?.characterId !== det.characterId) continue; // escalation overrode the engine
-    confident[classOf()][key]++;
+    confident[classifySentence(i, piecesOn, piecesOff, body, conventions)][key]++;
   }
   return {
     chapterId: saved.chapterId,
@@ -759,7 +771,7 @@ export function replayChapter(saved: SavedCapture, body: string, conventions: Co
     changedTurn,
     narratorTurnOn,
     narratorTurnOff,
-    on: armOf(control),
+    on: armOf(on),
     off: armOf(off),
     chunks: saved.chunks,
     escalationChanged,
@@ -1035,7 +1047,7 @@ export function renderSheetHeader(roster: SheetRoster[], rec: HandCheckRecord): 
   return [
     '# #2254 1A hand-check (blind)',
     '',
-    `${rec.items.length} sentence(s) (${rec.mode}${rec.mode === 'sample' ? `, seed ${rec.seed}` : ''}). Each shows the sentence and its line in the text as imported, with the line either side. No answer from either arm or from the engine is shown.`,
+    `${rec.items.length} sentence(s) (${rec.mode}${rec.mode === 'sample' ? `, seed ${rec.seed}` : ''}). Each shows the sentence and its line in the text as imported (voice tags left out), with the line either side. No answer from either arm or from the engine is shown.`,
     '',
     '## How to fill in an item',
     '',
@@ -1108,7 +1120,10 @@ export function runMeasurement(opts: { scratch: string; language: string; manife
     const m = opts.manifest.find((e) => e.chapterId === r.chapterId);
     if (m) for (const ch of rosterFrom(m.rosterPath).characters) if (!roster.has(ch.id)) roster.set(ch.id, { id: ch.id, name: ch.name });
   }
-  writeBlindSheet(scratch, report, bodyOf, [...roster.values()]);
+  // The sheet slices with the replay's offsets, so it reads the text the engine read (#6708):
+  // `structureText` is what `runStructureEngine` returns as `body`.
+  const conventions = conventionsFor(opts.language)!;
+  writeBlindSheet(scratch, report, (id) => structureText(bodyOf(id), conventions).body, [...roster.values()]);
   // A new measurement can change the sheet, so a score read from the old one is stale.
   if (existsSync(join(scratch, SCORE_FILE))) rmSync(join(scratch, SCORE_FILE));
   writeAtomic(join(scratch, 'report.json'), JSON.stringify(report, null, 2));

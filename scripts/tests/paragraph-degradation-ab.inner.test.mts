@@ -24,6 +24,7 @@ import {
   type MeasurementReport,
   isTurnSentence,
   classifySentence,
+  replayChapter,
   confidentReasonOf,
   type ChapterReplay,
   renderSheetItem,
@@ -819,17 +820,17 @@ const MERGED_SENTENCES: Array<[string, string]> = [
 ];
 
 /** A three-chapter ru run captured for real (mock analyzer, real engine); returns the scratch dir. */
-async function threeChapterRun() {
+async function threeChapterRun(body = MERGED_BODY, answers = MERGED_SENTENCES) {
   process.env.ATTRIBUTION_ESCALATION = 'local';
   process.env.STAGE2_COVERAGE_RETRIES = '0';
   const { dir, manifest } = fixtureDir(3);
-  for (const m of manifest) writeFileSync(m.chapterTextPath, MERGED_BODY);
+  for (const m of manifest) writeFileSync(m.chapterTextPath, body);
   const scratch = scratchOf(dir);
   let chapterId = 0;
   const analyzer = {
     runStage2Chapter: () =>
       Promise.resolve({
-        sentences: MERGED_SENTENCES.map(([characterId, text], i) => ({ id: i + 1, chapterId, characterId, confidence: 0.9, text })),
+        sentences: answers.map(([characterId, text], i) => ({ id: i + 1, chapterId, characterId, confidence: 0.9, text })),
       }),
     runAttributionEscalation: () => Promise.resolve(null),
   } as unknown as Analyzer;
@@ -894,6 +895,34 @@ test('1A replay: a clean three-chapter capture passes every control and counts e
   }
   assert.equal(rep.totals.changedAll, rep.picked.reduce((n, p) => n + p.changedAll, 0));
   assert.equal(rep.totals.chapters, 3);
+});
+
+/* #6841 — the engine stores such a line in pieces, so its lists are longer than the reply. */
+test('1A replay: a line the model returned with its tag does not shift the pairs behind it', async () => {
+  const first = '— Ты уверен, что это сработает? — спросил Антон.';
+  const conv = conventionsFor('ru')!;
+  const replayOf = async (answers: Array<[string, string]>) => {
+    const r = await threeChapterRun(MERGED_BODY, answers);
+    const { saved } = readSavedCaptures(r.scratch)[0]!;
+    return { saved, replay: replayChapter(saved, MERGED_BODY, conv, 'picked') };
+  };
+  const apart = await replayOf(MERGED_SENTENCES);
+  const lumped = await replayOf([['anton', first], ...MERGED_SENTENCES.slice(1)]);
+  assert.equal(lumped.saved.deterministic.length, lumped.saved.raw.length + 1);
+  assert.equal(lumped.replay.control.status, 'pass');
+  assert.equal(lumped.replay.sentences, lumped.saved.raw.length);
+  assert.ok(apart.replay.changed.length > 0);
+  const plain = (r: typeof apart) => r.replay.changed.map(({ index, text, onId, offId, cls }) => ({ index, text, onId, offId, cls }));
+  assert.deepEqual(plain(lumped), plain(apart));
+  /* One that only ends in the dash of its tag is filled by the engine; that is no effect of recovery. */
+  const touching = await replayOf([['narrator', '— Ты уверен, что это сработает? —'], ...MERGED_SENTENCES.slice(1)]);
+  assert.equal(touching.saved.deterministic[0]!.characterId, 'anton');
+  assert.equal(touching.replay.control.status, 'pass');
+  assert.deepEqual(plain(touching), plain(apart));
+  /* The one more confident decision is the tag, given to the narrator. */
+  const sum = (c: Record<string, number>) => Object.values(c).reduce((a, b) => a + b, 0);
+  const total = (r: typeof apart) => Object.values(r.replay.confident).reduce((n, c) => n + sum(c), 0);
+  assert.equal(total(lumped), total(apart) + 1);
 });
 
 test('1A replay: a control mismatch in one chapter of three is void, naming the chapter and sentence', async () => {
@@ -1008,6 +1037,8 @@ async function classReport(r: { scratch: string; manifestPath: string }) {
   return { rep, ch };
 }
 
+/* #6492: a tag only corrects a line the model did not give to a cast member, so the
+   wrong answer in these fixtures is `narrator`. */
 /** The non-zero cells of a class x reason table, as `class:reason` -> count. */
 const cells = (c: ChapterReplay['confident']): Record<string, number> =>
   Object.fromEntries(
@@ -1017,7 +1048,7 @@ const cells = (c: ChapterReplay['confident']): Record<string, number> =>
 test('confident class (a): a recovered line scored tag-correct is counted in (a), matched by the tag-correct prefix', async () => {
   const r = await classRun('Борис промолчал. — Тогда идём, — сказал Борис. — Хорошо.', [
     ['narrator', 'Борис промолчал.'],
-    ['olga', '— Тогда идём,'],
+    ['narrator', '— Тогда идём,'],
   ]);
   const { ch } = await classReport(r);
   assert.deepEqual(cells(ch.confident), { 'a:tag-correct': 1 });
@@ -1037,8 +1068,8 @@ test('confident class (b): a narration-demote run in an unrescued narration-open
 
 test('confident class (c): a dash-open paragraph with ten turn openers, tag anchoring over the wrong speaker, is (c)', async () => {
   const r = await classRun(TEN_TURNS, [
-    ['olga', '— Привет,'],
-    ['boris', '— Как дела?'],
+    ['narrator', '— Привет,'],
+    ['narrator', '— Как дела?'],
   ]);
   const { ch } = await classReport(r);
   const c = cells(ch.confident);
@@ -1047,7 +1078,7 @@ test('confident class (c): a dash-open paragraph with ten turn openers, tag anch
 });
 
 test('confident class: an ordinary dash paragraph with one resumption is not (c), it is (d)', async () => {
-  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['olga', '— Привет,']]);
+  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['narrator', '— Привет,']]);
   const { ch } = await classReport(r);
   assert.deepEqual(cells(ch.confident), { 'd:tag-correct': 1 });
 });
@@ -1055,7 +1086,7 @@ test('confident class: an ordinary dash paragraph with one resumption is not (c)
 test('confident class: a recovered line whose own text is dash-open with ten openers is (a), not (c)', async () => {
   const r = await classRun(`Борис промолчал. ${TEN_TURNS}`, [
     ['narrator', 'Борис промолчал.'],
-    ['olga', '— Привет,'],
+    ['narrator', '— Привет,'],
   ]);
   const { ch } = await classReport(r);
   assert.deepEqual(cells(ch.confident), { 'a:tag-correct': 1 });
@@ -1098,7 +1129,7 @@ test('confident reasons: prefix for the two :<id> forms, exact for the rest, not
 });
 
 test('confident count: a sentence whose index is in flags is not counted, whatever its reason bucket says', async () => {
-  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['olga', '— Привет,']]);
+  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['narrator', '— Привет,']]);
   assert.deepEqual(cells((await classReport(r)).ch.confident), { 'd:tag-correct': 1 });
   editCapture(r.scratch, 1, (c) => {
     c.flags.push({ index: 0, reason: 'tag-correct:anton' }); // the reason's bucket stays `corrected`
@@ -1107,7 +1138,7 @@ test('confident count: a sentence whose index is in flags is not counted, whatev
 });
 
 test('confident count: an unknown confident reason fails the measurement, the capture survives byte for byte, --from-captures re-runs without an analyzer', async () => {
-  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['olga', '— Привет,']]);
+  const r = await classRun('— Привет, — сказал Антон. — Как дела?', [['narrator', '— Привет,']]);
   await classReport(r);
   rmSync(join(r.scratch, 'report.json'));
   rmSync(join(r.scratch, 'report.md'));
@@ -1138,7 +1169,7 @@ test('confident count: an unknown confident reason fails the measurement, the ca
 test('confident report: the class x reason table and the changed-sentence class column reach report.json and report.md', async () => {
   const r = await classRun('Борис промолчал. — Тогда идём, — сказал Борис. — Хорошо.', [
     ['narrator', 'Борис промолчал.'],
-    ['olga', '— Тогда идём,'],
+    ['narrator', '— Тогда идём,'],
   ]);
   const { rep, ch } = await classReport(r);
   assert.equal(rep.picked.length, 1, 'the chapter is picked');
@@ -1487,4 +1518,19 @@ test('--score: a void measurement and a not-computed pick score without a sheet,
 test('--score: no sheet argument or no scratch is a usage error', async () => {
   assert.equal((await withStderr(() => main(['--score'], noAnalyzerDeps()))).code, 2);
   assert.equal((await withStderr(() => main(['--score', 'x.md'], noAnalyzerDeps()))).code, 2);
+});
+
+/* #6708 — the engine reads the chapter without its voice tags, so its offsets must too. */
+test('a tagged chapter gets the classes and the sheet of the untagged one', async () => {
+  const tagged = MERGED_BODY.replace(
+    '— Ты уверен, что это сработает?',
+    '— [emphatic] Ты [emphatic] уверен, [emphatic] что это [emphatic] сработает?',
+  );
+  const r = await threeChapterRun();
+  assert.equal(await main(FROM_CAPTURES(r), noAnalyzerDeps()), 0);
+  const plain = { sheet: sheetOf(r.scratch), report: reportOf(r.scratch) };
+  for (const m of r.manifest) writeFileSync(m.chapterTextPath, tagged);
+  assert.equal(await main(FROM_CAPTURES(r), noAnalyzerDeps()), 0);
+  assert.deepEqual(reportOf(r.scratch).picked, plain.report.picked);
+  assert.equal(itemsOf(sheetOf(r.scratch)), itemsOf(plain.sheet));
 });

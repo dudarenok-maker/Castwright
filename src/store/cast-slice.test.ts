@@ -552,6 +552,8 @@ describe('castSlice — applyMerge (manual character merge response)', () => {
             scenes: 3,
           } as Character,
         ],
+        sourceId: 'wren',
+        targetId: 'wren-sparrow',
       }),
     );
     expect(next.characters.map((c) => c.id)).toEqual(['wren-sparrow', 'marlow']);
@@ -575,6 +577,8 @@ describe('castSlice — applyMerge (manual character merge response)', () => {
       start,
       castActions.applyMerge({
         characters: undefined as unknown as Character[],
+        sourceId: 'x',
+        targetId: 'wren',
       }),
     );
     expect(next.characters).toEqual(start.characters);
@@ -1846,7 +1850,11 @@ describe('castSlice — applyMerge (srv-13 preservation)', () => {
     // Server merge response: authoritative roster but no voice fields, sparse aliases.
     const next = castSlice.reducer(
       start,
-      castActions.applyMerge({ characters: [makeChar('wren', { aliases: ['Soph'] })] }),
+      castActions.applyMerge({
+        characters: [makeChar('wren', { aliases: ['Soph'] })],
+        sourceId: 'x',
+        targetId: 'wren',
+      }),
     );
     const wren = next.characters[0];
     expect(wren.voiceId).toBe('wren');
@@ -2049,6 +2057,12 @@ describe('castSlice — forkCharacterVoiceUuid mirrors withForkedUuid (#4067)', 
     expect(c.voiceUuid).toBe('u_fresh');
     expect(c.overrideTtsVoices!.qwen!.name).toBe('qwen-u_fresh');
     expect(c.overrideTtsVoices!.qwen!.variants).toBeUndefined();
+  });
+
+  it('a row that already has the uuid is as the server left it: it keeps its variants (#6867)', () => {
+    const start = qwenRow({ name: 'qwen-u_fresh', variants: { angry: { name: 'qwen-u_fresh__angry' } } }, 'u_fresh');
+    const next = castSlice.reducer(start, castActions.forkCharacterVoiceUuid({ characterId: 'wren', voiceUuid: 'u_fresh' }));
+    expect(next).toEqual(start);
   });
 
   it('a libraryUuid slot keeps its name; a row with no qwen slot just takes the uuid', () => {
@@ -2346,7 +2360,7 @@ describe('castSlice — a row that borrows a linked book\'s voice (#6259)', () =
   });
 
   it.each([
-    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')], sourceId: 'x', targetId: 'bob' })],
     ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
     ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
   ])('%s keeps the mark and the uuid with the voice', (_name, action) => {
@@ -2455,7 +2469,7 @@ describe('castSlice — the shared-voice mark (#6283)', () => {
   });
 
   it.each([
-    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')], sourceId: 'x', targetId: 'bob' })],
     ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
     ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
   ])('%s keeps ownVoiceId with the voice id', (_name, action) => {
@@ -2476,11 +2490,51 @@ describe('castSlice — the shared-voice mark (#6283)', () => {
   });
 
   it.each([
-    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')] })],
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')], sourceId: 'x', targetId: 'bob' })],
     ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
     ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
     ['a chapter snapshot', castActions.mergeCharacters([makeChar('bob')])],
   ])('%s keeps the mark with the voice id', (_name, action) => {
     expect(after(action)).toMatchObject({ voiceId: 'v', sharedVoiceId: 'v' });
+  });
+});
+
+/* Plan 317 (#6608) — the server writes which voice values came through a row's link. */
+describe('castSlice — the linked-voice record (#6608)', () => {
+  const linkedVoice = {
+    from: { bookId: 'b0', characterId: 'x' },
+    voiceUuid: 'u',
+    slots: { qwen: { name: 'qwen-u' } },
+  };
+  const marked = makeChar('bob', { voiceId: 'v', voiceUuid: 'u', linkedVoice });
+  const after = (action: Parameters<typeof castSlice.reducer>[1]) =>
+    castSlice.reducer(
+      baseState([structuredClone(marked)]) as unknown as ReturnType<typeof castSlice.reducer>,
+      action,
+    ).characters[0];
+
+  it.each([
+    ['a merge', castActions.applyMerge({ characters: [makeChar('bob')], sourceId: 'x', targetId: 'bob' })],
+    ['an analysis', castActions.hydrateFromAnalysis({ characters: [makeChar('bob')] } as AnalyseResponse)],
+    ['a live snapshot', castActions.replaceLiveRoster([makeChar('bob')])],
+    ['a chapter snapshot', castActions.mergeCharacters([makeChar('bob')])],
+  ])('%s keeps the record on the row', (_name, action) => {
+    expect(after(action).linkedVoice).toEqual(linkedVoice);
+  });
+
+  it('a copied voice takes the record from the answered row', () => {
+    const row = makeChar('bob', { voiceUuid: 'u' });
+    expect(
+      after(castActions.mirrorCopiedVoice({ characterId: 'bob', row })).linkedVoice,
+    ).toBeUndefined();
+    const next = { ...linkedVoice, voiceUuid: 'w' };
+    expect(
+      after(
+        castActions.mirrorCopiedVoice({
+          characterId: 'bob',
+          row: makeChar('bob', { linkedVoice: next }),
+        }),
+      ).linkedVoice,
+    ).toEqual(next);
   });
 });

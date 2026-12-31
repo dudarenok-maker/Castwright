@@ -41,26 +41,27 @@ const STAGE1: Stage1Output = {
 
 type UnitsFn = NonNullable<Analyzer['runStage2ChapterUnits']>;
 
-/* Every line's first word, all narrator: passes U1 to U5. */
-const narratorReply = (inputBody: string) => ({
+/* Every line's first word: passes U1 to U5. `spoken` speaks the lines with a
+   quote mark; an all-narrator reply to dialogue gets a second opinion (#6494). */
+const narratorReply = (inputBody: string, spoken = 'narrator') => ({
   u: inputBody
     .split('\n')
     .filter(Boolean)
     .map((line): [number, string, string] => [
       Number(/^(\d+): /.exec(line)![1]),
       cutTags(line.replace(/^\d+: /, '')).match(WORD_TOKEN_RE)?.[0] ?? '',
-      'narrator',
+      /[“"]/.test(line) ? spoken : 'narrator',
     ]),
 });
 
-/* The first units call throws `first`; every later one is a good all-narrator reply. */
+/* The first units call throws `first`; every later one is a good reply. */
 async function compactRun(first: Error) {
   vi.stubEnv('STAGE2_OUTPUT_SHAPE', 'compact');
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   let calls = 0;
   const units = vi.fn<UnitsFn>(async (_m, _c, _p, call) => {
     if (calls++ === 0) throw first;
-    return narratorReply(call.inputBody!);
+    return narratorReply(call.inputBody!, 'wren');
   });
   const full = vi.fn<Analyzer['runStage2Chapter']>(() => Promise.reject(new Error('not used')));
   await attributeChapterStage2({

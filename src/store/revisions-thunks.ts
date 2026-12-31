@@ -7,6 +7,7 @@ import type { RevisionsState } from '../lib/types';
 import { revisionsActions } from './revisions-slice';
 import { uiActions } from './ui-slice';
 import { isPreviewEntry } from './preview-entry';
+import { renderedStampsStale } from './rendered-stamps-refresh';
 import { notificationsActions } from './notifications-slice';
 
 export type RevisionOpOutcome = { ok: true } | { ok: false; code: RevisionOpCode | 'network' };
@@ -64,6 +65,7 @@ function runOp(bookId: string, revisionId: string, chapterId: number, call: () =
     try {
       applyIfActive(await call());
       closeIfOpen();
+      dispatch(renderedStampsStale({ bookId, chapterId }));
       return { ok: true };
     } catch (err) {
       const f = err instanceof RevisionOpFailure ? err : null;

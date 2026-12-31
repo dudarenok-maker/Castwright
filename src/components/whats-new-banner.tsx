@@ -10,7 +10,7 @@ import { api } from '../lib/api';
 import { useAppInfo } from '../lib/use-app-info';
 import { useAppDispatch } from '../store';
 import { accountActions } from '../store/account-slice';
-import { latestReleaseNote } from '../lib/release-notes';
+import { latestReleaseNote, parseBulletText } from '../lib/release-notes';
 
 export function WhatsNewBanner() {
   const { info, refresh } = useAppInfo();
@@ -66,14 +66,18 @@ export function WhatsNewBanner() {
       {(() => {
         // Multi-version notes (fe-37): show ONLY the latest section here; the
         // full history lives at #/release-notes. Bullets render plain (the
-        // **bold** lead-in markers are stripped for the compact banner).
+        // **bold** markers are stripped and a link shows only its words).
         const latest = latestReleaseNote(info.releaseNotes);
         if (!latest || latest.bullets.length === 0) return null;
         return (
           <>
             <ul className="mt-2 space-y-1 list-disc pl-4 text-xs text-ink/75">
               {latest.bullets.slice(0, 5).map((b, i) => (
-                <li key={i}>{b.replace(/\*\*/g, '')}</li>
+                <li key={i} className="break-words">
+                  {parseBulletText(b)
+                    .flatMap((run) => run.parts.map((p) => p.text))
+                    .join('')}
+                </li>
               ))}
             </ul>
             <Link

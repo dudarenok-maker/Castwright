@@ -37,7 +37,9 @@ export const FAILURE_REMEDIATIONS = {
     userMessage: 'The voice engine kept restarting while rendering this chapter.',
     remediation:
       'The voice engine is likely thrashing — the host-memory leak (side-11) or too little ' +
-      'VRAM/RAM headroom. Restart the voice engine and/or lower generation concurrency, then Retry.',
+      'VRAM/RAM headroom. Restart the voice engine and/or lower generation concurrency, then Retry. ' +
+      'The RAM limit can be the cause too: raise "Hard restart threshold" in Advanced Configuration ' +
+      '(the wiki page Advanced Settings explains how).',
   },
   'vram-spill': {
     userMessage:
@@ -225,6 +227,11 @@ export const FAILURE_REMEDIATIONS = {
       'A non-English chapter needs a designed voice for every speaking character — the English-only ' +
       'Kokoro fallback cannot stand in.',
     remediation: 'Design the missing voice(s) in the cast view, then retry the chapter.',
+  },
+  'voice-load-failed': {
+    userMessage: 'A voice file could not be loaded.',
+    remediation:
+      'Re-design it (designed voice) or re-clone it (cloned voice) in the cast view. Then retry the chapter.',
   },
   'cloned-voice-broken': {
     /* fs-38 Wave 3b2 (T7) — a cloned voice must never be silently substituted

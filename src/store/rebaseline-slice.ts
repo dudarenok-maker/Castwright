@@ -23,6 +23,8 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
 /* Per-character proposal lifecycle:
+   - held:       would need a design that also changes a character of another row, so nothing
+                 is designed until the user ticks it (#6604)
    - pending:    queued, not yet designed
    - designing:  the persona/design calls are in flight
    - ready:      a persona + designed voiceId are in hand
@@ -30,9 +32,18 @@ import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
                  (engine + designed voice) — nothing to design OR write
    - failed:     the persona or design call threw; carries the error
    - applied:    the series-scoped override write landed on approve */
-export type ProposalStatus = 'pending' | 'designing' | 'ready' | 'unchanged' | 'failed' | 'applied';
+export type ProposalStatus =
+  | 'held'
+  | 'pending'
+  | 'designing'
+  | 'ready'
+  | 'unchanged'
+  | 'failed'
+  | 'applied';
 
 export interface Proposal {
+  /* #6604 — holds the row key (`Character.rowKey`), here and in every `characterId` of this slice:
+     two rows of the window can share a character id. */
   characterId: string;
   /** The editable voice-design persona. Seeds from the character's
       existing voiceStyle when present, else filled by the propose step. */
@@ -43,11 +54,17 @@ export interface Proposal {
       re-design / unmount. */
   previewUrl?: string;
   status: ProposalStatus;
-  /** Per-row failure message when status === 'failed'. */
+  /** Per-row failure message: a failed row's, or why a Regenerate did not replace the proposal
+      the row still holds. */
   error?: string;
+  /** #6601 — the state a queued row had before, with a voice or held; a failed design goes back
+      to it. */
+  fallback?: 'ready' | 'unchanged' | 'held';
   /** Whether this row is included in the approve write. Defaults true on a
       ready row; the user can untick it. */
   include: boolean;
+  /** #6604 — the tick a re-queued row had; a failed design goes back to it. */
+  includeBefore?: boolean;
 }
 
 /* Overall modal phase. `setup` is the character-toggle step, `proposing`
@@ -101,8 +118,12 @@ export const rebaselineSlice = createSlice({
       }
     },
     /* Enter the propose phase — seed a pending proposal per selected
-       character (so the rows render immediately) and flip to 'proposing'. */
-    startProposing: (s, a: PayloadAction<{ personaSeeds?: Record<string, string> }>) => {
+       character (so the rows render immediately) and flip to 'proposing'.
+       #6604 — the `unticked` ones wait for the user's own tick. */
+    startProposing: (
+      s,
+      a: PayloadAction<{ personaSeeds?: Record<string, string>; unticked?: string[] }>,
+    ) => {
       s.status = 'proposing';
       const seeds = a.payload.personaSeeds ?? {};
       s.proposals = {};
@@ -112,19 +133,38 @@ export const rebaselineSlice = createSlice({
           persona: seeds[id] ?? '',
           proposedVoiceId: null,
           status: 'pending',
-          include: true,
+          include: !a.payload.unticked?.includes(id),
         };
       }
     },
     /* Re-queue a proposal (Re-design / Regenerate) — back to pending so it
        shows "Queued…" until the serial design worker reaches it. Keeps the
-       existing persona + preview until the new design lands. */
+       existing persona + preview until the new design lands. #6604 — asking for
+       a design ticks the row, as a designed row is. The window never asks for an
+       unticked row whose design or approve changes somebody else. */
     proposalQueued: (s, a: PayloadAction<{ characterId: string }>) => {
       const p = s.proposals[a.payload.characterId];
       if (p) {
+        if (p.status === 'ready' || p.status === 'unchanged' || p.status === 'held') {
+          p.fallback = p.status;
+        }
         p.status = 'pending';
         p.error = undefined;
+        p.includeBefore ??= p.include;
+        p.include = true;
       }
+    },
+    /* #6604 — nothing is designed for the row until the user ticks it. One that was unticked
+       in the queue, or while its persona was written, goes back to what it was; one with nothing
+       to go back to keeps that `persona`. */
+    proposalHeld: (s, a: PayloadAction<{ characterId: string; persona?: string }>) => {
+      const p = s.proposals[a.payload.characterId];
+      if (!p) return;
+      p.persona ||= a.payload.persona ?? '';
+      p.status = p.fallback ?? 'held';
+      p.include = false;
+      delete p.fallback;
+      delete p.includeBefore;
     },
     /* Mark a single proposal as in-flight. */
     proposalDesigning: (s, a: PayloadAction<{ characterId: string }>) => {
@@ -142,6 +182,8 @@ export const rebaselineSlice = createSlice({
         persona: string;
         proposedVoiceId: string;
         previewUrl?: string;
+        /** #6604 — false offers the voice unticked. Left out, the tick stays as it is. */
+        include?: boolean;
       }>,
     ) => {
       const p = s.proposals[a.payload.characterId];
@@ -151,6 +193,9 @@ export const rebaselineSlice = createSlice({
       p.previewUrl = a.payload.previewUrl;
       p.status = 'ready';
       p.error = undefined;
+      if (a.payload.include !== undefined) p.include = a.payload.include;
+      delete p.fallback;
+      delete p.includeBefore;
     },
     /* The character already has its bespoke Qwen voice in this book — nothing
        to design or write. Carries the existing voiceId so the row can show it.
@@ -161,14 +206,24 @@ export const rebaselineSlice = createSlice({
       p.proposedVoiceId = a.payload.proposedVoiceId;
       p.status = 'unchanged';
       p.error = undefined;
+      delete p.fallback;
+      delete p.includeBefore;
     },
     /* A proposal's design failed — keep the row, mark it failed, untick it
-       so it can't be approved. */
+       so it can't be approved. A row that already had a voice keeps it. */
     proposalFailed: (s, a: PayloadAction<{ characterId: string; error: string }>) => {
       const p = s.proposals[a.payload.characterId];
       if (!p) return;
-      p.status = 'failed';
       p.error = a.payload.error;
+      const tickedBefore = p.includeBefore ?? true;
+      delete p.includeBefore;
+      if (p.fallback) {
+        p.status = p.fallback;
+        p.include = p.include && tickedBefore && p.status !== 'held';
+        delete p.fallback;
+        return;
+      }
+      p.status = 'failed';
       p.include = false;
     },
     /* Edit a proposal's persona (the textarea). Clears any prior failure so

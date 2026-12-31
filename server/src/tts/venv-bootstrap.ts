@@ -32,6 +32,7 @@
  * must inject `spawnFn` and `findPythonFn`.
  */
 
+import { RAM_LIMIT_ADVICE } from './restart-breadcrumb.js';
 import { spawn as realSpawn, type ChildProcess } from 'node:child_process';
 import { join } from 'node:path';
 import {
@@ -93,6 +94,14 @@ export interface VenvBootstrapOptions {
    a running job to a page that did not start it (#433). */
 let registered: VenvBootstrap | null = null;
 
+/* #6319 — what runs after a runtime job has installed. index.ts sets it: the
+   Whisper files import this module, so it must not import them. */
+let afterRuntimeInstalled: (() => void) | null = null;
+
+export function setAfterRuntimeInstalled(fn: (() => void) | null): void {
+  afterRuntimeInstalled = fn;
+}
+
 export function registerVenvBootstrap(b: VenvBootstrap): void {
   registered = b;
 }
@@ -105,6 +114,9 @@ export function getRunningVenvBootstrapJob(): VenvBootstrapJob | null {
    which is not a job of this class. A runtime job would remove or reinstall
    the files under it, so the route refuses one. */
 let bootInRuntime = false;
+
+/** What a route answers (409) while boot or a runtime job works in the runtime. */
+export const RUNTIME_BUSY_MESSAGE = 'The voice engine runtime is being updated. Try again in a few minutes.';
 
 export async function withBootInRuntime<T>(fn: () => Promise<T>): Promise<T> {
   bootInRuntime = true;
@@ -143,21 +155,52 @@ type BootstrapSupervisor = Pick<
   | 'resetAndRespawn'
 >;
 
+/** The sentence bootstrap-venv.mjs prints when it refuses this machine, or null:
+    an NVIDIA driver that is too old (nvidia-driver.mjs, #6319), an
+    unsupported Mac (mac-support.mjs, #6562), or a runtime folder whose path is
+    too long for AMD's files (accelerator-profile.mjs, #6340). A job shows it alone.
+    `\x27` is the apostrophe: spawn-windows-hide.test.ts rejects a bare one in a regex. */
+function driverRefusal(stderr: string): string | null {
+  const m = stderr.match(
+    /^\[bootstrap-venv\] ((?:Your NVIDIA driver is version|This Mac\x27s macOS is older than version|This is an Intel Mac\.|The folder of the voice engine runtime has a path of) .*)$/m,
+  );
+  return m ? m[1].trim() : null;
+}
+
 const MISSING_AFTER_EXIT =
   'bootstrap-venv.mjs exited successfully but the venv is still missing — the install may have been interrupted. Retry.';
 
 /** Canonical degrade instructions for missing Python (decision Z). Phase 1
-    requires EXACTLY Python 3.12 — `node server/tts-sidecar/scripts/ensure-python312.mjs`
-    auto-installs it (winget on Windows) or prints package-manager guidance. */
-const NO_PYTHON_INSTRUCTIONS =
-  'No Python 3.12 found (the sidecar requires exactly 3.12). The quickest path is:\n' +
-  '  node server/tts-sidecar/scripts/ensure-python312.mjs\n' +
-  '  (auto-installs 3.12 via winget on Windows, or prints package-manager guidance)\n' +
-  'Or install Python 3.12 from https://www.python.org/downloads/ and bootstrap manually:\n' +
-  '  cd server/tts-sidecar\n' +
-  '  py -3.12 -m venv .venv   (Windows)  /  python3.12 -m venv .venv   (macOS/Linux)\n' +
-  '  .venv/Scripts/python -m pip install -r requirements.txt   (Windows)  /  ' +
-  '.venv/bin/python -m pip install -r requirements.txt   (macOS/Linux)';
+    requires EXACTLY Python 3.12. Installing it and pressing Try again is enough:
+    the app then sets the runtime up itself. A by-hand command is named only
+    where the app reads the .venv it would build: not with SIDECAR_VENV_DIR set
+    (a releases/ install), as in venv-hint.mjs. */
+function noPythonInstructions(env: NodeJS.ProcessEnv = process.env): string {
+  const first =
+    'No Python 3.12 found (the sidecar requires exactly 3.12).\n' +
+    'Install Python 3.12 from https://www.python.org/downloads/, then press Try again\n' +
+    '(Rebuild the runtime, if that is the button shown). If Python is still not found,\n' +
+    'restart Castwright.\n';
+  if (env.SIDECAR_VENV_DIR) {
+    return (
+      first +
+      'This install keeps its voice-engine runtime at SIDECAR_VENV_DIR, so do not set it\n' +
+      'up by hand. Set it up in the app: Admin, then Open Model Manager, then\n' +
+      'Set up the voice engine runtime (Rebuild the runtime, if that is the button shown).'
+    );
+  }
+  return (
+    first +
+    'To install Python from a terminal (winget on Windows, else it prints how):\n' +
+    '  node server/tts-sidecar/scripts/ensure-python312.mjs\n' +
+    'To run the setup by hand instead, from the Castwright folder:\n' +
+    '  node server/tts-sidecar/scripts/bootstrap-venv.mjs py -3.12   (Windows)\n' +
+    '  node server/tts-sidecar/scripts/bootstrap-venv.mjs python3.12   (macOS/Linux)\n' +
+    'NVIDIA card but no lspci, or WSL: put ACCELERATOR=nvidia in front of the command.\n' +
+    'To use the CPU, set the environment variable ACCELERATOR to cpu first.\n' +
+    'If server/tts-sidecar/.venv already exists, delete it first.'
+  );
+}
 
 export class VenvBootstrap {
   private jobs = new Map<string, VenvBootstrapJob>();
@@ -236,7 +279,14 @@ export class VenvBootstrap {
   start({
     mode = 'install',
     hold = false,
-  }: { mode?: VenvBootstrapMode; hold?: boolean } = {}): VenvBootstrapJob {
+    busyRefusal,
+  }: {
+    mode?: VenvBootstrapMode;
+    hold?: boolean;
+    /** Why a rebuild must not stop the voice engine now, or null. Asked again
+        after the driver check, which takes long enough for work to start. */
+    busyRefusal?: () => string | null;
+  } = {}): VenvBootstrapJob {
     const existing = this.getRunningJob();
     if (existing) return existing;
     const id = String(this.nextId++);
@@ -254,7 +304,7 @@ export class VenvBootstrap {
     if (mode === 'update') this.updates.add(id);
     const done =
       mode === 'rebuild'
-        ? this.rebuild(job)
+        ? this.rebuild(job, busyRefusal)
         : mode === 'update'
           ? this.runUpdate(job, hold)
           : this.run(job);
@@ -266,7 +316,8 @@ export class VenvBootstrap {
             error: err instanceof Error ? err.message : String(err),
           });
         })
-        .then(() => this.releaseAfterFailure(job)),
+        .then(() => this.releaseAfterFailure(job))
+        .then(() => this.callAfterInstalled(job)),
     );
     return job;
   }
@@ -298,6 +349,16 @@ export class VenvBootstrap {
     }
   }
 
+  /** Once per job that ended as `installed`. A failure here is not the job's. */
+  private callAfterInstalled(job: VenvBootstrapJob): void {
+    if (job.status !== 'installed') return;
+    try {
+      afterRuntimeInstalled?.();
+    } catch (err) {
+      console.warn('[venv-bootstrap] the step after the runtime job failed', err);
+    }
+  }
+
   private async run(job: VenvBootstrapJob): Promise<void> {
     /* Venv already present? Short-circuit (idempotent). */
     const found = this.detectVenvFn(this.repoRoot);
@@ -309,7 +370,7 @@ export class VenvBootstrap {
     /* Python not found? Immediate degrade — no spawn. */
     const python = this.findPythonFn();
     if (python === null) {
-      this.transition(job, 'error', { error: NO_PYTHON_INSTRUCTIONS });
+      this.transition(job, 'error', { error: noPythonInstructions() });
       return;
     }
 
@@ -333,11 +394,22 @@ export class VenvBootstrap {
     }
   }
 
-  private async rebuild(job: VenvBootstrapJob): Promise<void> {
+  private async rebuild(
+    job: VenvBootstrapJob,
+    busyRefusal?: () => string | null,
+  ): Promise<void> {
     /* Before anything stops: never remove a runtime that cannot be rebuilt. */
     const python = this.findPythonFn();
     if (python === null) {
-      this.transition(job, 'error', { error: NO_PYTHON_INSTRUCTIONS });
+      this.transition(job, 'error', { error: noPythonInstructions() });
+      return;
+    }
+    /* The same for a driver (#6319) or a Mac (#6562) the new runtime would refuse. */
+    await this.checkDriver(job);
+    /* Nothing may be awaited between this and the hold. */
+    const refusal = busyRefusal?.();
+    if (refusal) {
+      this.transition(job, 'error', { error: refusal });
       return;
     }
     const supervisor = this.getSupervisorFn();
@@ -362,11 +434,14 @@ export class VenvBootstrap {
        reading then choosing would race. A refusal rejects before `fn`. */
     await supervisor.withSidecarHeld(fn, { fenceIfDown: true });
 
-    if (supervisor.tripEvent()) {
+    const trip = supervisor.tripEvent();
+    if (trip) {
       /* resetAndRespawn() would clear the trip, which is kept on purpose. */
       return (
         'Done. Venv ready. The voice engine stays held down after repeated crash-loop exits — ' +
-        'fix the device assignment and restart the server.'
+        (trip.ramLimit
+          ? `the last one was the RAM limit. ${RAM_LIMIT_ADVICE}`
+          : 'fix the device assignment and restart the server.')
       );
     }
     if (supervisor.exhaustedEvent()) {
@@ -385,7 +460,7 @@ export class VenvBootstrap {
     const python = this.findPythonFn();
     if (python === null) {
       this.updateFailed = true;
-      this.transition(job, 'error', { error: NO_PYTHON_INSTRUCTIONS });
+      this.transition(job, 'error', { error: noPythonInstructions() });
       return;
     }
     this.transition(job, 'bootstrapping', { step: 'Updating the voice engine runtime…' });
@@ -445,7 +520,10 @@ export class VenvBootstrap {
     if (!job) return null;
     if (this.untouched.has(id) || this.updates.has(id)) return job;
     if (this.detectVenvFn(this.repoRoot) === 'complete' && job.status !== 'installed') {
+      /* A job still running calls this itself, when it ends. */
+      const ended = job.status === 'error';
       await this.finishInstalled(job, 'Done. Venv ready.');
+      if (ended) this.callAfterInstalled(job);
     }
     return this.jobs.get(id) ?? null;
   }
@@ -467,7 +545,7 @@ export class VenvBootstrap {
     this.transition(job, 'installed', { step });
   }
 
-  private spawnBootstrap(job: VenvBootstrapJob, python: { cmd: string; args: string[] }): Promise<void> {
+  private spawnScript(job: VenvBootstrapJob, args: readonly string[]): ChildProcess {
     const script = join(
       this.repoRoot,
       'server',
@@ -475,19 +553,58 @@ export class VenvBootstrap {
       'scripts',
       'bootstrap-venv.mjs',
     );
+    const accel = this.updates.has(job.id)
+      ? updateAcceleratorEnv(this.repoRoot)
+      : resolvedAcceleratorEnv();
+    return this.spawnFn('node', [script, ...args], {
+      cwd: this.repoRoot,
+      windowsHide: true,
+      // AMD phase 2 — pass the chosen profile so bootstrap-venv installs the
+      // matching overlay; omitted for 'auto' so detection runs.
+      env: accel ? { ...process.env, ACCELERATOR: accel } : process.env,
+    });
+  }
+
+  /** `bootstrap-venv.mjs --check`: rejects only when it refuses the NVIDIA driver
+      (#6319), the Mac (#6562) or the path length for AMD (#6340). Any other
+      failure to run the check is logged and the job goes on. */
+  private checkDriver(job: VenvBootstrapJob): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const goOn = (why: string): void => {
+        console.warn(`[venv-bootstrap] the driver check did not run: ${why}`);
+        resolve();
+      };
+      let proc: ChildProcess;
+      try {
+        proc = this.spawnScript(job, ['--check']);
+      } catch (err) {
+        goOn(err instanceof Error ? err.message : String(err));
+        return;
+      }
+      let stderrTail = '';
+      /* The check's own lines, such as "the version could not be read". */
+      proc.stdout?.on('data', (b: Buffer) => console.log(b.toString('utf8').trimEnd()));
+      proc.stderr?.on('data', (b: Buffer) => {
+        stderrTail = (stderrTail + b.toString('utf8')).slice(-2000);
+      });
+      proc.on('error', (err) => goOn(err.message));
+      proc.on('close', (code) => {
+        if (code === 0) {
+          resolve();
+          return;
+        }
+        const refusal = code === 1 ? driverRefusal(stderrTail) : null;
+        if (refusal) reject(new Error(refusal));
+        else goOn(`exit code ${code}. ${stderrTail.trim()}`);
+      });
+    });
+  }
+
+  private spawnBootstrap(job: VenvBootstrapJob, python: { cmd: string; args: string[] }): Promise<void> {
     return new Promise((resolve, reject) => {
       let proc: ChildProcess;
       try {
-        const accel = this.updates.has(job.id)
-          ? updateAcceleratorEnv(this.repoRoot)
-          : resolvedAcceleratorEnv();
-        proc = this.spawnFn('node', [script, python.cmd, ...python.args], {
-          cwd: this.repoRoot,
-          windowsHide: true,
-          // AMD phase 2 — pass the chosen profile so bootstrap-venv installs the
-          // matching overlay; omitted for 'auto' so detection runs.
-          env: accel ? { ...process.env, ACCELERATOR: accel } : process.env,
-        });
+        proc = this.spawnScript(job, [python.cmd, ...python.args]);
       } catch (err) {
         reject(err instanceof Error ? err : new Error(String(err)));
         return;
@@ -495,6 +612,12 @@ export class VenvBootstrap {
       let stderrTail = '';
       const onStdout = (b: Buffer): void => {
         for (const line of b.toString('utf8').split('\n')) {
+          /* For the log only (#6340): the error can hold an absolute path, and
+             the job is served over the LAN. */
+          if (line.includes('[amd-card-check]')) {
+            console.warn(`[venv-bootstrap] ${line.trim()}`);
+            continue;
+          }
           const m = line.match(/\[bootstrap-venv\]\s*(.+)/);
           if (m) this.update(job, { step: m[1].trim() });
         }
@@ -509,6 +632,11 @@ export class VenvBootstrap {
         if (code === 0) {
           resolve();
         } else {
+          const refusal = driverRefusal(stderrTail);
+          if (refusal) {
+            reject(new Error(refusal));
+            return;
+          }
           reject(
             new Error(
               `bootstrap-venv.mjs exited with code ${code}.` +

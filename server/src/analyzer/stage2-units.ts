@@ -6,10 +6,11 @@ import { z } from 'zod';
 import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import type { SentenceOutput, Stage1Output, Stage2UnitsOutput } from '../handoff/schemas.js';
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { unicodeKebab } from '../util/safe-id.js';
 import { locateSentenceRanges } from './dialogue-structure/aligner.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import type { AnalysisEngine } from './model-id.js';
-import { buildNameIndex } from './dialogue-structure/name-matcher.js';
+import { buildNameIndex, type RosterEntry } from './dialogue-structure/name-matcher.js';
 import { parseChapterStructure } from './dialogue-structure/parser.js';
 import type {
   LanguageConventions,
@@ -17,16 +18,20 @@ import type {
   SpanEvidence,
 } from './dialogue-structure/types.js';
 import { REASONING_LEVELS } from './reasoning-level.js';
+import { isStopword } from './roster-coverage.js';
 import { SENTENCE_SPLIT_RE } from './sentence-split-re.js';
 import { cutTags, cutTagsWithMap, WORD_TOKEN_RE } from './stage2-compact.js';
 
-/** Languages the units shape is switched on for, per analyzer engine (#6180).
-    `openai` (any OpenAI-compatible endpoint) is not measured: it keeps `en` by
-    the owner's decision. `gemini` is off since 2026-12-25, by owner decision
-    after the #6180 pilot; the full test decides. */
+/** Languages the units shape is switched on for, per analyzer engine, set from
+    the #6180 test (2026-12-29) and, for Russian on `local`, the #6593
+    comparison (2026-12-30). `gemini`: ja and zh stay on full text (ja: no time
+    saved, too many replies were rejected and redone; zh: lost more text, and
+    scored -5.19), and ru is not measured (its test passages are from private
+    books, which may not be sent to Google). `openai` (any OpenAI-compatible
+    endpoint) is not measured: it keeps `en` by the owner's decision. */
 export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
-  local: ['en'],
-  gemini: [],
+  local: ['en', 'de', 'es', 'fr', 'ja', 'zh', 'ru'],
+  gemini: ['en', 'de', 'es', 'fr'],
   openai: ['en'],
 };
 
@@ -34,18 +39,40 @@ export const UNIT_LANGUAGES: Record<AnalysisEngine, readonly string[]> = {
 const INITIAL_RE = /(?<![\p{L}\p{M}\p{N}])\p{Lu}\.$/u;
 const LAST_WORD_RE = /(?<![\p{L}\p{M}\p{N}])([\p{L}\p{M}]+)\.$/u;
 
-/** Sentence ranges of `text`: offsets into it, whitespace-trimmed. No split
-    after one of the language's `abbreviations` or after an initial. Throws for
-    zh/ja, whose prose this Latin boundary cannot split. */
+/* es/fr titles for this splitter alone: name matching reads a table's `abbreviations`. */
+const SPLITTER_ABBREVIATIONS: Record<string, string> = {
+  es: 'Sr Sra Srta Sres Sras Srtas Dr Dra Dª Dña Da Sto Sta Excmo Excma Ilmo Ilma Gral Cap cap Prof Lic Mons Fr pág págs pp núm núms Mr Mrs Ms Exmo Exma',
+  fr: 'MM Mme Mmes Mlle Mlles Dr Pr Me Mgr St Ste chap p cf Mr Mrs Ms',
+};
+/* These often end a sentence too, so they join only a lowercase continuation. */
+const BEFORE_LOWERCASE: Record<string, string> = { es: 'Ud Uds Vd Vds Vm', fr: 'Cie' };
+const listed = (lists: Record<string, string>, language = ''): string[] =>
+  lists[language]?.split(' ') ?? [];
+
+/* The zh/ja boundary: full-width sentence-ending marks, plus any closing quotes
+   and brackets after them; no space follows. A straight `"` closes only when an
+   odd number of them precede it, else it opens the next sentence. */
+const UNSPACED_SENTENCE_END_RE =
+  /(?:[。！？…]+(?:[\p{Pe}\p{Pf}]|(?<=^[^"]*"(?:[^"]*"[^"]*")*[^"]*)")*)+/gu;
+
+/** Whether `language` (a convention table's) is written without spaces. */
+export const isUnspaced = (language: string | undefined): boolean =>
+  language === 'zh' || language === 'ja';
+
+/** Sentence ranges of `text`: offsets into it, whitespace-trimmed. zh/ja split
+    after `。！？…`; other languages split at the Latin boundary, never after one
+    of the language's `abbreviations` or after an initial. */
 export function splitUnitSentences(
   text: string,
   lang: string,
 ): Array<{ start: number; end: number }> {
   const conventions = conventionsFor(lang);
-  if (conventions?.language === 'zh' || conventions?.language === 'ja') {
-    throw new Error(`splitUnitSentences has no sentence splitter for '${conventions.language}'`);
-  }
-  const abbreviations = new Set(conventions?.abbreviations);
+  const abbreviations = new Set([
+    ...(conventions?.abbreviations ?? []),
+    ...listed(SPLITTER_ABBREVIATIONS, conventions?.language),
+  ]);
+  const beforeLowercase = new Set(listed(BEFORE_LOWERCASE, conventions?.language));
+  const dashOpensSpeech = listed(SPLITTER_ABBREVIATIONS, conventions?.language).length > 0;
   const ranges: Array<{ start: number; end: number }> = [];
   const push = (from: number, to: number): void => {
     const piece = text.slice(from, to);
@@ -54,11 +81,22 @@ export function splitUnitSentences(
     if (start < end) ranges.push({ start, end });
   };
   let from = 0;
+  if (isUnspaced(conventions?.language)) {
+    for (const match of text.matchAll(UNSPACED_SENTENCE_END_RE)) {
+      push(from, match.index + match[0].length);
+      from = match.index + match[0].length;
+    }
+    push(from, text.length);
+    return ranges;
+  }
   for (const match of text.matchAll(new RegExp(SENTENCE_SPLIT_RE, 'g'))) {
     const before = text.slice(from, match.index);
     if (INITIAL_RE.test(before)) continue;
     const word = LAST_WORD_RE.exec(before)?.[1];
-    if (word && abbreviations.has(word)) continue;
+    const next = text.slice(match.index + match[0].length);
+    /* es/fr: a dash there is the next speaker's line, so a title does not join it. */
+    if (word && abbreviations.has(word) && !(dashOpensSpeech && /^[-–—―]/.test(next))) continue;
+    if (word && beforeLowercase.has(word) && /^\p{Ll}/u.test(next)) continue;
     push(from, match.index);
     from = match.index + match[0].length;
   }
@@ -76,6 +114,8 @@ export interface Stage2Unit {
   paragraph: number;
   kind: SpanEvidence['kind'];
   evidence?: string;
+  /* Set on zh/ja units, whose echo is two characters and not a word. */
+  unspaced?: true;
 }
 
 type Range = { start: number; end: number };
@@ -93,7 +133,7 @@ function extend(unit: Range, piece: Range): void {
 
 /** The units of one paragraph. A paragraph with no word yields none; otherwise
     each of its non-whitespace characters ends up in exactly one unit. */
-function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string): DraftUnit[] {
+export function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string): DraftUnit[] {
   const units: DraftUnit[] = [];
   const speech: Array<Range & { first?: DraftUnit; last?: DraftUnit }> = [];
   const wordFree: Range[] = [];
@@ -145,9 +185,12 @@ function paragraphUnits(body: string, paragraph: ParagraphEvidence, lang: string
   };
   for (let at = paragraph.start; at < paragraph.end; at++) {
     if (!isGlyph(at)) continue;
+    const after = speech.find((s) => s.start === at + 1);
+    /* zh/ja set no space, so an inner `「` touches both sides: it opens the right one. */
     const touched =
+      (isUnspaced(lang) && opensText(body, at) ? after : undefined) ??
       speech.find((s) => s.end === at) ??
-      speech.find((s) => s.start === at + 1) ??
+      after ??
       speech.filter((s) => s.end <= at && bridges(s.end, at)).at(-1) ??
       speech.find((s) => s.start > at && bridges(at + 1, s.start));
     const unit = touched && (touched.end <= at ? touched.last : touched.first);
@@ -179,7 +222,12 @@ export function buildStage2Units(
   });
   paragraphs.forEach((paragraph, index) => {
     for (const unit of paragraphUnits(body, paragraph, conventions.language)) {
-      units.push({ id: units.length + 1, paragraph: index, ...unit });
+      units.push({
+        id: units.length + 1,
+        paragraph: index,
+        ...unit,
+        ...(isUnspaced(conventions.language) ? { unspaced: true as const } : {}),
+      });
     }
   });
   return units;
@@ -199,11 +247,27 @@ export function renderUnitLines(body: string, units: Stage2Unit[]): string {
 /** A speaker id as ids are compared: trimmed, NFKC, case-folded. */
 export const normaliseSpeakerId = (id: string): string => id.trim().normalize('NFKC').toLowerCase();
 
+/* #6648 — some books print `It‘s`, so `’` and `‘` read as `'` before words are cut; offsets
+   do not move. A `‘` can also open a quotation glued to the word before it (`said‘Yes`), where
+   that joins two words, so split location and the echo check also try `‘` as printed. */
+type Reading = (text: string) => string;
+const straighten: Reading = (text) => text.replace(/[‘’]/g, "'");
+const asPrinted: Reading = (text) => text.replaceAll('’', "'");
+const READINGS = [straighten, asPrinted];
+
 /** The first word of `text` as the drift echo compares it: parser tags cut,
-    case-folded, `’` read as `'`. Null when it holds no word. */
-export function normaliseEcho(text: string): string | null {
-  const word = cutTags(text).match(WORD_TOKEN_RE)?.[0];
-  return word ? word.toLowerCase().replaceAll('’', "'") : null;
+    case-folded, apostrophes straightened. For `unspaced` (zh/ja) text, where a "word"
+    is a whole clause, its first two characters, read as printed: there `‘` and `’`
+    are quotation marks. Null when it holds no word. */
+export function normaliseEcho(
+  text: string,
+  unspaced = false,
+  reading: Reading = straighten,
+): string | null {
+  const word = (unspaced ? asPrinted : reading)(cutTags(text)).match(WORD_TOKEN_RE)?.[0];
+  if (!word) return null;
+  const whole = word.toLowerCase();
+  return unspaced ? [...whole].slice(0, 2).join('') : whole;
 }
 
 const ECHO_TAG_RE = new RegExp(`\\[(${AUDIO_TAGS.join('|')})\\]`, 'i');
@@ -213,38 +277,98 @@ const LEADING_UNIT_TAG_RE = new RegExp(
   'iu',
 );
 
+/** zh/ja only: whether `echo`, two characters or more and holding a word, is
+    literally how `text` starts. The model's two characters for `「且说` are
+    `「且`, which `normaliseEcho` cuts to one. */
+function startsUnit(text: string, echo: string, unspaced?: boolean): boolean {
+  if (!unspaced || normaliseEcho(echo, unspaced) === null) return false;
+  const start = cutTags(echo).trim();
+  return [...start].length >= 2 && cutTags(text).trim().startsWith(start);
+}
+
 /** Whether `echo` names the unit `text`: its first word, whole or cut at its
-    apostrophe, or (for an echo with no word) the tag it opens with. */
-function echoesUnit(text: string, echo: string): boolean {
-  const word = normaliseEcho(echo);
-  if (word === null) {
+    apostrophe, or (for an echo with no word) the tag it opens with, or in zh/ja
+    the unit's own start (see `startsUnit`). */
+function echoesUnit(text: string, echo: string, unspaced?: boolean): boolean {
+  if (startsUnit(text, echo, unspaced)) return true;
+  if (normaliseEcho(echo, unspaced) === null) {
     const tag = ECHO_TAG_RE.exec(echo)?.[1].toLowerCase();
     return tag !== undefined && tag === LEADING_UNIT_TAG_RE.exec(text)?.[1].toLowerCase();
   }
-  const first = normaliseEcho(text);
-  return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
+  return READINGS.some((reading) => {
+    const word = normaliseEcho(echo, unspaced, reading);
+    const first = normaliseEcho(text, unspaced, reading);
+    return word === first || (!!first?.includes("'") && word === first.split("'")[0]);
+  });
+}
+
+/** Whether `echo` is punctuation only and `text` opens with it (#6490). */
+function opensWith(text: string, echo: string): boolean {
+  const mark = cutTags(echo).trim();
+  return mark !== '' && !WORD_CHAR_RE.test(mark) && cutTags(text).trim().startsWith(mark);
+}
+
+/* A zh/ja "word" is a whole clause, so a split or a near echo there is read on
+   characters. */
+const CHARACTER_RE = /[\p{L}\p{N}]/gu;
+
+/** zh/ja (#6490): whether one of the echo's two characters is how `text` has it, in
+    the same place. */
+function nearlyOpens(text: string, echo: string): boolean {
+  const [want, have] = [echo, text].map((t) => (cutTags(t).match(CHARACTER_RE) ?? []).slice(0, 2));
+  return want.length === 2 && want.some((c, k) => c === have[k]);
 }
 
 /** How many of a call's units may carry a neighbour or stray echo. */
 export const echoStrayLimit = (unitCount: number): number =>
   Math.max(1, Math.floor(0.05 * unitCount));
 
+/* #6490 — a mark shared with a neighbour proves nothing about where a line's answer came
+   from, so it counts neither way only in short runs and on a small share of a call. */
+export const SILENT_RUN_LENGTH = 3;
+export const SILENT_SHARE = 0.2;
+
 /** Per unit, whether its echo names it (see `echoesUnit`; this wins when a
-    neighbour matches too), is the first word of the unit before or after it, or
-    neither. `echoes[i]` belongs to `units[i]`. */
+    neighbour matches too), names the unit before or after it the same way, or
+    neither. A zh/ja echo of one character names the unit that starts with it, unless a
+    unit beside it does too. A punctuation echo the unit opens with names it, and so does
+    a zh/ja echo that is `nearlyOpens`; either is `silent`,
+    when a neighbour matches it the same way, and is then counted neither way; a `silent` run
+    longer than `SILENT_RUN_LENGTH`, or more `silent` units than `SILENT_SHARE` of the
+    call, are strays instead. `echoes[i]` belongs to `units[i]`. */
 export function classifyEchoes(
   body: string,
   units: Stage2Unit[],
   echoes: string[],
-): Array<'own' | 'neighbour' | 'stray'> {
+): Array<'own' | 'neighbour' | 'stray' | 'silent'> {
   const texts = units.map((u) => body.slice(u.start, u.end));
-  const firstWords = texts.map(normaliseEcho);
-  return texts.map((text, i) => {
-    if (echoesUnit(text, echoes[i])) return 'own';
-    const echo = normaliseEcho(echoes[i]);
-    if (echo === null) return 'stray';
-    return echo === firstWords[i - 1] || echo === firstWords[i + 1] ? 'neighbour' : 'stray';
+  const kinds = texts.map((text, i): 'own' | 'neighbour' | 'stray' | 'silent' => {
+    const { unspaced } = units[i];
+    if (echoesUnit(text, echoes[i], unspaced)) return 'own';
+    if (opensWith(text, echoes[i])) {
+      const near = [texts[i - 1], texts[i + 1]];
+      return near.some((t) => t !== undefined && opensWith(t, echoes[i])) ? 'silent' : 'own';
+    }
+    const near = [texts[i - 1], texts[i + 1]];
+    if (near.some((t) => t !== undefined && echoesUnit(t, echoes[i], unspaced))) return 'neighbour';
+    const [only, more] = cutTags(echoes[i]).match(CHARACTER_RE) ?? [];
+    if (unspaced && only !== undefined && more === undefined) {
+      const opens = (t: string | undefined): boolean => t?.match(CHARACTER_RE)?.[0] === only;
+      const [own, ...beside] = [text, ...near].map((t) => t !== undefined && opens(cutTags(t)));
+      return own && !beside.some(Boolean) ? 'own' : 'stray';
+    }
+    if (!unspaced || !nearlyOpens(text, echoes[i])) return 'stray';
+    return near.some((t) => t !== undefined && nearlyOpens(t, echoes[i])) ? 'silent' : 'own';
   });
+  let from = 0;
+  for (let i = 0; i <= kinds.length; i++) {
+    if (kinds[i] === 'silent') continue;
+    if (i - from > SILENT_RUN_LENGTH) kinds.fill('stray', from, i);
+    from = i + 1;
+  }
+  const silent = kinds.filter((kind) => kind === 'silent').length;
+  if (silent <= Math.max(SILENT_RUN_LENGTH, SILENT_SHARE * units.length)) return kinds;
+  return kinds.map((kind) => (kind === 'silent' ? 'stray' : kind));
 }
 
 /** Shift run lengths: against tag evidence (EV-RUN), and against a full-text
@@ -383,6 +507,23 @@ export function mapFullSpeakersOntoUnits(
   return { speakers, mixedUnits };
 }
 
+/* #6490 — below the UI's low-confidence line (0.75). */
+const REVIEW_CONFIDENCE = 0.5;
+
+/** A rebuilt sentence a person should check: its `split` was dropped. The mark travels
+    with the sentence until `applyReviewMarks`. */
+export type ReviewSentence = SentenceOutput & { review?: 'split' };
+
+/** Lowers the confidence of the marked sentences and drops the mark. It runs after the
+    structure engine, which sets a confidence of its own. */
+export function applyReviewMarks(sentences: ReviewSentence[]): void {
+  for (const sentence of sentences) {
+    if (!sentence.review) continue;
+    sentence.confidence = Math.min(sentence.confidence ?? 1, REVIEW_CONFIDENCE);
+    delete sentence.review;
+  }
+}
+
 export type UnitsRejectReason =
   | 'unit-numbers'
   | 'empty-speaker'
@@ -418,12 +559,27 @@ export type UnitsRehydrateResult =
 const DEFAULT_CONFIDENCE = 0.9;
 const TRAILING_TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*$`, 'i');
 
-/** Whether the character at `at` opens what follows it. A straight quote or a
-    dash does so only when it does not hang off the text before it: `"Go,"then`
+/* Each guillemet and the one that can open the quotation it closes. */
+const GUILLEMET_PAIRS: Record<string, string> = { '«': '»', '»': '«', '‹': '›', '›': '‹' };
+
+/** Whether the character at `at` opens what follows it. A straight quote, a
+    guillemet (French and German point it opposite ways) or a dash does so only when it does not hang off the text before it: `"Go,"then`
     keeps its closing quote. */
 function opensText(body: string, at: number): boolean {
-  if ('“‘([{'.includes(body[at])) return true;
-  if (!`"'-–—`.includes(body[at])) return false;
+  /* German closes with `“`: while a `„` waits for it, it opens nothing. */
+  if (body[at] === '“' && body.lastIndexOf('„', at) > body.lastIndexOf('“', at - 1)) return false;
+  /* French closes with `»` and German with `«`: while the other one, having opened,
+     waits for it, it opens nothing. Looks no further back than its own line. */
+  const pair = GUILLEMET_PAIRS[body[at]];
+  if (pair) {
+    const open = body.lastIndexOf(pair, at);
+    const waits = open > body.lastIndexOf(body[at], at - 1) && open > body.lastIndexOf('\n', at);
+    /* `«` and `‹` close only with no space before them: a repeated `»` opens nothing. */
+    const hangs = '»›'.includes(body[at]) || !/\s/u.test(body[at - 1] ?? ' ');
+    if (hangs && waits && opensText(body, open)) return false;
+  }
+  if ('“‘([{「『（《【〈〔¿¡„‚'.includes(body[at])) return true;
+  if (!pair && !`"'-–—`.includes(body[at])) return false;
   return at === 0 || /\s/u.test(body[at - 1]) || opensText(body, at - 1);
 }
 
@@ -433,32 +589,53 @@ function splitCut(body: string, wordAt: number, floor: number): number {
   let at = wordAt;
   for (;;) {
     const tag = TRAILING_TAG_RE.exec(body.slice(floor, at));
+    /* French sets a space inside `« ` and `‹ `. */
+    const spaced = /[«‹]\s+$/u.exec(body.slice(floor, at));
     if (tag) at = floor + tag.index;
+    else if (spaced && opensText(body, floor + spaced.index)) at = floor + spaced.index;
     else if (at > floor && opensText(body, at - 1)) at -= 1;
     else return at;
   }
 }
 
-const wordKey = (word: string): string => word.replaceAll('’', "'");
-
-/** U3: the raw offset at which `start` splits `unit`, found on word tokens
-    inside that unit only, or the reason it cannot. */
+/** U3: the raw offset at which `start` splits `unit`, found on word tokens (zh/ja:
+    letters and digits) inside that unit only, or the reason it cannot. */
 function locateSplit(
   body: string,
   unit: Stage2Unit,
   start: string,
 ): number | 'split-not-found' | 'split-ambiguous' {
   const { text, kept } = cutTagsWithMap(body.slice(unit.start, unit.end));
-  const tokens = [...text.matchAll(WORD_TOKEN_RE)];
-  const wanted = (cutTags(start).match(WORD_TOKEN_RE) ?? []).map(wordKey);
-  if (!wanted.length) return 'split-not-found';
-  const found = tokens.flatMap((_, i) =>
-    wanted.every((word, k) => wordKey(tokens[i + k]?.[0] ?? '') === word) ? [i] : [],
-  );
+  const pattern = unit.unspaced ? CHARACTER_RE : WORD_TOKEN_RE;
+  if (!cutTags(start).match(pattern)) return 'split-not-found';
+  const search = (reading: Reading) => {
+    const tokens = [...reading(text).matchAll(pattern)];
+    const wanted: string[] = reading(cutTags(start)).match(pattern) ?? [];
+    const found = tokens.flatMap((_, i) =>
+      wanted.every((word, k) => tokens[i + k]?.[0] === word) ? [i] : [],
+    );
+    return { tokens, found };
+  };
+  let { tokens, found } = search(straighten);
+  /* Only when nothing is found: a second reading does not settle an ambiguous start. */
+  if (!found.length) ({ tokens, found } = search(asPrinted));
   if (found.length > 1) return 'split-ambiguous';
   /* No match, or one at the unit's first word, leaves no first part. */
   if (!found[0]) return 'split-not-found';
   return splitCut(body, unit.start + kept[tokens[found[0]].index], unit.start);
+}
+
+/** #6490 — whether a split's `start` is how `unit` starts. One longer than the unit must
+    be how the text goes on. */
+function startsAt(body: string, unit: Stage2Unit, start: string): boolean {
+  const pattern = unit.unspaced ? CHARACTER_RE : WORD_TOKEN_RE;
+  return READINGS.some((reading) => {
+    const words = (text: string) =>
+      (reading(cutTags(text)).match(pattern) ?? []).map((word) => word.toLowerCase());
+    const wanted = words(start);
+    const have = words(body.slice(unit.start));
+    return wanted.length > 0 && wanted.every((word, k) => word === have[k]);
+  });
 }
 
 /* How many numbers of each kind a `unit-numbers` detail lists. */
@@ -497,16 +674,270 @@ export function orderUnitEntries(
   return { ok: true, entries: [...reply.u].sort(([a], [b]) => a - b) };
 }
 
+/* Titles that stand before a name. */
+const HONORIFICS = new Set(
+  (
+    'm mr mister mrs ms miss mx dr doctor madame monsieur mademoiselle mme mlle signor signora ' +
+    'signorina herr frau fraulein senor senora senorita don dona sir lady lord dame master ' +
+    'mistress madam rev reverend father brother sister mother uncle aunt captain colonel ' +
+    'general major admiral lieutenant sergeant corporal inspector detective constable officer ' +
+    'commander commodore professor judge mayor bishop archdeacon vicar rector nurse count ' +
+    'countess duke duchess baron baroness prince princess king queen emperor saint st comrade'
+  ).split(' '),
+);
+/* Words that name nobody by themselves, with the honorifics and `isStopword`: relations,
+   roles, epithets, particles. */
+const OTHER_GENERIC_WORDS = new Set(
+  (
+    'husband wife son daughter parent baby friend cousin nephew niece grandfather grandmother ' +
+    'grandpa grandma granny gran mamma mama papa nanny mum mummy widow servant maid footman ' +
+    'butler waiter porter driver coachman clerk cook solicitor lawyer landlord keeper ' +
+    'policeman secretary president gentleman stranger unknown male female narrator old young ' +
+    'little elder junior senior late poor dear first second third fourth his her my their ' +
+    'of and van der den de la le du von y'
+  ).split(' '),
+);
+/* Ids that are never read as some other member. */
+const FIXED_IDS = new Set(['narrator', 'unknown-male', 'unknown-female']);
+/* `'s`, or the bare apostrophe of a plural or a name in s. */
+const POSSESSIVE_RE = /['’‘]s(?![\p{L}\p{N}])|s['’‘](?=\s|$)/iu;
+const ARTICLES = new Set(['the', 'a', 'an']);
+
+const idWords = (text: string): string[] => unicodeKebab(text).split('-').filter(Boolean);
+const withoutArticle = (words: string[]): string[] =>
+  words.length > 1 && ARTICLES.has(words[0]) ? words.slice(1) : words;
+
+interface ReplyForm {
+  words: string[];
+  /* It says whose somebody is (a possessive, `of`, a Russian relation before a genitive):
+     it names its member whole only. */
+  relational: boolean;
+  /* Its member is written in Cyrillic. */
+  cyrillic: boolean;
+}
+
+/* #6593 — a reply may write a Cyrillic name in Latin letters, or the reverse (the stage-1
+   prompt asks for romanised ids). Only for this reply-against-roster reading: plan 219
+   keeps transliteration out of `safe-id` and stored-cast matching. */
+const ROMAN: Record<string, string> = Object.fromEntries(
+  (
+    'а=a б=b в=v г=g д=d е=e ё=e ж=zh з=z и=i й=y к=k л=l м=m н=n о=o п=p р=r с=s т=t у=u ' +
+    'ф=f х=kh ц=ts ч=ch ш=sh щ=shch ъ= ы=y ь= э=e ю=yu я=ya і=i ї=yi є=ye ґ=g ў=u'
+  )
+    .split(' ')
+    .map((pair) => pair.split('=')),
+);
+const romanise = (word: string): string =>
+  word.replace(/\p{Script=Cyrillic}/gu, (letter) => ROMAN[letter] ?? letter);
+
+/* #6593 — the Russian words, in Cyrillic with `ё` written `е`. A member written in Cyrillic
+   may spell one in Latin letters, in its id or the reply (`kapitan`), so their romanised
+   spellings count for such a member only: `mat` is a name in an English cast. */
+const russian = (words: string) => {
+  const cyrillic = words.split(' ');
+  return { cyrillic: new Set(cyrillic), latin: new Set(cyrillic.map(romanise)) };
+};
+/* `королёва`, written with its `ё`, is the surname and not the queen. */
+const isRussian = (list: ReturnType<typeof russian>, word: string, latin: boolean): boolean =>
+  list.cyrillic.has(word === 'королёва' ? word : word.replaceAll('ё', 'е')) ||
+  (latin && list.latin.has(word));
+/* An adjective's ending, in Cyrillic or romanised (`Больной ребёнок`, `bolnoy-rebenok`). A
+   bare `-ий` also ends first names (`Василий`). */
+const RU_ADJECTIVE_RE = /(?:ый|ой|ая|яя|[шщжчк]ий|yy|oy|aya|yaya|(?:sh|zh|ch|k)iy)$/;
+
+/* Titles that stand before a surname, as `HONORIFICS`. */
+const RU_HONORIFICS = russian(
+  'господин госпожа барин барыня сударь сударыня мистер миссис мисс сэр леди лорд мадам ' +
+    'мадемуазель месье мсье синьор синьора сеньор сеньора сеньорита герр фрау фройляйн пан ' +
+    'пани дон донья донна товарищ гражданин гражданка',
+);
+/* Relations a genitive name follows (`Мать Веры`). An aunt or a grandfather is left out:
+   the name after those is their own (`Тётя Маша`). */
+const RU_RELATIONS = russian(
+  'муж жена сын дочь дочка отец мать мама папа брат сестра внук внучка племянник племянница ' +
+    'свекровь свекор теща тесть зять невестка сноха жених невеста вдова вдовец друг подруга ' +
+    'приятель подружка сосед соседка слуга служанка мачеха отчим пасынок падчерица правнук ' +
+    'правнучка деверь золовка шурин свояк свояченица кум кума сыночек дочурка братишка ' +
+    'сестренка женушка муженек любовник любовница ученик ученица помощник помощница ' +
+    'напарник заместитель знакомый знакомая адъютант ординарец денщик телохранитель',
+);
+/* Ranks, roles, other relations and words for a person. */
+const RU_GENERIC_WORDS = russian(
+  'капитан лейтенант майор полковник генерал подполковник сержант ефрейтор рядовой матрос ' +
+    'боцман штурман шкипер адмирал командир командующий командор маршал офицер солдат ' +
+    'поручик подпоручик ротмистр есаул атаман староста старшина мичман корнет юнкер курсант ' +
+    'часовой стражник страж охранник князь княгиня княжна княжич граф графиня барон ' +
+    'баронесса герцог герцогиня виконт маркиз маркиза царь царица царевич царевна король ' +
+    'королева принц принцесса император императрица святой святая епископ архиепископ поп ' +
+    'священник монах монахиня игумен игуменья настоятель дьяк батюшка матушка доктор врач ' +
+    'лекарь медсестра санитар профессор учитель учительница директор начальник начальница ' +
+    'шеф хозяин хозяйка лакей дворецкий кучер ямщик извозчик водитель шофер повар кухарка ' +
+    'секретарь президент министр судья инспектор детектив следователь милиционер ' +
+    'полицейский констебль адвокат трактирщик официант официантка продавец продавщица ' +
+    'пассажир сторож дворник няня гувернантка колдун ведьма ведун жрец воин рыцарь вождь ' +
+    'старейшина губернатор мэр посол сынок маменька папенька мамаша папаша родитель ребенок ' +
+    'малыш братец сестрица дед дедушка бабушка баба дядя дядюшка тетя тетушка тетка кузен ' +
+    'мужчина женщина человек старик старуха старушка старичок парень девушка девочка ' +
+    'мальчик мальчишка девчонка юноша дама господа незнакомец незнакомка гость гостья ' +
+    'прохожий голос рассказчик неизвестный неизвестная старый старая молодой молодая ' +
+    'маленький маленькая старший старшая младший младшая бедный бедная первый второй третий ' +
+    'его ее их мой моя фон ван дер де ле ла горничная прапорщик комиссар прокурор участковый ' +
+    'оперативник дежурный надзиратель тюремщик конвоир летчик пилот танкист кок юнга ' +
+    'санитарка фельдшер акушерка аптекарь ветеринар инженер бригадир прораб слесарь токарь ' +
+    'шахтер рабочий крестьянин крестьянка мужик помещик помещица приказчик лавочник булочник ' +
+    'пекарь мясник купец купчиха охотник рыбак пастух почтальон курьер библиотекарь ' +
+    'бухгалтер кассир кассирша уборщица вахтер вахтерша консьерж лифтер таксист машинист ' +
+    'проводник проводница стюардесса журналист репортер редактор писатель поэт художник ' +
+    'актер актриса певец певица музыкант ученый аспирант студент студентка школьник ' +
+    'школьница декан ректор депутат чиновник клерк банкир администратор управляющий ' +
+    'заведующий заведующая ассистент секретарша шериф жандарм городовой урядник пристав ' +
+    'палач разбойник пират вор бандит пленник пленница узник шут паж оруженосец кардинал ' +
+    'патриарх митрополит пастор мулла раввин жрица колдунья волхв маг чародей чародейка ' +
+    'шаман знахарь знахарка прадед прабабушка',
+);
+
+const isHonorific = (word: string, latin: boolean): boolean =>
+  HONORIFICS.has(word) || isRussian(RU_HONORIFICS, word, latin);
+/* A single letter of an alphabet is an initial; a single Han character can be a name. */
+const isCommonWord = (word: string): boolean =>
+  /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]$/u.test(word) ||
+  isStopword(word) ||
+  HONORIFICS.has(word) ||
+  OTHER_GENERIC_WORDS.has(word);
+const isGeneric = (word: string, latin: boolean): boolean =>
+  isCommonWord(word) ||
+  isRussian(RU_HONORIFICS, word, latin) ||
+  isRussian(RU_RELATIONS, word, latin) ||
+  isRussian(RU_GENERIC_WORDS, word, latin);
+
+/* What two words are compared as. Whether a word is a title, an article or generic is read
+   from the word as written, and from the member's word it stands for. */
+type Spelling = (word: string) => string;
+const asWritten: Spelling = (word) => word;
+
+const sameWords = (a: string[], b: string[], spell: Spelling): boolean =>
+  withoutArticle(a).map(spell).join('-') === withoutArticle(b).map(spell).join('-');
+const hasWords = (words: string[], form: string[], spell: Spelling): boolean => {
+  const spelled = new Set(form.map(spell));
+  return words.every((word) => spelled.has(spell(word)));
+};
+
+/* Whether the shortened `words` may name the member one of whose forms is `form`. */
+function namesForm(
+  words: string[],
+  { words: form, relational, cyrillic }: ReplyForm,
+  spell: Spelling,
+): boolean {
+  if (sameWords(words, form, spell)) return true;
+  /* A description matches whole only: one that is relational, starts with an article, or
+     ends in a relation, a role or a title. */
+  if (relational || ARTICLES.has(form[0])) return false;
+  /* A surname can be a Russian title word (`Иван Князь`), so such a last word makes a
+     description only if it is a relation (`Петров-сын`) or stands behind another generic
+     word or an adjective (`Старший лейтенант`, `Военный врач`). */
+  const last = form.at(-1) ?? '';
+  const describes =
+    isRussian(RU_RELATIONS, last, cyrillic) ||
+    isGeneric(form[0], cyrillic) ||
+    (cyrillic && RU_ADJECTIVE_RE.test(form[0]));
+  if (isCommonWord(last) || (isGeneric(last, cyrillic) && describes)) return false;
+  /* A reply word is generic if it is so itself, or the form's word it stands for is. */
+  const generic = (word: string): boolean =>
+    isGeneric(word, cyrillic) ||
+    form.some((f) => spell(f) === spell(word) && isGeneric(f, cyrillic));
+  if (!hasWords(words, form, spell) || words.every(generic)) return false;
+  /* The one name behind a title (`Mr. Weston`) is a family's: it takes a title to name it. */
+  const titled =
+    isHonorific(form[0], cyrillic) &&
+    form.filter((word) => !isGeneric(word, cyrillic)).length === 1;
+  return !titled || words.some((word) => isHonorific(word, cyrillic));
+}
+
+function replyForms(member: RosterEntry): ReplyForm[] {
+  const cyrillic = [member.name, ...(member.aliases ?? [])].some((raw) =>
+    /\p{Script=Cyrillic}/u.test(raw),
+  );
+  const form = (words: string[], raw: string): ReplyForm => ({
+    words,
+    relational:
+      POSSESSIVE_RE.test(raw) ||
+      words.includes('of') ||
+      /* `Мать Веры`, `Младший брат Орлова`. */
+      words.slice(0, -1).some((word) => isRussian(RU_RELATIONS, word, cyrillic)),
+    cyrillic,
+  });
+  const named = [member.name, ...(member.aliases ?? [])].map((raw) => form(idWords(raw), raw));
+  if (member.id === 'narrator') return named;
+  /* An id that a name or alias spells is covered by that form, which kept its
+     apostrophes. */
+  const words = idWords(member.id);
+  const spelled = named.some((f) => f.words.join('-') === words.join('-'));
+  return spelled ? named : [form(words, ''), ...named];
+}
+
+/** #6489 — the reply with each shortened speaker id (`harriet` for `harriet-smith`)
+    read as the one roster member it names: a whole id, name or alias (a leading article
+    aside), or words of a personal name of theirs. No other member may have those words
+    in any form, one that could not match included. The narrator is reached by name or alias only. An
+    exact id stands, and so does one that names nobody or several. A wrong person is worse
+    than an unknown one. An id that no member holds as written is read once more with the
+    Cyrillic letters of both sides romanised (#6593).
+    This reads a model reply against its own prompt's roster, before anything is saved;
+    it is not a matcher for stored cast ids (`buildCastResolver` is). */
+export function resolveReplySpeakers(
+  entries: Stage2UnitsOutput['u'],
+  roster: readonly RosterEntry[],
+): Stage2UnitsOutput['u'] {
+  const ids = new Set(['narrator', ...roster.map((c) => c.id)]);
+  const members = roster.map((c) => ({ id: c.id, forms: replyForms(c) }));
+  const resolve = (who: string): string => {
+    if (ids.has(who) || FIXED_IDS.has(unicodeKebab(who))) return who;
+    const words = idWords(who);
+    if (!words.length) return who;
+    const holding = (spell: Spelling) =>
+      members.filter((m) =>
+        m.forms.some((f) => sameWords(words, f.words, spell) || hasWords(words, f.words, spell)),
+      );
+    let spell = asWritten;
+    let holders = holding(spell);
+    if (!holders.length && !FIXED_IDS.has(words.map(romanise).join('-'))) {
+      spell = romanise;
+      holders = holding(spell);
+    }
+    const [only] = holders;
+    const named = holders.length === 1 && only.forms.some((f) => namesForm(words, f, spell));
+    return named ? only.id : who;
+  };
+  return entries.map(([n, w, who, extras]): Stage2UnitsOutput['u'][number] => {
+    if (!extras) return [n, w, resolve(who)];
+    const { split } = extras;
+    const resolved = split && { ...split, who: resolve(split.who) };
+    return [n, w, resolve(who), resolved ? { ...extras, split: resolved } : extras];
+  });
+}
+
+/** `resolveReplySpeakers` for a full-text reply's sentences (`shadow`'s comparison). */
+export function resolveSentenceSpeakers(
+  sentences: readonly SentenceOutput[],
+  roster: readonly RosterEntry[],
+): SentenceOutput[] {
+  const resolved = resolveReplySpeakers(
+    sentences.map((s) => [s.id, '', s.characterId]),
+    roster,
+  );
+  return sentences.map((s, i) => ({ ...s, characterId: resolved[i][2] }));
+}
+
 /** Rebuild full sentences from a units reply and the body its units were cut
-    from; the entry numbered k answers `units[k - 1]`. `rosterIds` is the roster
-    of the call's prompt, `narrator` included. The reply is accepted whole or
+    from; the entry numbered k answers `units[k - 1]`. `roster` is the roster of
+    the call's prompt; `narrator` counts as on it. The reply is accepted whole or
     rejected whole (rules U1 to U5). */
 export function rehydrateUnitsStage2(
   body: string,
   chapterId: number,
   units: Stage2Unit[],
   reply: Stage2UnitsOutput,
-  rosterIds: ReadonlySet<string>,
+  roster: readonly RosterEntry[],
 ): UnitsRehydrateResult {
   const ordered = orderUnitEntries(units.length, reply);
   if (!ordered.ok) {
@@ -519,7 +950,8 @@ export function rehydrateUnitsStage2(
       unknownSpeakers: null,
     };
   }
-  const { entries } = ordered;
+  const entries = resolveReplySpeakers(ordered.entries, roster);
+  const rosterIds = new Set(['narrator', ...roster.map((c) => c.id)]);
 
   const classes = classifyEchoes(
     body,
@@ -527,7 +959,7 @@ export function rehydrateUnitsStage2(
     entries.map(([, w]) => w),
   );
   const echo: EchoCounts = { own: 0, neighbour: 0, stray: 0 };
-  for (const kind of classes) echo[kind]++;
+  for (const kind of classes) if (kind !== 'silent') echo[kind]++;
   const evRun = findShiftRuns(
     units.map((u) => u.evidence),
     entries.map(([, , who]) => who),
@@ -557,13 +989,28 @@ export function rehydrateUnitsStage2(
   }
 
   const cuts: Array<number | undefined> = [];
-  for (const [i, [, , , extras]] of entries.entries()) {
+  /* The units whose split was dropped as found nowhere. */
+  const lost = new Set<number>();
+  for (const [i, [, , who, extras]] of entries.entries()) {
     if (!extras?.split) continue;
-    const cut = locateSplit(body, units[i], extras.split.start);
-    if (typeof cut !== 'number') {
-      return reject(cut, `unit ${units[i].id} ${JSON.stringify(extras.split.start)}`);
+    const { start } = extras.split;
+    const cut = locateSplit(body, units[i], start);
+    if (typeof cut === 'number') {
+      cuts[i] = cut;
+      continue;
     }
-    cuts[i] = cut;
+    /* #6490 — a split that splits nothing: the line keeps its own speaker. */
+    if (normaliseSpeakerId(who) === normaliseSpeakerId(extras.split.who)) continue;
+    const next = units[i + 1];
+    const atALineStart =
+      cut === 'split-not-found' &&
+      (startsAt(body, units[i], start) || (next !== undefined && startsAt(body, next, start)));
+    if (atALineStart) continue;
+    if (cut === 'split-not-found' && lost.size < echoStrayLimit(units.length)) {
+      lost.add(i);
+      continue;
+    }
+    return reject(cut, `unit ${units[i].id} ${JSON.stringify(start)}`);
   }
 
   const pair = classes.findIndex((c, i) => c === 'neighbour' && classes[i + 1] === 'neighbour');
@@ -579,13 +1026,14 @@ export function rehydrateUnitsStage2(
     return reject('shifted', `evidence: offset ${evRun.offset} from unit ${evRun.atUnit}`);
   }
 
-  const sentences: SentenceOutput[] = [];
+  const sentences: ReviewSentence[] = [];
   let serverStampedEmotions = 0;
   const add = (
     from: number,
     to: number,
     characterId: string,
     given: { e?: SentenceOutput['emotion']; c?: number } = {},
+    dropped = false,
   ): void => {
     const slice = body.slice(from, to);
     const { emotion } = extractInlineEmotion(slice, given.e);
@@ -599,11 +1047,12 @@ export function rehydrateUnitsStage2(
       text,
       confidence: given.c ?? DEFAULT_CONFIDENCE,
       ...(emotion ? { emotion } : {}),
+      ...(dropped ? { review: 'split' as const } : {}),
     });
   };
   for (const [i, [, , who, extras]] of entries.entries()) {
     const cut = cuts[i];
-    add(units[i].start, cut ?? units[i].end, who, extras);
+    add(units[i].start, cut ?? units[i].end, who, extras, lost.has(i));
     if (cut !== undefined) add(cut, units[i].end, extras!.split!.who, extras!.split);
   }
   return {
@@ -693,7 +1142,7 @@ export function compareUnitsWithFull(
   units: Stage2Unit[],
   rebuilt: { sentences: SentenceOutput[]; splits: number; serverStampedEmotions: number } | null,
   entries: Stage2UnitsOutput['u'] | null,
-  echoClasses: Array<'own' | 'neighbour' | 'stray'> | null,
+  echoClasses: ReturnType<typeof classifyEchoes> | null,
   fullA: SentenceOutput[] | null,
   fullB: SentenceOutput[] | null,
 ): {
@@ -807,6 +1256,8 @@ export const shadowRecordSchema = z.object({
   /* `accepted`, a UnitsRejectReason, or the class of an error the units call threw. */
   verdict: z.string(),
   detail: z.string().nullable(),
+  /* #6494 — an accepted units reply that live use would ask a second opinion on. */
+  narratedDialogue: z.boolean().optional(),
   fullA: fullOutcomeSchema,
   fullB: fullOutcomeSchema,
   /* The units call made two transport calls (two `onUsage` fires). */

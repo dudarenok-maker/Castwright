@@ -1370,6 +1370,46 @@ recite:
     back to the defect and expecting the case to still go red for its own
     reason (a holder still running would turn the mutant into a skip).
 
+101. **An identity read out of a storage name, although the name can belong to
+    another owner** (PR #6431, #6456: `qwen-<uuid>` also names a My voices
+    entry).
+
+102. **An exemption written for one caller of a shared writer that also applies
+    to its other callers** (PR #6431: a design's "rewrite a My voice row" also
+    ran for the drawer's Save).
+
+103. **A unit cut into pieces, while later steps still treat each piece as a
+    whole unit** (PR #6583, #6493: once a tag inside a spoken line was cut out,
+    an outer tag named only one half, turn-taking counted two turns, and an
+    earlier tag reached past the line's own). Checkable: list every consumer
+    that counts, names or walks the units, and give each a cut one.
+
+104. **A mark computed from several inputs, where the fix refreshes one and the
+    test asserts only that one** (PR #6732, #6724: the "regenerate" caption ORs
+    render-map diffs with a change-log time check; the maps were re-read after a
+    generation, the render time was not, and the caption stayed). Checkable: list
+    every operand of the displayed condition, and assert what the view shows.
+105. **A loose grouping rule that was harmless while the screen only listed, and
+    writes once a new default offers and ticks the group** (PR #6738, #6604:
+    the re-voice window merged two characters on an equal link id, a pre-ticked
+    "fill in the missing voice" then gave one person's voice to another).
+    Checkable: when a change starts to write by a group, run the pairs the user
+    keeps apart, and the pairs with only a weak tie, through that write.
+
+106. **A time limit answered by its timer alone, so an answer that came during a hold-up reads as "none"** (PR #6833, #6509:
+     four port probes). Checkable: hold the loop past the limit with a real answer waiting, and expect that answer.
+
+107. **A sweep or guard keyed on class names, while the same colour is also set
+    by an inline style, on a child element, or as a faint fill over something
+    that is not the page** (PR #6826, #6806: white on inline peach and a cream
+    play icon passed both). Checkable: search the colour's hex and every fill
+    fraction, and measure what is drawn.
+
+108. **A browser test that seeds a store slice before the page's own read
+    replaces that slice** (PR #6826: the log entry was wiped by the book read,
+    green in CI only through retries). Checkable: slow the page's timers and
+    run it without retries; wait for the read before the dispatch.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

@@ -35,10 +35,31 @@ import { buildPortableBundle, PORTABLE_SCHEMA_VERSION } from './build-portable-b
    (every other test in this file goes through the real `real.
    createReadStream(...)` below unchanged). */
 let deleteOnRead: string | null = null;
+/* #6714 -- `hidden` is missed by the next look at a path ending in it (OneDrive). */
+const { fsFault } = vi.hoisted(() => ({
+  fsFault: {
+    hidden: '',
+    hide(path: unknown): boolean {
+      if (!this.hidden || !String(path).replaceAll('\\', '/').endsWith(this.hidden)) return false;
+      this.hidden = '';
+      return true;
+    },
+  },
+}));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = (async (...args: Parameters<typeof real.readFile>) => {
+    if (fsFault.hide(args[0])) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    return real.readFile(...args);
+  }) as typeof real.readFile;
+  return { ...real, readFile };
+});
 vi.mock('node:fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:fs')>();
   return {
     ...real,
+    existsSync: (path: Parameters<typeof real.existsSync>[0]) =>
+      real.existsSync(path) && !fsFault.hide(path),
     createReadStream: (...args: Parameters<typeof real.createReadStream>) => {
       const path = args[0];
       if (deleteOnRead && path === deleteOnRead) {
@@ -632,5 +653,119 @@ describe('buildPortableBundle ships live take parts only (#4330)', () => {
       [`${SLUG}.opus`]: 'o',
     });
     expect(names).toEqual([`audio/${SLUG}.mp3`]);
+  });
+});
+
+describe('buildPortableBundle: cast and text corrections (#6396)', () => {
+  const PACKED = [
+    'cast.json',
+    'cast-id-history.json',
+    'cast-merges.json',
+    'cast-merge-suggestions.json',
+    'cast-reuse-carryover.json',
+    'manuscript-edits.json',
+  ];
+  const LEFT_OUT = [
+    'revisions.json',
+    'script-review-pending.json',
+    'restructure-edits-journal.json',
+    'analysis-state.json',
+    'listen-progress.json',
+    'listen-stats.json',
+  ];
+  const roots: string[] = [];
+
+  afterAll(() => {
+    for (const r of roots) rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  /* Distinct bytes per file, with spacing a re-serialisation would not keep. */
+  function contentFor(name: string): Buffer {
+    if (name === 'cast.json') return Buffer.from('{ "characters": [ {"id":"narrator"} ] }\n');
+    return Buffer.from(`{ "from": "${name}" }\n`);
+  }
+
+  function book(files: string[]): { dir: string; state: BookStateJson } {
+    const dir = mkdtempSync(join(tmpdir(), 'portable-cast-'));
+    roots.push(dir);
+    mkdirSync(dotAudiobook(dir), { recursive: true });
+    mkdirSync(audioDir(dir), { recursive: true });
+    writeFileSync(join(dir, 'manuscript.txt'), 'body');
+    for (const name of files) writeFileSync(join(dotAudiobook(dir), name), contentFor(name));
+    writeFileSync(join(audioDir(dir), '01-one.mp3'), 'mp3');
+    const state = {
+      bookId: 'a__standalones__t',
+      title: 'T',
+      author: 'A',
+      series: 'Standalones',
+      manuscriptFile: 'manuscript.txt',
+      chapters: [{ id: 1, title: 'One', slug: '01-one' }],
+    } as unknown as BookStateJson;
+    return { dir, state };
+  }
+
+  it('packs every file that exists, byte for byte, after the hints and before the audio', async () => {
+    const { dir, state } = book([...PACKED].reverse().concat('manuscript-hints.json'));
+    const result = await buildPortableBundle(dir, state);
+    const entries = await readZipEntries(result.buffer);
+    expect(entries.map((e) => e.name)).toEqual([
+      'MANIFEST.json',
+      'state.json',
+      'manuscript.txt',
+      'manuscript-hints.json',
+      ...PACKED,
+      'audio/01-one.mp3',
+    ]);
+    for (const name of PACKED) {
+      expect(entries.find((e) => e.name === name)?.data).toEqual(contentFor(name));
+    }
+    expect(result.manifest.contents.totalSizeBytes).toBe(
+      entries.filter((e) => e.name !== 'MANIFEST.json').reduce((n, e) => n + e.data.length, 0),
+    );
+  });
+
+  it.each([
+    ...PACKED,
+    'change-log.json',
+    'manuscript-hints.json',
+    'cover.jpg',
+    '/audio',
+    '01-one.mp3',
+    '01-one.segments.json',
+    '01-one.peaks.json',
+  ])('still packs everything when one look misses %s (#6714)', async (hidden) => {
+    const { dir, state } = book([...PACKED, 'change-log.json', 'manuscript-hints.json', 'cover.jpg']);
+    writeFileSync(join(audioDir(dir), '01-one.segments.json'), '{}');
+    writeFileSync(join(audioDir(dir), '01-one.peaks.json'), '{}');
+    fsFault.hidden = hidden;
+    const result = await buildPortableBundle(dir, state);
+    expect(fsFault.hidden).toBe(''); // the fault fired
+    expect(result.entries).toHaveLength(15);
+  });
+
+  it('backs up a book with none of the optional files (#6714)', async () => {
+    const { dir, state } = book([]);
+    rmSync(audioDir(dir), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    const result = await buildPortableBundle(dir, state);
+    expect(result.entries).toEqual(['MANIFEST.json', 'state.json', 'manuscript.txt']);
+  });
+
+  it('leaves out a file that does not exist', async () => {
+    const { dir, state } = book(['cast-merges.json']);
+    const result = await buildPortableBundle(dir, state);
+    expect(result.entries.filter((n) => PACKED.includes(n))).toEqual(['cast-merges.json']);
+  });
+
+  it('leaves out the files that do not travel even when they exist', async () => {
+    const { dir, state } = book([...PACKED, ...LEFT_OUT]);
+    const result = await buildPortableBundle(dir, state);
+    for (const name of LEFT_OUT) expect(result.entries).not.toContain(name);
+    expect(result.entries).toContain('cast.json');
+  });
+
+  it.each(['cast.json', 'manuscript-edits.json'])('refuses a broken %s', async (name) => {
+    const { dir, state } = book([]);
+    writeFileSync(join(dotAudiobook(dir), name), '{ broken');
+    await expect(buildPortableBundle(dir, state)).rejects.toThrow(name);
   });
 });

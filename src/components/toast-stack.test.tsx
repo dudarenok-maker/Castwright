@@ -305,3 +305,44 @@ describe('ToastStack — reasoning-overflow fixes routing (#3084 F7)', () => {
   });
 });
 
+
+describe('ToastStack — remediation (#6420)', () => {
+  const renderToast = (remediation?: Toast['remediation']) => {
+    sharedStore = makeStoreWithToast({
+      id: 't1',
+      kind: 'error',
+      message: 'Chapter 3 failed',
+      createdAt: Date.now(),
+      remediation,
+    });
+    return render(
+      <Provider store={sharedStore}>
+        <ToastStack />
+      </Provider>,
+    );
+  };
+
+  it('shows the "What to do:" line and a More help link', () => {
+    const { container } = renderToast({
+      text: 'Restart the voice engine.',
+      errorCode: 'recycle-storm',
+    });
+    expect(screen.getByText('What to do:')).toBeTruthy();
+    expect(container.textContent).toContain('What to do: Restart the voice engine.');
+    expect(screen.getByRole('link', { name: 'More help' }).getAttribute('href')).toBe(
+      '#/help?code=recycle-storm',
+    );
+  });
+
+  it('shows no link for an unknown code', () => {
+    renderToast({ text: 'Retry the chapter.', errorCode: 'unknown' });
+    expect(screen.getByText('What to do:')).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('shows neither on a plain toast', () => {
+    renderToast();
+    expect(screen.queryByText('What to do:')).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+});

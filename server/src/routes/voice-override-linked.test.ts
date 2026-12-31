@@ -220,15 +220,16 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
     expect((findChar(BOOK_C, 'wren')?.overrideTtsVoices as Record<string, { name: string }>)?.qwen?.name).toBe('wren-designed');
   });
 
-  it('still propagates by shared voiceId across differently-named rows (old behaviour preserved)', async () => {
+  it('leaves a differently-named row that only has the same voiceId unchanged (#6597)', async () => {
+    const before = findChar(BOOK_B, 'marlow-halden');
     const res = await callLinked(bookA, 'marlow', {
       override: { engine: 'qwen', name: 'marlow-designed' },
     });
     expect(res.status).toBe(200);
-    expect(res.body.canonicalVoiceId).toBe('v_marlow');
-    /* B/marlow-halden shares voiceId v_marlow though its name differs. */
-    expect((findChar(BOOK_B, 'marlow-halden')?.overrideTtsVoices as Record<string, { name: string }>)?.qwen?.name).toBe('marlow-designed');
-    expect(findChar(BOOK_A, 'marlow')?.voiceId).toBe('v_marlow');
+    /* B/marlow-halden shares voiceId v_marlow though its name differs: the group leaves that id. */
+    expect(res.body.canonicalVoiceId).toBe('marlow');
+    expect(findChar(BOOK_B, 'marlow-halden')).toEqual(before);
+    expect(findChar(BOOK_A, 'marlow')?.voiceId).toBe('marlow');
   });
 
   it('clears the engine map when override is null', async () => {
@@ -269,6 +270,32 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
         color: 'unset',
         aliases: ['Wren Sparrow'],
         lines: 100,
+        voiceUuid: 'lib-designed-1',
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib-designed-1', libraryUuid: 'lib-designed-1', provenance: 'designed' },
+        },
+      },
+    ]);
+    const res = await callLinked(bookA, 'wren', {
+      override: { engine: 'qwen', name: 'qwen-lib-designed-1' },
+    });
+    expect(res.status).toBe(200);
+    const c = findChar(BOOK_A, 'wren');
+    const slot = (c?.overrideTtsVoices as Record<string, Record<string, unknown>>)?.qwen;
+    expect(slot?.name).toBe('qwen-lib-designed-1');
+    expect(slot?.libraryUuid).toBe('lib-designed-1');
+    expect(slot?.provenance).toBe('designed');
+  });
+
+  it("drops libraryUuid/provenance when the new name is not the entry's own (#6429)", async () => {
+    writeBookOnDisk(AUTHOR, SERIES, BOOK_A, bookA, [
+      {
+        id: 'wren',
+        name: 'Wren',
+        role: 'character',
+        color: 'unset',
+        aliases: ['Wren Sparrow'],
+        lines: 100,
         overrideTtsVoices: {
           qwen: { name: 'wren-old', libraryUuid: 'lib-designed-1', provenance: 'designed' },
         },
@@ -281,8 +308,8 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
     const c = findChar(BOOK_A, 'wren');
     const slot = (c?.overrideTtsVoices as Record<string, Record<string, unknown>>)?.qwen;
     expect(slot?.name).toBe('wren-new');
-    expect(slot?.libraryUuid).toBe('lib-designed-1');
-    expect(slot?.provenance).toBe('designed');
+    expect(slot).not.toHaveProperty('libraryUuid');
+    expect(slot).not.toHaveProperty('provenance');
   });
 
   it('types the clone refusal: its failed entry carries reason clone_protected, a name-guard one does not', async () => {
@@ -555,7 +582,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/consented voice/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       /* Disk untouched — no coqui slot was written. */
       expect(findChar(STANDALONE, 'loner')?.overrideTtsVoices).toBeUndefined();
     });
@@ -585,7 +612,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/consented voice/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       /* Disk untouched — the character's OWN designed slot survives unmolested. */
       const slot = (findChar(STANDALONE, 'loner')?.overrideTtsVoices as Record<string, Record<string, unknown>>)
         ?.coqui;
@@ -600,7 +627,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/consented voice/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       expect(findChar(STANDALONE, 'loner')?.overrideTtsVoices).toBeUndefined();
     });
 
@@ -633,7 +660,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/consented voice/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       const slot = (findChar(STANDALONE, 'loner')?.overrideTtsVoices as Record<string, Record<string, unknown>>)
         ?.coqui;
       expect(slot?.name).toBe('xtts-own-uuid');
@@ -650,7 +677,7 @@ describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () =
       });
       expect(res.body.updated).toHaveLength(0);
       expect(res.body.failed).toHaveLength(1);
-      expect(res.body.failed[0].error).toMatch(/consented voice/);
+      expect(res.body.failed[0].error).toMatch(/was not changed: the chosen voice cannot be used for this character here/);
       expect(findChar(STANDALONE, 'loner')?.overrideTtsVoices).toBeUndefined();
     });
 

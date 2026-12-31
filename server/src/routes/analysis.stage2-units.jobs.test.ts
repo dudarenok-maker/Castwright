@@ -11,7 +11,9 @@ import {
   type AnalyzerSelection,
 } from '../analyzer/index.js';
 import type { AnalysisEngine } from '../analyzer/model-id.js';
-import { UNIT_LANGUAGES } from '../analyzer/stage2-units.js';
+import { conventionsFor } from '../analyzer/dialogue-structure/lang/index.js';
+import { buildStage2Units, renderUnitLines, UNIT_LANGUAGES } from '../analyzer/stage2-units.js';
+import { joinWrappedLines } from '../analyzer/wrapped-lines.js';
 import { cutTags, WORD_TOKEN_RE } from '../analyzer/stage2-compact.js';
 import { clearAnalysisCache, saveAnalysisCache, ANALYSIS_CACHE_VERSION } from '../store/analysis-cache.js';
 import { getManuscript, putManuscript, removeManuscript, type ManuscriptFormat } from '../store/manuscripts.js';
@@ -43,6 +45,27 @@ vi.mock('../analyzer/capacity.js', async (importOriginal) => {
     }),
   };
 });
+/* The book's language, when a test sets one; otherwise there is no book and the
+   job reads it as English. */
+const book = vi.hoisted(() => ({ language: undefined as string | undefined }));
+vi.mock('../workspace/scan.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/scan.js')>();
+  return {
+    ...actual,
+    findBookByManuscriptId: async (id: string) =>
+      book.language
+        ? /* A folder and a manuscript file that do not exist: nothing is read or written. */
+          ({
+            bookDir: '/test-language-override',
+            state: {
+              manuscriptId: id,
+              language: book.language,
+              manuscriptFile: 'nonexistent-manuscript.txt',
+            },
+          } as never)
+        : actual.findBookByManuscriptId(id),
+  };
+});
 vi.mock('./ollama-health.js', () => ({
   detectOllamaDevice: vi.fn(async () => 'unknown'),
   unloadResidentOllama: vi.fn(async () => {}),
@@ -59,6 +82,7 @@ beforeEach(() => {
 afterEach(() => {
   picked.pipelined = false;
   picked.clamped = false;
+  book.language = undefined;
   Object.assign(UNIT_LANGUAGES, table);
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -201,35 +225,59 @@ describe.each(['main', 'subset'] as const)('%s job: the units gate reads its own
 
   /* The shipped language table and the knob's default (compact). */
   it.each([
-    ['gemini', false],
-    ['local', true],
-  ] as const)('English on %s makes a units call: %s', async (engine, short) => {
+    ['en', 'gemini', true],
+    ['en', 'local', true],
+    ['ja', 'gemini', false],
+    ['ja', 'local', true],
+  ] as const)('a %s chapter on %s makes a units call: %s', async (language, engine, short) => {
     vi.stubEnv('STAGE2_OUTPUT_SHAPE', undefined);
+    book.language = language;
     const phase1 = doubles();
-    await runJob(kind, selection(doubles().analyzer, engine), selection(phase1.analyzer, engine));
+    await runJob(kind, selection(doubles().analyzer, engine), selection(phase1.analyzer, engine), {
+      body: language === 'ja' ? '彼は歩いて家に帰った。'.repeat(20) : undefined,
+    });
 
     expect(phase1.units.mock.calls.length > 0).toBe(short);
     expect(phase1.full.mock.calls.length > 0).toBe(!short);
   }, 60_000);
 
-  /* #6301 — the job says where the text came from: only plain text is joined. */
-  it.each([
-    ['plaintext', true],
-    ['pdf', false],
-  ] as const)('a chapter with wrapped lines from %s makes a units call: %s', async (format, short) => {
-    const body = wrapLines(
-      [
-        'The lamp in the harbour office had been burning since four, and nobody had come along to put it out.',
-        'He set the ledger on the desk and ran a finger down the column of names until he found the one he wanted.',
-        'Outside, the tide had turned, and the boats were knocking softly against the wall of the quay as he left.',
-        'It took him most of an hour to walk home, and the rain kept him company for every single step of the way.',
-      ].join('\n\n'),
-    );
+  /* #6301 — one path for every book format: only the text decides. */
+  const PARAGRAPHS = [
+    'The lamp in the harbour office had been burning since four, and nobody had come along to put it out.',
+    'He set the ledger on the desk and ran a finger down the column of names until he found the one he wanted.',
+    'Outside, the tide had turned, and the boats were knocking softly against the wall of the quay as he left.',
+    'It took him most of an hour to walk home, and the rain kept him company for every single step of the way.',
+  ].join('\n\n');
+  const FORMATS: ManuscriptFormat[] = ['plaintext', 'markdown', 'epub', 'mobi', 'pdf'];
+  const run = async (body: string, format: ManuscriptFormat) => {
     const phase1 = doubles();
-    await runJob(kind, selection(doubles().analyzer, 'local'), selection(phase1.analyzer, 'local'), { body, format });
+    await runJob(kind, selection(doubles().analyzer, 'local'), selection(phase1.analyzer, 'local'), {
+      body,
+      format,
+    });
+    return phase1;
+  };
 
-    expect(phase1.units.mock.calls.length > 0).toBe(short);
-    expect(phase1.full.mock.calls.length > 0).toBe(!short);
+  it.each(FORMATS)('wrapped English text from %s gets the units call on its joined lines', async (format) => {
+    for (const body of [wrapLines(PARAGRAPHS), wrapLines(PARAGRAPHS, [72], '\n')]) {
+      const { units, full } = await run(body, format);
+      const joined = joinWrappedLines(body, conventionsFor('en')!) as { text: string };
+      const sent = renderUnitLines(
+        joined.text,
+        buildStage2Units(joined.text, CHARACTERS as never, conventionsFor('en')!),
+      );
+
+      expect(units.mock.calls.map(([, , , call]) => call.inputBody)).toEqual([sent]);
+      expect(full).not.toHaveBeenCalled();
+    }
+  }, 60_000);
+
+  it.each(FORMATS)('wrapped text the rule refuses stays on the long format from %s', async (format) => {
+    const body = wrapLines(PARAGRAPHS, [72, 72, 40, 72, 68]);
+    const { units, full } = await run(body, format);
+
+    expect(units).not.toHaveBeenCalled();
+    expect(full).toHaveBeenCalledTimes(1);
   }, 60_000);
 });
 
@@ -261,6 +309,8 @@ describe.each(['main', 'subset'] as const)('%s job: the units gate after a fallb
 
   beforeEach(() => {
     vi.stubEnv('ANALYZER_OLLAMA_CONCURRENCY', '1');
+    /* Short on local, full on Gemini, so the switch shows. */
+    book.language = 'ja';
   });
 
   it('asks Gemini for full text from the chapter after the switch', async () => {

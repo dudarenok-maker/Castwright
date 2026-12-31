@@ -4,6 +4,63 @@ This is the register's change log up to 2026-11-28, moved out of [the register](
 
 From 2026-12-11 each on-box run's discharges are recorded in a section below, newest first; nothing else is logged here. A discharge's full observations stay in the run sheet, the results folder or the issue, and the pull request carries the rest.
 
+## Rows discharged on 2026-12-30
+
+### B115, a real analysis of a Russian book with dash dialogue (#6593) (since removed from the register)
+
+Run on 2026-12-30 by Claude (Opus 5.6) on the owner's RTX 5070 Ti, on a present-day Russian novel: 3 chapters in a scratch workspace, on `qwen38-cw-iq3-80k`, with the short stage-2 format. The analysis finished, and in the short format 234 of 235 narration pieces inside dialogue lines were on the narrator. What was not checked: the on-screen progress counter, and no matching run in the full format was made. Left over: [#6841](https://github.com/dudarenok-maker/Castwright/issues/6841). Group B 6 → 5, owed 58 → 57. Observations: [`onbox-2026-12-30/6593-russian-book.md`](onbox-2026-12-30/6593-russian-book.md).
+
+### A162, BLK101, BLK106, BLK109 and BLK118, the AMD rows, closed by owner decision (#1335) (since removed from the register)
+
+On 2026-12-30 the repo owner decided that the AMD checks are done as far as this PC allows, and asked for one Blocked row for what it cannot do. That row is BLK119. Group A 39 → 38, owed 58 → 57, Blocked 11 → 8.
+
+- **Moved to BLK119:** the app finding an AMD card by itself (BLK101 (since removed from the register)), Linux in the container (BLK109 (since removed from the register)) and a separate Radeon card on Windows (BLK118 (since removed from the register)).
+- **Closed without being run:** an AMD install in a long folder with Windows long paths on (A162 (since removed from the register)). From BLK106 (since removed from the register): Whisper and the speaker check on an AMD card, an engine pinned to an AMD card, and freeing an idle engine there. Unit tests cover the BLK106 cases with a stubbed card.
+
+### A161, the app runs AMD from setup to a chapter on the Radeon 780M (#6340, #1335) (since removed from the register)
+
+Run on 2026-12-30 by Claude on the owner's PC, at a time the owner chose (`main` at `e12f29113`). All four bullets passed: the card check, the app reporting the AMD card, voice design and a chapter. Group A 40 → 39, owed 59 → 58. The Qwen halves of BLK106 and BLK111 are proven by the same run, and those rows now ask for the rest. Observations: [`onbox-2026-12-30/6340-radeon-780m.md`](onbox-2026-12-30/6340-radeon-780m.md).
+
+### BLK111, the voice engine on Transformers 5 runs on an AMD card (#1228) (since removed from the register)
+
+Run on 2026-12-30 by Claude on the owner's PC, with the owner's agreement (`main` at `2917c93fe`). The last bullet passed: Coqui spoke three lines on the built-in Radeon 780M through the voice engine. Blocked 12 → 11; the owed count does not include blocked rows, so it stays at 58. The same run proves the Coqui part of BLK106. Observations: [`onbox-2026-12-30/6340-radeon-780m.md`](onbox-2026-12-30/6340-radeon-780m.md).
+
+## Rows discharged on 2026-12-29
+
+### B112, B114, E125, B110 and A113, settled by the stage-2 format test work (#2366, #6492, #2254, #3084) (since removed from the register)
+
+Recorded on 2026-12-29 by Claude. B112 and B114 were run on the owner's box by the owner's Claude session. E125, B110 and A113 were closed by the repo owner's decision. Group A 39 → 38, Group B 8 → 5, Group E 13 → 12, owed 62 → 57.
+
+- **B112, numbered units on a real local model (since removed from the register): passed.** 18 of 18 checks passed in the app on the RTX 5070 Ti, model `qwen38-cw-iq3-80k:latest`, build `c3333604e`, including all five gate legs and the llama-swap endpoint legs (structured output `schema` and off) with 0 fallbacks. The on-screen counter climbed through 246 distinct counts with 0 page errors. One real fallback (unknown speaker) was handled. Wall clock, short format against full: *The Coalfall Commission* 205 s against 493 s; a 7-chapter English book 776 s against 2207 s. **The run sheet's shadow go bars were not re-run.** Quality rests on the [#6180](https://github.com/dudarenok-maker/Castwright/issues/6180) blind test (local English +2.27 points for the short format, 95% interval +0.66 to +4.19, 120 passages). The owner decided to accept that.
+- **E125, numbered units on Gemini (since removed from the register): closed by owner decision on the #6180 blind test**, not on the run sheet's shadow and go-bar steps. `gemini-3.5-flash-lite`, English +0.77 (interval −1.19 to +2.93) on the first 60 passages (−0.58 over all 119, worked out later), 298 s against 1348 s, 64,385 against 407,390 output tokens, 0 of 76 short calls fell back. **Gemini `schema` mode was not measured.** From the #6180 PR on, the app uses the short format on Gemini for English, German, Spanish and French.
+- **B114, script review keeps a speaker the engine kept (since removed from the register): passed.** 21 lines carried the `structure names` hint and the review reassigned none of them. All seven review legs passed (one per chapter of the 7-chapter English book). Local model and build as for B112, on a scratch copy.
+- **B110, recovery of merged paragraphing on a real book (since removed from the register): closed by owner decision.** The library scan ran on 2026-11-22. Narrator-read spoken lines were 5.3% with recovery on and 6.8% with it off, and [#2254](https://github.com/dudarenok-maker/Castwright/issues/2254) was closed on 2026-12-16. **The blind hand-check was never done.** `MERGED_TURNS_DEGRADED` stays provisional.
+- **A113, live structured output and the Test action (since removed from the register): closed by owner decision.** The row gated Gemini `schema` as the default, which is not planned. The Test action was live-checked on several Gemini and Gemma models (E114), and B112's llama-swap schema leg ran with 0 fallbacks. **Not run:** Test on Ollama, on llama-swap with thinking on and off, and on a small-context endpoint.
+
+### E129, the published Docker image runs on a native Linux host with an NVIDIA GPU (#433) (since removed from the register)
+
+Discharged on 2026-12-29 by the repo owner's decision, recorded by Claude. **It was not run on a native Linux host.** The owner has no Linux host to test on, and accepted the row as satisfied by the Docker runs: "assume this is fine as long as it works for docker". The owner's grounds: the app has supported Linux from the start, and CI runs on Linux. The Docker runs were on Docker Desktop on Windows, which reaches the GPU another way. Group E 14 → 13, owed 64 → 63.
+
+Left unproven:
+
+- the entrypoint keeping the group of a `/dev/nvidia*` device that is closed to others, for an app user with a `PUID` other than 0;
+- `docker compose up -d` pulling the published image on a native Linux host;
+- a phone pairing and playing over `docker-compose.lan.yml`.
+
+The row's other checks (first load from empty volumes, a Qwen chapter, file ownership and persistence) were not run on a native Linux host either.
+
+### A158, a voice file that cannot load fails its chapter at once (#6423) (since removed from the register)
+
+Run on 2026-12-29 by Claude on the owner's box (RTX 4070 8 GB, `main` at `c3333604e`, torch 2.11.0+cu128). Both bullets passed. Group A 41 → 40, owed 65 → 64. Observations: [`onbox-2026-12-29/A158-A159.md`](onbox-2026-12-29/A158-A159.md).
+
+### A156, Coqui installs in the NVIDIA container and speaks (#1228) (since removed from the register)
+
+Run on 2026-12-29 by Claude on the owner's box, in the NVIDIA container (`main` at `c3333604e`, Docker Desktop, RTX 4070). Both bullets passed. The Qwen weights download stalled and the host's model folders were copied in, so that download is not proven in the container; the row did not require it. Group A 40 → 39, owed 63 → 62. Observations: [`onbox-2026-12-29/A156-E126.md`](onbox-2026-12-29/A156-E126.md).
+
+### BLK102, the ORT marker on an AMD install (#2192) (since removed from the register)
+
+Run on 2026-12-29 on the owner's box, in the Linux container (image built from `1e7c1084d`, `ACCELERATOR=amd`, no GPU), with `bootstrap-venv.mjs` run directly and not through the app's API. Passed: with the ROCm index unreachable and a stale ORT marker planted, three torch tries failed and the CPU fallback finished, the marker was deleted before the fallback's first pip call, `onnxruntime` 1.32.0 installed as a normal pip package and no new marker was written. BLK102 was a Blocked row, so the owed count did not move; the same change added BLK118, so the Blocked count did not change: 14 in the register both before and after commit `661bbef94`, and 12 both on `main` and on this branch after the later merges from `main`. Observations: [`ort-marker-onbox-acceptance.md`](ort-marker-onbox-acceptance.md) §7.2 and plan [314](../features/314-amd-rocm-torch.md), "Measured".
+
 ## Rows discharged by the 2026-12-27 evening golden-audio runs
 
 Recorded on 2026-12-27 by Claude (Opus 5.5), runs on the owner's box with the owner's go-ahead. Group A 37 → 35, owed 59 → 57. Evidence (local): `C:\Claude\Projects\castwright-workspace-onbox-1227\_evidence\A20\rerun-idle-2026-12-27\` (`bless-console.txt` and its clean copy, `a145-nonbless-console.txt`, `load.log`, `baselines.diff`, `versions.txt`).
@@ -439,7 +496,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 > **Prior change: 2026-10-17 (#3084 W3d, task 3d.10), 65 → 68.** Rows **A115**
 > (long silent prefill completes on an endpoint), **A116** (same-card eviction of
 > an endpoint for a Qwen load) and **A117** (fallback to a smaller context leaves
-> room to answer) added, and row **A113** extended with the real-chapter
+> room to answer) added, and row **A113** (since removed from the register) extended with the real-chapter
 > structured-output checks, from #3084 PR 3d's run sheet
 > (`3084-openai-analyzer-onbox-acceptance.md` §6–§9). Group A 36 → 39. `next-id`
 > bumped A115 → A118 in the same change. Rows are owed; not run here.
@@ -476,7 +533,7 @@ The owner reviewed these 13 entries during the cleanup and ruled each one not wo
 > once (#3587); no row added or removed. Owed count unchanged at 64; Blocked stays 6,
 > Unconfirmed stays 2.
 >
-> **Prior change: 2026-10-10 (#3084 W3c, PR 3c), 63 → 64.** Row **A113** (live
+> **Prior change: 2026-10-10 (#3084 W3c, PR 3c), 63 → 64.** Row **A113** (since removed from the register) (live
 > structured output — Test action records match real model behaviour) added
 > from #3084 PR 3c's run sheet (`3084-openai-analyzer-onbox-acceptance.md`
 > § "Live structured output"). Group A 34 → 35. `next-id` bumped A113 → A114

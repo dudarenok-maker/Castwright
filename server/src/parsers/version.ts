@@ -97,9 +97,23 @@ export const CHAPTER_TITLE_PARSER_VERSION = 2;
         books pinned to 1-9 keep their text.
    - 11: #6389: one curly or angle opening mark (`“`, `‘`, `«`) no longer stops the
         version 10 tags; each counts as an opening double mark does
-        (`straight-single.ts`). Books pinned to 10 keep their text. */
+        (`straight-single.ts`). Books pinned to 10 keep their text.
+   - 12: #6537: a Markdown manuscript's leading block quote marks (`>`, nested ones
+        too) are dropped from the body and from a subtitle merged into a heading; a
+        line of marks alone becomes blank; speech marks `>…<` stay, and a byte order
+        mark goes. Headings are detected as before, and a
+        quoted Japanese table row keeps its bars (`markCellBars`). Only
+        Markdown changes at 12; books pinned to 1-11 keep their text.
+   - 13: #6733: a legacy MOBI filepos TOC label that is not a title is dropped
+        (`isTitleLikeTocLabel` in mobi.ts), by seven rules: empty, too long (a
+        numbered chapter label gets a higher limit),
+        contents label, URL, footnote mark, line of dialogue, bare generic word.
+        The chapter is then titled as version 3 titled it, and one whose label read
+        as front matter is marked `frontMatterLabel`, so it is still left out. Only legacy MOBI
+        titles (and a body heading a rejected label would have kept, see 4)
+        change at 13; books pinned to 1-12 keep their text. */
 export const LEGACY_EXTRACTOR_VERSION = 1;
-export const MANUSCRIPT_EXTRACTOR_VERSION = 11;
+export const MANUSCRIPT_EXTRACTOR_VERSION = 13;
 
 /* Every extractor version from the legacy one to the current: what the parse
    worker parity harness (`scripts/parse-worker-parity.ts`) runs each book at. */

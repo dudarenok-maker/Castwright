@@ -1,7 +1,7 @@
 /* Per-language dialogue-tag grammar (fs-41/fs-50 §4.3 localisation, #1028).
    Single source of truth for how a language tags a quote's speaker, feeding the
    tag detection in recover-tagged-lines.ts. English reproduces the historical
-   makeTagRegex exactly; es/ru add verb-before-name order + Unicode names; any
+   makeTagRegex exactly; es/ru/fr/de add verb-before-name order + Unicode names; any
    other language has no row and stays gated (caller returns the no-op). */
 
 import { DIALOGUE_VERBS } from './dialogue-verbs.js';
@@ -18,7 +18,7 @@ export interface TagGrammar {
   orders: readonly ('name-verb' | 'verb-name')[];
   /** Regex source (no flags) capturing one capitalized name token. */
   nameCapture: string;
-  /** Flip target: 'preceding' (en, the prior sentence) or 'adjacent' (es/ru,
+  /** Flip target: 'preceding' (en, the prior sentence) or 'adjacent' (es/ru/fr/de,
       guarded neighbours — see recover-tagged-lines.ts). */
   flipStrategy: 'preceding' | 'adjacent';
   /** Sentence openers (pronouns, conjunctions, adverbs) that a tag regex captures as a name but are not one. Also excluded from roster-name resolution. */
@@ -86,10 +86,12 @@ const DE_TITLES = [
   'Meister', 'Hauptmann',
 ] as const;
 
-// English name token — IDENTICAL to the historical makeTagRegex character class.
-const EN_NAME = "[A-Z][A-Za-z’'-]+";
-// Unicode name token (es/ru): a capital letter + letters/apostrophes/hyphens.
-const UNI_NAME = "\\p{Lu}[\\p{L}’'-]+";
+// English name token — the historical makeTagRegex character class, except that a hyphen
+// before a hyphen (a typed dash, `Go--Wren`) ends the name (#6493).
+const EN_NAME = "[A-Z](?:[A-Za-z’']|-(?!-))+";
+// Unicode name token (es/ru): a capital letter + letters/apostrophes/hyphens. A hyphen
+// counts only where a letter follows, so typed dashes (`Ana--se`) end the name (#6493).
+const UNI_NAME = "\\p{Lu}(?:[\\p{L}’']|-(?=\\p{L}))+";
 
 /* CJK GATE-OFF (fs-59): zh/ja are deliberately NOT in TAG_GRAMMARS. The roster-false-positive
    guard relies on case-based nameCapture, which is structurally inapplicable to caseless CJK.

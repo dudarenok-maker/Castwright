@@ -7,18 +7,19 @@
 # Coqui XTTS is opt-in on every profile — install it from the Model Manager.
 # Qwen is GPU-only (needs an nvidia/amd overlay) — it is not installable on a CPU-only box.
 
-# torch + torchaudio — EXPLICIT, matched, pinned at 2.11.0 (same CVE rationale
-# as the nvidia overlay). KEEP torch here even though a Kokoro-only CPU box
-# never imports it: the Model Manager opt-installs Coqui via
+# torch + torchaudio — EXPLICIT, pinned, the same pairs as the nvidia overlay
+# (2.14.1 closes the alerts fixed in 2.13 and later, on every platform; a Mac needs
+# macOS 14 for it). KEEP torch here even though a Kokoro-only CPU box never imports
+# it: the Model Manager opt-installs Coqui via
 # `pip install coqui-tts==0.27.5 -c base.txt` (PLAIN, no [cpu] extra), which pulls NO
 # torch — so the CPU profile must pre-pin torch for opt-in Coqui to import.
 # (install-coqui.mjs also installs torchcodec, which coqui-tts presence-checks at
 # import on torch>=2.9 — see nvidia-cuda.txt's note + #1586. Not pinned here: it's
 # installed by the opt-in installer, never the manifest.)
-# No index here: on Linux the installer pre-installs these two from whl/cpu (PyPI's
-# default there is the CUDA build); Windows and macOS take them from PyPI.
-torch==2.11.0
-torchaudio==2.11.0
+# No index here: on Linux the installer pre-installs torch from whl/cpu (PyPI's
+# default there is the CUDA build); Windows and macOS take it from PyPI.
+torch==2.14.1
+torchaudio==2.11.1
 
 # Kokoro v1 — plain (no [gpu] extra) so the CPU/CoreML onnxruntime is used; the
 # explicit onnxruntime below is the CPU execution provider. Run

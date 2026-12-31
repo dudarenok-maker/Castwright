@@ -27,6 +27,7 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { pathForClient } from '../lan-paths.js';
@@ -40,6 +41,7 @@ import {
   voicesMetaPath,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
+import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
@@ -76,9 +78,12 @@ import {
 } from '../tts/base-voices.js';
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
-import { borrowsVoiceLink, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
+import type { BookStateJson } from '../workspace/scan.js';
+import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
+import { apartFromOrigin, notWrittenWith, type ApartTest, type WriteOrigin } from '../workspace/series-voice-group.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
+import { readCopiedFrom } from '../workspace/variant-base-rev.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
 import {
   CLONE_ENGINE_LIST,
@@ -289,6 +294,9 @@ function normaliseSeries(name: string): string | null {
   return name;
 }
 
+/* How many books the voice list reads at once. */
+const BOOKS_AT_ONCE = 8;
+
 async function aggregateVoices(
   currentBookId: string | undefined,
   engine: TtsEngine,
@@ -322,272 +330,299 @@ async function aggregateVoices(
       sampleFiles.some((f) => f.startsWith(`${sampleScope}-${key}-`)),
     );
 
-  for (const authorName of listDirs(BOOKS_ROOT)) {
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
-        const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        const state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
-        if (!state || !state.castConfirmed) continue;
-        /* One unreadable cast.json (empty, torn) must not fail the whole library:
-           skip that book and log it. */
-        let cast: CastJson | null;
-        try {
-          cast = await readJson<CastJson>(castJsonPath(bookDir));
-        } catch (e) {
-          console.error(`[voices] skipping book ${state.bookId}: cast.json unreadable`, e);
-          continue;
-        }
-        if (!cast?.characters?.length) continue;
+  const books = listDirs(BOOKS_ROOT).flatMap((authorName) =>
+    listDirs(join(BOOKS_ROOT, authorName)).flatMap((seriesName) =>
+      listDirs(join(BOOKS_ROOT, authorName, seriesName)).map((titleName) => ({
+        bookDir: join(BOOKS_ROOT, authorName, seriesName, titleName),
+        seriesName,
+      })),
+    ),
+  );
 
-        bookMeta.set(state.bookId, {
-          author: state.author,
-          series: state.series,
-          isStandalone: state.isStandalone === true,
-        });
+  const loadBook = async ({ bookDir, seriesName }: (typeof books)[number]) => {
+    /* One unreadable state.json or cast.json (empty, torn) must not fail the whole
+       library: skip that book and log it. */
+    let state: BookStateJson | null;
+    try {
+      state = await readStateJsonWithRecovery(stateJsonPath(bookDir));
+    } catch (e) {
+      console.error(`[voices] skipping ${bookDir}: state.json unreadable`, e);
+      return null;
+    }
+    if (!state || !state.castConfirmed) return null;
+    let cast: CastJson | null;
+    try {
+      cast = await readJson<CastJson>(castJsonPath(bookDir));
+    } catch (e) {
+      console.error(`[voices] skipping book ${state.bookId}: cast.json unreadable`, e);
+      return null;
+    }
+    if (!cast?.characters?.length) return null;
 
-        /* Hydrate reused characters' bespoke voice from their source book so the
-           ttsVoice assignment below reflects the DESIGNED voice, not the empty
-           "no voice designed yet" stub. A reused Qwen character carries only
-           voiceId + matchedFrom on disk; this folds the source book's
-           ttsEngine + overrideTtsVoices onto it (no-op for non-reused or
-           already-designed characters). Mirrors the same hydration the
-           generation path applies, so the cast view and what actually renders
-           agree. */
-        const onDisk = cast.characters;
-        cast.characters = await hydrateCastReusedVoices(cast.characters, reuseLoader);
+    /* Hydrate reused characters' bespoke voice from their source book so the
+       ttsVoice assignment below reflects the DESIGNED voice, not the empty
+       "no voice designed yet" stub. A reused Qwen character carries only
+       voiceId + matchedFrom on disk; this folds the source book's
+       ttsEngine + overrideTtsVoices onto it (no-op for non-reused or
+       already-designed characters). Mirrors the same hydration the
+       generation path applies, so the cast view and what actually renders
+       agree. */
+    const onDisk = cast.characters;
+    cast.characters = await hydrateCastReusedVoices(cast.characters, reuseLoader);
+    return { bookDir, seriesName, state, cast: { characters: cast.characters }, onDisk };
+  };
 
-        /* For the Qwen engine, collect which designed voiceIds actually
-           rendered audio in this book (scanning the per-chapter segments).
-           Empty for preset engines — the scan only runs for 'qwen', so the
-           extra disk reads never touch the Coqui/Kokoro/Gemini path. */
-        const renderedQwenNames =
+  /* #6665 -- a few books at a time: a linked row with no file of its own waits for a second look,
+     and those waits must not add up over a library. Merged below in directory order. */
+  const loaded: Awaited<ReturnType<typeof loadBook>>[] = [];
+  for (let at = 0; at < books.length; at += BOOKS_AT_ONCE)
+    loaded.push(...(await Promise.all(books.slice(at, at + BOOKS_AT_ONCE).map(loadBook))));
+
+  for (const book of loaded) {
+    if (!book) continue;
+    const { bookDir, seriesName, state, cast, onDisk } = book;
+    bookMeta.set(state.bookId, {
+      author: state.author,
+      series: state.series,
+      isStandalone: state.isStandalone === true,
+    });
+
+    /* For the Qwen engine, collect which designed voiceIds actually
+       rendered audio in this book (scanning the per-chapter segments).
+       Empty for preset engines — the scan only runs for 'qwen', so the
+       extra disk reads never touch the Coqui/Kokoro/Gemini path. */
+    const renderedQwenNames =
+      engine === 'qwen'
+        ? await collectRenderedQwenVoiceNames(bookDir, state.chapters)
+        : new Set<string>();
+    /* #6396 -- a voice on a copied key sounds as the ones it was copied from, so
+       audio under one of those counts too. */
+    const hasRendered = async (key: string): Promise<boolean> =>
+      renderedQwenNames.has(key) ||
+      (renderedQwenNames.size > 0 &&
+        (await readCopiedFrom(key)).some((from) => renderedQwenNames.has(from)));
+
+    for (const [i, rawC] of cast.characters.entries()) {
+      /* Apply read-time migration so the rest of this loop never
+         sees the legacy singular field. */
+      const c = normaliseCastCharacter(rawC);
+      const id = c.voiceId ?? c.id;
+      if (!id) continue;
+      /* Cross-book MERGE key — deliberately separate from the public `id`
+         above. An explicit `voiceId` is the only real signal that two
+         characters in different books are meant to be the same voice
+         (series continuity, deliberate reuse). Without one, bare `c.id`
+         is NOT a safe cross-book identity: the analyzer assigns the same
+         literal id ('narrator', 'unknown-male', 'unknown-female') to
+         EVERY book's narrator and auto-folded background-bucket
+         character, so two unrelated standalone books can coincidentally
+         share it. Scoping the fold key by bookId in that case stops one
+         book's generated/sampled/languageCode/voiceUuid from bleeding
+         into an unrelated book's same-slug character. `id` itself stays
+         the bare `voiceId ?? c.id` so the frontend's same-book id-
+         fallback join (voice-character-link.ts) is unaffected. */
+      const dedupKey = c.voiceId ?? `${state.bookId}::${id}`;
+      /* The sample-cache scope keys on `char-<bookId>__<id>` (not bare
+         `<id>`) for a voiceId-less character — matching the frontend's
+         sampleScopeFor and cast-design.ts's design-time write — so it
+         can diverge from `id` above. bug #1411: this MUST match, or a
+         voiceId-less character sampled in one book falsely reads as
+         Sampled in every other book whose analyzer-assigned id
+         coincidentally matches (narrator, unknown-male, ...) — the
+         sample cache dir is workspace-global, so an unscoped prefix
+         check can't tell them apart. sampleScopeForCharacter is the
+         single shared source of this formula (voice-sample-cache.ts) —
+         don't recompute it inline here, that's exactly the drift this
+         extraction closed. */
+      const sampleScope = sampleScopeForCharacter(c, state.bookId);
+      /* srv-43 Wave 2 — the on-disk storage key for this character's bespoke
+         Qwen voice (qwen-<uuid> when a uuid exists, else qwen-<voiceId>).
+         Used to key generated-flag lookups against renderedQwenNames (which
+         contains the STORAGE keys of voices rendered lines were stamped
+         with, snapshot voice only as the legacy fallback), independently of the
+         human display name emitted on ttsVoice.name below. */
+      const qwenStoreKey =
+        engine === 'qwen' ? qwenStorageKey({ voiceUuid: c.voiceUuid, voiceId: c.voiceId }, id) : null;
+      const overrideMap = c.overrideTtsVoices ?? null;
+      const overrideForEngine = overrideMap?.[engine] ?? null;
+      const legacyShape = overrideForEngine ? { engine, name: overrideForEngine.name } : null;
+      const qwenSlot = overrideMap?.qwen;
+      const voiceOwner =
+        qwenSlot?.name || qwenSlot?.libraryUuid
+          ? { bookId: state.bookId, characterId: c.id, character: c.name ?? c.id }
+          : undefined;
+      /* A row that only borrowed the card's voiceId (an old Assign) owns it last, and a row
+         linked to another book shares that book's voice: it owns it only without the row it
+         links to, and before a row whose slot the hydration above filled in. */
+      const ownerRank = !voiceOwner
+        ? -1
+        : borrowsVoiceLink(rawC, cast.characters)
+          ? 0
+          : !(rawC as BorrowableRow).matchedFrom?.bookId
+            ? 3
+            : hasSlot(onDisk[i])
+              ? 2
+              : 1;
+      const existing = acc.get(dedupKey);
+      if (existing) {
+        existing.books.add(state.bookId);
+        existing.usedIn = existing.books.size;
+        /* Promote to generated if this book rendered the voice, even
+           when the identity fields froze on an earlier (unrendered) book.
+           srv-43 Wave 2: compare against the STORAGE key (qwen-<uuid> or
+           qwen-<voiceId>), not ttsVoice.name which is now the human display
+           name (qwen-<voiceId>) regardless of whether a uuid is present. */
+        const existingStoreKey =
           engine === 'qwen'
-            ? await collectRenderedQwenVoiceNames(bookDir, state.chapters)
-            : new Set<string>();
-
-        for (const [i, rawC] of cast.characters.entries()) {
-          /* Apply read-time migration so the rest of this loop never
-             sees the legacy singular field. */
-          const c = normaliseCastCharacter(rawC);
-          const id = c.voiceId ?? c.id;
-          if (!id) continue;
-          /* Cross-book MERGE key — deliberately separate from the public `id`
-             above. An explicit `voiceId` is the only real signal that two
-             characters in different books are meant to be the same voice
-             (series continuity, deliberate reuse). Without one, bare `c.id`
-             is NOT a safe cross-book identity: the analyzer assigns the same
-             literal id ('narrator', 'unknown-male', 'unknown-female') to
-             EVERY book's narrator and auto-folded background-bucket
-             character, so two unrelated standalone books can coincidentally
-             share it. Scoping the fold key by bookId in that case stops one
-             book's generated/sampled/languageCode/voiceUuid from bleeding
-             into an unrelated book's same-slug character. `id` itself stays
-             the bare `voiceId ?? c.id` so the frontend's same-book id-
-             fallback join (voice-character-link.ts) is unaffected. */
-          const dedupKey = c.voiceId ?? `${state.bookId}::${id}`;
-          /* The sample-cache scope keys on `char-<bookId>__<id>` (not bare
-             `<id>`) for a voiceId-less character — matching the frontend's
-             sampleScopeFor and cast-design.ts's design-time write — so it
-             can diverge from `id` above. bug #1411: this MUST match, or a
-             voiceId-less character sampled in one book falsely reads as
-             Sampled in every other book whose analyzer-assigned id
-             coincidentally matches (narrator, unknown-male, ...) — the
-             sample cache dir is workspace-global, so an unscoped prefix
-             check can't tell them apart. sampleScopeForCharacter is the
-             single shared source of this formula (voice-sample-cache.ts) —
-             don't recompute it inline here, that's exactly the drift this
-             extraction closed. */
-          const sampleScope = sampleScopeForCharacter(c, state.bookId);
-          /* srv-43 Wave 2 — the on-disk storage key for this character's bespoke
-             Qwen voice (qwen-<uuid> when a uuid exists, else qwen-<voiceId>).
-             Used to key generated-flag lookups against renderedQwenNames (which
-             contains the STORAGE keys of voices rendered lines were stamped
-             with, snapshot voice only as the legacy fallback), independently of the
-             human display name emitted on ttsVoice.name below. */
-          const qwenStoreKey =
-            engine === 'qwen' ? qwenStorageKey({ voiceUuid: c.voiceUuid, voiceId: c.voiceId }, id) : null;
-          const overrideMap = c.overrideTtsVoices ?? null;
-          const overrideForEngine = overrideMap?.[engine] ?? null;
-          const legacyShape = overrideForEngine ? { engine, name: overrideForEngine.name } : null;
-          const qwenSlot = overrideMap?.qwen;
-          const voiceOwner =
-            qwenSlot?.name || qwenSlot?.libraryUuid
-              ? { bookId: state.bookId, characterId: c.id, character: c.name ?? c.id }
-              : undefined;
-          /* A row that only borrowed the card's voiceId (an old Assign) owns it last, and a row
-             linked to another book shares that book's voice: it owns it only without the row it
-             links to, and before a row whose slot the hydration above filled in. */
-          const ownerRank = !voiceOwner
-            ? -1
-            : borrowsVoiceLink(rawC, cast.characters)
-              ? 0
-              : !(rawC as BorrowableRow).matchedFrom?.bookId
-                ? 3
-                : hasSlot(onDisk[i])
-                  ? 2
-                  : 1;
-          const existing = acc.get(dedupKey);
-          if (existing) {
-            existing.books.add(state.bookId);
-            existing.usedIn = existing.books.size;
-            /* Promote to generated if this book rendered the voice, even
-               when the identity fields froze on an earlier (unrendered) book.
-               srv-43 Wave 2: compare against the STORAGE key (qwen-<uuid> or
-               qwen-<voiceId>), not ttsVoice.name which is now the human display
-               name (qwen-<voiceId>) regardless of whether a uuid is present. */
-            const existingStoreKey =
-              engine === 'qwen'
-                ? qwenStorageKey(
-                    { voiceUuid: existing.voiceUuid, voiceId: existing.id },
-                    existing.id,
-                  )
-                : null;
-            if (
-              !existing.generated &&
-              existingStoreKey &&
-              renderedQwenNames.has(existingStoreKey)
-            ) {
-              existing.generated = true;
-            }
-            /* Likewise promote to sampled if any book carrying this voiceId
-               has a cached audition (sample cache is global, so the scope
-               matches regardless of which book first seeded the entry). */
-            if (!existing.sampled && hasCachedQwenSample(sampleScope)) {
-              existing.sampled = true;
-            }
-            /* Promote to 'current' if any book containing this voice is the
-               currently-open one. */
-            if (currentBookId && state.bookId === currentBookId) {
-              existing.source = 'current';
-              existing.bookTitle = state.title;
-              existing.bookId = state.bookId;
-              existing.bookSeries = normaliseSeries(seriesName);
-            }
-            /* Merge override maps across books with the same voiceId: Qwen, cloned and My
-               voices slots, first-seen wins per engine. A plain preset pick belongs to its
-               own row (#6259), so the card keeps only the first row's, which its
-               `ttsVoice` was computed from. */
-            if (overrideMap) {
-              const merged: Partial<
-                Record<
-                  TtsEngine,
-                  { name: string; libraryUuid?: string; provenance?: 'designed' | 'cloned' | 'imported' }
-                >
-              > = {
-                ...(existing.overrideTtsVoices ?? {}),
+            ? qwenStorageKey(
+                { voiceUuid: existing.voiceUuid, voiceId: existing.id },
+                existing.id,
+              )
+            : null;
+        if (
+          !existing.generated &&
+          existingStoreKey &&
+          (await hasRendered(existingStoreKey))
+        ) {
+          existing.generated = true;
+        }
+        /* Likewise promote to sampled if any book carrying this voiceId
+           has a cached audition (sample cache is global, so the scope
+           matches regardless of which book first seeded the entry). */
+        if (!existing.sampled && hasCachedQwenSample(sampleScope)) {
+          existing.sampled = true;
+        }
+        /* Promote to 'current' if any book containing this voice is the
+           currently-open one. */
+        if (currentBookId && state.bookId === currentBookId) {
+          existing.source = 'current';
+          existing.bookTitle = state.title;
+          existing.bookId = state.bookId;
+          existing.bookSeries = normaliseSeries(seriesName);
+        }
+        /* Merge override maps across books with the same voiceId: Qwen, cloned and My
+           voices slots, first-seen wins per engine. A plain preset pick belongs to its
+           own row (#6259), so the card keeps only the first row's, which its
+           `ttsVoice` was computed from. */
+        if (overrideMap) {
+          const merged: Partial<
+            Record<
+              TtsEngine,
+              { name: string; libraryUuid?: string; provenance?: 'designed' | 'cloned' | 'imported' }
+            >
+          > = {
+            ...(existing.overrideTtsVoices ?? {}),
+          };
+          for (const [eng, val] of Object.entries(overrideMap)) {
+            const e = eng as TtsEngine;
+            const shared = e === 'qwen' || val?.libraryUuid || val?.provenance === 'cloned';
+            if (shared && val?.name && !merged[e]?.name) {
+              merged[e] = {
+                name: val.name,
+                libraryUuid: val.libraryUuid,
+                provenance: val.provenance,
               };
-              for (const [eng, val] of Object.entries(overrideMap)) {
-                const e = eng as TtsEngine;
-                const shared = e === 'qwen' || val?.libraryUuid || val?.provenance === 'cloned';
-                if (shared && val?.name && !merged[e]?.name) {
-                  merged[e] = {
-                    name: val.name,
-                    libraryUuid: val.libraryUuid,
-                    provenance: val.provenance,
-                  };
-                }
-              }
-              existing.overrideTtsVoices = merged;
-              existing.overrideTtsVoice = merged[engine]
-                ? { engine, name: merged[engine]!.name }
-                : null;
-            }
-            if (ownerRank > existing.ownerRank) {
-              existing.voiceOwner = voiceOwner;
-              existing.ownerRank = ownerRank;
-            }
-            continue;
-          }
-          /* Read the sidecar manifest for a designed Qwen voice to derive its
-             baked language code. One read per new voice family entry (first-
-             occurrence wins, same as identity fields). The storage key is
-             computed independently of the engine query parameter so languageCode
-             is always present on a designed Qwen voice regardless of which engine
-             tab is active. */
-          const qwenDesignedName = c.overrideTtsVoices?.qwen?.name;
-          let languageCode: string | undefined;
-          if (qwenDesignedName) {
-            const manifestKey = qwenStorageKey({ voiceUuid: c.voiceUuid, voiceId: c.voiceId }, id);
-            const manifest = await readJson<{ language?: string }>(
-              qwenVoiceSidecarPath(manifestKey),
-            ).catch(() => null);
-            if (manifest?.language) {
-              languageCode = codeForSidecarName(manifest.language);
             }
           }
-          const isCurrent = !!currentBookId && state.bookId === currentBookId;
-          const ttsVoiceRaw = resolveVoiceAssignment(
-            engine,
-            {
-              id,
-              character: c.name,
-              attributes: c.attributes ?? [],
-              overrideTtsVoices: overrideMap,
-            },
-            buildHintFromCast(c),
-          );
-          /* srv-43 Wave 2: for a DESIGNED Qwen voice (ttsVoice.name is non-empty,
-             meaning a qwen override exists), replace the opaque storage key
-             (qwen-<uuid>) with the human display name (qwen-<voiceId>).
-             This restores the cast-view label and makes the cross-book dedup
-             bucket on the stable per-voice-id name rather than the uuid.
-             Undesigned qwen voices (ttsVoice.name === '') and all other engines
-             are left untouched. */
-          const ttsVoice: TtsVoiceAssignment =
-            engine === 'qwen' && ttsVoiceRaw.name
-              ? { ...ttsVoiceRaw, name: `qwen-${id}` }
-              : ttsVoiceRaw;
-          acc.set(dedupKey, {
-            id,
-            familyKey: dedupKey,
-            character: c.name ?? id,
-            bookTitle: state.title,
-            bookId: state.bookId,
-            bookSeries: normaliseSeries(seriesName),
-            attributes: c.attributes ?? [],
-            /* First-seen character's alias / not-linked-to sets win — same
-               "identity fields freeze on first occurrence" rule the rest of
-               this object follows. Duplicate-candidate voices have distinct
-               voiceIds (one per book), so each candidate row carries its own
-               character's sets; a voiceId that legitimately spans books is
-               already linked and never forms a candidate pair. */
-            aliases: c.aliases?.length ? c.aliases : undefined,
-            notLinkedTo: c.notLinkedTo?.length ? c.notLinkedTo : undefined,
-            gradient: gradientForTtsVoice(ttsVoice.name, id),
-            usedIn: 1,
-            source: isCurrent ? 'current' : 'library',
-            reusable: isNarratorId(id, c.name) || undefined,
-            /* Keyed on `dedupKey` (== `familyKey`), NOT the bare `id` — a
-               pin toggled from the client sends `familyKey` as the
-               `:voiceId` route param (src/views/voices.tsx togglePin), so
-               reading it back must use the same book-scoped key or pin
-               state bleeds across unrelated books' same-slug characters.
-               `pinned.has(id)` is a MIGRATION fallback: a pin set before
-               this change persisted the bare id (the only scheme that
-               existed then) in voices.json, and nothing rewrites that file
-               on upgrade — without this fallback a pre-existing pin on a
-               voiceId-less character would silently vanish. Harmless
-               false-positive risk only for the exact pre-existing
-               cross-book ambiguity this whole fix addresses, which is no
-               worse than the pin behavior before this change. */
-            pinned: (pinned.has(dedupKey) || pinned.has(id)) || undefined,
-            /* srv-43 Wave 2: key on the STORAGE key (qwenStoreKey) so a uuid-
-               bearing voice (storage key = qwen-<uuid>) still matches the
-               voice its rendered lines carry even though ttsVoice.name is now
-               qwen-<voiceId>. */
-            generated: (qwenStoreKey ? renderedQwenNames.has(qwenStoreKey) : false) || undefined,
-            sampled: hasCachedQwenSample(sampleScope) || undefined,
-            ttsVoice,
-            overrideTtsVoices: overrideMap,
-            overrideTtsVoice: legacyShape,
-            voiceUuid: c.voiceUuid,
-            languageCode,
-            voiceOwner,
-            ownerRank,
-            books: new Set([state.bookId]),
-          });
+          existing.overrideTtsVoices = merged;
+          existing.overrideTtsVoice = merged[engine]
+            ? { engine, name: merged[engine]!.name }
+            : null;
+        }
+        if (ownerRank > existing.ownerRank) {
+          existing.voiceOwner = voiceOwner;
+          existing.ownerRank = ownerRank;
+        }
+        continue;
+      }
+      /* Read the sidecar manifest for a designed Qwen voice to derive its
+         baked language code. One read per new voice family entry (first-
+         occurrence wins, same as identity fields). The storage key is
+         computed independently of the engine query parameter so languageCode
+         is always present on a designed Qwen voice regardless of which engine
+         tab is active. */
+      const qwenDesignedName = c.overrideTtsVoices?.qwen?.name;
+      let languageCode: string | undefined;
+      if (qwenDesignedName) {
+        const manifestKey = qwenStorageKey({ voiceUuid: c.voiceUuid, voiceId: c.voiceId }, id);
+        const manifest = await readJson<{ language?: string }>(
+          qwenVoiceSidecarPath(manifestKey),
+        ).catch(() => null);
+        if (manifest?.language) {
+          languageCode = codeForSidecarName(manifest.language);
         }
       }
+      const isCurrent = !!currentBookId && state.bookId === currentBookId;
+      const ttsVoiceRaw = resolveVoiceAssignment(
+        engine,
+        {
+          id,
+          character: c.name,
+          attributes: c.attributes ?? [],
+          overrideTtsVoices: overrideMap,
+        },
+        buildHintFromCast(c),
+      );
+      /* srv-43 Wave 2: for a DESIGNED Qwen voice (ttsVoice.name is non-empty,
+         meaning a qwen override exists), replace the opaque storage key
+         (qwen-<uuid>) with the human display name (qwen-<voiceId>).
+         This restores the cast-view label and makes the cross-book dedup
+         bucket on the stable per-voice-id name rather than the uuid.
+         Undesigned qwen voices (ttsVoice.name === '') and all other engines
+         are left untouched. */
+      const ttsVoice: TtsVoiceAssignment =
+        engine === 'qwen' && ttsVoiceRaw.name
+          ? { ...ttsVoiceRaw, name: `qwen-${id}` }
+          : ttsVoiceRaw;
+      acc.set(dedupKey, {
+        id,
+        familyKey: dedupKey,
+        character: c.name ?? id,
+        bookTitle: state.title,
+        bookId: state.bookId,
+        bookSeries: normaliseSeries(seriesName),
+        attributes: c.attributes ?? [],
+        /* First-seen character's alias / not-linked-to sets win — same
+           "identity fields freeze on first occurrence" rule the rest of
+           this object follows. Duplicate-candidate voices have distinct
+           voiceIds (one per book), so each candidate row carries its own
+           character's sets; a voiceId that legitimately spans books is
+           already linked and never forms a candidate pair. */
+        aliases: c.aliases?.length ? c.aliases : undefined,
+        notLinkedTo: c.notLinkedTo?.length ? c.notLinkedTo : undefined,
+        gradient: gradientForTtsVoice(ttsVoice.name, id),
+        usedIn: 1,
+        source: isCurrent ? 'current' : 'library',
+        reusable: isNarratorId(id, c.name) || undefined,
+        /* Keyed on `dedupKey` (== `familyKey`), NOT the bare `id` — a
+           pin toggled from the client sends `familyKey` as the
+           `:voiceId` route param (src/views/voices.tsx togglePin), so
+           reading it back must use the same book-scoped key or pin
+           state bleeds across unrelated books' same-slug characters.
+           `pinned.has(id)` is a MIGRATION fallback: a pin set before
+           this change persisted the bare id (the only scheme that
+           existed then) in voices.json, and nothing rewrites that file
+           on upgrade — without this fallback a pre-existing pin on a
+           voiceId-less character would silently vanish. Harmless
+           false-positive risk only for the exact pre-existing
+           cross-book ambiguity this whole fix addresses, which is no
+           worse than the pin behavior before this change. */
+        pinned: (pinned.has(dedupKey) || pinned.has(id)) || undefined,
+        /* srv-43 Wave 2: key on the STORAGE key (qwenStoreKey) so a uuid-
+           bearing voice (storage key = qwen-<uuid>) still matches the
+           voice its rendered lines carry even though ttsVoice.name is now
+           qwen-<voiceId>. */
+        generated: (qwenStoreKey ? await hasRendered(qwenStoreKey) : false) || undefined,
+        sampled: hasCachedQwenSample(sampleScope) || undefined,
+        ttsVoice,
+        overrideTtsVoices: overrideMap,
+        overrideTtsVoice: legacyShape,
+        voiceUuid: c.voiceUuid,
+        languageCode,
+        voiceOwner,
+        ownerRank,
+        books: new Set([state.bookId]),
+      });
     }
   }
 
@@ -724,6 +759,12 @@ const addressedBy =
       ? c.id === voiceId
       : (c.voiceId ?? c.id) === voiceId && !borrowsVoiceLink(c, rows);
 
+/* #6609 -- the rows on the voice id that the save of a Qwen voice leaves alone
+   (series-voice-group.ts). None for another engine or a clear, and when nobody said which row the
+   write starts at. */
+const leftAloneBySave = async (engine: TtsEngine | undefined, origin: WriteOrigin | undefined): Promise<ApartTest> =>
+  engine === 'qwen' && origin && !origin.guessed ? notWrittenWith(origin) : () => false;
+
 /* Read-only scan: does any confirmed-cast character matching `voiceId`
    (optionally scoped to a series, optionally excluding one engine) carry a
    consented cloned voice? Exported — reused by:
@@ -763,13 +804,21 @@ export async function hasClonedSlotAmongMatches(
      "Don't reuse"-separated designed voice writes only those rows, so a clone on a row
      that stayed on the earlier voice is not one the write could retarget. */
   onlyOnVoiceUuid?: string,
+  /* #4948 -- the row the gated write starts at: a clone on a row kept apart from it
+     (series-voice-group.ts) is not one the write reaches. */
+  origin?: WriteOrigin,
 ): Promise<boolean> {
-  const cloned = (c: CastCharacter): boolean =>
-    onlyOnVoiceUuid && c.voiceUuid !== onlyOnVoiceUuid
+  const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
+  const cloned = (c: CastCharacter, bookDir: string): boolean =>
+    apart(c, bookDir) || (onlyOnVoiceUuid && c.voiceUuid !== onlyOnVoiceUuid)
       ? false
       : otherThanEngine
         ? CLONE_ENGINE_LIST.some((e) => e !== otherThanEngine && hasClonedProvenance(c, e))
         : characterHasClonedSlot(c);
+  /* #6609 -- read only once there is a clone to ask about. */
+  let leftAlone: ApartTest | undefined;
+  const reached = async (c: CastCharacter, bookDir: string): Promise<boolean> =>
+    !(leftAlone ??= await leftAloneBySave(otherThanEngine, origin))(c, bookDir);
   const addressed = addressedBy(voiceId, onlyBook);
   const onlyBookDir = onlyBookPath(onlyBook);
 
@@ -783,7 +832,7 @@ export async function hasClonedSlotAmongMatches(
     if (!cast?.characters?.length) return false;
     for (const c of cast.characters) {
       if (!addressed(c, cast.characters)) continue;
-      if (cloned(c)) return true;
+      if (cloned(c, onlyBookDir) && (await reached(c, onlyBookDir))) return true;
     }
     return false;
   }
@@ -804,7 +853,7 @@ export async function hasClonedSlotAmongMatches(
         if (!cast?.characters?.length) continue;
         for (const c of cast.characters) {
           if (!addressed(c, cast.characters)) continue;
-          if (cloned(c)) return true;
+          if (cloned(c, bookDir) && (await reached(c, bookDir))) return true;
         }
       }
     }
@@ -886,7 +935,13 @@ export async function findClonedVoiceIdsAmongMatches(
    character off a clone carried on the other engine and mutes it silently. */
 voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
   const { voiceId } = req.params;
-  const body = (req.body ?? {}) as { override?: unknown; scope?: unknown; bookId?: unknown };
+  const body = (req.body ?? {}) as {
+    override?: unknown;
+    scope?: unknown;
+    bookId?: unknown;
+    characterId?: unknown;
+    voiceBefore?: unknown;
+  };
   const parsed = parseOverrideField(body.override);
   if (parsed === 'invalid') {
     return res.status(400).json({
@@ -940,7 +995,13 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       filter: { author: string; series: string } | undefined,
       onlyBook: OnlyBook | undefined,
     ): Promise<{ status: number; body?: unknown }> => {
-      if (parsed === null && (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook))) {
+      /* #4948 -- the write starts at the open book's row, whatever the scope. */
+      const originDir = onlyBookPath(onlyBook) ?? (bookId ? (await peekBook(bookId))?.bookDir : undefined);
+      const origin = originDir ? await overrideOrigin(originDir, voiceId, scope === 'book' ? voiceId : body.characterId, body.voiceBefore) : undefined;
+      if (
+        parsed === null &&
+        (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin))
+      ) {
         return {
           status: 409,
           body: {
@@ -956,7 +1017,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
          marker and stop rendering it. Fail loud instead. */
       if (
         parsed !== null &&
-        (await hasClonedSlotAmongMatches(voiceId, filter, parsed.engine, onlyBook, await separatedDesignedUuid(parsed)))
+        (await hasClonedSlotAmongMatches(voiceId, filter, parsed.engine, onlyBook, await separatedDesignedUuid(parsed), origin))
       ) {
         return {
           status: 409,
@@ -968,7 +1029,11 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
           },
         };
       }
-      const { updated, skipped } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook);
+      const { updated, skipped, leftOrigin } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin);
+      /* #4948 -- an out-of-date drawer: its Save did not change the row it was made on, so say so. */
+      if (leftOrigin) {
+        return { status: 404, body: { error: `"${voiceId}" now has another voice in this book, so it was not changed.` } };
+      }
       if (updated === 0 && skipped.length === 0) {
         if (typeof onlyBook === 'object') {
           return { status: 404, body: { error: `Character "${voiceId}" was not found in this book.` } };
@@ -1042,6 +1107,31 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     });
   }
 });
+
+/* #4948 -- the row of `bookDir` a PUT /override starts at: the character the request names (#6604;
+   with scope `book` that is its voice id). Without one that is there: the first row whose link id
+   is the voice id. None: the write has no origin. #6609 -- `voiceBefore`: the Qwen voice that
+   character had before the first change that has not reached the series, null for none; only the
+   page knows it. */
+async function overrideOrigin(
+  bookDir: string,
+  voiceId: string,
+  characterId: unknown,
+  voiceBefore: unknown,
+): Promise<WriteOrigin | undefined> {
+  const rows = (await readJson<CastJson>(castJsonPath(bookDir)))?.characters ?? [];
+  const named = rows.find((c) => c.id === characterId);
+  if (!named) {
+    const first = rows.find((c) => voiceLinkId(c, rows) === voiceId);
+    return first && { bookDir, characterId: first.id, guessed: true };
+  }
+  const origin: WriteOrigin = { bookDir, characterId: named.id };
+  if (voiceBefore === null) return { ...origin, voiceBefore };
+  if (typeof voiceBefore !== 'object') return origin;
+  const { voiceUuid, libraryUuid } = voiceBefore as { voiceUuid?: unknown; libraryUuid?: unknown };
+  const uuid = [libraryUuid, voiceUuid].find((u): u is string => typeof u === 'string' && !!u);
+  return { ...origin, voiceBefore: qwenStorageKey({ voiceId: named.voiceId, voiceUuid: uuid }, named.id) };
+}
 
 function parseOverrideField(
   value: unknown,
@@ -1151,13 +1241,12 @@ export async function forEachMatchingCastCharacter(
         if (!addressed(original, before)) continue;
         const next = mutate(original, onlyBookDir, borrowsVoiceLink(original, before));
         cast.characters[i] = next;
-        dirty = true;
+        /* #6609 -- a book none of whose rows changed is not rewritten. */
+        dirty ||= !isDeepStrictEqual(next, original);
         /* A `mutate` that deliberately declines a character (a clone-consent
            skip, e.g.) returns the SAME object by reference — that must NOT
            count as an update, or a caller reading `updated === 0` to detect
-           "every match was skipped" never sees it fire. `dirty` still tracks
-           whether ANY character was touched (an unchanged rewrite is a
-           harmless idempotent write, not worth a second flag). */
+           "every match was skipped" never sees it fire. */
         if (next !== original) updated += 1;
       }
       if (dirty) {
@@ -1217,7 +1306,7 @@ export async function forEachMatchingCastCharacter(
               if (!addressed(original, before)) continue;
               const next = mutate(original, dir, borrowsVoiceLink(original, before));
               cast.characters[i] = next;
-              dirty = true;
+              dirty ||= !isDeepStrictEqual(next, original);
               /* See the onlyBookDir branch above — a declined (same-reference)
                  mutate must not count as an update. */
               if (next !== original) bookUpdated += 1;
@@ -1307,12 +1396,21 @@ export async function applyOverrideToCastFiles(
      while the render ran) that is not the just-landed name is kept, decided here
      under the book's lock. Siblings keep the series propagation. */
   keepOwnSlot?: { bookDir: string; characterId: string },
+  /* #4948 -- the row the write starts at (a design job, the drawer's Save, the pick). A
+     row kept apart from it is neither scanned for a clone nor written, for every engine
+     and for a clear (series-voice-group.ts). #6609 -- for a Qwen voice, nor is a stranger to
+     it, or a row on another voice when it is linked and had one. Omit: every match, as
+     before. */
+  origin?: WriteOrigin,
 ): Promise<{
   updated: number;
   skipped: Array<{ bookDir: string; characterId: string; reason: string }>;
   keptOwnSlot?: true;
+  /** #4948 — the origin row itself was left on its other voice, not on the My voice named. */
+  leftOrigin?: true;
 }> {
   let keptOwnSlot = false;
+  let leftOrigin = false;
   const otherThanEngine = override === null ? undefined : override.engine;
   /* Which sentinel a caller gets right: forEachMatchingCastCharacter's own
      branch at voices.ts:809 only honours `onlyBookDir` when `seriesFilter`
@@ -1349,7 +1447,12 @@ export async function applyOverrideToCastFiles(
   /* #6409 -- is there a voice file under that name? Then a row with no uuid can only play it with
      the uuid: the render reads `qwen-<voiceUuid ?? voiceId>`, not the name. */
   const designedFile = !!designedUuid && existsSync(qwenVoicePtPath(override!.name));
-  if (await hasClonedSlotAmongMatches(voiceId, seriesFilter, otherThanEngine, onlyBook, separatedUuid)) {
+  /* #6456 -- `qwen-<uuid>` may name a My voices entry. Its uuid is never a row's `voiceUuid`: a row
+     takes the entry's whole slot instead, or nothing when the entry is a clone or cannot be read. */
+  const libraryName = await isLibraryVoiceUuidOnRecheck(designedUuid); // #6665
+  const entry = libraryName ? await readEntry(designedUuid!) : null;
+  const handedOn = entry && !isCloneEntry(entry) ? entry : undefined;
+  if (await hasClonedSlotAmongMatches(voiceId, seriesFilter, otherThanEngine, onlyBook, separatedUuid, origin)) {
     return {
       updated: 0,
       skipped: [{
@@ -1360,15 +1463,27 @@ export async function applyOverrideToCastFiles(
     };
   }
   const skipped: Array<{ bookDir: string; characterId: string; reason: string }> = [];
+  const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
+  const leftAlone = await leftAloneBySave(override?.engine, origin);
   const updated = await forEachMatchingCastCharacter(
     voiceId,
     seriesFilter,
     (original, dir, borrowed) => {
+      if (apart(original, dir) || leftAlone(original, dir)) return original;
+      const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
+      /* #4948 -- the drawer's Save of a My voices entry on a row that only follows a link: it has
+         no voice to be left on, so it takes the slot. */
+      const savedBare = saved && !!libraryName && !hasSlot(original);
+      /* #4948 -- the Save did not change the row it was made on. */
+      const passedOver = (): CastCharacter => {
+        if (saved && libraryName) leftOrigin = true;
+        return original;
+      };
       /* #6243 — a borrowing row takes a designed voice only under a name it renders from or
          already has. */
-      if (borrowed && override?.engine === 'qwen') {
+      if (borrowed && override?.engine === 'qwen' && !savedBare) {
         const ownNames = [qwenStorageKey(original, original.id), normaliseCastCharacter(original).overrideTtsVoices?.qwen?.name];
-        if (!ownNames.includes(override.name)) return original;
+        if (!ownNames.includes(override.name)) return passedOver();
       }
       if (
         keepOwnSlot &&
@@ -1404,20 +1519,29 @@ export async function applyOverrideToCastFiles(
          (library slot and no-uuid row included) is declined. */
       if (
         designedUuid &&
+        !savedBare &&
         original.voiceUuid !== designedUuid &&
         (separatedUuid ||
           (original.voiceUuid && !original.overrideTtsVoices?.qwen?.libraryUuid))
       ) {
-        return original;
+        return passedOver();
       }
       const cloned = override === null
         ? characterHasClonedSlot(original)
         : CLONE_ENGINE_LIST.some((e) => e !== override.engine && hasClonedProvenance(original, e));
       if (cloned) {
         skipped.push({ bookDir: singleBookDir ?? '(unknown)', characterId: voiceId, reason: 'already_cloned' });
-        return original; // unchanged — dirty=true still fires (harmless idempotent rewrite)
+        return original;
       }
       const normalised = normaliseCastCharacter(original);
+      const heldSlot = libraryName ? normalised.overrideTtsVoices?.qwen : undefined;
+      const holdsEntry = !!heldSlot && heldSlot.libraryUuid === designedUuid;
+      /* #6429 -- nor over a row that holds another cloned voice. */
+      if (libraryName && !holdsEntry && (!handedOn || hasClonedProvenance(normalised, 'qwen'))) return original;
+      /* #4948 -- naming a My voices entry is not a new design: another book's row on a
+         different My voice keeps it, with a uuid of its own too. */
+      const theirs = libraryName && !holdsEntry ? heldSlot?.libraryUuid : undefined;
+      if (theirs && origin && resolve(dir) !== resolve(origin.bookDir)) return original;
       const replacement: CastCharacter = { ...normalised };
       if (override === null) {
         delete replacement.overrideTtsVoices;
@@ -1448,9 +1572,21 @@ export async function applyOverrideToCastFiles(
            stock voice over a CLONED slot still renders the clone — the
            right fix is an explicit "unassign library voice" affordance,
            which is Task 24/25's scope, not this one. */
-        if (!hasClonedProvenance(normalised, override.engine)) {
+        /* #4948 -- a My voice slot written under its own name (`qwen-<libraryUuid>`, the
+           drawer's Save of it) is still that voice, so it stays one. Under a `qwen-<uuid>` name
+           it is replaced, and the render reads `qwen-<voiceUuid>`: the row takes that uuid in
+           this write, or none when the name is its own `voiceId` key. */
+        const myVoice = nextSlot.libraryUuid;
+        const keepsMyVoice =
+          override.engine === 'qwen' && !!myVoice && override.name === `qwen-${myVoice}`;
+        if (!hasClonedProvenance(normalised, override.engine) && !keepsMyVoice) {
           delete nextSlot.libraryUuid;
           delete nextSlot.provenance;
+          /* #6456 -- never an entry's uuid: a later design would write the entry's file. */
+          if (myVoice && designedUuid && !libraryName) {
+            if (designedUuid === (original.voiceId ?? original.id)) delete replacement.voiceUuid;
+            else replacement.voiceUuid = designedUuid;
+          }
         }
         map[override.engine] = nextSlot;
         replacement.overrideTtsVoices = map;
@@ -1467,11 +1603,26 @@ export async function applyOverrideToCastFiles(
          already folded it into the map. */
       delete replacement.overrideTtsVoice;
       /* #6409 -- a row with no uuid takes a name other than its own key's only with the uuid. Met
-         by voice id, a row with a voice of its own is left alone. */
-      if (designedFile && !original.voiceUuid && override!.name !== qwenStorageKey(original, original.id)) {
+         by voice id, a row with a voice of its own is left alone. #4948 -- after a design, a row
+         on a My voice is not: its replaced slot above needs the new name. */
+      if (
+        designedFile &&
+        !holdsEntry &&
+        !original.voiceUuid &&
+        (libraryName || !original.overrideTtsVoices?.qwen?.libraryUuid) &&
+        override!.name !== qwenStorageKey(original, original.id)
+      ) {
         const hasVoice = !!original.overrideTtsVoice || Object.keys(original.overrideTtsVoices ?? {}).length > 0;
-        if (hasVoice && typeof onlyBook !== 'object') return original;
-        replacement.voiceUuid = designedUuid;
+        if (hasVoice && typeof onlyBook !== 'object' && !savedBare) return passedOver();
+        if (!libraryName) replacement.voiceUuid = designedUuid;
+      }
+      if (libraryName) {
+        const qwen = replacement.overrideTtsVoices!.qwen!;
+        replacement.overrideTtsVoices!.qwen = {
+          ...qwen,
+          libraryUuid: designedUuid,
+          provenance: holdsEntry ? heldSlot!.provenance : handedOn!.provenance,
+        };
       }
       /* #6283 — a voice chosen for one row by its own id is that row's: a later
          write to the shared id must not overwrite it. */
@@ -1483,7 +1634,8 @@ export async function applyOverrideToCastFiles(
      this anyway so a future invocation refreshes /speakers cleanly if the
      sidecar was bounced in between. Cheap and side-effect free. */
   if (updated > 0) invalidateBaseVoiceCache();
-  return { updated, skipped, ...(keptOwnSlot ? { keptOwnSlot: true as const } : {}) };
+  return { updated, skipped, ...(keptOwnSlot ? { keptOwnSlot: true as const } : {}),
+    ...(leftOrigin ? { leftOrigin: true as const } : {}) };
 }
 
 /* Set or clear the per-character Qwen quality tier (ttsModelKey) across every

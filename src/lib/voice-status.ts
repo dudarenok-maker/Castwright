@@ -76,12 +76,16 @@ export function countMissingVariants(
   c: Character,
   usedEmotions: Set<string> | undefined,
 ): number {
-  if (!usedEmotions || usedEmotions.size === 0) return 0;
+  if (!usedEmotions || usedEmotions.size === 0 || onMyVoice(c)) return 0;
   const designed = new Set(Object.keys(c.overrideTtsVoices?.qwen?.variants ?? {}));
   let n = 0;
   for (const e of usedEmotions) if (!designed.has(e)) n += 1;
   return n;
 }
+
+/** #4948: a voice from My voices, on which the server refuses emotion variants, also when a link
+    gave it to the row (#6867). */
+export const onMyVoice = (c: Character): boolean => !!c.overrideTtsVoices?.qwen?.libraryUuid;
 
 export const hasOwnDesign = (c: Character): boolean =>
   !!(c.overrideTtsVoices?.qwen?.name || c.overrideTtsVoices?.qwen?.libraryUuid);

@@ -7,9 +7,9 @@
    `api.sampleLibraryVoice`), and a quiet provenance marker. Tag/pin edits
    dispatch the Task 13 `patchEntry` thunk directly — it's optimistic, so the
    slice applies the patch to the matching entry immediately. Assign/Edit are
-   left to the parent via callback props: Task 16 wires the assign-to-
-   character picker onto `onAssign`; `MyVoicesSection` wires `onEdit` to open
-   `RedesignLibraryVoiceModal`. */
+   left to the parent via callback props: `MyVoicesSection` wires `onAssign`
+   to the assign-to-character picker (#4948); `MyVoicesSection` wires `onEdit` to open
+   `RedesignLibraryVoiceModal`, and `onDelete` to the Delete window (#6857). */
 
 import { useState } from 'react';
 import { useAppDispatch, useAppSelector } from '../../store';
@@ -26,6 +26,7 @@ interface Props {
   entry: VoiceLibraryEntry;
   onAssign?: (entry: VoiceLibraryEntry) => void;
   onEdit?: (entry: VoiceLibraryEntry) => void;
+  onDelete?: (entry: VoiceLibraryEntry) => void;
 }
 
 type EngineStatus = 'ready' | 'deriving' | 'stale' | 'failed';
@@ -123,7 +124,19 @@ export function deriveClonedVoiceState(entry: VoiceLibraryEntry): ClonedVoiceSta
 
 const CLONED_EDIT_HINT = "A cloned voice can't be redesigned. To use a different recording, clone a new voice.";
 
-export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
+/* #4948 — why Assign is locked, or null. A linked copy borrows its original's
+   recording, so it has none of its own and can still be assigned. */
+function assignLockedHint(entry: VoiceLibraryEntry): string | null {
+  if (entry.consent?.revokedAt) {
+    return "Consent for this voice has been withdrawn, so it can't be assigned.";
+  }
+  if (entry.provenance === 'cloned' && !entry.master && !entry.clonedFrom) {
+    return "This cloned voice has no recording, so it can't be assigned. Clone the voice again to use it.";
+  }
+  return null;
+}
+
+export function VoiceLibraryCard({ entry, onAssign, onEdit, onDelete }: Props) {
   const dispatch = useAppDispatch();
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
   const playback = useSamplePlayback();
@@ -141,6 +154,8 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
      (still focusable) and the reason is a visible line, not a hover tooltip. */
   const editLocked = entry.provenance === 'cloned';
   const editHintId = `voice-library-edit-hint-${entry.voiceUuid}`;
+  const assignHint = assignLockedHint(entry);
+  const assignHintId = `voice-library-assign-hint-${entry.voiceUuid}`;
   const playing = playback.isPlaying && !!sampleUrl && playback.currentUrl === sampleUrl;
 
   function addTag() {
@@ -230,7 +245,7 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
           aria-label={entry.pinned ? 'Unpin voice' : 'Pin voice'}
           aria-pressed={entry.pinned}
           data-testid={`voice-library-pin-${entry.voiceUuid}`}
-          className={`w-8 h-8 grid place-items-center rounded-full transition-colors shrink-0 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 ${entry.pinned ? 'bg-peach text-ink' : 'text-ink/30 hover:text-ink hover:bg-ink/6'}`}
+          className={`w-8 h-8 grid place-items-center rounded-full transition-colors shrink-0 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 ${entry.pinned ? 'bg-peach text-on-peach' : 'text-ink/30 hover:text-ink hover:bg-ink/6'}`}
         >
           <IconStar className="w-4 h-4" />
         </button>
@@ -289,7 +304,7 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
         />
       </div>
 
-      <div className="flex items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-2 pt-1">
         <button
           type="button"
           onClick={() => void playSample()}
@@ -322,9 +337,11 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
         {onAssign && (
           <button
             type="button"
-            onClick={() => onAssign(entry)}
+            onClick={assignHint ? undefined : () => onAssign(entry)}
+            aria-disabled={assignHint ? true : undefined}
+            aria-describedby={assignHint ? assignHintId : undefined}
             data-testid={`voice-library-assign-${entry.voiceUuid}`}
-            className="ml-auto px-3 py-1.5 rounded-full text-xs font-semibold text-ink/70 hover:text-ink hover:bg-ink/6 transition-colors min-h-[44px] fine-pointer:min-h-0"
+            className={`ml-auto px-3 py-1.5 rounded-full text-xs font-semibold transition-colors min-h-[44px] fine-pointer:min-h-0 ${assignHint ? 'text-ink/30 cursor-not-allowed' : 'text-ink/70 hover:text-ink hover:bg-ink/6'}`}
           >
             Assign
           </button>
@@ -339,6 +356,17 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
             Revoke
           </button>
         )}
+        {onDelete && (
+          <button
+            type="button"
+            onClick={() => onDelete(entry)}
+            aria-label={`Delete ${entry.name}`}
+            data-testid={`voice-library-delete-${entry.voiceUuid}`}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold text-red-600/90 hover:bg-red-600/10 transition-colors min-h-[44px] fine-pointer:min-h-0 ${onAssign || entry.provenance === 'cloned' ? '' : 'ml-auto'}`}
+          >
+            Delete
+          </button>
+        )}
       </div>
       {onEdit && editLocked && (
         <p
@@ -347,6 +375,11 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
           className="text-[11px] text-ink/60"
         >
           {CLONED_EDIT_HINT}
+        </p>
+      )}
+      {onAssign && assignHint && (
+        <p id={assignHintId} data-testid={assignHintId} className="text-[11px] text-ink/60">
+          {assignHint}
         </p>
       )}
       {sampleError && (

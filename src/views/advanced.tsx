@@ -671,13 +671,13 @@ export function AdvancedView() {
                         daemon.
                       </p>
                       {gpuSplit && gpuSplit.dataUnavailable && (
-                        <p className="text-xs text-slate-600 mb-1">
+                        <p className="text-xs text-ink/60 mb-1">
                           Can't determine GPU split status — your driver doesn't expose per-process GPU
                           memory. Run{' '}
-                          <code className="text-slate-700 font-mono">nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv</code> to
-                          check if <code className="text-slate-700 font-mono">used_memory</code> shows{' '}
-                          <code className="text-slate-700 font-mono">[N/A]</code> or{' '}
-                          <code className="text-slate-700 font-mono">[Not Supported]</code>.
+                          <code className="text-ink/80 font-mono">nvidia-smi --query-compute-apps=gpu_uuid,pid,process_name,used_memory --format=csv</code> to
+                          check if <code className="text-ink/80 font-mono">used_memory</code> shows{' '}
+                          <code className="text-ink/80 font-mono">[N/A]</code> or{' '}
+                          <code className="text-ink/80 font-mono">[Not Supported]</code>.
                         </p>
                       )}
                       {gpuSplit &&

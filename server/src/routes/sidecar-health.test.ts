@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { sidecarHealthRouter } from './sidecar-health.js';
+import { registerWhisperInstall, WhisperInstallBootstrap } from '../tts/whisper-install-bootstrap.js';
 import { _resetUserSettingsCache, getLastKnownCoquiInstallState } from '../workspace/user-settings.js';
 import {
   getLastKnownCoquiVersion,
@@ -977,6 +978,21 @@ describe('POST /api/sidecar/load', () => {
     );
   });
 
+  it('#6417: tells withCapacityRetry which Qwen tier the /load is for, and no tier for another engine', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ status: 'ready' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    for (const body of [{ engine: 'qwen', model: '1.7b' }, { engine: 'qwen' }, { engine: 'coqui' }]) {
+      await request(makeApp()).post('/api/sidecar/load').send(body);
+    }
+
+    expect(mockWithCapacityRetry.mock.calls.map((c) => c[1].qwenTier)).toEqual(['1.7b', '0.6b', undefined]);
+  });
+
   it('a doPost that returns a noCapacity 503 once then ok succeeds after the (simulated) evict/retry', async () => {
     let calls = 0;
     fetchMock.mockImplementation(async () => {
@@ -1197,6 +1213,18 @@ describe('POST /api/sidecar/restart', () => {
     expect(res.body.ok).toBe(false);
     expect(res.body.error).toMatch(/held down/i);
     expect(res.body.error).not.toMatch(/will spawn shortly/);
+  });
+
+  it('names the RAM limit, not the device assignment, when that limit caused the trip (#6775)', async () => {
+    (supervisorMod.getActiveSupervisor as ReturnType<typeof vi.fn>).mockReturnValue({
+      current: () => null,
+      tripEvent: () => ({ card: null, residentEngines: [], ramLimit: true }),
+    });
+    const res = await request(makeApp()).post('/api/sidecar/restart');
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/held down/i);
+    expect(res.body.error).toMatch(/RAM limit.*SIDECAR_RESTART_MB.*-1/);
+    expect(res.body.error).not.toMatch(/device assignment/);
   });
 
   it('kills the current child and returns ok:true once /health responds', async () => {
@@ -2082,5 +2110,116 @@ describe('GET /api/sidecar/health — coquiExtras notice (#4961)', () => {
     );
     const res = await request(makeApp()).get('/api/sidecar/health');
     expect(res.body).not.toHaveProperty('coquiExtras');
+  });
+});
+
+describe('GET /api/sidecar/health — ttsDown once the supervisor has given up (#6426)', () => {
+  const stubSupervisor = (exhausted: boolean, trip: unknown = null) =>
+    vi.mocked(supervisorMod.getActiveSupervisor).mockReturnValue({
+      exhaustedEvent: () => exhausted,
+      tripEvent: () => trip,
+    } as unknown as ReturnType<typeof supervisorMod.getActiveSupervisor>);
+  const unreachable = () => fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+  const reachable = () =>
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+  afterEach(() => {
+    vi.mocked(supervisorMod.getActiveSupervisor).mockReturnValue(null);
+  });
+
+  it('sets ttsDown when the respawn budget is spent and the sidecar is unreachable', async () => {
+    stubSupervisor(true);
+    unreachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).toMatchObject({ status: 'unreachable', ttsDown: true });
+    expect(res.body).not.toHaveProperty('ttsTripped');
+  });
+
+  it('sets ttsDown when a code-43 trip holds the unreachable sidecar down', async () => {
+    stubSupervisor(false, { kind: 'trip' });
+    unreachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).toMatchObject({ ttsDown: true, ttsTripped: true });
+  });
+
+  it('sets ttsRamLimit only for a trip the RAM limit caused (#6775)', async () => {
+    unreachable();
+    stubSupervisor(false, { ramLimit: true });
+    let res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).toMatchObject({ ttsDown: true, ttsTripped: true, ttsRamLimit: true });
+    stubSupervisor(false, { kind: 'trip' });
+    res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).not.toHaveProperty('ttsRamLimit');
+  });
+
+  it('omits ttsDown when given up but the sidecar answers', async () => {
+    stubSupervisor(true);
+    reachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body.status).toBe('reachable');
+    expect(res.body).not.toHaveProperty('ttsDown');
+  });
+
+  it('omits ttsDown when unreachable but the supervisor is still trying', async () => {
+    stubSupervisor(false);
+    unreachable();
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body).not.toHaveProperty('ttsDown');
+  });
+});
+
+describe('GET /api/sidecar/health — whisperGpu (#6319)', () => {
+  beforeEach(() => {
+    vi.stubEnv('ASR_DEVICE', 'cuda');
+    registerWhisperInstall(
+      new WhisperInstallBootstrap({
+        repoRoot: '/repo',
+        detectFn: () => 'ready',
+        gpuLibraryFn: () => 'missing',
+      }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const health = async (body: Record<string, unknown>) => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }));
+    return (await request(makeApp()).get('/api/sidecar/health')).body;
+  };
+
+  it.each([
+    ['false', { asr_gpu_ready: false }],
+    ['null', { asr_gpu_ready: null }],
+    ['absent (an older sidecar)', {}],
+  ])('says the library is missing, asr_gpu_ready %s', async (_name, body) => {
+    expect((await health(body)).whisperGpu).toEqual({
+      status: 'missing',
+      message:
+        'Whisper is set to run on the graphics card, but it needs one more download (about 600 MB). Until then it runs on the CPU.',
+    });
+  });
+
+  it('says nothing while the voice engine runs Whisper on the card', async () => {
+    const res = await health({ asr_gpu_ready: true });
+    expect(res.status).toBe('reachable');
+    expect(res).not.toHaveProperty('whisperGpu');
+  });
+
+  it('says nothing with Whisper on the CPU', async () => {
+    vi.stubEnv('ASR_DEVICE', 'cpu');
+    expect(await health({ asr_gpu_ready: null })).not.toHaveProperty('whisperGpu');
+  });
+
+  it('is attached when the voice engine is not up', async () => {
+    fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+    const res = await request(makeApp()).get('/api/sidecar/health');
+    expect(res.body.status).toBe('unreachable');
+    expect(res.body.whisperGpu?.status).toBe('missing');
   });
 });

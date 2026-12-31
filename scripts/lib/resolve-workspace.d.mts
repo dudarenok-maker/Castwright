@@ -18,3 +18,4 @@ export function resolveWorkspaceRoot(opts?: {
   home?: string;
   envFilePath?: string;
 }): string;
+export function analysisCacheDirIn(workspaceRoot: string): string;

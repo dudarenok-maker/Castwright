@@ -15,7 +15,9 @@ import {
   WhisperInstallBootstrap,
   type WhisperInstallJobStatus,
   type WhisperInstallOptions,
+  getWhisperInstall,
 } from '../tts/whisper-install-bootstrap.js';
+import { registerVenvBootstrap, withBootInRuntime } from '../tts/venv-bootstrap.js';
 import type { WhisperInstallState } from '../tts/whisper-install-detect.js';
 import { _setUserSettingsCacheForTest, _resetUserSettingsCache } from '../workspace/user-settings.js';
 
@@ -63,7 +65,7 @@ describe('GET /api/whisper/detect', () => {
       new WhisperInstallBootstrap({ repoRoot: '/repo', detectFn: () => 'ready', ...OFFLINE }),
     );
     const res = await request(makeApp()).get('/api/whisper/detect');
-    expect(res.body).toEqual({ state: 'ready', installed: true });
+    expect(res.body).toEqual({ state: 'ready', installed: true, gpuLibrary: 'not-needed' });
   });
 
   it('reports not-installed as installed:false', async () => {
@@ -71,7 +73,7 @@ describe('GET /api/whisper/detect', () => {
       new WhisperInstallBootstrap({ repoRoot: '/repo', detectFn: () => 'not-installed', ...OFFLINE }),
     );
     const res = await request(makeApp()).get('/api/whisper/detect');
-    expect(res.body).toEqual({ state: 'not-installed', installed: false });
+    expect(res.body).toEqual({ state: 'not-installed', installed: false, gpuLibrary: 'not-needed' });
   });
 });
 
@@ -189,5 +191,76 @@ describe('POST /api/whisper/install/:id/recheck', () => {
     cur = 'ready';
     const res = await request(app).post(`/api/whisper/install/${start.body.id}/recheck`);
     expect(res.body.status).toBe('installed');
+  });
+});
+
+/* #6319 — a runtime job and a Whisper install never work in the runtime at once. */
+describe('POST /api/whisper/install while the runtime is being worked on', () => {
+  const SENTENCE = 'The voice engine runtime is being updated. Try again in a few minutes.';
+
+  afterEach(() => {
+    registerVenvBootstrap({ getRunningJob: () => null } as never);
+  });
+
+  function setUp() {
+    let spawned = 0;
+    const b = new WhisperInstallBootstrap({
+      repoRoot: '/repo',
+      detectFn: () => 'not-installed',
+      spawnFn: () => {
+        spawned++;
+        const child = new EventEmitter() as EventEmitter & {
+          stdout: EventEmitter;
+          stderr: EventEmitter;
+        };
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        return child as never;
+      },
+      ...OFFLINE,
+    });
+    setWhisperInstallBootstrap(b);
+    return { b, app: makeApp(), spawned: () => spawned };
+  }
+
+  it('409s while a runtime job runs', async () => {
+    const { b, app, spawned } = setUp();
+    registerVenvBootstrap({ getRunningJob: () => ({ id: '1' }) } as never);
+    const res = await request(app).post('/api/whisper/install');
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: SENTENCE });
+    expect(b.getActiveJob()).toBeNull();
+    expect(spawned()).toBe(0);
+  });
+
+  it('409s while boot works in the runtime', async () => {
+    const { b, app } = setUp();
+    await withBootInRuntime(async () => {
+      const res = await request(app).post('/api/whisper/install');
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: SENTENCE });
+    });
+    expect(b.getActiveJob()).toBeNull();
+  });
+
+  it('still answers with the Whisper job that is already running', async () => {
+    const { app } = setUp();
+    const first = await request(app).post('/api/whisper/install');
+    registerVenvBootstrap({ getRunningJob: () => ({ id: '1' }) } as never);
+    const again = await request(app).post('/api/whisper/install');
+    expect(again.status).toBe(202);
+    expect(again.body.id).toBe(first.body.id);
+  });
+});
+
+describe('the registered instance', () => {
+  it('is the one behind the routes, also after the test setter and reset', () => {
+    const original = getWhisperInstall();
+    expect(original).toBeInstanceOf(WhisperInstallBootstrap);
+    const b = new WhisperInstallBootstrap({ repoRoot: '/repo', detectFn: () => 'ready', ...OFFLINE });
+    setWhisperInstallBootstrap(b);
+    expect(getWhisperInstall()).toBe(b);
+    _resetWhisperInstallBootstrap();
+    expect(getWhisperInstall()).toBe(original);
   });
 });

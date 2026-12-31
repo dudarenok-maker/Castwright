@@ -113,6 +113,12 @@ export function resolveWorkspaceRoot({
   return resolveServerWorkspaceRoot({ env, ...rest });
 }
 
+/* The server's analysisCacheDir() (server/src/workspace/paths.ts) for a
+   resolved workspace (#6599). */
+export function analysisCacheDirIn(workspaceRoot) {
+  return join(workspaceRoot, '.analysis-cache');
+}
+
 if (isDirectlyInvoked(import.meta.url)) {
   const argv = process.argv.slice(2);
   const arg = (name) => {

@@ -2,7 +2,7 @@
    (`hasWrappedLines`) and joining them (`joinWrappedLines`). Pure. Rule, limits and
    figures: plan 298, "Revision 2026-12-26: joining wrapped lines (#6301)". */
 
-import { AUDIO_TAGS } from '../parsers/audio-tags.js';
+import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 import { isRealCloser, repairMisprintedClosers } from './dialogue-structure/parser.js';
 import {
   isPunctuatedCloser,
@@ -12,33 +12,37 @@ import {
 } from './dialogue-structure/straight-single.js';
 import type { LanguageConventions } from './dialogue-structure/types.js';
 
-const TAG_RE = new RegExp(`\\[(?:${AUDIO_TAGS.join('|')})\\]\\s*`, 'gi');
 /* A line whose last mark ends a sentence or a quotation. */
-const ENDED_RE = /[.!?…"”'’»)\]][*_]*$/u;
+const ENDED_RE = /[.!?…"”'’»)\]。！？」』）】》][*_]*$/u;
+/* #6682 — `“` and `«` close German dialogue (`„…“`, `»…«`). In English `“` opens a
+   quotation, so they count for German only. */
+const GERMAN_CLOSER_RE = /[“«][*_]*$/u;
+const isEnded = (line: string, ended: RegExp, language: string | undefined): boolean =>
+  ended.test(line) || (language === 'de' && GERMAN_CLOSER_RE.test(line));
 /* A line whose first letter, behind any marks, is lowercase. */
 const CARRIES_ON_RE = /^[\s\p{Ps}\p{Pi}\p{Pd}"'*_….]*\p{Ll}/u;
 
 /** Whether a chapter body has line breaks inside its paragraphs (PDF,
     hard-wrapped text). A unit would end at each, so such a chapter runs
-    full text unless its lines are joined first (`joinForUnits`). Two signs,
+    full text unless its lines are joined first (`joinWrappedLines`). Two signs,
     either is enough, both only after an unended line: the next one starts
     lowercase, or (with no blank line between) most lines do this whatever
     follows. Calibrated in plan 298, "Wrapped text". */
-export function hasWrappedLines(body: string): boolean {
+export function hasWrappedLines(body: string, language?: string): boolean {
   let pairs = 0;
   let lowercase = 0;
   let adjacent = 0;
   let previous = '';
   let blank = false;
   for (const raw of body.split('\n')) {
-    const line = raw.replace(TAG_RE, '').trim();
+    const line = stripAudioTagsKeepingLines(raw).trim();
     if (!line) {
       blank = true;
       continue;
     }
     if (previous) {
       pairs++;
-      if (!ENDED_RE.test(previous)) {
+      if (!isEnded(previous, ENDED_RE, language)) {
         if (CARRIES_ON_RE.test(line)) lowercase++;
         if (!blank) adjacent++;
       }
@@ -70,6 +74,13 @@ const OPENS_STRAIGHT_RE = /^[\s\p{Ps}\p{Pd}*_….]*['‘]/u;
 const LEADS_IN_RE = /[:—–-]$/u;
 const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 const CAPITAL_START_RE = /^\P{L}*\p{Lu}/u;
+/* Markdown block marks, read from the text whatever the format. A heading or a table row
+   starts afresh, and a heading or a whole table row also ends there. */
+const STARTS_BLOCK_RE = /^(?:#{1,6}\s|\|)/;
+/* A list mark. A mark that repeats (`* * *`, `- - -`) is a scene break or an omission.
+   A number has two digits at most, so that a year is not one. */
+const LIST_ITEM_RE = /^(?:([-*+])\s(?!\s*\1(?:\s|$))|\d{1,2}[.)]\s)/;
+const ENDS_BLOCK_RE = /^(?:#{1,6}\s|\|.*\|$)/;
 
 interface Line {
   text: string;
@@ -90,7 +101,7 @@ function linesOf(body: string): Line[] {
     }
     out.push({
       text,
-      bare: text.replace(TAG_RE, '').replace(/\s+/g, ' '),
+      bare: stripAudioTagsKeepingLines(text).replace(/\s+/g, ' '),
       indent: raw.length - raw.trimStart().length,
       blankBefore,
     });
@@ -257,15 +268,28 @@ export function joinWrappedLines(
   const straightSingle = english && usesStraightSingleQuotes(body);
   const opensSingle = straightSingle ? OPENS_STRAIGHT_RE : OPENS_SINGLE_RE;
   let open: Quote[] = [];
+  /* A list mark opens an item after a finished line or a lead-in, or inside a list. In the
+     middle of a sentence it is a spaced dash or a number the wrap put first. */
+  let inList = false;
   const parts: string[] = [];
   breaks.forEach((b, i) => {
     open = quotesOpenAfter(open, b.line.bare, straightSingle);
+    const item =
+      LIST_ITEM_RE.test(b.next.bare) &&
+      WORD_CHAR_RE.test(b.next.bare) &&
+      (inList || b.ended || LEADS_IN_RE.test(b.line.bare) || LIST_ITEM_RE.test(b.line.bare));
+    inList = item || (inList && !b.next.blankBefore);
     const join = ((): boolean => {
       if (furniture[i] || furniture[i + 1]) return false;
+      if (item || ENDS_BLOCK_RE.test(b.line.bare) || STARTS_BLOCK_RE.test(b.next.bare)) {
+        return false;
+      }
       if (!WORD_CHAR_RE.test(b.line.bare) || !WORD_CHAR_RE.test(b.next.bare)) return false;
       if (!b.full) return false;
       if (blankBetween && b.next.blankBefore) return !b.ended && b.lowercase;
-      if (b.next.indent > b.line.indent + 1) return false;
+      /* An indent starts a paragraph, except under a list item that stops mid-sentence. */
+      const hangs = LIST_ITEM_RE.test(b.line.bare) && !b.ended && b.lowercase;
+      if (b.next.indent > b.line.indent + 1 && !hangs) return false;
       if (!b.ended && b.lowercase) return true;
       if (blankBetween) return true;
       const leadsIn = LEADS_IN_RE.test(b.line.bare);
@@ -284,7 +308,7 @@ export function joinWrappedLines(
   return hasWrappedLines(text.replaceAll('\n\n', '\n')) ? { reason: 'still-wrapped' } : { text };
 }
 
-/* `ENDED_RE` and the full stops and closing marks of Chinese and Japanese. */
+/* `ENDED_RE` and the full-width closing square bracket. */
 const ENDED_ANY_RE = /[.!?…”"'’»)\]。！？」』）］】][*_]*$/u;
 const MIN_UNENDED = 8;
 const MIN_AT_COLUMN = 0.6;
@@ -292,12 +316,15 @@ const MIN_AT_COLUMN = 0.6;
 /** Whether the unended lines of a chapter stop because the column was full, so that
     their breaks are wraps. `hasWrappedLines` alone does not say so: it is also true for
     many chapters with whole paragraphs, whose unended lines have every length. */
-export function breaksAreWraps(body: string): boolean {
+export function breaksAreWraps(body: string, language?: string): boolean {
   const lines = linesOf(body);
   const lengths = lines.map((l) => l.bare.length).sort((a, b) => a - b);
   const column = lengths[Math.floor(0.95 * (lengths.length - 1))] ?? 0;
   const unended = lines.filter(
-    (l, i) => i + 1 < lines.length && !lines[i + 1].blankBefore && !ENDED_ANY_RE.test(l.bare),
+    (l, i) =>
+      i + 1 < lines.length &&
+      !lines[i + 1].blankBefore &&
+      !isEnded(l.bare, ENDED_ANY_RE, language),
   );
   return (
     unended.length >= MIN_UNENDED &&
@@ -306,7 +333,7 @@ export function breaksAreWraps(body: string): boolean {
 }
 
 /** The one text a chapter's dialogue structure is read from. Every offset taken from it
-    belongs to `body` here, never to the stored body.
+    belongs to `body` here, never to the stored body. It holds no voice tags (#6708).
 
     `wrapped` means that lines still break inside paragraphs. A quotation that runs over
     a line end has no closing mark on its line and is not found, so finding none does not
@@ -314,13 +341,14 @@ export function breaksAreWraps(body: string): boolean {
     A chapter that is not joined counts as wrapped only when `breaksAreWraps` agrees, so
     that whole paragraphs keep every correction. */
 export function structureText(
-  body: string,
+  storedBody: string,
   conventions: LanguageConventions,
 ): { body: string; wrapped: boolean } {
-  if (!hasWrappedLines(body)) return { body, wrapped: false };
+  const body = stripAudioTagsKeepingLines(storedBody);
+  if (!hasWrappedLines(body, conventions.language)) return { body, wrapped: false };
   if (conventions.language === 'en') {
     const joined = joinWrappedLines(body, conventions);
     if ('text' in joined) return { body: joined.text, wrapped: false };
   }
-  return { body, wrapped: breaksAreWraps(body) };
+  return { body, wrapped: breaksAreWraps(body, conventions.language) };
 }

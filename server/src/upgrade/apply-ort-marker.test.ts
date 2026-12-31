@@ -4,7 +4,7 @@
    marker-write ordering is exercised. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,6 +18,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 import { execSync } from 'node:child_process';
 import { applyUpgrade, createApplySteps } from './apply.js';
 import { installCandidatePlanner } from './test-support/candidate-fixture.js';
+import { fakeOrtVenv } from '../tts/test-support/fake-ort-venv.js';
 
 const ORIGINAL_ACCELERATOR = process.env.ACCELERATOR;
 
@@ -229,17 +230,67 @@ describe('pipInstall ORT marker wiring', () => {
     expect(checks[0]).toMatch(/python(\.exe)? -c import onnxruntime/);
   });
 
-  it('on nvidia installs the overlay torch pins from the CUDA index BEFORE the overlay -r', async () => {
+  const NVIDIA_PREINSTALL =
+    'pip -m pip install --no-cache-dir torch==2.14.1+cu132 torchaudio==2.11.1+cu132 ' +
+    'nvidia-cudnn-cu13==9.24.0.43 nvidia-cublas==13.4.1.3 nvidia-cufft==12.2.0.57 ' +
+    'nvidia-cuda-runtime==13.2.86 nvidia-cuda-nvrtc==13.2.86 nvidia-nvjitlink==13.2.86 ' +
+    '--index-url https://download.pytorch.org/whl/cu132';
+
+  // loadPlanner runs assertPlansUnderstood, so this also shows the plan is accepted.
+  it('on nvidia installs torch and the CUDA libraries in one call BEFORE the overlay -r (#6319)', async () => {
     const h = harness('nvidia');
     await h.steps.loadPlanner(h.rel);
     await h.steps.pipInstall(h.rel);
-    const idx = h.calls.findIndex((c) => c.includes('--index-url'));
+    expect(h.calls.filter((c) => c.includes('--index-url'))).toEqual([NVIDIA_PREINSTALL]);
     const overlay = h.calls.findIndex((c) => c.includes('install -r '));
-    expect(idx).toBeGreaterThan(-1);
-    expect(overlay).toBeGreaterThan(idx);
-    expect(h.calls[idx]).toMatch(
-      /^pip -m pip install torch==2\.11\.0 torchaudio==2\.11\.0 --index-url https:\/\/download\.pytorch\.org\/whl\/cu128$/,
+    expect(overlay).toBeGreaterThan(h.calls.indexOf(NVIDIA_PREINSTALL));
+  });
+
+  it('on nvidia, when the pre-install fails no other pip call runs (#6319)', async () => {
+    const h = harness('nvidia');
+    h.deps.run.mockImplementation(async (_py: string, args: string[]) => {
+      h.calls.push(`pip ${args.join(' ')}`);
+      throw new Error('no network');
+    });
+    await h.steps.loadPlanner(h.rel);
+    await expect(h.steps.pipInstall(h.rel)).rejects.toThrow('no network');
+    expect(h.calls.filter((c) => c.startsWith('pip '))).toEqual([NVIDIA_PREINSTALL]);
+  });
+
+  const SWAP = 'pip -m pip install --force-reinstall --no-deps onnxruntime-gpu>=1.32,<1.33';
+
+  it('on nvidia swaps to the 1.32 wheel and installs the six libraries (#6319)', async () => {
+    const h = harness('nvidia');
+    await h.steps.loadPlanner(h.rel);
+    await h.steps.pipInstall(h.rel);
+    const overlay = h.calls.findIndex((c) => c.includes('install -r '));
+    expect(h.calls.slice(overlay + 1)).toEqual([
+      SWAP,
+      'pip -m pip uninstall -y onnxruntime',
+      SWAP,
+      'pip -m pip install nvidia-cudnn-cu13==9.24.0.43 nvidia-cublas==13.4.1.3 nvidia-cufft==12.2.0.57 ' +
+        'nvidia-cuda-runtime==13.2.86 nvidia-cuda-nvrtc==13.2.86 nvidia-nvjitlink==13.2.86',
+      'marker:write',
+    ]);
+  });
+
+  it('completes the RECORD of the GPU wheel before the first pip call (#6319)', async () => {
+    const h = harness('nvidia');
+    const venvDir = fakeOrtVenv();
+    rels.push(venvDir);
+    const record = join(venvDir, 'Lib', 'site-packages', 'onnxruntime_gpu-1.32.0.dist-info', 'RECORD');
+    writeFileSync(record, '');
+    const seen: string[] = [];
+    h.deps.run.mockImplementation(async () => {
+      seen.push(readFileSync(record, 'utf8'));
+    });
+    const steps = createApplySteps(
+      { venvDir, log: () => {} },
+      { run: h.deps.run, markerWrite: h.deps.markerWrite, ortLoads: h.deps.ortLoads },
     );
+    await steps.loadPlanner(h.rel);
+    await steps.pipInstall(h.rel);
+    expect(seen[0]).toBe('onnxruntime_gpu-1.32.0.dist-info/INSTALLER,,\n');
   });
 
   // The cpu recipe differs by platform (linux pre-installs from the cpu index),

@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
@@ -500,30 +500,42 @@ describe('an emotion variant designed after a cast save copied the linked voice 
   const sad = { name: 'qwen-eliza__sad' };
   const modelKey = 'qwen3-tts-0.6b';
   /* Each returns the rows that its answer carries. */
-  const DESIGNS: Record<string, (url: string) => Promise<Row[] | undefined>> = {
-    'the design route': async (url) => {
+  const DESIGNS: Record<string, (url: string, refused?: unknown) => Promise<Row[] | undefined>> = {
+    'the design route': async (url, refused) => {
       const res = await request(app)
         .post(`${url}/cast/eliza/design-voice`)
         .send({ sampleVoiceId: 'eliza', modelKey, emotion: 'sad' });
+      if (refused) return void expect([res.status, res.body.error]).toEqual([409, refused]);
       expect(res.body.error).toBeUndefined();
       return res.body.castVoices;
     },
-    'the full-cast job': async (url) => {
+    'the full-cast job': async (url, refused) => {
       const res = await request(app)
         .post(`${url}/cast/design`)
         .send({ characterIds: [], modelKey, scope: 'variants', variantTasks: [{ characterId: 'eliza', emotions: ['sad'] }] });
       const events = res.text.split('\n').flatMap((l) => (l.startsWith('data: ') ? [JSON.parse(l.slice(6))] : []));
       const designed = events.find((e) => e.type === 'variant_designed');
+      if (refused) {
+        expect(designed).toBeUndefined();
+        return void expect(events.find((e) => e.type === 'character_failed')?.errorReason).toEqual(refused);
+      }
       expect(designed).toBeDefined();
       return designed.castVoices;
     },
   };
   /** Open, save a cast edit, design the variant: the rows the tab holds then. */
-  const designed = async (S: string, how: string, source: Row): Promise<Row[]> => {
+  const designed = async (S: string, how: string, source: Row, refused?: unknown): Promise<Row[]> => {
+    const { qwenVoicePtPath } = await import('../workspace/paths.js');
+    mkdirSync(dirname(qwenVoicePtPath('qwen-eliza')), { recursive: true });
+    writeFileSync(qwenVoicePtPath('qwen-eliza'), 'base'); // the voice the emotion is made from (#6821)
     writeBook(S, 'Source', [eliza({ voiceId: 'eliza', voiceStyle: 'a calm alto', ...source })]);
     writeBook(S, 'Later', [eliza(link(S, 'Source'))]);
     const rows = await save(S, 'Later', (await openBook(S, 'Later')).map((r) => ({ ...r, name: 'Eliza B.' })));
-    const castVoices = await DESIGNS[how](`/api/books/${idOf(S, 'Later')}`);
+    const castVoices = await DESIGNS[how](`/api/books/${idOf(S, 'Later')}`, refused);
+    if (refused) {
+      expect(onDisk(S, 'Later')[0].overrideTtsVoices.qwen.variants).toBeUndefined();
+      return rows;
+    }
     expect(onDisk(S, 'Later')[0].overrideTtsVoices.qwen.variants).toEqual({ sad });
     return reduce(
       withSavedVoices(rows, rows, castVoices),
@@ -545,10 +557,19 @@ describe('an emotion variant designed after a cast save copied the linked voice 
     expect(onDisk(S, 'Later')[0].overrideTtsVoices.qwen).toEqual({ ...qwen, variants: { sad } });
   });
 
-  it.each(Object.keys(DESIGNS))('%s: the next cast save keeps the Coqui voice', async (how) => {
-    const S = `coqui-variant-${Object.keys(DESIGNS).indexOf(how)}`;
-    const source: Row = { ...SOURCES['a My voices design'], ttsEngine: 'coqui' };
-    const rows = await designed(S, how, source);
+  /* #6867 -- with a My voice in the Qwen slot the emotion is refused; the Coqui voice stays all the same. */
+  const my = SOURCES['a My voices design'].overrideTtsVoices;
+  const QWEN_SLOTS: Record<string, [Row, unknown?]> = {
+    'beside a design': [{ name: 'qwen-eliza' }],
+    'beside a My voice, which refuses it': [my.qwen, expect.stringContaining('uses a voice from My voices')],
+  };
+  it.each(
+    Object.keys(DESIGNS).flatMap((how) => Object.keys(QWEN_SLOTS).map((slot) => [how, slot] as const)),
+  )('%s, %s: the next cast save keeps the Coqui voice', async (how, slot) => {
+    const S = `coqui-variant-${Object.keys(DESIGNS).indexOf(how)}-${Object.keys(QWEN_SLOTS).indexOf(slot)}`;
+    const [qwen, refused] = QWEN_SLOTS[slot];
+    const source: Row = { ttsEngine: 'coqui', overrideTtsVoices: { ...my, qwen } };
+    const rows = await designed(S, how, source, refused);
     await save(S, 'Later', rows.map((r) => ({ ...r, name: 'Eliza C.' })));
     const [saved] = onDisk(S, 'Later');
     expect(saved.overrideTtsVoices.coqui).toEqual(source.overrideTtsVoices.coqui);

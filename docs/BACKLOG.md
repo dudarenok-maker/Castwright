@@ -63,12 +63,6 @@ _Full detail + acceptance:_ [#721](https://github.com/dudarenok-maker/Castwright
 - _Benefit:_ Converts merged-but-unvalidated multi-GPU safety code into a confirmed guarantee, and closes the auto-revert gap so a repeated bad GPU pin self-heals with an operator-visible toast instead of silently degrading.
 _Full detail + acceptance:_ [#1230](https://github.com/dudarenok-maker/Castwright/issues/1230).
 
-#### `srv-99` — PDF typography heading tier: calibrate and switch on ([#6088](https://github.com/dudarenok-maker/Castwright/issues/6088))
-
-- _What:_ Calibrate and switch on the PDF typography (font-size / bold) heading tier built in #6074 (`readTypographyLines`, `detectTypoHeadings` in `server/src/parsers/pdf-structure.ts`). #6074 ships the outline tier only; the typography tier is in the code, tested, but not wired into `parsePdf`.
-- _Benefit:_ _(no Benefit section found in #6088 — fix the issue body, see the parseability audit)_
-_Full detail + acceptance:_ [#6088](https://github.com/dudarenok-maker/Castwright/issues/6088).
-
 #### `srv-100` — PDF import: re-join a floated drop-cap letter to its chapter's first word ([#6102](https://github.com/dudarenok-maker/Castwright/issues/6102))
 
 - _What:_ PDF import: when a chapter opens with a floated (decorative) drop cap, pdf-parse emits the large letter on its own line *before* the chapter heading (`T\nThe Lantern Road\nhat morning, ...`). After #6088's single-letter exclusion (PR #6101) the chapter titles are right, but the letter is displaced: each chapter body starts mid-word, each opener letter lands at the end of the previous chapter, and the first letter becomes a one-character front chapter.
@@ -142,12 +136,6 @@ _Full detail + acceptance:_ [#420](https://github.com/dudarenok-maker/Castwright
 - _What:_ Add a "Replace voice everywhere" affordance in the voice library: pick a current voice, pick a replacement, see a preview of all (book, character) pairs that would be affected, confirm. Affected books' cast slices are mutated; audio is invalidated (regen prompt per book).
 - _Benefit:_ cross-book voice consistency without per-book re-casting. Common need when switching a recurring narrator across a series.
 _Full detail + acceptance:_ [#417](https://github.com/dudarenok-maker/Castwright/issues/417).
-
-#### `ops-2` — Docker image + compose file for headless / Linux deployment ([#433](https://github.com/dudarenok-maker/Castwright/issues/433))
-
-- _What:_ Add a multi-stage `Dockerfile` (frontend build → node runtime stage → sidecar Python stage) and a `docker-compose.yml` that wires the three services on `:5173 / :8080 / :9000`. Document the NVIDIA Container Toolkit GPU-passthrough prereq. Resolve whether `WORKSPACE_DIR` is bind-mounted from the host or held in a named volume (host-bind recommended — keeps per-book `.audiobook/state.json` portable across container rebuilds). Extend `release.yml` with `docker/build-push-action` to publish the image to `ghcr.io/dudarenok-maker/castwright:vX.Y.Z` on tag push.
-- _Benefit:_ enables hosting on a Linux box with a GPU (home server, single-tenant VPS) — the Windows-only PowerShell orchestration is the current ceiling for that use case.
-_Full detail + acceptance:_ [#433](https://github.com/dudarenok-maker/Castwright/issues/433).
 
 #### `fe-30` — Voice-actor (multi-narrator) view ([#477](https://github.com/dudarenok-maker/Castwright/issues/477))
 
@@ -292,6 +280,12 @@ _Full detail + acceptance:_ [#4876](https://github.com/dudarenok-maker/Castwrigh
 - _What:_ Add **AI-generated cover artwork** as another cover option alongside the found, embedded, uploaded and designed covers from #4013. Likely extends the free Gemini path the analyzer already uses (image generation from title/author, optionally a short description once analysis has read the book). Split out of #4013 by owner decision (2026-12-15): #4013 ships the server-rendered **designed** cover (title/author typeset over a brand gradient); AI artwork is tackled separately here.
 - _Benefit:_ a finished, illustrated cover for books with no findable cover art, beyond the typographic fallback.
 _Full detail + acceptance:_ [#5958](https://github.com/dudarenok-maker/Castwright/issues/5958).
+
+#### `srv-103` — Server refuses queue-driven renders while the queue is paused (follow-up to #6420) ([#6598](https://github.com/dudarenok-maker/Castwright/issues/6598))
+
+- _What:_ When the queue is paused, the server should refuse to start a queue-driven chapter render. Today the client alone decides not to claim the next chapter. On a recycle storm there is still one narrow window: a second chapter's frames can reach the page before `queue_paused` does, and the page then claims one more chapter.
+- _Benefit:_ a paused queue really stays paused. A render the queue would start while paused is refused by the server itself, not only held back by the open browser tab, so another open tab or a reload cannot start one behind your back.
+_Full detail + acceptance:_ [#6598](https://github.com/dudarenok-maker/Castwright/issues/6598).
 
 ## Won't (this round) — explicitly parked
 

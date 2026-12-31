@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mockGetAnalyzerModels, mockTestAnalyzerModel } from './api';
+import { mockGetAnalyzerModels, mockPutGeminiKey, mockTestAnalyzerModel } from './api';
 import type { ModelCapabilityRecord, UserSettings } from './types';
 
 const endpoint = {
@@ -69,6 +69,18 @@ describe('mockGetAnalyzerModels (#3084)', () => {
     const catalog = await mockGetAnalyzerModels(false, source);
     expect(catalog.groups.find((g) => g.kind === 'ollama')?.models[0].requestControlLabelParts).toEqual(['+ custom params', 'max output set by custom params']);
     expect(catalog.groups.find((g) => g.kind === 'endpoint')?.models[0].requestControlLabelParts).toEqual(['+ custom params']);
+  });
+
+  it('#6658 - the Gemini entry shows both modes and a normal test records both', async () => {
+    const source = { analyzerEndpoints: [], analyzerCapabilitiesByModel: {}, apiKeyStatus: 'set' as const };
+    const entry = async () => (await mockGetAnalyzerModels(false, source)).groups.find((g) => g.kind === 'gemini')!.models[0];
+    expect((await entry()).structuredOutput).toEqual({ mode: 'json', dropped: [], label: 'json (short replies: schema)', shortReply: { mode: 'schema', label: 'schema' } });
+    expect((await entry()).testPlan.configured).toBe(2 + 1);
+    /* The mock Test reads the saved settings, so the key has to be saved. */
+    await mockPutGeminiKey('k');
+    const record = await mockTestAnalyzerModel({ modelId: 'gemini-3.5-flash-lite', scope: 'configured' });
+    await mockPutGeminiKey(null);
+    expect(record.structuredOutput).toEqual({ json: { 'model-default': 'accepted' }, schema: { 'model-default': 'enforced' } });
   });
 
   it('mockTestAnalyzerModel returns a record for the configured mode, filed under the level the engine sends', async () => {

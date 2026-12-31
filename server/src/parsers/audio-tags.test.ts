@@ -11,6 +11,7 @@ import {
   tagHesitantDialog as hesitantAt,
   tagMarkdownEmphasis,
   tagHtmlEmphasis as htmlEmphasisAt,
+  stripAudioTagsKeepingLines,
 } from './audio-tags.js';
 import { stripHtml } from './html-utils.js';
 import { MANUSCRIPT_EXTRACTOR_VERSION } from './version.js';
@@ -772,6 +773,43 @@ describe('emotion tags on speech in straight single marks (#6321)', () => {
   );
 
   it('is the current extraction', () => {
-    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(11);
+    expect(MANUSCRIPT_EXTRACTOR_VERSION).toBe(13);
+  });
+});
+
+describe('stripAudioTagsKeepingLines (#6708)', () => {
+  it('removes a tag and the space behind it, never a line break of the text', () => {
+    expect(stripAudioTagsKeepingLines('"[shouting]Stop!" [emphatic] now [sighs]\n\n[Laughs] Next.')).toBe(
+      '"Stop!" now \n\nNext.',
+    );
+  });
+
+  it('takes a line of tags away whole, so that no paragraph break appears', () => {
+    expect(stripAudioTagsKeepingLines('one\r\n[emphatic] \r\ntwo\n  [sighs] [laughs]\nthree')).toBe(
+      'one\r\ntwo\nthree',
+    );
+  });
+
+  it('keeps bracketed text that is not one of the tags', () => {
+    expect(stripAudioTagsKeepingLines('Read the [sic] [note] [whisper].')).toBe(
+      'Read the [sic] [note] [whisper].',
+    );
+  });
+});
+
+describe('stripAudioTagsKeepingLines — the space a tag takes with it (#6708)', () => {
+  it.each([
+    ['He was[emphatic]  very tired of it.', 'He was very tired of it.'],
+    ['said[emphatic]  Mara.', 'said Mara.'],
+    ['[emphatic]  very tired', ' very tired'],
+    ['so [sighs] [laughs] it goes', 'so it goes'],
+    ['“I know [sighs]” said Tom.', '“I know” said Tom.'],
+    ['said. [sighs]"Then we wait."', 'said. "Then we wait."'],
+    ['Tom said [hesitant]“…well, no.”', 'Tom said “…well, no.”'],
+    ['Tom said [hesitant]"...well, no."', 'Tom said "...well, no."'],
+    ['“I know [sighs]”, said Tom.', '“I know”, said Tom.'],
+    ['“I know [sighs]”. “Run [sighs]”—and go.', '“I know”. “Run”—and go.'],
+  ])('reads %j as %j', (stored, read) => {
+    expect(stripAudioTagsKeepingLines(stored)).toBe(read);
   });
 });

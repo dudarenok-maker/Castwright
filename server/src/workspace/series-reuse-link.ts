@@ -41,8 +41,8 @@ import { readStateJsonWithRecovery } from './state-migrate.js';
 import { voiceLinkId } from './borrowed-voice-link.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { scoreOne, type CharacterMatchInput, type LibraryVoice } from '../routes/voice-match.js';
-import { resolveReusedVoiceFields, type CastLoader } from '../tts/hydrate-reused-voice.js';
-import { createWorkspaceCastLoader } from '../tts/hydrate-reused-voice-workspace.js';
+import { hydrateCharacterVoice, type CastLoader } from '../tts/hydrate-reused-voice.js';
+import { createWorkspaceCastLoader, voiceFileThere } from '../tts/hydrate-reused-voice-workspace.js';
 import type { TtsEngine } from '../tts/index.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
@@ -483,23 +483,14 @@ export async function linkSeriesReuseAtAnalysis(
 
     /* Denormalise the matched prior character's bespoke (qwen) voice + persona
        onto the reused row so cast.json is self-complete — same resolver srv-14
-       uses; the persona (`voiceStyle`) rides along it (srv-18). */
+       uses; the persona (`voiceStyle`) rides along it (srv-18). #6821 -- the uuid
+       can be the matched row's own, and the slot from further up its links; #6867 --
+       a uuid with no file is only left over on that row, which plays the linked voice. */
     if (!c.overrideTtsVoices?.qwen?.name) {
-      const resolved = await resolveReusedVoiceFields(
-        {
-          id: c.id,
-          matchedFrom: c.matchedFrom,
-          overrideTtsVoices: c.overrideTtsVoices,
-          voiceStyle: c.voiceStyle,
-        },
-        castLoader,
-      );
-      if (resolved) {
-        c.ttsEngine = c.ttsEngine ?? resolved.ttsEngine ?? null;
-        c.overrideTtsVoices = { ...resolved.overrideTtsVoices, ...(c.overrideTtsVoices ?? {}) };
-        c.voiceStyle = c.voiceStyle ?? resolved.voiceStyle;
-        c.voiceUuid = c.voiceUuid ?? resolved.voiceUuid;
-      }
+      const ownsUuid = !!c.voiceUuid && (await voiceFileThere(`qwen-${c.voiceUuid}`));
+      const voiced = await hydrateCharacterVoice(c, castLoader, ownsUuid, voiceFileThere);
+      Object.assign(c, voiced);
+      if (!voiced.voiceUuid) delete c.voiceUuid;
     }
 
     linked += 1;

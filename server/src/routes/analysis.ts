@@ -9,7 +9,7 @@ import { dirname } from 'node:path';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
-import type { ManuscriptFormat, ManuscriptRecord } from '../store/manuscripts.js';
+import type { ManuscriptRecord } from '../store/manuscripts.js';
 import { safeBookId } from '../util/safe-id.js';
 import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowShortfall, stage1CastTrimmed, trimStage1CastToFit, renderSeriesPriorBlock, type Stage1Recency } from '../analyzer/stage1-chunk.js';
 import { resolveCapacity, warmCapacityFor, type EngineCapacity } from '../analyzer/capacity.js';
@@ -20,7 +20,7 @@ import {
   endpointIdsForModelIds,
   markEndpointRunActive,
 } from '../analyzer/analyzer-concurrency.js';
-import { applyNarratorIdentity } from '../analyzer/narrator-identity.js';
+import { applyNarratorIdentity, NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { makeThrottledHeartbeat } from './analysis-heartbeat.js';
 import { RunFallbackSwitch, fallbackSwitchKey, type AnalyzerSelection, type Analyzer, type StageCall } from '../analyzer/index.js';
 import {
@@ -260,8 +260,12 @@ import { RequestExceedsTpmError } from '../analyzer/rate-limit.js';
 import { namesContextOrTokenLimit } from '../analyzer/limit-400-patterns.js';
 import {
   buildStage2Units,
+  isUnspaced,
   renderUnitLines,
   rehydrateUnitsStage2,
+  applyReviewMarks,
+  resolveReplySpeakers,
+  resolveSentenceSpeakers,
   orderUnitEntries,
   classifyEchoes,
   compareUnitsWithFull,
@@ -269,20 +273,25 @@ import {
   type ShadowRecord,
   type Stage2Unit,
 } from '../analyzer/stage2-units.js';
+import { isNarratedQuotesBreach, narratedQuotesShare } from '../analyzer/stage2-quoted-speech.js';
 import { shadowRecordPath, stage2UnitsHandoffKey } from '../handoff/protocol.js';
 import {
   createStage2ShapeLatch,
   resolveStage2Shape,
   type Stage2ShapeLatch,
 } from '../analyzer/stage2-output-shape.js';
-import { hasWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
+import { hasWrappedLines, joinWrappedLines, structureText } from '../analyzer/wrapped-lines.js';
 import { usesStraightSingleQuotes } from '../analyzer/dialogue-structure/straight-single.js';
-import { joinForUnits } from '../analyzer/stage2-wrapped.js';
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
-import { alignSentences } from '../analyzer/dialogue-structure/aligner.js';
+import { alignSentences, locateSentenceRanges } from '../analyzer/dialogue-structure/aligner.js';
 import { crossExamine } from '../analyzer/dialogue-structure/cross-examine.js';
+import {
+  narrationInDashLines,
+  onlyDashLineNarration,
+  splitLumpedDashLines,
+} from '../analyzer/dialogue-structure/split-lumped.js';
 import { annotateSceneBreaks } from '../analyzer/scene-breaks.js';
 import { escalateFlaggedWindows } from '../analyzer/dialogue-structure/escalation.js';
 import type { DecisionBucket, EngineReport, LanguageConventions } from '../analyzer/dialogue-structure/types.js';
@@ -1062,7 +1071,7 @@ function makeRecoveredCharacter(miss: MissingSpeaker): CharacterOutput {
    tagged speaker. `runningRoster` supplies the names/aliases of characters
    already on the book's roster so a returning speaker isn't re-flagged. Shared
    by the main Phase-0a loop and the subset-retry route. */
-async function runStage1Guarded(opts: {
+export async function runStage1Guarded(opts: {
   body: string;
   runningRoster: CharacterOutput[];
   call: () => Promise<Stage1ChapterOutput>;
@@ -3446,9 +3455,22 @@ function stage2RosterEntry(c: Stage1Output['characters'][number]): {
 
 /* #2366 — what closes the instructions of both builders' units variant, in place
    of the `chapterId` sentence: that shape carries no chapter id. */
-const STAGE2_UNITS_CLOSING = `Reply in the numbered-units shape, \`{"u":[[n,w,who],…]}\`: one tuple per
-numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's first word. Return ONLY a
-JSON object matching the schema. No prose, no code fences.`;
+function stage2UnitsClosing(language: string | undefined): string {
+  /* A Chinese or Japanese "word" would be a whole clause, for the echo and for
+     the skill's "first three words" of a split (#6180). */
+  const unspaced = isUnspaced(language ? conventionsFor(language)?.language : undefined);
+  const echo = unspaced ? 'first two characters' : 'first word';
+  const split = unspaced
+    ? `
+These lines have no spaces between words, so do not count words for a split:
+\`split.start\` is the first six characters of the second part, copied exactly from
+the line (all of the part if it is shorter; more if those six occur twice in the
+line).`
+    : '';
+  return `Reply in the numbered-units shape, \`{"u":[[n,w,who],…]}\`: one tuple per
+numbered line, in order, where \`n\` is the line's number and \`w\` echoes that line's ${echo}. Return ONLY a
+JSON object matching the schema. No prose, no code fences.${split}`;
+}
 
 /* #6294 — the units prompt's text part: the section as the book prints it, then the
    same text as numbered units. The wording is the measured one; a change to it needs a
@@ -3474,6 +3496,7 @@ export function buildStage2ChapterInbox(
   chapter: { id: number; title: string; body: string },
   firstPersonId: string | null,
   unitLines?: string,
+  language?: string,
 ): string {
   const firstPersonBlock = firstPersonId
     ? `## First-person narrator
@@ -3501,7 +3524,7 @@ JSON object matching the schema. No prose, no code fences.`
 entry for each numbered unit, naming the speaking character (or 'narrator' for
 non-dialogue prose), as a single JSON object.
 
-${STAGE2_UNITS_CLOSING}`
+${stage2UnitsClosing(language)}`
 }
 
 ## Manuscript
@@ -3552,6 +3575,7 @@ export function buildStage2ChunkInbox(
   firstPersonId: string | null,
   lastSpeakerId: string | null,
   unitLines?: string,
+  language?: string,
 ): string {
   const contextBlock = precedingContext
     ? `## Preceding context (already attributed — do NOT include in your output)
@@ -3601,7 +3625,7 @@ split into numbered units, one per line. Return one entry for each numbered unit
 naming the speaking character (or 'narrator' for non-dialogue prose), as a single
 JSON object.
 
-${STAGE2_UNITS_CLOSING}`
+${stage2UnitsClosing(language)}`
 }
 
 ## Manuscript
@@ -3683,32 +3707,158 @@ function buildCloudEscalationAnalyzer(): Analyzer | null {
 
    #6303 — a chapter with wrapped lines is read from its joined text when the lines can
    be joined. The returned `body` is the text every span offset belongs to; the stored
-   body is not. */
+   body is not.
+
+   #6841 — a Russian line that shares one sentence with its tag comes back as several
+   sentences, so the result can be longer than `sentences`; `alignment` and `examined`
+   are of one length. One that only touches its tag with a dash is no longer lumped.
+   `splitLumped: false` leaves out both and keeps one result a sentence. */
 export function runStructureEngine(args: {
   sentences: SentenceOutput[];
   body: string;
   stage1: Stage1Output;
   conventions: NonNullable<ReturnType<typeof conventionsFor>>;
   structureOptions?: ParseChapterOptions;
+  splitLumped?: boolean;
 }) {
-  const { sentences, stage1, conventions, structureOptions } = args;
+  const { sentences, stage1, conventions, structureOptions, splitLumped = true } = args;
   const { body, wrapped } = structureText(args.body, conventions);
   const index = buildNameIndex(stage1.characters, conventions);
   const paras = parseChapterStructure(body, index, structureOptions);
   const firstPersonId = findFirstPersonCharacter(stage1.characters, conventions);
   resolveWindows(paras, rosterGenderMap(stage1.characters), firstPersonId);
-  const alignment = alignSentences(sentences, paras, body, conventions.dialogueOpen !== null);
+  const modelAlignment = alignSentences(sentences, paras, body, conventions.dialogueOpen !== null);
+  const alignmentFloorPct = 80;
+  /* Only for Russian are the places where speech and narration meet measured. */
+  const split =
+    splitLumped &&
+    conventions.language === 'ru' &&
+    !wrapped &&
+    modelAlignment.alignedPct >= alignmentFloorPct;
+  const alignment = split
+    ? splitLumpedDashLines(modelAlignment, paras, body, conventions)
+    : modelAlignment;
   const rosterIds = new Set(stage1.characters.map((c) => c.id));
   const examined = crossExamine(alignment, {
     rosterIds,
     unknownBucketIds: new Set([MALE_BUCKET_ID, FEMALE_BUCKET_ID]),
-    alignmentFloorPct: 80,
+    alignmentFloorPct,
     /* #2253 — the language's own turn marker, so a merged paragraph (#2254)
        costs the engine its structural evidence but not the speaker. */
     dialogueOpen: conventions.dialogueOpen,
     ...(wrapped ? { wrapped: { body, conventions } } : {}),
   });
-  return { examined, body, paras, alignment, rosterIds };
+  return { examined, body, wrapped, paras, alignment, rosterIds };
+}
+
+/** Whether the sentence at an index stands in a later paragraph of its chapter than the
+    sentence before it (#6888). A blank line is a paragraph end; a single line break is one
+    too, unless the chapter's lines break inside its paragraphs. A sentence whose place is
+    not found proves nothing. A long sentence that the chapter repeats is placed on its first
+    copy, so no paragraph ends where the sentence's own paragraph already holds the one
+    before it. Read from the chapter text, one chapter when first asked, so nothing is stored
+    and a resumed chapter comes out like a fresh one. */
+function paragraphStarts(
+  sentences: SentenceOutput[],
+  chapters: Array<{ id: number; body: string }>,
+  conventions: LanguageConventions,
+): (index: number) => boolean {
+  const read = new Map<number, Set<number>>();
+  const startsIn = (chapterId: number): Set<number> => {
+    const starts = new Set<number>();
+    const chapter = chapters.find((c) => c.id === chapterId);
+    if (!chapter) return starts;
+    const { body, wrapped } = structureText(chapter.body, conventions);
+    const at = sentences.flatMap((s, i) => (s.chapterId === chapterId ? [i] : []));
+    const ranges = locateSentenceRanges(
+      at.map((i) => sentences[i]),
+      body,
+      conventions.dialogueOpen !== null,
+    );
+    const paragraphEnd = wrapped ? /\n\s*\n/ : /\n/;
+    const dash = conventions.dialogueOpen !== null;
+    const heldBefore = (index: number, end: number): boolean => {
+      const head = body.slice(0, end).split(paragraphEnd).at(-1)!;
+      return locateSentenceRanges([sentences[index]], head, dash)[0] !== null;
+    };
+    for (let n = 1; n < at.length; n++) {
+      const before = ranges[n - 1];
+      const own = ranges[n];
+      if (!before || !own || !paragraphEnd.test(body.slice(before.end, own.start))) continue;
+      if (!heldBefore(at[n - 1], own.start)) starts.add(at[n]);
+    }
+    return starts;
+  };
+  return (index) => {
+    const { chapterId } = sentences[index];
+    const starts = read.get(chapterId) ?? startsIn(chapterId);
+    read.set(chapterId, starts);
+    return starts.has(index);
+  };
+}
+
+/** The lines that stage 2 left on the narrator go to the speaker named beside them
+    (`recoverTaggedNarratorLines`), for both jobs.
+
+    #6841 — in Russian narration inside a line opens with a dash as speech does, so what the
+    chapter's structure reads as narration is kept. It is read here again and not marked on
+    the sentence, so a chapter resumed from the cache comes out like a fresh one. Words that
+    the chapter has only as such narration are kept also under the alignment floor; words that
+    it has as speech too are kept only where the reply lines up well enough to place them.
+
+    #6888, #6898 — a line beside a tag is taken only in the tag's own paragraph
+    (`paragraphStarts`), or behind a tag that ends in a colon, in every language whose tags
+    stand on either side of speech ('adjacent'). */
+export function recoverNarratorLines(args: {
+  sentences: SentenceOutput[];
+  characters: CharacterOutput[];
+  chapters: Array<{ id: number; body: string }>;
+  language: string;
+  constraints: DedupConstraints;
+}): ReturnType<typeof recoverTaggedNarratorLines<SentenceOutput>> {
+  const { sentences, characters, language } = args;
+  const conventions = conventionsFor(language);
+  /* Asked only by the 'adjacent' rule, so a chapter of another language is never read. */
+  const startsNewParagraph = conventions
+    ? paragraphStarts(sentences, args.chapters, conventions)
+    : undefined;
+  const recover = (isNarration?: (index: number) => boolean) =>
+    recoverTaggedNarratorLines(sentences, characters, language, isNarration, startsNewParagraph);
+  const recovered = recover();
+  if (
+    recovered.flipped === 0 ||
+    conventions?.language !== 'ru' ||
+    !configValue<boolean>('analyzer.structure.enabled')
+  ) {
+    return recovered;
+  }
+  const flippedIn = new Set(
+    sentences.flatMap((s, i) => (recovered.sentences[i].characterId !== s.characterId ? [s.chapterId] : [])),
+  );
+  const roster = dedupeRosterByName(characters, [], { language, constraints: args.constraints }).characters;
+  const narration = new Set<number>();
+  for (const { id, body } of args.chapters) {
+    if (!flippedIn.has(id)) continue;
+    const at = sentences.flatMap((s, i) => (s.chapterId === id ? [i] : []));
+    const read = runStructureEngine({
+      sentences: at.map((i) => sentences[i]),
+      body,
+      stage1: { characters: roster, chapters: [] },
+      conventions,
+      splitLumped: false,
+    });
+    if (read.wrapped) continue;
+    const isOnlyNarration = onlyDashLineNarration(read.paras, read.body, conventions);
+    for (const i of at) {
+      const taken = recovered.sentences[i].characterId !== sentences[i].characterId;
+      if (taken && isOnlyNarration(sentences[i].text)) narration.add(i);
+    }
+    if (read.examined.report.flagOnly) continue;
+    for (const i of narrationInDashLines(read.alignment, read.paras, read.body, conventions)) {
+      narration.add(at[i]);
+    }
+  }
+  return recover((i) => narration.has(i));
 }
 
 type UsageReport = Parameters<NonNullable<StageCall['onUsage']>>[0];
@@ -3742,8 +3892,10 @@ async function runShadowCall(c: {
   callSeq: number | undefined;
   body: string;
   units: Stage2Unit[];
-  rosterIds: ReadonlySet<string>;
+  roster: Stage1Output['characters'];
   unitLines: string;
+  /* #6494 — set when a narrated reply would get a second opinion. */
+  quotedSpeech?: LanguageConventions;
   analyzer: Analyzer;
   unitsPrompt: string;
   fullPrompt: string;
@@ -3792,7 +3944,7 @@ async function runShadowCall(c: {
           quiet(c.unitLines, 'units'),
         ),
       );
-      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.rosterIds);
+      rebuilt = rehydrateUnitsStage2(c.body, c.chapterId, c.units, reply, c.roster);
       verdict = rebuilt.ok ? 'accepted' : rebuilt.reason;
       detail = rebuilt.ok ? null : rebuilt.detail;
     } catch (err) {
@@ -3834,23 +3986,31 @@ async function runShadowCall(c: {
     try {
       /* Null when U1 failed: an entry's place then says nothing about its unit. */
       const ordered = reply ? orderUnitEntries(c.units.length, reply) : null;
-      const entries = ordered?.ok ? ordered.entries : null;
+      const entries = ordered?.ok ? resolveReplySpeakers(ordered.entries, c.roster) : null;
       const echoClasses = entries
         ? classifyEchoes(c.body, c.units, entries.map(([, w]) => w))
         : null;
+      /* The units side is read with resolved ids, so the long sides are too: in this
+         comparison only. */
+      const resolved = (reply: typeof fullA) =>
+        reply ? resolveSentenceSpeakers(reply.sentences, c.roster) : null;
       const compared = compareUnitsWithFull(
         c.body,
         c.units,
         rebuilt?.ok ? rebuilt : null,
         entries,
         echoClasses,
-        fullA?.sentences ?? null,
-        fullB?.sentences ?? null,
+        resolved(fullA),
+        resolved(fullB),
       );
       const record: ShadowRecord = shadowRecordSchema.parse({
         unitCount: c.units.length,
         verdict,
         detail,
+        narratedDialogue:
+          rebuilt?.ok && c.quotedSpeech
+            ? isNarratedQuotesBreach(narratedQuotesShare(c.body, rebuilt.sentences, c.quotedSpeech))
+            : undefined,
         fullA: fullAOutcome,
         fullB: fullBOutcome,
         runnerRetry: usage.units.length >= 2,
@@ -3945,10 +4105,6 @@ export async function attributeChapterStage2(opts: {
      the units gate is not consulted, whatever the knob says. 'units' (#6180, no
      app caller): skips the knob and the language list only. */
   outputShapeOverride?: 'full' | 'units';
-  /* #6301 — where the text came from: a chapter with line breaks inside its paragraphs
-     gets the short format only from a source the join rule is good enough for. Omitted:
-     such a chapter runs full text. */
-  manuscriptFormat?: ManuscriptFormat;
   /* #6180 — told why a units reply was rejected, with the fallback log line. */
   onUnitsFallback?: (reason: string) => void;
   /* #2254 — internal test/measurement seam for 1A, NOT a setting: no registry
@@ -4025,7 +4181,7 @@ export async function attributeChapterStage2(opts: {
           opts.outputShapeOverride,
         );
   /* Read off the whole body, so every chunk of the chapter agrees. */
-  let wrapped = hasWrappedLines(opts.chapter.body);
+  let wrapped = hasWrappedLines(opts.chapter.body, fpConventions?.language);
   /* #6301 — the chapter every step below reads, and `opts.chapter` must not be read for
      its body again: with its lines joined when it gets the short format, else as stored.
      A later full-text call of the chapter (fallback, knob change) reads the same text. */
@@ -4036,7 +4192,11 @@ export async function attributeChapterStage2(opts: {
     opts.analyzer.runStage2ChapterUnits &&
     (await resolveShape()) !== 'full'
   ) {
-    const joined = joinForUnits(chapter.body, fpConventions, opts.manuscriptFormat);
+    /* The rule was measured on English only. */
+    const joined =
+      fpConventions.language === 'en'
+        ? joinWrappedLines(chapter.body, fpConventions)
+        : { reason: 'language' };
     if ('text' in joined) {
       chapter = { ...chapter, body: joined.text };
       wrapped = false;
@@ -4050,11 +4210,16 @@ export async function attributeChapterStage2(opts: {
   /* #6321 — read off the whole chapter too, so that every part of it reads the same pair. */
   const straightSingle =
     fpConventions?.language === 'en' && usesStraightSingleQuotes(chapter.body);
+  /* #6494 — only a cast with someone to give a line to can be ignored. */
+  const quotedSpeech = stage1.characters.some((c) => !NARRATOR_CHARACTER_IDS.includes(c.id))
+    ? (fpConventions ?? undefined)
+    : undefined;
   const callForBody = async (
     subBody: string,
     preceding: string | null,
     lastSpeakerId: string | null,
     callSeq: number | undefined,
+    fullOnly = false,
   ): Promise<Stage2ChapterOutput> => {
     const buildPrompt = (unitLines?: string) =>
       preceding === null && subBody === chapter.body
@@ -4065,6 +4230,7 @@ export async function attributeChapterStage2(opts: {
             chapter,
             firstPersonId,
             unitLines,
+            opts.stageCall.language,
           )
         : buildStage2ChunkInbox(
             opts.manuscriptId,
@@ -4076,6 +4242,7 @@ export async function attributeChapterStage2(opts: {
             firstPersonId,
             lastSpeakerId,
             unitLines,
+            opts.stageCall.language,
           );
     /* #2324 — carry this call's sequence so the analyzer keys its handoff
        forensics per call. Spread rather than mutate: `stageCall` is created
@@ -4096,14 +4263,11 @@ export async function attributeChapterStage2(opts: {
       );
 
     const shape = await resolveShape();
-    if (shape === 'full' || wrapped || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
+    if (fullOnly || shape === 'full' || wrapped || !fpConventions || !opts.analyzer.runStage2ChapterUnits) {
       return fullText();
     }
     const units = buildStage2Units(subBody, stage1.characters, fpConventions, straightSingle);
     if (units.length === 0) return fullText();
-    /* The ids of the roster this call's prompt lists (U2). */
-    const rosterIds = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
-
     if (shape === 'shadow') {
       const shadowLines = renderUnitLines(subBody, units);
       return runShadowCall({
@@ -4112,8 +4276,9 @@ export async function attributeChapterStage2(opts: {
         callSeq,
         body: subBody,
         units,
-        rosterIds,
+        roster: stage1.characters,
         unitLines: shadowLines,
+        quotedSpeech,
         analyzer: opts.analyzer,
         unitsPrompt: buildPrompt(shadowLines),
         fullPrompt: buildPrompt(),
@@ -4162,7 +4327,7 @@ export async function attributeChapterStage2(opts: {
       if (!(err instanceof AnalyzerInvalidOutputError)) throw err;
       return fallBack('invalid-output');
     }
-    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, rosterIds);
+    const rebuilt = rehydrateUnitsStage2(subBody, opts.chapter.id, units, reply, stage1.characters);
     return rebuilt.ok ? { sentences: rebuilt.sentences } : fallBack(rebuilt.reason);
   };
   const result = await runStage2ChapterChunked({
@@ -4178,6 +4343,31 @@ export async function attributeChapterStage2(opts: {
        leaving the guard byte-identical to before. */
     dialogueOpen: fpConventions?.dialogueOpen ?? undefined,
     groundingTitle: opts.chapter.title,
+    secondOpinion: quotedSpeech && {
+      conventions: quotedSpeech,
+      call: (subBody, preceding, lastSpeakerId, callSeq) => {
+        opts.onStreamReset?.();
+        return callForBody(subBody, preceding, lastSpeakerId, callSeq, true);
+      },
+      /* The same remap and demotion the run applies before its drift count. The
+         cast here is the one the prompt listed. */
+      withoutOffCast: (sentences) => {
+        const cast = new Set(['narrator', ...stage1.characters.map((c) => c.id)]);
+        const repaired = remapCjkHonorificIds(sentences, stage1.characters, cast, {
+          bookLanguage: opts.stageCall.language ?? '',
+        }).sentences;
+        const reconciled = reconcileSentenceCharacterIds(repaired, cast).sentences;
+        return sentences.map((s, i) => (reconciled[i] === repaired[i] ? s : reconciled[i]));
+      },
+      onResult: ({ share, kept, reason, offCast }) =>
+        console.log(
+          `[analysis:narrated-dialogue] ch=${opts.chapter.id} ${share.narrated}/${share.spans} spoken lines on the narrator; asked once more in full text, kept the ${kept} reply (${reason}, ${offCast} sentences outside the cast moved to the narrator)`,
+        ),
+      onStitchedRevert: () =>
+        console.log(
+          `[analysis:narrated-dialogue] ch=${opts.chapter.id} the stitched chapter failed with a second reply in it; kept the first replies`,
+        ),
+    },
     callForBody,
     onRetry: opts.onCoverageRetry,
     onExhausted: opts.onCoverageExhausted,
@@ -4206,8 +4396,8 @@ export async function attributeChapterStage2(opts: {
   /* srv-59 — deterministic dialogue-structure engine: replays the model's
      per-sentence attribution against the chapter's structural evidence (dash/
      quote dialogue tags, conversation-window alternation, pronoun resolution)
-     and derives an honest confidence for every sentence, auto-correcting
-     tag-proven misattributions. The engine itself is gated by the
+     and derives an honest confidence for every sentence, filling in speakers
+     the model left to the narrator and flagging the rest. The engine is gated by the
      `analyzer.structure.enabled` knob AND language support; #2245 split
      conventions resolution off the knob (it was `knob ? conventionsFor(lang)
      : null`, so turning the engine off also threw the language away) so the
@@ -4306,6 +4496,10 @@ export async function attributeChapterStage2(opts: {
     result.sentences = applyNarratorDefault(result.sentences, conventions);
     if (opts.onStages) { detSnapshot = structuredClone(result.sentences); detReasons = []; }
   }
+
+  /* #6490 — the structure engine above derives its own confidence. The snapshots
+     were cloned with the mark too. */
+  for (const list of [result.sentences, rawSnapshot, detSnapshot]) applyReviewMarks(list ?? []);
 
   /* #1679 — read-only scene-break display flags, computed once on the FINAL
      post-attribution sentences. Placed here (after BOTH the conventions and
@@ -8728,7 +8922,6 @@ async function runMainAnalyzerJobBody(
         // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
         capacity: resolveCapacity(serving),
         analyzerEngine: serving.engine,
-        manuscriptFormat: recordRef.format,
         structureBudget,
         stage2ShapeLatch,
         escalationAnalyzer,
@@ -9313,7 +9506,13 @@ async function runMainAnalyzerJobBody(
     /* Recover dialogue lines stage-2 left on the narrator (a prose-tagged
        speaker who is in the roster but got 0 attributed lines) BEFORE the fold
        counts lines, so the fold doesn't drop them as 0-line. */
-    const recovered = recoverTaggedNarratorLines(allSentences, stage1.characters, bookLanguage);
+    const recovered = recoverNarratorLines({
+      sentences: allSentences,
+      characters: stage1.characters,
+      chapters: record.chapterHints,
+      language: bookLanguage,
+      constraints: planConstraints,
+    });
     if (recovered.flipped > 0) {
       const summary = [...recovered.byId.entries()].map(([id, n]) => `${id}=${n}`).join(', ');
       log(
@@ -11344,7 +11543,6 @@ async function runSubsetAnalyzerJobBody(
           // #3084 P30 — the active selection, so a chapter dispatched after a switch is sized for the target.
           capacity: resolveCapacity(serving),
           analyzerEngine: serving.engine,
-          manuscriptFormat: record.format,
           structureBudget,
           stage2ShapeLatch,
           escalationAnalyzer,
@@ -11676,7 +11874,13 @@ async function runSubsetAnalyzerJobBody(
     /* Recover narrator-stranded tagged-speaker lines before the fold (see the
        main route's same block) so a re-analysed chapter's tagged speakers get
        their lines + aren't dropped as 0-line. */
-    const recovered = recoverTaggedNarratorLines(allSentences, stage1.characters, bookLanguage);
+    const recovered = recoverNarratorLines({
+      sentences: allSentences,
+      characters: stage1.characters,
+      chapters: record.chapterHints,
+      language: bookLanguage,
+      constraints: planConstraints,
+    });
     if (recovered.flipped > 0) {
       const summary = [...recovered.byId.entries()].map(([id, n]) => `${id}=${n}`).join(', ');
       log(

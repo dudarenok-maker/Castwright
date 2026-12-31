@@ -11,7 +11,7 @@ import { readFileSync, renameSync, writeFileSync, existsSync, statSync } from 'n
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lowConcurrency } from './test-concurrency.mjs';
-import { resolveVenvPython } from './run-sidecar-tests.mjs';
+import { resolveVenvPython, REPORT_SKIP_ENV, SKIP_EXIT_CODE } from './run-sidecar-tests.mjs';
 import { scrubGitEnv } from './git-env.mjs';
 import { isDirectlyInvoked } from './lib/is-main-module.mjs';
 // Part 3 (#3047) prior art, reused rather than reimplemented: killTree is the
@@ -328,6 +328,18 @@ export const STEPS = [
         // a pip-constraints.mjs-only diff prints [cached] and both tests sit
         // stale-green (ops-17c review, #2115).
         'server/tts-sidecar/scripts/pip-constraints.mjs',
+        // venv-hint.mjs is another: install-qwen3.mjs imports it, and
+        // manual-setup-text.test.mjs imports it directly (#6602).
+        'server/tts-sidecar/scripts/venv-hint.mjs',
+        'server/tts-sidecar/run-tests.ps1',
+        'server/tts-sidecar/run-golden-tests.ps1',
+        'scripts/run-sidecar-tests.mjs',
+        // manual-setup-text.test.mjs (#6602) reads these as TEXT at RUNTIME, so
+        // that putting hand-made venv steps back into any one of them runs it.
+        // The other files it reads are already covered by the entries here.
+        'docs/wiki/Troubleshooting.md',
+        'server/tts-sidecar/README.md',
+        'server/src/tts/venv-bootstrap.ts',
         // pinokio.js sits at the repo root, outside scripts/**, so the
         // widened glob above doesn't reach it — pinokio-entry.test.mjs loads
         // it via createRequire + require('../../pinokio.js') (reproducing
@@ -473,7 +485,23 @@ export const STEPS = [
          `shared` scope matches root package.json. This closes the LOCAL half.)
          Same shape as the runtime-read pin that went inert under
          `vitest --changed` in #1847. */
-      extraFiles: ['pinokio.js', 'scripts/run-pinokio-tests.mjs', 'package.json'],
+      /* The rest are imported or read by the tests from outside the glob (#6562).
+         mac-support.mjs, nvidia-driver.mjs and accelerator-profile.mjs write the sentences
+         reset-guard.js stops on. run-step.js imports venv-migration.mjs, and its test reads
+         the runtime-entry list it copies from venv.ts (#6548). */
+      extraFiles: [
+        'pinokio.js',
+        'scripts/run-pinokio-tests.mjs',
+        'package.json',
+        'server/tts-sidecar/scripts/mac-support.mjs',
+        'server/tts-sidecar/scripts/nvidia-driver.mjs',
+        'server/tts-sidecar/scripts/accelerator-profile.mjs',
+        'server/tts-sidecar/scripts/venv-migration.mjs',
+        'server/src/diagnostics/venv.ts',
+        'scripts/git-env.mjs',
+        'server/.env.example',
+        'public/icon-512.png',
+      ],
       includeLockfiles: [],
     },
   },
@@ -617,6 +645,10 @@ export const STEPS = [
            to the doc (exactly the shape the guard exists to catch) reported [cached] /
            out of scope, so a stale stem list merged green and broke the next server PR. */
         'docs/testing/6028-embedded-quote-calibration.md',
+        /* #6708: analysis-cache-rebuild.test.ts loads the Generate view's stale check at RUNTIME
+           by a computed path, so a diff to these two is invisible to the globs above. */
+        'src/lib/stale-chapters.ts',
+        'src/lib/audio-tags.ts',
       ],
       includeLockfiles: ['server'],
     },
@@ -728,6 +760,8 @@ export const STEPS = [
         'scripts/stop-app.ps1',
         'server/tts-sidecar/run-golden-tests.ps1',
         'server/tts-sidecar/coqui_compat.py',
+        // sidecar-start.Tests.ps1 runs it.
+        'server/tts-sidecar/start.ps1',
       ],
       includeLockfiles: ['root'],
     },
@@ -767,6 +801,9 @@ export const STEPS = [
       includeLockfiles: [],
     },
     toolFingerprint: sidecarFingerprint,
+    /* The runner's "some or all tests did not run" signal: no venv, no pytest,
+       or no torch (#6614). */
+    skipSignal: { env: REPORT_SKIP_ENV, exitCode: SKIP_EXIT_CODE },
   },
   {
     name: 'test:e2e',
@@ -1403,8 +1440,9 @@ function detectSiblingContention() {
 
 // Tool fingerprints — strings that change when the relevant tool's
 // availability or version changes. Used to invalidate the cache when a user
-// installs/upgrades Pester, or bootstraps the pytest venv after a previous skip
-// (the Pester runner itself exits 1 without Pester 5.x, so only the venv skips).
+// installs/upgrades Pester, or bootstraps the pytest venv, replaces its
+// interpreter, or changes its pytest version.
+// (Neither skip is ever cached: Pester exits 1, a sidecar skip is SKIP_EXIT_CODE.)
 
 // Same selection as scripts/tests/run.ps1 (highest Pester 5.x, via the shared
 // select-pester5.ps1) under the shell run-powershell.mjs picks (pwsh first,
@@ -2378,7 +2416,7 @@ export async function runPipeline({ argv = [], cwd = process.cwd(), env = proces
     const t0 = Date.now();
     const { code, attempts, timedOut } = await runStepProcess(changedOnlyScript ?? step.name, {
       cwd,
-      env,
+      env: step.skipSignal ? { ...env, [step.skipSignal.env]: '1' } : env,
       retryKey: step.name,
       timeoutMs: stepBudgetMs,
     });
@@ -2387,6 +2425,11 @@ export async function runPipeline({ argv = [], cwd = process.cwd(), env = proces
     if (timedOut) {
       console.log(`[timeout] ${step.name} (exceeded budget after ${formatSecs(dt)}${attemptsNote})`);
       return code === 0 ? 1 : code;
+    }
+    // Not everything ran: not a failure, and never cached as green (#6614).
+    if (step.skipSignal && code === step.skipSignal.exitCode) {
+      console.log(`[skip] ${step.name} (some or all tests did NOT run; see the SKIP message above)`);
+      continue;
     }
     if (code === 0) {
       console.log(`[pass] ${step.name} (took ${formatSecs(dt)}${attemptsNote})`);

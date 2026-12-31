@@ -274,13 +274,15 @@ describe('resolveRequired (shared by bootstrap-venv + apply.ts)', () => {
       expect(plan.ortPackage).toBe('onnxruntime-gpu');
 
       // Extract the version constraint from the install step. The format is
-      // 'onnxruntime-gpu>=X.Y,<X.Z'. Extract just the version numbers (e.g., "1.26" and "1.27").
+      // 'onnxruntime-gpu>=X.Y,<X.Z'. Extract just the version numbers (e.g., "1.32" and "1.33").
       const installStep = plan.steps[0];
       expect(installStep[0]).toBe('install');
       const packageSpec = installStep[installStep.length - 1]; // last arg is the package spec
       expect(packageSpec).toMatch(/^onnxruntime-gpu>=[\d.]+,<[\d.]+$/);
+      // The CUDA 13 line (#6319).
+      expect(packageSpec).toBe('onnxruntime-gpu>=1.32,<1.33');
 
-      // Extract version numbers from the constraint: >=1.26,<1.27 -> extract "1.26" and "1.27"
+      // Extract version numbers from the constraint: >=1.32,<1.33 -> extract "1.32" and "1.33"
       const versionMatch = packageSpec.match(/>=([^,]+),<(.+)$/);
       expect(versionMatch).not.toBeNull();
       const [, minVersion, maxVersion] = versionMatch!;
@@ -288,7 +290,7 @@ describe('resolveRequired (shared by bootstrap-venv + apply.ts)', () => {
       // ORACLE 1: BOTH the floor AND cap version numbers from the constraint MUST be present in nvidia-cuda.txt.
       // This ensures that if install-ort.mjs's ONNXRUNTIME_GPU_CONSTRAINT changes (floor, cap, or both),
       // the file's content must change too, triggering a reqHash bump. Using || would miss a cap-only
-      // widening (e.g., >=1.26,<1.28 instead of >=1.26,<1.27), so && is required to catch all changes.
+      // widening (e.g., >=1.32,<1.34 instead of >=1.32,<1.33), so && is required to catch all changes.
       const hasVersionMarker = normalizedNvidia.includes(minVersion) && normalizedNvidia.includes(maxVersion);
       expect(hasVersionMarker).toBe(true);
 

@@ -6,14 +6,21 @@ import {
   withoutDeadSlots,
   withOwnVoice,
   withoutVoiceLink,
+  voiceFileGone,
   type BorrowableRow,
 } from './borrowed-voice-link.js';
 
 /* The voices folder opens; `statCode` is what a look at the voice file fails with. */
-const fsFault = vi.hoisted(() => ({ statCode: 'ENOENT' }));
+const fsFault = vi.hoisted(() => ({ statCode: 'ENOENT', once: false }));
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   stat: async () => {
+    if (fsFault.once && fsFault.statCode === 'ok') return {};
+    if (fsFault.once) {
+      const code = fsFault.statCode;
+      fsFault.statCode = 'ok';
+      throw Object.assign(new Error('stat'), { code });
+    }
     throw Object.assign(new Error('stat'), { code: fsFault.statCode });
   },
   opendir: async () => ({ close: async () => undefined }),
@@ -145,5 +152,16 @@ describe('borrowsVoiceLink with a shared-voice mark (#6283)', () => {
     expect(withOwnVoice(stale)).toBe(stale);
     const linked: Row = { id: 'bob', voiceId: 'v' };
     expect(withOwnVoice(linked)).toBe(linked);
+  });
+});
+
+describe('#6665 -- a voice file hidden for one look', () => {
+  it('is not gone', async () => {
+    Object.assign(fsFault, { statCode: 'ENOENT', once: true });
+    try {
+      expect(await voiceFileGone('qwen-u')).toBe(false);
+    } finally {
+      Object.assign(fsFault, { statCode: 'ENOENT', once: false });
+    }
   });
 });
