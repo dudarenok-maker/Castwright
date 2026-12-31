@@ -143,13 +143,15 @@ export async function writeStateJsonAtomic(path: string, state: BookStateJsonWri
  *  chapter change the rotation leaves the OLD chapter list there, beside
  *  sentences already in the new order. No rotation, and it never throws: a
  *  change must go on without its copy. Call it under `withStateJsonLock`.
- *  Answers whether the copy was written. */
+ *  Answers whether the copy was written; a caller that got `false` tries once
+ *  more at its end with `retry: false`, so a held file costs one backoff only. */
 export async function saveMatchingStateCopy(
   path: string,
   state: BookStateJsonWrite,
+  opts?: { retry?: boolean },
 ): Promise<boolean> {
   try {
-    await writeJsonAtomic(`${path}.bak.1`, { ...state, schema: CURRENT_STATE_SCHEMA });
+    await writeJsonAtomic(`${path}.bak.1`, { ...state, schema: CURRENT_STATE_SCHEMA }, opts);
     return true;
   } catch (err) {
     console.warn(

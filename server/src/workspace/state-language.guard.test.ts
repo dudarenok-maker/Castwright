@@ -279,8 +279,9 @@ const G3_STATE_SITES: Record<string, number> = {
   'import/scan-import-folder.ts': 4,
   'routes/analysis.ts': 2,
   'routes/book-state.ts': 9,
-  /* 3rd (#6929): the path of the matching `.bak.1` copy after the state write. */
-  'routes/chapters-restructure.ts': 3,
+  /* 3rd (#6929): the path of the matching `.bak.1` copy after the state write.
+     4th: the same path for its second try. */
+  'routes/chapters-restructure.ts': 4,
   'routes/exports-portable.ts': 1,
   'routes/generation.ts': 1,
   'routes/import.ts': 2,
@@ -301,8 +302,9 @@ const G3_STATE_SITES: Record<string, number> = {
   'workspace/move-relist.ts': 2,
   /* 2nd and 3rd (#6856): the replay's is-it-really-gone look and the kept
      journal's refusal sentence -- reads, not write sites. 4th (#6929): the replay's
-     matching `.bak.1` copy of the state it just read -- never state.json itself. */
-  'workspace/restructure-edits-journal.ts': 4,
+     matching `.bak.1` copy of the state it just read -- never state.json itself.
+     5th: the same path for its second try. */
+  'workspace/restructure-edits-journal.ts': 5,
   'workspace/revisions-store.ts': 1,
   'workspace/scan.ts': 4,
   'workspace/series-cast-scan.ts': 2,

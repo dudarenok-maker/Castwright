@@ -12,7 +12,7 @@ import {
   existsSync,
   cpSync,
 } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,6 +40,8 @@ const spy = vi.hoisted(() => ({
   moment: null as null | ((name: string) => void),
   /* The next N renames that would put the matching copy in place fail. */
   copyRenameFails: 0,
+  /* The options of each rename of the matching copy, one entry per try. */
+  copyTries: [] as Array<{ retry?: boolean } | undefined>,
 }));
 vi.mock('../workspace/auto-backup.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../workspace/auto-backup.js')>();
@@ -103,6 +105,7 @@ vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
         throw Object.assign(new Error('mock EPERM'), { code: 'EPERM' });
       }
       const isCopy = /state\.json\.bak\.1\.tmp-[^\\/]*$/.test(String(args[0]));
+      if (isCopy) spy.copyTries.push(args[2]);
       if (isCopy && spy.copyRenameFails) {
         spy.copyRenameFails--;
         throw Object.assign(new Error('mock EPERM'), { code: 'EPERM' });
@@ -264,6 +267,7 @@ beforeEach(async () => {
   spy.hideStateForBackup = false;
   spy.moment = null;
   spy.copyRenameFails = 0;
+  spy.copyTries.length = 0;
   for (const name of readdirSync(join(bookDir, '.audiobook'))) {
     if (name.startsWith('state.json.')) rmSync(join(bookDir, '.audiobook', name), { force: true });
   }
@@ -1241,6 +1245,179 @@ describe('the matching copy of state.json after a chapter change (#6929)', () =>
       expect(logged).toEqual([expect.stringContaining(bookId)]);
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  const listBefore = (): unknown => chapterList(statePath());
+  const copyLines = (warn: { mock: { calls: unknown[][] } }): string[] =>
+    warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('[state-copy]'));
+  const retries = () => spy.copyTries.map((o) => o?.retry);
+  /* A change whose sentences were not written: journal pending, `.bak.1` still on the old list. */
+  const parkWithoutCopy = async (): Promise<unknown> => {
+    const old = listBefore();
+    spy.editsFail = true;
+    spy.copyRenameFails = 2;
+    expect((await reorder()).status).toBe(500);
+    spy.editsFail = false;
+    await restart();
+    spy.copyTries.length = 0;
+    expect(chapterList(`${statePath()}.bak.1`)).toEqual(old);
+    return old;
+  };
+  const expectFinished = (): void => {
+    expectPaired();
+    expect(existsSync(journalPath())).toBe(false);
+  };
+  const FAILURES = [
+    ['held throughout', 2, 'old'],
+    ['failing only once', 1, 'new'],
+  ] as const;
+
+  /* Red when: there is no second try, it waits, or the option is not handed to the rename. */
+  it.each(FAILURES)('a change with the copy %s: %i log lines, .bak.1 is the %s list', async (_n, fails, list) => {
+    const warn = vi.spyOn(console, 'warn');
+    try {
+      const old = listBefore();
+      spy.copyRenameFails = fails;
+      expect((await reorder()).status).toBe(200);
+      expectFinished();
+      expect(retries()).toEqual([undefined, false]);
+      expect(copyLines(warn)).toHaveLength(fails);
+      expect(chapterList(`${statePath()}.bak.1`)).toEqual(list === 'old' ? old : listBefore());
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each(FAILURES)('a replay with the copy %s: %i log lines, .bak.1 is the %s list', async (_n, fails, list) => {
+    const old = await parkWithoutCopy();
+    const warn = vi.spyOn(console, 'warn');
+    try {
+      spy.copyRenameFails = fails;
+      await replay();
+      expectFinished();
+      expect(retries()).toEqual([undefined, false]);
+      expect(copyLines(warn)).toHaveLength(fails);
+      expect(chapterList(`${statePath()}.bak.1`)).toEqual(list === 'old' ? old : listBefore());
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  /* Red when: the second try is skipped because the sentences write was parked. */
+  it('a change whose sentences write is parked still tries the copy again', async () => {
+    spy.editsFail = true;
+    spy.copyRenameFails = 1;
+    expect((await reorder()).status).toBe(500);
+    expect(existsSync(journalPath())).toBe(true);
+    expect(retries()).toEqual([undefined, false]);
+    expect(chapterList(`${statePath()}.bak.1`)).toEqual(listBefore());
+  });
+
+  /* Red when: a replay that finds the sentences already written drops the journal without the second try. */
+  it('a replay that only has to drop the journal still tries the copy again', async () => {
+    spy.journalUnlinkFail = true;
+    spy.copyRenameFails = 2;
+    expect((await reorder()).status).toBe(200);
+    spy.journalUnlinkFail = false;
+    expect(existsSync(journalPath())).toBe(true);
+    spy.copyTries.length = 0;
+    spy.copyRenameFails = 1;
+    await replay();
+    expectFinished();
+    expect(retries()).toEqual([undefined, false]);
+    expect(chapterList(`${statePath()}.bak.1`)).toEqual(listBefore());
+  });
+
+  /* The handle travels with the rotation to `.bak.1`, so both renames onto it fail for real. */
+  it.runIf(process.platform === 'win32')('a change with state.json held open goes through', async () => {
+    const old = listBefore();
+    const warn = vi.spyOn(console, 'warn');
+    const held = await open(statePath(), 'r');
+    try {
+      expect((await reorder()).status).toBe(200);
+      expectFinished();
+      expect(retries()).toEqual([undefined, false]);
+      expect(copyLines(warn)).toHaveLength(2);
+      expect(chapterList(`${statePath()}.bak.1`)).toEqual(old);
+    } finally {
+      await held.close();
+      warn.mockRestore();
+    }
+  });
+
+  /* A replay rotates nothing: hold `.bak.1` itself. */
+  it.runIf(process.platform === 'win32')('a replay with .bak.1 held open goes through', async () => {
+    const old = await parkWithoutCopy();
+    const warn = vi.spyOn(console, 'warn');
+    const held = await open(`${statePath()}.bak.1`, 'r');
+    try {
+      await replay();
+      expectFinished();
+      expect(retries()).toEqual([undefined, false]);
+      expect(copyLines(warn)).toHaveLength(2);
+      expect(chapterList(`${statePath()}.bak.1`)).toEqual(old);
+    } finally {
+      await held.close();
+      warn.mockRestore();
+    }
+  });
+
+  /* Red when: the copy lacks `relabelJid`, or the audio moves without the chapter list. */
+  it.each([
+    ['reorder', { order: [3, 1, 2] }],
+    ['merge', { chapterIds: [1, 2] }],
+  ] as const)('%s: a stopped change leaves audio names that match the chapters', async (op, body) => {
+    const audio = join(bookDir, 'audio');
+    const mp3s = () =>
+      readdirSync(audio)
+        .filter((n) => n.endsWith('.mp3'))
+        .sort()
+        .map((n) => `${n}=${readFileSync(join(audio, n), 'utf8')}`);
+    const stopped = await mkdtemp(join(tmpdir(), 'audiobook-stopped-audio-'));
+    const taken = new Map<string, string>();
+    try {
+      mkdirSync(audio, { recursive: true });
+      for (const slug of ['01-chapter-one', '02-chapter-two', '03-chapter-three']) {
+        writeFileSync(join(audio, `${slug}.mp3`), `audio-${slug}`);
+        writeFileSync(join(audio, `${slug}.segments.json`), JSON.stringify({ segments: [] }));
+      }
+      const before = JSON.stringify([pairs(), mp3s()]);
+      let changing = false;
+      spy.moment = (name) => {
+        if (name === 'state written') changing ||= existsSync(journalPath());
+        if (!changing || taken.has(name) || !['state written', 'copy written'].includes(name)) return;
+        const to = join(stopped, String(taken.size));
+        cpSync(bookDir, to, { recursive: true });
+        taken.set(name, to);
+      };
+      expect((await request(app).post(`/api/books/${bookId}/chapters/${op}`).send(body)).status).toBe(200);
+      spy.moment = null;
+      expect(taken.size).toBe(2);
+      const after = JSON.stringify([pairs(), mp3s()]);
+      expect(after).not.toEqual(before);
+
+      const { withBookOp } = await import('../workspace/book-op-lock.js');
+      const take = await import('../workspace/chapter-take.js');
+      const wrong: string[] = [];
+      for (const [moment, copy] of taken) {
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        cpSync(copy, bookDir, { recursive: true });
+        rmSync(cachePath, { force: true });
+        await restart();
+        await lose();
+        await replay();
+        await withBookOp(bookId, async (h) =>
+          take.reconcileBook(h, await take.listTakeJournals(h), { touches: 'book-wide' }),
+        );
+        const now = JSON.stringify([pairs(), mp3s()]);
+        if (now !== before && now !== after) wrong.push(`${moment}: ${now}`);
+      }
+      expect(wrong).toEqual([]);
+    } finally {
+      spy.moment = null;
+      rmSync(audio, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(stopped, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

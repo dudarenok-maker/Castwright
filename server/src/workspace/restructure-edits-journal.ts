@@ -66,7 +66,8 @@
    Reads never replay a journal.
 
    A replay that passes guard c also writes that state to `state.json.bak.1`
-   before it reads the sentences, as the route does (#6929).
+   before it reads the sentences, as the route does (#6929). If that fails, it is
+   tried once more, without waiting, after the journal is cleared.
 
    Lock order (CLAUDE.md): book-op -> restructure-gate -> book -> state-json. The
    caller already holds book-op and the gate; replay takes `book` (re-entrant)
@@ -269,10 +270,11 @@ export async function replayRestructureEditsJournal(
         );
       if (!matches) return discard('state.json did not land or chapters changed');
       /* #6929 -- the stopped change may not have copied it; do so before the sentences move. */
-      await saveMatchingStateCopy(stateJsonPath(bookDir), {
-        ...state,
-        language: state.language ?? null,
-      });
+      const copy = { ...state, language: state.language ?? null };
+      const copied = await saveMatchingStateCopy(stateJsonPath(bookDir), copy);
+      const retryCopy = async (): Promise<void> => {
+        if (!copied) await saveMatchingStateCopy(stateJsonPath(bookDir), copy, { retry: false });
+      };
 
       // d. are the edits still the pre-restructure ones?
       const editsRead = (await onRecheck(async () => {
@@ -281,7 +283,10 @@ export async function replayRestructureEditsJournal(
       })) ?? null;
       if (!editsRead) return keepOrDiscard(manuscriptEditsJsonPath(bookDir), 'the edits cannot be read');
       if (editsRead.kind !== 'ok' || editsRead.sha256 !== journal.editsSha256) {
-        return discard('edits rewritten or replaced since');
+        /* The stopped change may have got as far as the sentences: the copy still counts. */
+        const discarded = await discard('edits rewritten or replaced since');
+        await retryCopy();
+        return discarded;
       }
 
       // e. redo the rewrite (same shape as chapters-restructure.ts), then clear
@@ -299,6 +304,7 @@ export async function replayRestructureEditsJournal(
         ...(emptied ? { emptiedChapterIds: emptied } : {}),
       });
       await clearRestructureEditsJournal(bookDir);
+      await retryCopy();
       landedState = state;
       rewritten = sentences;
       carryNoText = journal.carryNoText;

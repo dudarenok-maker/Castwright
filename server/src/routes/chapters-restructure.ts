@@ -1128,7 +1128,7 @@ async function applyRestructureClaimed(
     // Write order: relabel journal -> manuscript-hints.json -> edits journal -> state.json
     // (rotating backup, stamped with `relabelJid` in the same atomic write) ->
     // the same state again to `.bak.1` (#6929, best-effort) -> manuscript-edits.json ->
-    // edits journal cleared -> in-memory hints -> relabel cursor
+    // edits journal cleared -> that copy once more if it failed -> in-memory hints -> relabel cursor
     // `state-landed` and its roll-forward (the audio) -> analysis cache.
     // The relabel journal's rollback window is the journal plus the hints: a failed state write
     // restores the hints and removes the journal; once state.json has landed it only rolls forward.
@@ -1154,6 +1154,8 @@ async function applyRestructureClaimed(
     // #3507 — the edits carry no `[]` take, so a no-text chapter's key follows its chapter (by uuid).
     const carryNoText = restructureIdMapByUuid(oldChapters, result.state.chapters, result.mergedSources);
     let stateLanded = false;
+    /* The state whose copy to `.bak.1` failed and is owed one more try (#6929). */
+    let missedCopy: Parameters<typeof saveMatchingStateCopy>[1] | null = null;
     try {
       if (relabelJournal) {
         windowJournal = { path: await writeRelabelJournal(audioDir(bookDir), relabelJournal), restored: false };
@@ -1198,7 +1200,7 @@ async function applyRestructureClaimed(
       stateLanded = true;
       /* #6929 -- before the sentences: a stop between the two must not leave `.bak.1` on the
          old chapter list beside new sentences. */
-      await saveMatchingStateCopy(stateJsonPath(bookDir), landed);
+      if (!(await saveMatchingStateCopy(stateJsonPath(bookDir), landed))) missedCopy = landed;
     } catch (err) {
       /* The state write (or a write before it) failed: restore the hints, as today a failed state
          write answers having changed nothing the restructure wrote. The journal's own unlink takes
@@ -1249,6 +1251,10 @@ async function applyRestructureClaimed(
     } catch (e) {
       console.error('[chapters-restructure] the edits write failed after state landed; the edits journal stays', e);
       editsParked = { error: e };
+    }
+    /* #6929 -- after a parked edits write too: the new list is what the replay needs. */
+    if (missedCopy) {
+      await saveMatchingStateCopy(stateJsonPath(bookDir), missedCopy, { retry: false });
     }
     return {
       early: null,

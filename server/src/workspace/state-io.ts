@@ -195,6 +195,8 @@ export interface WriteJsonOpts {
    *  see the rotation tests in `state-io.test.ts` for the partial-failure
    *  resume contract. */
   rotate?: { keep: number };
+  /** `false`: the final rename onto `path` is tried once, without waiting. */
+  retry?: boolean;
 }
 
 /** True for the error a read raises when the file is not there. */
@@ -389,7 +391,7 @@ export async function writeJsonAtomic(
       closeSync(openSync(marker, 'w'));
       rotated = await rotateBackups(path, opts.rotate.keep);
     }
-    await renameWithRetry(tmp, path);
+    await renameWithRetry(tmp, path, { retry: opts?.retry });
     if (marker) {
       liveMarkers.delete(marker);
       removeMarker(marker);
