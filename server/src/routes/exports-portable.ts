@@ -32,6 +32,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { buildPortableBundle, readPortableSnapshot } from '../export/build-portable-book.js';
+import { PORTABLE_EDITS_FILE } from '../workspace/portable-files.js';
 import {
   BundleConflictError,
   InvalidBundleError,
@@ -42,6 +43,7 @@ import {
   BOOK_GONE,
   BookBusyError,
   BookStateUnreadableError,
+  readBookStateOrThrow,
   withBookOpRetry,
 } from '../workspace/book-op-lock.js';
 import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
@@ -57,7 +59,11 @@ import {
   slug as slugify,
   stateJsonPath,
 } from '../workspace/paths.js';
-import { readStateJsonOnRecheck } from '../workspace/state-migrate.js';
+import {
+  readCurrentStateJson,
+  readStateJsonOnRecheck,
+  StateFileHiddenError,
+} from '../workspace/state-migrate.js';
 import { existsOnRecheck } from '../workspace/rename-optional.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { makeStagingDir } from '../workspace/portable-staging.js';
@@ -84,17 +90,31 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
         const moment = await withBookOpRetry(located.bookId, async (book) => {
           /* #6714 -- not `book.state` alone: the resolve answers a main it
              misses from the older `.bak.1`. */
-          const state =
-            (await readStateJsonOnRecheck(stateJsonPath(book.bookDir))) ?? book.state;
+          const statePath = stateJsonPath(book.bookDir);
+          let state = (await readStateJsonOnRecheck(statePath)) ?? book.state;
           let files = await readPortableSnapshot(book.bookDir, state.chapters);
           /* Replaying under another job would rewrite the files that job uses.
              This export's own registration is one of the kinds. */
           if (files.pendingJournal) {
             if (bookJobKinds(book.bookId).length > 1) throw new PendingRestructureJournalError();
             await consumeRestructureEditsJournal(book);
+            /* #6856 -- the state read above may be the older copy, and the bundle
+               must not mix it with the replayed edits. */
+            const current = await readBookStateOrThrow(book.bookDir, readCurrentStateJson).catch(
+              (err: unknown) => {
+                if (err instanceof StateFileHiddenError) throw new PendingRestructureJournalError(err.message);
+                throw err;
+              },
+            );
+            if (!current) throw new PendingRestructureJournalError();
+            state = current;
             files = await readPortableSnapshot(book.bookDir, state.chapters);
             /* The replay missed the journal too: the edits are still the old ones. */
             if (files.pendingJournal) throw new PendingRestructureJournalError();
+            /* A journal is only written when there were edits, so none means hidden. */
+            if (!files.portableFiles.some((f) => f.name === PORTABLE_EDITS_FILE)) {
+              throw new PendingRestructureJournalError();
+            }
           }
           return { bookDir: book.bookDir, state, files };
         });
