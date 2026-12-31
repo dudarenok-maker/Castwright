@@ -33,7 +33,28 @@ const hooks = vi.hoisted(() => ({
   afterParse: undefined as undefined | (() => void),
   /* the hold-plus-write of the resetRevisions call that consumed `hold` */
   resetSettled: undefined as undefined | Promise<void>,
+  /* runs once, before the cast step's write of the saved voices */
+  holdCarryover: undefined as undefined | (() => Promise<void>),
+  /* the hold-plus-write of the call that consumed `holdCarryover` */
+  carryoverSettled: undefined as undefined | Promise<void>,
 }));
+
+vi.mock('../workspace/state-io.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../workspace/state-io.js')>();
+  return {
+    ...real,
+    writeJsonAtomic: async (...a: Parameters<typeof real.writeJsonAtomic>) => {
+      const h = hooks.holdCarryover;
+      if (!h || !a[0].endsWith('cast-reuse-carryover.json')) return real.writeJsonAtomic(...a);
+      hooks.holdCarryover = undefined;
+      hooks.carryoverSettled = (async () => {
+        await h();
+        await real.writeJsonAtomic(...a);
+      })();
+      return hooks.carryoverSettled;
+    },
+  };
+});
 
 vi.mock('../parsers/index.js', async () => {
   const real = await vi.importActual<typeof import('../parsers/index.js')>('../parsers/index.js');
@@ -132,6 +153,8 @@ afterEach(() => {
   hooks.hold = undefined;
   hooks.afterParse = undefined;
   hooks.resetSettled = undefined;
+  hooks.holdCarryover = undefined;
+  hooks.carryoverSettled = undefined;
   rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
@@ -262,6 +285,95 @@ describe('a DELETE queued behind a reparse / replace-manuscript waits, then remo
       expect((await del()).status).toBe(204);
       expect(existsSync(oldDir)).toBe(false);
       expect(files(join(ws, 'books'))).toEqual([]);
+    },
+  );
+});
+
+/* #7021 -- one of the four steps fails while the cast step is still writing. The
+   run must keep `book-op` until that write has ended: a rename or delete let in
+   sooner is followed by the write, which recreates the old folder. */
+describe('a step that fails keeps book-op until the other steps have ended (#7021)', () => {
+  const VOICES = { qwen: { name: 'saved-voice-a' } };
+
+  async function failWhileCastStepHeld(
+    route: 'reparse' | 'replace-manuscript',
+    fire: () => request.Test,
+  ) {
+    writeFileSync(
+      join(oldDir, '.audiobook', 'cast.json'),
+      JSON.stringify({ characters: [{ id: 'a', name: 'A', overrideTtsVoices: VOICES }] }),
+    );
+    let castHeld!: () => void;
+    const held = new Promise<void>((r) => (castHeld = r));
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    hooks.holdCarryover = async () => {
+      castHeld();
+      await released;
+    };
+    let failed!: () => void;
+    const stepFailed = new Promise<void>((r) => (failed = r));
+    hooks.hold = async () => {
+      await held;
+      failed();
+      throw new Error('boom');
+    };
+
+    const req = request(app).post(`/api/books/${bookId}/${route}`);
+    const run = (
+      route === 'reparse' ? req.send({}) : req.attach('file', UPLOAD, 'revised.md')
+    ).then((r) => r);
+    await stepFailed;
+    let answered = false;
+    const next = fire().then((r) => {
+      answered = true;
+      return r;
+    });
+    let waited = false;
+    try {
+      /* either it queues on book-op, or it got in and answered */
+      await vi.waitFor(async () => expect(answered || (await bookOpWaiters()) > 0).toBe(true), {
+        timeout: 5_000,
+      });
+      waited = !answered;
+    } finally {
+      release();
+    }
+    const [res, after] = await Promise.all([run, next]);
+    await hooks.carryoverSettled;
+    return { res, after, waited };
+  }
+
+  it.each(['reparse', 'replace-manuscript'] as const)(
+    '%s: a rename waits, and the renamed book holds the saved voices',
+    async (route) => {
+      const { res, after, waited } = await failWhileCastStepHeld(route, () =>
+        request(app)
+          .put(`/api/books/${bookId}/state`)
+          .send({ slice: 'state', patch: { title: NEW_TITLE } }),
+      );
+      expect(res.status).toBe(500);
+      expect(after.status).toBe(200);
+      expect(existsSync(oldDir)).toBe(false);
+      const saved = JSON.parse(
+        readFileSync(join(newDir, '.audiobook', 'cast-reuse-carryover.json'), 'utf8'),
+      );
+      expect(saved.characters).toEqual([{ id: 'a', name: 'A', overrideTtsVoices: VOICES }]);
+      expect(waited).toBe(true);
+    },
+  );
+
+  it.each(['reparse', 'replace-manuscript'] as const)(
+    '%s: a DELETE waits, and nothing of the book comes back',
+    async (route) => {
+      const { res, after, waited } = await failWhileCastStepHeld(route, () =>
+        request(app).delete(`/api/books/${bookId}`),
+      );
+      expect(res.status).toBe(500);
+      expect(after.status).toBe(204);
+      expect(files(join(ws, 'books'))).toEqual([]);
+      expect(existsSync(oldDir)).toBe(false);
+      expect(waited).toBe(true);
     },
   );
 });
