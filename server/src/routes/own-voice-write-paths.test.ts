@@ -445,6 +445,26 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     else expect(readPt(`qwen-${wren.voiceUuid}`)).toBe('WREN-VOICE');
   });
 
+  it.each(
+    (['the JSON design', 'Keep'] as const).flatMap((route) =>
+      (['Wren', 'Two', 'Three'] as const).map((by) => [route, by] as const),
+    ),
+  )('%s by %s: a retired id history busy for one look costs nobody a voice (#6735)', async (route, by) => {
+    const [t, id] = await retiredLink(by);
+    writeFileSync(
+      join(bookDir('Book Two'), '.audiobook', 'cast-id-history.json'),
+      JSON.stringify({ schema: 1, supersededBy: { 'old-sparrow': SPARROW } }),
+    );
+    Object.assign(hide, { file: join('Book Two', '.audiobook', 'cast-id-history.json'), busy: true, looks: 1 });
+    await routes[route](t, id);
+    expect(hide.looks).toBe(0); // the busy read happened
+    Object.assign(hide, { file: '', busy: false });
+    const wren = readRow('Book One', 'wren');
+    expect(new Set(group().map((r) => r.voiceUuid)).size).toBe(1);
+    if (by === 'Wren') for (const r of group()) expect(ptOf(r)).toBe('WREN-VOICE');
+    else expect(readPt(`qwen-${wren.voiceUuid}`)).toBe('WREN-VOICE');
+  });
+
   /* #6735 -- the same world with no history file at all, which is how a history hidden for the
      whole request reads. Nothing then says who `old-sparrow` is, so a row naming it leaves the file
      before it is written. The writer alone gets the new voice, with those who follow it. */

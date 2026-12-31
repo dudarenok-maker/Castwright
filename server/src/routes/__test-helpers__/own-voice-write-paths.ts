@@ -103,7 +103,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }
     return actual.stat(...args);
   };
-  return { ...actual, default: { ...actual, stat }, stat };
+  const readFile = async (...args: Parameters<typeof actual.readFile>) => {
+    if (hide.busy && hide.now(String(args[0]))) {
+      throw Object.assign(new Error('mock EBUSY'), { code: 'EBUSY' });
+    }
+    return actual.readFile(...args);
+  };
+  return { ...actual, default: { ...actual, stat, readFile }, stat, readFile };
 });
 
 /* #6665 -- `file` (a path suffix) is missing for `looks` looks: the first made under `from`
@@ -113,6 +119,8 @@ const hide = vi.hoisted(() => {
     file: '',
     from: '',
     looks: 0,
+    /** A look is a read that fails with EBUSY, not a file that is not found. */
+    busy: false,
     /** Looks at `file` that still find it before the hidden ones. */
     skip: 0,
     /** Run at a hidden look. */
@@ -149,7 +157,7 @@ vi.mock('node:fs', async (importOriginal) => {
   const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
     const found = actual.existsSync(path);
     if (historyLooks.on && String(path).endsWith('cast-id-history.json')) historyLooks.paths.push(String(path));
-    if (hide.now(String(path))) return false;
+    if (!hide.busy && hide.now(String(path))) return false;
     if (castFault.from && String(path).endsWith('cast.json') && String(path).includes(castFault.book)) {
       const limit = Error.stackTraceLimit;
       Error.stackTraceLimit = 40;
@@ -387,7 +395,7 @@ function setupOwnVoiceApp() {
   beforeEach(() => {
     Object.assign(castFault, { from: '', inScans: false });
     Object.assign(stateHook, { book: '', from: '' });
-    Object.assign(hide, { file: '', from: '', skip: 0, run: undefined });
+    Object.assign(hide, { file: '', from: '', skip: 0, run: undefined, busy: false });
     rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     fetchMock.mockReset();

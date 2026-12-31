@@ -313,11 +313,11 @@ export type Histories = (dir: string) => Promise<CastIdHistory>;
 /* The histories of `readHistories` that are no evidence of anything: no readable file. */
 const unread = new WeakSet<CastIdHistory>();
 
-/* #6735 -- cast-id-history.json can be hidden briefly, so an absent one
-   is looked at again. Most books have none: all are read together, and the absent ones share one wait. */
+/* #6735 -- cast-id-history.json can be hidden or locked briefly, so an absent or busy (#6862) one
+   is looked at again. Most books have none: all are read together, and those share one wait. */
 export async function readHistories(dirs: string[]): Promise<Map<string, CastIdHistory>> {
   const out = new Map<string, CastIdHistory>();
-  /* Answers the folders where the file was not found. */
+  /* Answers the folders where the file was not found or was busy. */
   const look = async (list: string[]): Promise<string[]> => {
     const reads = await Promise.all(
       list.map(async (dir) => ({ dir, ...(await loadCastIdHistoryWithStatus(dir)) })),
@@ -326,7 +326,7 @@ export async function readHistories(dirs: string[]): Promise<Map<string, CastIdH
       out.set(resolve(r.dir), r.history);
       if (r.status !== 'ok') unread.add(r.history);
     }
-    return reads.filter((r) => r.status === 'absent' ).map((r) => r.dir);
+    return reads.filter((r) => r.status === 'absent' || r.busy).map((r) => r.dir);
   };
   const absent = await look(dirs);
   if (absent.length) {
