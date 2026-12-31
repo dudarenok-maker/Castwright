@@ -160,6 +160,10 @@ const G1_ALLOWLIST = new Map<string, { count: number; why: string }>([
     'routes/__test-helpers__/own-voice-write-paths.ts',
     { count: 1, why: 'test fixture for own-voice-*.test.ts: writes a first manifest in a temp workspace.' },
   ],
+  [
+    'routes/__test-helpers__/qwen-voice-revoice-window.ts',
+    { count: 1, why: 'test fixture for qwen-voice.revoice-window*.test.ts: writes a first manifest in a temp workspace.' },
+  ],
 ]);
 
 /* G2 per-file expected counts of non-opaque `updateEntry(` across server/src

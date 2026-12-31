@@ -2952,6 +2952,8 @@ export function Layout() {
           );
           return (
             <ProfileDrawer
+              /* #6886 — one drawer per character: what is staged for one never reaches the next. */
+              key={`${bookId}:${profileCharacter.id}`}
               character={profileCharacter}
               voice={profileVoice ?? undefined}
               bookId={bookId ?? undefined}

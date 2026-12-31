@@ -2,11 +2,11 @@
 
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
-import { configureStore } from '@reduxjs/toolkit';
+import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { uiSlice } from '../store/ui-slice';
 import { voicesSlice, voicesActions } from '../store/voices-slice';
-import { notificationsSlice, selectToasts } from '../store/notifications-slice';
+import { notificationsActions, notificationsSlice, selectToasts } from '../store/notifications-slice';
 import { localWriter, noWriter } from '../test/persona-writers';
 import { castSlice, castActions } from '../store/cast-slice';
 import { analysisSlice, analysisActions } from '../store/analysis-slice';
@@ -143,8 +143,23 @@ interface StoreSetup {
   libraryStatus?: 'error';
 }
 
+/* The whole-cast actions of a test that the autosave sends to the server. */
+const savedCastActions: string[] = [];
+const recordCastSaves: Middleware = () => (next) => (action) => {
+  const { type, meta } = action as { type: string; meta?: { routeBacked?: boolean } };
+  if (/^cast\/(updateCharacter|setCharacters)$/.test(type) && !meta?.routeBacked) savedCastActions.push(type);
+  /* The autosave's answer, when a test gives it one. */
+  if (type === 'persistence/flushBook' && bookSave.failed) {
+    next(notificationsActions.pushToast({ kind: 'error', message: 'autosave failed', dedupeKey: 'book-persist-failed:book-1' }));
+    return Promise.resolve({ failedSlices: ['cast'] });
+  }
+  return next(action);
+};
+const bookSave = { failed: false };
+
 function makeStore({ baseVoices, voices, libraryBook, myVoices, libraryStatus }: StoreSetup = {}) {
   const store = configureStore({
+    middleware: (defaults) => defaults().concat(recordCastSaves),
     reducer: {
       ui: uiSlice.reducer,
       voices: voicesSlice.reducer,
@@ -4890,16 +4905,15 @@ describe('ProfileDrawer - Save names the character and her earlier voice (#6609)
   }
   type Opened = ReturnType<typeof open>;
 
-  async function designWhileOpen({ store }: Opened, name = 'qwen-halloran') {
+  async function designWhileOpen({ store }: Opened, name = 'qwen-halloran', voiceUuid?: string) {
     act(() => {
       store.dispatch(castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: name }));
+      if (voiceUuid) store.dispatch(castActions.setCharacterVoiceUuid({ characterId: 'halloran', voiceUuid }));
     });
     await waitFor(() => expect(screen.getByTestId('qwen-designed-confirm')).toBeTruthy());
   }
 
-  async function keep({ store }: Opened, voiceId: string, voiceUuid: string) {
-    promoteQwenVoice.mockClear();
-    promoteQwenVoice.mockResolvedValueOnce({ voiceId, url: '/p.mp3', voiceUuid });
+  function preview({ store }: Pick<Opened, 'store'>) {
     const job = { bookId: 'book-1', characterId: 'halloran' };
     act(() => {
       store.dispatch(
@@ -4920,6 +4934,13 @@ describe('ProfileDrawer - Save names the character and her earlier voice (#6609)
         }),
       );
     });
+  }
+
+  async function keep(drawer: Opened, voiceId: string, voiceUuid: string, castVoices?: object[]) {
+    promoteQwenVoice.mockClear();
+    promoteQwenVoice.mockResolvedValueOnce({ voiceId, url: '/p.mp3', voiceUuid, castVoices } as never);
+    savedCastActions.length = 0;
+    preview(drawer);
     fireEvent.click(await screen.findByTestId('voice-compare-approve'));
     await waitFor(() => expect(screen.queryByTestId('voice-compare-overlay')).toBeNull());
   }
@@ -5148,6 +5169,307 @@ describe('ProfileDrawer - Save names the character and her earlier voice (#6609)
       await act(async () => answer());
       third.save();
       expect(sent()).toEqual([{ voiceUuid: 'u-new' }]);
+    });
+  });
+
+  /* #6886 -- what Keep chose is what the drawer shows, plays and saves. */
+  describe('a voice chosen with Keep', () => {
+    const kept = { name: 'qwen-u-new' };
+    const library = (provenance: 'designed' | 'cloned') => ({
+      ttsEngine: 'qwen' as const,
+      overrideTtsVoices: {
+        qwen: { name: 'qwen-lib1', libraryUuid: 'lib1', provenance },
+        coqui: { name: 'xtts-lib1', libraryUuid: 'lib1', provenance },
+      },
+    });
+    const lends = (provenance: 'designed' | 'cloned') => {
+      const lent = {
+        ttsEngine: 'qwen' as const,
+        overrideTtsVoices: { qwen: library(provenance).overrideTtsVoices.qwen },
+      };
+      return { ...linked, ...lent, borrowedVoice: lent };
+    };
+    const onLib = { libraryUuid: 'lib1' };
+    const onOld = { voiceUuid: 'u-old' };
+    const designedLent = { ttsEngine: 'qwen' as const, ...slot('u-old') };
+    const rows: Array<[string, Character, object | null]> = [
+      ['a My voice', { ...ordinary, ...library('designed') }, onLib],
+      ['a My voice, linked', { ...linked, ...library('designed') }, onLib],
+      ['a My voice lent by the link', lends('designed'), onLib],
+      ['a clone lent by the link', lends('cloned'), onLib],
+      ['a designed voice', { ...ordinary, ...slot('u-old') }, onOld],
+      ['a designed voice, linked', { ...linked, ...slot('u-old') }, onOld],
+      ['a designed voice lent by the link', { ...linked, ...designedLent, borrowedVoice: designedLent }, onOld],
+      ['no voice', ordinary, null],
+      ['no voice, linked', linked, null],
+    ];
+    const withVoice = rows.filter(([, , before]) => before);
+    const inStore = (d: Pick<Opened, 'store'>) => d.store.getState().cast.characters[0];
+    const playedNow = async () => {
+      vi.mocked(playSampleWithAutoLoad).mockClear();
+      fireEvent.click(screen.getByRole('button', { name: /Play 12s sample/i }));
+      await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1));
+      const voice = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args.voice as Voice;
+      return { voiceUuid: voice.voiceUuid, qwen: voice.overrideTtsVoices?.qwen };
+    };
+    const cancelCompare = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: /^Cancel$/i }));
+      await waitFor(() => expect(screen.queryByTestId('voice-compare-overlay')).toBeNull());
+    };
+    beforeEach(() => {
+      unassignLibraryVoice.mockClear();
+    });
+
+    it.each(rows)('is saved, over %s', async (_label, row, before) => {
+      const drawer = open(row, undefined, [libraryVoice]);
+      await keep(drawer, 'qwen-u-new', 'u-new');
+      expect(await playedNow()).toEqual({ voiceUuid: 'u-new', qwen: kept });
+      const next = drawer.save();
+      expect(next.overrideTtsVoices?.qwen).toEqual(kept);
+      expect(next.voiceUuid).toBe('u-new');
+      expect(setVoiceOverride.mock.calls).toEqual([series(row.voiceId!, 'qwen-u-new', before)]);
+      expect(unassignLibraryVoice).not.toHaveBeenCalled();
+    });
+
+    /* Over a designed voice Keep replaces the file she plays, so it counts without a Save. */
+    it.each(withVoice)('counts without a Save, over %s', async (_label, row, before) => {
+      const first = open(row, undefined, [libraryVoice]);
+      await keep(first, 'qwen-u-new', 'u-new');
+      expect(inStore(first)).toMatchObject({ voiceUuid: 'u-new', ttsEngine: 'qwen' });
+      expect(inStore(first).overrideTtsVoices?.qwen).toEqual(kept);
+      expect(savedCastActions).toEqual(['cast/updateCharacter']);
+      expect(screen.queryByTestId('profile-drawer-assigned-my-voice')).toBeNull();
+
+      const now = inStore(first);
+      first.unmount();
+      const again = open(now, undefined, [libraryVoice]);
+      expect(await playedNow()).toEqual({ voiceUuid: 'u-new', qwen: kept });
+      expect(again.save().overrideTtsVoices?.qwen).toEqual(kept);
+      expect(setVoiceOverride.mock.calls).toEqual([series(row.voiceId!, 'qwen-u-new', before)]);
+    });
+
+    it('in place of the voice under the same name saves nothing by itself', async () => {
+      const drawer = open({ ...ordinary, ...slot('u-new') });
+      await keep(drawer, 'qwen-u-new', 'u-new');
+      expect(savedCastActions).toEqual([]);
+      expect(drawer.save().overrideTtsVoices?.qwen).toEqual(kept);
+    });
+
+    it('takes the marks of a My voice off a slot that already has the name', async () => {
+      const { qwen } = library('designed').overrideTtsVoices;
+      const drawer = open({ ...ordinary, ...slot('u-new'), overrideTtsVoices: { qwen: { ...qwen, ...kept } } });
+      await keep(drawer, 'qwen-u-new', 'u-new');
+      expect(drawer.save().overrideTtsVoices?.qwen).toEqual(kept);
+    });
+
+    it('is not replaced by the name of a preview in the store', async () => {
+      const drawer = open({ ...ordinary, ...slot('u-old') });
+      act(() => {
+        drawer.store.dispatch(
+          castActions.setQwenOverrideName({ characterId: 'halloran', voiceId: 'qwen-u-old-preview' }),
+        );
+      });
+      expect(drawer.save().overrideTtsVoices?.qwen).toEqual({ name: 'qwen-u-old' });
+    });
+
+    it('leaves a character with no voice alone until Save', async () => {
+      const drawer = open(ordinary);
+      await keep(drawer, 'qwen-u-new', 'u-new');
+      expect(savedCastActions).toEqual([]);
+      expect(inStore(drawer).overrideTtsVoices).toBeUndefined();
+    });
+
+    it('leaves the My voice on Coqui', async () => {
+      const drawer = open({ ...ordinary, ...library('designed') }, undefined, [libraryVoice]);
+      await keep(drawer, 'qwen-u-new', 'u-new');
+      expect(drawer.save().overrideTtsVoices?.coqui).toEqual(library('designed').overrideTtsVoices.coqui);
+    });
+
+    it('is not taken when the compare is closed instead', async () => {
+      const row = { ...ordinary, ...library('designed') };
+      const drawer = open(row, undefined, [libraryVoice]);
+      preview(drawer);
+      await cancelCompare();
+      expect(inStore(drawer)).toEqual(row);
+      expect(drawer.save().overrideTtsVoices).toEqual(row.overrideTtsVoices);
+      expect(setVoiceOverride.mock.calls).toEqual([series('halloran', 'qwen-lib1', onLib)]);
+    });
+
+    it('is the current voice of the next compare, and a second Keep replaces it', async () => {
+      const drawer = open({ ...ordinary, ...library('designed') }, undefined, [libraryVoice]);
+      await keep(drawer, 'qwen-u-new', 'u-new');
+      preview(drawer);
+      vi.mocked(playSampleWithAutoLoad).mockClear();
+      fireEvent.click(await screen.findByTestId('voice-compare-current-play'));
+      await waitFor(() => expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1));
+      const current = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0].args.voice as Voice;
+      expect(current).toMatchObject({ voiceUuid: 'u-new', overrideTtsVoices: { qwen: kept } });
+      await cancelCompare();
+
+      await keep(drawer, 'qwen-u-two', 'u-two');
+      const next = drawer.save();
+      expect(next.voiceUuid).toBe('u-two');
+      expect(next.overrideTtsVoices?.qwen).toEqual({ name: 'qwen-u-two' });
+      expect(setVoiceOverride.mock.calls).toEqual([series('halloran', 'qwen-u-two', onLib)]);
+    });
+
+    it.each(rows)('gives way to a full-cast design that lands later, over %s', async (_label, row, before) => {
+      const drawer = open(row, undefined, [libraryVoice]);
+      await keep(drawer, 'qwen-u-new', 'u-new');
+      await designWhileOpen(drawer, 'qwen-u-cast', 'u-cast');
+      expect(await playedNow()).toEqual({ voiceUuid: 'u-cast', qwen: { name: 'qwen-u-cast' } });
+      const next = drawer.save();
+      expect(next.voiceUuid).toBe('u-cast');
+      expect(next.overrideTtsVoices?.qwen).toEqual({ name: 'qwen-u-cast' });
+      expect(setVoiceOverride.mock.calls).toEqual([series(row.voiceId!, 'qwen-u-cast', before)]);
+    });
+
+    it('claims no save of this book when that failed as well', async () => {
+      const drawer = open({ ...ordinary, ...slot('u-old') });
+      bookSave.failed = true;
+      setVoiceOverride.mockRejectedValueOnce(new Error('down'));
+      await act(async () => void drawer.save());
+      bookSave.failed = false;
+      expect(drawer.store.getState().notifications.toasts.map((t) => t.message)).toEqual([
+        "The voice of Captain Halloran isn't saved yet. Open the character again and click Save changes.",
+      ]);
+    });
+
+    it('gives way to a My voice picked after it', async () => {
+      const drawer = open({ ...ordinary, ...library('designed') }, undefined, [libraryVoice]);
+      await keep(drawer, 'qwen-u-new', 'u-new');
+      assignLibraryVoice.mockResolvedValueOnce({ updated: 1, written: ['qwen'] });
+      await act(async () => fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1')));
+      expect(await playedNow()).toMatchObject({ voiceUuid: 'lib1' });
+      expect(drawer.save().overrideTtsVoices?.qwen).toMatchObject({ name: 'qwen-lib1', libraryUuid: 'lib1' });
+    });
+
+    it.each(rows)('is not lost when the engine goes back to Default on a Qwen project, over %s', async (_label, row, before) => {
+      const drawer = open(row, undefined, [libraryVoice]);
+      act(() => void drawer.store.dispatch(uiSlice.actions.setTtsModelKey('qwen3-tts-0.6b')));
+      await keep(drawer, 'qwen-u-new', 'u-new');
+      fireEvent.change(screen.getByLabelText('Voice engine for this character'), { target: { value: 'default' } });
+      const next = drawer.save();
+      expect(next).toMatchObject({ ttsEngine: null, voiceUuid: 'u-new' });
+      expect(next.overrideTtsVoices?.qwen).toEqual(kept);
+      expect(setVoiceOverride.mock.calls).toEqual([series(row.voiceId!, 'qwen-u-new', before)]);
+    });
+
+    it.each(['assign', 'promote'])('Save waits visibly while an %s runs', async (what) => {
+      const drawer = open({ ...ordinary, ...slot('u-old') }, undefined, [libraryVoice]);
+      let done!: () => void;
+      const pending = new Promise<never>((_, no) => (done = () => no(new Error('refused'))));
+      (what === 'assign' ? assignLibraryVoice : promoteToLibrary).mockImplementationOnce(() => pending);
+      fireEvent.click(
+        screen.getByTestId(what === 'assign' ? 'profile-drawer-my-voice-lib1' : 'profile-drawer-save-to-my-voices'),
+      );
+      const button = screen.getByRole('button', { name: 'Save changes' });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('status')).toHaveTextContent(/then save/);
+      fireEvent.click(button);
+      expect(setVoiceOverride).not.toHaveBeenCalled();
+      await act(async () => done());
+      expect(drawer.save()).toBeDefined();
+      expect(setVoiceOverride).toHaveBeenCalledTimes(1);
+    });
+
+    /* The server puts the voice in place of the clone in the Keep itself, so Save is an ordinary one. */
+    describe('over a clone of her own', () => {
+      const cloned: Character = { ...ordinary, ...library('cloned'), voiceStyle: 'old persona' };
+      const clone = { ...libraryVoice, provenance: 'cloned' as const };
+      const answered = { id: 'halloran', ttsEngine: 'qwen', voiceUuid: 'u-new', voiceStyle: 'old persona', overrideTtsVoices: { qwen: kept } };
+
+      it.each([
+        ['with the rows in the answer', [answered], 'qwen', 'qwen'],
+        ['without them', undefined, 'qwen', 'qwen'],
+        ['without them, on Coqui', undefined, 'coqui', 'qwen'],
+        ['without them, on Kokoro', undefined, 'kokoro', 'kokoro'],
+      ])('counts at once, and Save writes no more than usual: %s', async (_label, castVoices, engine, after) => {
+        const drawer = open({ ...cloned, ttsEngine: engine as Character['ttsEngine'] }, undefined, [clone]);
+        if (engine !== 'qwen')
+          fireEvent.change(screen.getByLabelText('Voice engine for this character'), { target: { value: 'qwen' } });
+        await keep(drawer, 'qwen-u-new', 'u-new', castVoices);
+        expect(promoteQwenVoice.mock.calls[0]).toMatchObject(['book-1', 'halloran', { replacesClone: 'lib1' }]);
+        expect(inStore(drawer)).toMatchObject({ voiceUuid: 'u-new', ttsEngine: after });
+        expect(inStore(drawer).overrideTtsVoices).toEqual({ qwen: kept });
+        /* The autosave also brings the new persona. */
+        expect(inStore(drawer).voiceStyle).toBe('a calm alto');
+        expect(savedCastActions.at(-1)).toBe('cast/updateCharacter');
+        expect(screen.queryByTestId('profile-drawer-remove-my-voice')).toBeNull();
+        expect(await playedNow()).toEqual({ voiceUuid: 'u-new', qwen: kept });
+
+        const next = drawer.save();
+        expect(next).toMatchObject({ voiceUuid: 'u-new', ttsEngine: 'qwen', voiceStyle: 'a calm alto' });
+        expect(next.overrideTtsVoices).toEqual({ qwen: kept });
+        expect(unassignLibraryVoice).not.toHaveBeenCalled();
+        expect(setVoiceOverride.mock.calls).toEqual([series('halloran', 'qwen-u-new', onLib)]);
+      });
+
+      /* She was closed while the design ran: the drawer opens on her saved engine. */
+      it.each(
+        (['coqui', undefined, 'kokoro', 'qwen'] as const).flatMap((engine) =>
+          (['coqui', 'kokoro', 'qwen'] as const).flatMap((project) =>
+            [undefined, [answered]].map((castVoices) => [engine ?? 'Default', project, castVoices ? 'with' : 'without', engine, castVoices] as const),
+          ),
+        ),
+      )('Save after it keeps her on the engine that Keep left her on: %s in a %s project, %s the rows', async (_e, project, _w, engine, rows) => {
+        const drawer = open({ ...cloned, ttsEngine: engine }, undefined, [clone]);
+        const key = { coqui: 'coqui-xtts-v2', kokoro: 'kokoro-v1', qwen: 'qwen3-tts-0.6b' } as const;
+        act(() => void drawer.store.dispatch(uiSlice.actions.setTtsModelKey(key[project])));
+        /* As the server leaves her. */
+        const after = engine === 'kokoro' ? 'kokoro' : 'qwen';
+        await keep(drawer, 'qwen-u-new', 'u-new', rows?.map((r) => ({ ...r, ttsEngine: after })));
+        expect(inStore(drawer)).toMatchObject({ ttsEngine: after, overrideTtsVoices: { qwen: kept } });
+        expect(screen.getByLabelText('Voice engine for this character')).toHaveValue(after);
+        const next = drawer.save();
+        expect(next).toMatchObject({ ttsEngine: after, voiceUuid: 'u-new' });
+        expect(next.overrideTtsVoices).toEqual({ qwen: kept });
+        expect(setVoiceOverride.mock.calls).toEqual(after === 'qwen' ? [series('halloran', 'qwen-u-new', onLib)] : []);
+      });
+
+      it('a slot without a library id is left as it is', async () => {
+        const coqui = { name: 'Gracie Wise' };
+        const overrideTtsVoices = { qwen: { name: 'qwen-lib1', provenance: 'cloned' as const }, coqui };
+        const drawer = open({ ...cloned, overrideTtsVoices }, undefined, [clone]);
+        await keep(drawer, 'qwen-u-new', 'u-new');
+        expect(inStore(drawer).overrideTtsVoices).toEqual(overrideTtsVoices);
+      });
+
+      it('the clone stays when the Keep is refused', async () => {
+        const drawer = open(cloned, undefined, [clone]);
+        promoteQwenVoice.mockClear();
+        promoteQwenVoice.mockRejectedValueOnce(new Error('changed elsewhere'));
+        preview(drawer);
+        fireEvent.click(await screen.findByTestId('voice-compare-approve'));
+        expect(await screen.findByTestId('voice-compare-error')).toHaveTextContent('changed elsewhere');
+        await cancelCompare();
+        expect(inStore(drawer).overrideTtsVoices).toEqual(cloned.overrideTtsVoices);
+        expect(drawer.save().overrideTtsVoices).toEqual(cloned.overrideTtsVoices);
+      });
+
+      it('and a failed cast save before it stops the Keep', async () => {
+        const drawer = open(cloned, undefined, [clone]);
+        promoteQwenVoice.mockClear();
+        preview(drawer);
+        bookSave.failed = true;
+        fireEvent.click(await screen.findByTestId('voice-compare-approve'));
+        expect(await screen.findByTestId('voice-compare-error')).toHaveTextContent("wasn't kept");
+        bookSave.failed = false;
+        expect(promoteQwenVoice).not.toHaveBeenCalled();
+      });
+
+      it('another clone given to the row meanwhile stays', async () => {
+        const drawer = open(cloned, undefined, [clone]);
+        const qwen = { name: 'qwen-lib2', libraryUuid: 'lib2', provenance: 'cloned' as const };
+        promoteQwenVoice.mockImplementationOnce(async () => {
+          drawer.store.dispatch(castActions.updateCharacter({ ...cloned, overrideTtsVoices: { qwen } }));
+          return { voiceId: 'qwen-u-new', url: '/p.mp3', voiceUuid: 'u-new' };
+        });
+        preview(drawer);
+        fireEvent.click(await screen.findByTestId('voice-compare-approve'));
+        await waitFor(() => expect(screen.queryByTestId('voice-compare-overlay')).toBeNull());
+        expect(inStore(drawer).overrideTtsVoices).toEqual({ qwen });
+      });
     });
   });
 

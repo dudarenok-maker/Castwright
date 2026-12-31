@@ -2018,7 +2018,7 @@ this archive commit); the PR link is the durable pointer to the merge.
   current take, in its first pass and its pending-chapter pass, only when the run-start copy rebuilt the cache and the
   book had reached Confirm.
   Test: `#5232/#5319: a chapter the user emptied stays empty for a subset run and for a non-fresh whole-book run`
-  (`server/src/routes/analysis.single-matcher.test.ts`). Re-analysing the emptied chapter itself brings its sentences
+  (`server/src/routes/analysis.single-matcher-subset-job.test.ts`). Re-analysing the emptied chapter itself brings its sentences
   back by design.
   (3) Edits OLDER than a cached take are not limited to the time before Confirm: past it, a re-attributed chapter whose
   best-effort roll fails, or a run that stops before its persist, leaves older edits that the overlay brings back on the

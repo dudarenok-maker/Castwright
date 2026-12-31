@@ -133,6 +133,10 @@ export function MiniPlayer({
      lastSavedAtRef gates the onTimeUpdate save to once-per-5 s so a
      debounced PUT doesn't fire 60× per minute. */
   const pendingSeekRef = useRef<number | null>(null);
+  /* #6918 — where to resume after reloading an errored element, and whether
+     the error (not the user) is what paused playback. */
+  const reloadAtRef = useRef<number | null>(null);
+  const stoppedByErrorRef = useRef(false);
   const currentSecRef = useRef(0);
   const lastSavedAtRef = useRef(0);
   /* Plan 125 — separate, faster throttle for the in-memory live-playhead
@@ -228,8 +232,14 @@ export function MiniPlayer({
     setCurrentSec(0);
     currentSecRef.current = 0;
     pendingSeekRef.current = null;
+    reloadAtRef.current = null;
     lastSavedAtRef.current = 0;
     setError(null);
+    /* A chapter picked after a failed one starts by itself, as before. */
+    if (stoppedByErrorRef.current) {
+      stoppedByErrorRef.current = false;
+      setPlaying(true);
+    }
     /* Drop the previous chapter's URL synchronously so the <audio> element
        stops its current playback immediately. Without this reset, src
        continues pointing at chapter A until B's metadata fetch resolves —
@@ -398,6 +408,13 @@ export function MiniPlayer({
     const el = audioRef.current;
     if (!el || !audio.url) return;
     if (playing) {
+      /* #6918 — an errored element plays nothing until it is loaded again. */
+      if (el.error) {
+        if (currentSecRef.current > 0) reloadAtRef.current = currentSecRef.current;
+        stoppedByErrorRef.current = false;
+        setError(null);
+        el.load();
+      }
       void el.play().catch(() => {
         /* swallow; <audio onerror> covers real failures */
       });
@@ -1130,10 +1147,13 @@ export function MiniPlayer({
                  shipped without a Xing VBR header. Adopt the element's value
                  only when the server gave us nothing. */
               setAudio((a) => (a.durationSec > 0 ? a : { ...a, durationSec: d }));
+              const reloadAt = reloadAtRef.current;
+              reloadAtRef.current = null;
+              if (reloadAt != null) pendingSeekRef.current ??= reloadAt;
               /* Context-gated auto-seek: in the generate view, land on
                  the first issue rather than the resume bookmark. Setting
                  pendingSeekRef to null suppresses the resume block below. */
-              if (autoSeekToIssues && issuesRef.current.length > 0) {
+              if (autoSeekToIssues && reloadAt == null && issuesRef.current.length > 0) {
                 const first = issuesRef.current[0].seekSec;
                 target.currentTime = first;
                 setCurrentSec(first);
@@ -1191,7 +1211,12 @@ export function MiniPlayer({
               setPlaying(false);
             }
           }}
-          onError={() => setError('Audio failed to load.')}
+          onError={() => {
+            setError('Audio failed to load.');
+            /* Show Play again, so that one press retries (#6918). */
+            if (playing) stoppedByErrorRef.current = true;
+            setPlaying(false);
+          }}
           className="hidden"
         />
       </div>
