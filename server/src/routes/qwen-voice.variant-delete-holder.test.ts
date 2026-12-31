@@ -639,7 +639,7 @@ describe('#4026 — the startup sweep of variant files no cast row names', () =>
     renameSync(castPath('Book Two'), carryoverPath('Book Two'));
     const refused = await design('Book One');
     expect(refused.status).toBe(500);
-    expect(refused.body.error).toMatch(/"Book Two" could not be read.*re-parse or analyse it again/);
+    expect(refused.body.error).toMatch(/"Book Two" could not be read.*re-parse that book\./);
     expect(readFileSync(pt('qwen-u_two')).toString()).toBe('x');
     const again = await request(app).post(`/api/books/${ids['Book Two']}/reparse`);
     expect(again.status, JSON.stringify(again.body)).toBe(200);

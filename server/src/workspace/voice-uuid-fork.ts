@@ -40,6 +40,7 @@ import {
   stateJsonPath,
 } from './paths.js';
 import { hadCast } from './had-cast.js';
+import { findManuscriptFile } from './scan.js';
 import { readSavedVoices } from './saved-voices.js';
 import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
 import { readJson } from './state-io.js';
@@ -127,11 +128,10 @@ async function readBookIdentity(
 /* #6795 -- the proof that a folder with no state.json and no cast.json is a book that was
    analysed, so both are hidden, not one never written. No import writes any of the files below the
    manuscript into a folder that has neither (a sample load copies cast.json before them).
-   Without its manuscript the folder is what a delete left when it could not remove an open file: it
-   is no book in the library either, so nobody could end a refusal over it. */
+   Without a manuscript the library lists, the folder is what a delete left when it could not remove
+   an open file, or a Kindle book: it is not in the library, so nobody could delete it there. */
 const wasAnalysed = (dir: string): boolean =>
-  existsSync(dir) &&
-  readdirSync(dir).some((n) => /^manuscript\./i.test(n)) &&
+  !!findManuscriptFile(dir) &&
   (existsSync(manuscriptEditsJsonPath(dir)) ||
     existsSync(castReuseCarryoverJsonPath(dir)) ||
     existsSync(castIdHistoryPath(dir)) ||
@@ -141,8 +141,11 @@ const wasAnalysed = (dir: string): boolean =>
 const castIsHidden = async (dir: string, { castConfirmed, noState }: BookIdentity): Promise<boolean> =>
   noState ? wasAnalysed(dir) : castConfirmed && (await hadCast(dir));
 
-/** #6735 -- castIsHidden for a caller that has not read the book's state.json. */
-export const bookCastIsHidden = async (dir: string): Promise<boolean> => castIsHidden(dir, await readBookIdentity(dir));
+/** #6735 -- castIsHidden for a book this request has read rows of: with no state.json now, it is. */
+export async function plannedCastIsHidden(dir: string): Promise<boolean> {
+  const identity = await readBookIdentity(dir);
+  return identity.noState || castIsHidden(dir, identity);
+}
 
 /* F8 (owner decision: "not until confirmed") — is this book's cast confirmed? A
    design in a book whose cast is not shares nothing with the series. Throws like
@@ -298,8 +301,11 @@ async function loadOtherBooks(
       );
       continue;
     }
-    /* #6795 -- anything could be in it, whatever the writer's series: it names none. */
+    /* #6795 -- anything could be in it, but it names no series, so its folder says which one it stops.
+       It may be a book lost for good, which must not stop the voices of the whole library. None for a
+       standalone writer, as in halfReadBook. */
     if (hidden && identity!.noState) {
+      if (dirname(resolve(dir)) !== dirname(selfDir) || (await readBookState(selfDir))?.isStandalone === true) continue;
       const book = { dir: resolve(dir), known: false };
       unreadableDirs.push(book.dir);
       unreadable.push(book);
@@ -1173,7 +1179,7 @@ export const bookCalled = async (dir: string): Promise<string> =>
 export const bookUnreadRefusal = (why: string, book: string): RetryableForkError =>
   new RetryableForkError(
     `${why}: the book "${book}" could not be read, and it may use this voice. A sync program or a virus scanner may be holding its files for a moment. ` +
-      "If you see this again, repair that book's files, re-parse or analyse it again, or move its folder out of the library.",
+      'If you see this again, re-parse that book. If it cannot be re-parsed, delete it in the library, or move its folder out of the library.',
   );
 
 /* #6429 -- a book with no bookId has a row that `holds` the voice and has to be kept apart (a voice

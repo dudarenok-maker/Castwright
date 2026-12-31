@@ -136,7 +136,7 @@ import {
   planVoiceGroups,
   CharacterGoneError,
   readHeldCast,
-  bookCastIsHidden,
+  plannedCastIsHidden,
   unmovableHolderBook,
   halfReadBook,
   unreadableSeriesBook,
@@ -1154,13 +1154,8 @@ async function unreadableBookOn(writer: VoiceWriter, key: string, lost?: string)
 const writtenPt = (writer: VoiceWriter, key: string): string =>
   qwenVoicePtPath(writer.emotion ? `${key}__${writer.emotion}` : key);
 
-/* #6429 -- a member of a group is no longer where the scan read it (its book was renamed, or
-   #6735 its cast is hidden now: `refusal` then names the book, for a second miss). */
-class HolderBookGoneError extends Error {
-  constructor(readonly refusal?: RetryableForkError) {
-    super();
-  }
-}
+/* #6429 -- a member of a group is no longer where the scan read it: its book was renamed. */
+class HolderBookGoneError extends Error {}
 
 /* Read the library once more and move it at its new place; a second miss refuses the write. */
 const rescanOnce = <T>(run: () => Promise<T>): Promise<T> =>
@@ -1251,17 +1246,17 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
 }
 
 /* #6735 -- the rows of a book the plan saw, for a move. A cast not found now is hidden: her row is
-   not passed over, and an old carryover is not read or written in its place. The library is read
-   once more, which sees that such a book is missing. Waiting rows not found refuse at once: a new
-   read would take the book for one never analysed. */
+   not passed over, and an old carryover is not read or written in its place. The book is read once
+   more, not the library: a new scan stops for no hidden book of another series, and takes one
+   whose waiting rows are not found for a book never analysed. */
 async function readPlannedCast(dir: string) {
-  const held = await readHeldCast<CastFile>(dir);
-  if (held.absent && (await exists(dir))) {
-    const hidden = await bookCastIsHidden(dir);
-    if (hidden || !held.cast) {
-      const refusal = bookUnreadRefusal('The new voice was not saved', await bookCalled(dir));
-      throw hidden ? new HolderBookGoneError(refusal) : refusal;
-    }
+  const read = () => readHeldCast<CastFile>(dir);
+  const isHidden = async ({ absent, cast }: Awaited<ReturnType<typeof read>>) =>
+    absent && (await exists(dir)) && (!cast || (await plannedCastIsHidden(dir)));
+  let held = await read();
+  if (await isHidden(held)) held = await read();
+  if (await isHidden(held)) {
+    throw bookUnreadRefusal('The new voice was not saved', await bookCalled(dir));
   }
   return held;
 }
@@ -1386,7 +1381,6 @@ async function writeMembers(
 function moveFailure(e: unknown, key: string): unknown {
   if (e instanceof RetryableForkError || e instanceof ScanBlindError || isLockAcquisitionTimeout(e)) return e;
   if (e instanceof CharacterGoneError) return e;
-  if (e instanceof HolderBookGoneError && e.refusal) return e.refusal;
   console.error(`[qwen-voice] could not move the rows on ${key} onto copies`, e);
   return new RetryableForkError(
     "Another character's voice could not be kept apart, so the new voice was not saved. Try again.",
