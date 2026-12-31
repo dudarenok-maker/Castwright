@@ -291,7 +291,8 @@ export function startQueueEntry(entryId: string) {
     is status-agnostic because the entry IS in_progress when its chapter
     finishes. Default `done` done-prunes it; `{ outcome: 'failed', errorReason }`
     marks it `failed` so it LINGERS in the queue for retry; `{ outcome: 'requeued' }` (#3436) puts an
-    in_progress entry straight back to `queued` (a render refused 409 `book_busy`). */
+    in_progress entry straight back to `queued` (a render refused 409 `book_busy` or
+    `queue_paused`). */
 export function completeQueueEntry(
   entryId: string,
   opts?: { outcome?: 'done' | 'failed' | 'requeued'; errorReason?: string },

@@ -87,10 +87,10 @@ export type TimelineEntry = components['schemas']['TimelineEntry'];
 export type MatchFactor = components['schemas']['MatchFactor'];
 /* #3436 -- `book-busy` is CLIENT-synthesised: api.ts turns the server's 409 `book_busy` render
    refusal into a `chapter_failed` tick carrying it, so the queue dispatcher can tell "the book is
-   being analysed" from a real failure. The server never emits it, so it is not in the OpenAPI
-   `FailureCode` enum. */
+   being analysed" from a real failure. `queue-paused` (#6598) is the same for a 409 `queue_paused`.
+   The server emits neither, so they are not in the OpenAPI `FailureCode` enum. */
 export type GenerationTick = Omit<components['schemas']['GenerationTick'], 'errorCode'> & {
-  errorCode?: components['schemas']['FailureCode'] | 'book-busy';
+  errorCode?: components['schemas']['FailureCode'] | 'book-busy' | 'queue-paused';
   /** #6724 — set by the stream runner, not the server: a finished chapter
       replayed as the stream opened, which this tab already showed as done. */
   replayed?: boolean;

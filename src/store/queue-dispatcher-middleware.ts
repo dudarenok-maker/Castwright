@@ -114,7 +114,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
     const busyHoldUntil = new Map<string, number>();
 
     /* #3436 -- the viewed book's chapter row as it was BEFORE a claim flipped it to in_progress, so a
-       `book_busy` refusal can hand it back unchanged. Keyed by entry id. */
+       `book_busy` or `queue_paused` refusal can hand it back unchanged. Keyed by entry id. */
     const priorRows = new Map<string, { row: Chapter; lastError: string | null }>();
 
     const dispatch = storeApi.dispatch as AppDispatch;
@@ -172,19 +172,22 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
             /* #3436 -- a 409 `book_busy` refusal is not a failure of the chapter: the server
                requeues the entry (`outcome: 'requeued'`, in_progress -> queued in one atomic step, so
                `failed` is never written) and the book is held off for a while. It is exempt from the
-               streak below, so a race with an analysis can never pause the queue for every book. */
+               streak below, so a race with an analysis can never pause the queue for every book.
+               #6598 -- a 409 `queue_paused` is the same, without the hold-off: the runner has marked
+               the queue paused, and Resume must start the chapter at once. */
             const bookBusy = failure.errorCode === 'book-busy';
+            const refused = bookBusy || failure.errorCode === 'queue-paused';
+            if (refused && priorRow && selectHoldsChapterRows(storeApi.getState() as DispatcherRootState, bookId)) {
+              dispatch(chaptersActions.restoreChapterRow(priorRow));
+            }
             if (bookBusy) {
-              if (priorRow && selectHoldsChapterRows(storeApi.getState() as DispatcherRootState, bookId)) {
-                dispatch(chaptersActions.restoreChapterRow(priorRow));
-              }
               busyHoldUntil.set(bookId, Date.now() + BOOK_BUSY_HOLD_MS);
               setTimeout(tick, BOOK_BUSY_HOLD_MS + 50);
             }
             void dispatch(
               completeQueueEntry(
                 entryId,
-                bookBusy ? { outcome: 'requeued' } : { outcome: 'failed', errorReason: failure.reason },
+                refused ? { outcome: 'requeued' } : { outcome: 'failed', errorReason: failure.reason },
               ),
             ).catch(() => {
               /* Best-effort — the next snapshot reconciles. */
@@ -208,7 +211,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
             /* #6420 -- recycle-storm is exempt too: the server has already paused the queue
                for it, so a trip would only raise a second "paused" toast. */
             if (
-              !bookBusy &&
+              !refused &&
               failure.errorCode !== 'recycle-storm' &&
               failure.errorCode !== 'voice-not-designed' &&
               failure.errorCode !== 'language-unset'

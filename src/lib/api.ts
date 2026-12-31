@@ -7019,8 +7019,9 @@ function realStreamGeneration({
      reason to report. Left unset for the "no idle after repeated reconnects"
      exhaustion exit (shape D), which gets its own stable default there. */
   let failureReason: string | undefined;
-  /* #3436 -- set with `failureReason` when the start was refused with the server's 409 `book_busy`. */
-  let failureCode: 'book-busy' | undefined;
+  /* #3436, #6598 -- set with `failureReason` when the start was refused with a 409 that means
+     "not started": the book is busy, or the queue is paused. */
+  let failureCode: 'book-busy' | 'queue-paused' | undefined;
   /* Track whether the controller has aborted so the inner catch can
      distinguish "user clicked stop" (AbortError) from "fetch died mid-stream
      and we want to reconnect". */
@@ -7049,8 +7050,10 @@ function realStreamGeneration({
            reconnect loop (below) delivers the chapter_failed + idle pair once,
            whichever shape produced it. */
         const busy = bookBusySentence(res.status, detail);
-        failureReason = busy ?? `Generation stream failed (${res.status}): ${detail || res.statusText}`;
-        failureCode = busy != null ? 'book-busy' : undefined;
+        const paused = refusalSentence(res.status, detail, 'queue_paused');
+        failureReason =
+          busy ?? paused ?? `Generation stream failed (${res.status}): ${detail || res.statusText}`;
+        failureCode = busy != null ? 'book-busy' : paused != null ? 'queue-paused' : undefined;
         return { shouldReconnect: false };
       }
 
@@ -7325,10 +7328,15 @@ async function realStreamQaRepair({
    `error` is the sentence to show) while an analysis is live for the book. Returns that
    sentence, or null for any other failure so the caller keeps its status-prefixed reason. */
 function bookBusySentence(status: number, body: string): string | null {
+  return refusalSentence(status, body, 'book_busy');
+}
+
+/* The `error` sentence of a 409 whose body carries `code`, else null. */
+function refusalSentence(status: number, body: string, code: string): string | null {
   if (status !== 409) return null;
   try {
     const parsed = JSON.parse(body) as { error?: unknown; code?: unknown };
-    return parsed.code === 'book_busy' && typeof parsed.error === 'string' ? parsed.error : null;
+    return parsed.code === code && typeof parsed.error === 'string' ? parsed.error : null;
   } catch {
     return null;
   }

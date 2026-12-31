@@ -120,7 +120,7 @@ interface OpenHandle {
   /** #6724 -- the resumed ids whose replayed chapter_complete has not arrived yet. */
   replayPending: Set<number>;
   /** #3436 -- the "generation started" log line is held until the server accepts the stream (its first
-      tick), so a 409 `book_busy` refusal, which ran nothing, leaves no line. */
+      tick), so a 409 `book_busy` or `queue_paused` refusal, which ran nothing, leaves no line. */
   startedPending: boolean;
   /** #5034 -- this stream renders an A/B review entry (the preview chapter), so a
       `take_details_pending` end counts as its review completion. */
@@ -373,8 +373,13 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
     if (!handle) return;
     if (handle.startedPending) {
       handle.startedPending = false;
-      /* #3436 -- a `book_busy` refusal ran nothing: no "started" line, and no "failed" one either. */
-      if (!(ev.type === 'chapter_failed' && ev.errorCode === 'book-busy')) {
+      /* #3436, #6598 -- a refused start ran nothing: no "started" line, and no "failed" one either. */
+      if (
+        !(
+          ev.type === 'chapter_failed' &&
+          (ev.errorCode === 'book-busy' || ev.errorCode === 'queue-paused')
+        )
+      ) {
         dispatch(changeLogActions.appendLogEvent(buildGenerationStartedEvent({ chapterIds: handle.chapterIds })));
       }
     }
@@ -505,9 +510,9 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
         reason: ev.errorReason ?? 'Synthesis failed.',
         errorCode: ev.errorCode,
       });
-      /* #3436 -- a `book-busy` refusal ran nothing, so it has no "Chapter N failed" line (and the
-         dispatcher requeues the entry, so it would repeat every hold-off). */
-      if (sliceMatchesHandle && ev.errorCode !== 'book-busy') {
+      /* #3436, #6598 -- a refused start ran nothing, so it has no "Chapter N failed" line (and the
+         dispatcher requeues the entry, so it would repeat on every new claim). */
+      if (sliceMatchesHandle && ev.errorCode !== 'book-busy' && ev.errorCode !== 'queue-paused') {
         const ch = after.chapters.chapters.find((c) => c.id === ev.chapterId);
         if (ch) {
           dispatch(
@@ -551,6 +556,11 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
          closing before the next snapshot claims nothing. If its pause write failed it has not
          paused, and the next snapshot undoes the mark. */
       if (ev.errorCode === 'recycle-storm' && handle.queueEntryId) {
+        dispatch(queueActions.markPaused());
+      }
+      /* #6598 -- the server refused because the queue is paused. Mark it before the stream closes,
+         or the dispatcher claims the next chapter at once and is refused for every queued one. */
+      if (ev.errorCode === 'queue-paused') {
         dispatch(queueActions.markPaused());
       }
       /* #6420 -- recycle-storm and vram-spill need the user to act, so they toast

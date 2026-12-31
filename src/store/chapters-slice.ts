@@ -645,10 +645,10 @@ export const chaptersSlice = createSlice({
           }
           return;
         }
-        /* #3436 -- a `book-busy` refusal is not a failure: nothing ran. The row is left as the claim
+        /* #3436, #6598 -- a refused start is not a failure: nothing ran. The row is left as the claim
            set it and the dispatcher hands back the pre-claim row (`restoreChapterRow`), so a rendered
            chapter never reads as failed and carries no busy sentence. */
-        if (ev.errorCode === 'book-busy') return;
+        if (ev.errorCode === 'book-busy' || ev.errorCode === 'queue-paused') return;
         const ch = s.chapters.find((c) => c.id === ev.chapterId);
         /* #5034 -- `take_details_pending`: the new take is live and only its details are still owed,
            so the row is done, the same as a reload shows it. The runner re-reads the duration. */
@@ -884,7 +884,7 @@ export const chaptersSlice = createSlice({
     },
 
     /** #3436 -- put one row back exactly as it was before a queue claim flipped it (the server
-        refused the render 409 `book_busy`, so nothing ran) -- and the "Generation halted" banner the
+        refused the render 409 `book_busy` or `queue_paused`, so nothing ran) -- and the "Generation halted" banner the
         claim cleared, unless something has set the slot since (two claims landing in one tick: the
         second saved copy is already null). */
     restoreChapterRow: (s, a: PayloadAction<{ row: Chapter; lastError: string | null }>) => {
