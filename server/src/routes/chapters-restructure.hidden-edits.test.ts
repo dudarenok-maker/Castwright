@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { ZipFile } from 'yazl';
 
 const spy = vi.hoisted(() => ({
   hidden: false,
@@ -69,7 +70,7 @@ const MANUSCRIPT_ID = 'm_hidden_edits_test';
 /* The sentence as written, not imported: a change to it is a change to what the user reads. */
 const REFUSAL = {
   error:
-    "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If this keeps happening, the file may be missing. If the book's manuscript view still shows its lines, change who speaks one of them to save the lines again, check your latest changes, then try again.",
+    "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If this keeps happening, the file may be missing. If the book's manuscript view still shows its lines, change who speaks one of them to save the lines again, check your latest changes, then try again. If it shows no lines, run the analysis to the end, then try again.",
   code: 'sentences_unreadable',
 };
 
@@ -183,6 +184,8 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/api/books', bookStateRouter);
   app.use('/api/books', chaptersRestructureRouter);
+  const { portableImportRouter } = await import('./exports-portable.js');
+  app.use('/api/import', portableImportRouter);
 });
 
 afterAll(() => {
@@ -197,6 +200,7 @@ beforeEach(async () => {
   writeFileSync(join(bookDir, 'manuscript.md'), MANUSCRIPT_BODY);
   seedState();
   writeFileSync(editsPath(), JSON.stringify({ sentences: SENTENCES }));
+  writeFileSync(inBook('cast.json'), JSON.stringify({ characters: [] }));
   rmSync(cachePath, { force: true });
   const { removeManuscript } = await import('../store/manuscripts.js');
   removeManuscript(MANUSCRIPT_ID);
@@ -221,7 +225,7 @@ describe('a chapter change over a hidden edits file (#6912)', () => {
 
   /* Each sign alone. Red when: that sign is dropped. */
   it.each([
-    ['a confirmed cast, no cache', true, null],
+    ['a confirmed cast with its cast.json, no cache', true, null],
     ['sentences in the cache', false, { chapters: { 2: [SENTENCES[2]] } }],
     ['a cache that reached Confirm', false, { confirmReached: true }],
     ['a cache that does not parse', false, 'torn'],
@@ -287,6 +291,53 @@ describe('a book without sentences still accepts chapter changes (#6912)', () =>
       expect(existsSync(editsPath())).toBe(false);
     });
   });
+});
+
+/* The layout 1.18.0 exports: a confirmed state with neither cast.json nor manuscript-edits.json. */
+function bundle118(title: string): Promise<Buffer> {
+  seedState({ title, bookId: `old__${title}`, manuscriptId: `m_${title}` });
+  const state = readFileSync(inBook('state.json'));
+  const zip = new ZipFile();
+  const manifest = {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    exportedFrom: { appVersion: '1.18.0' },
+    book: JSON.parse(state.toString('utf8')) as unknown,
+    contents: {},
+  };
+  zip.addBuffer(Buffer.from(JSON.stringify(manifest)), 'MANIFEST.json');
+  zip.addBuffer(state, 'state.json');
+  zip.addBuffer(Buffer.from(MANUSCRIPT_BODY), 'manuscript.md');
+  zip.end();
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    zip.outputStream.on('data', (c: Buffer) => chunks.push(c));
+    zip.outputStream.on('error', reject);
+    zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)));
+  });
+}
+
+/* Red when: a confirmed cast is a sign without its cast.json. */
+describe('a book restored from a 1.18.0 backup (#6912)', () => {
+  it.each(['reorder', 'merge', 'exclude', 'rename', 'refresh-titles'] as const)(
+    'accepts %s and gets no edits file',
+    async (name) => {
+      const title = `Restored ${name}`;
+      const imported = await request(app)
+        .post('/api/import/portable')
+        .attach('file', await bundle118(title), 'book.zip');
+      expect(imported.status).toBe(201);
+      expect(imported.body.restored).toBe('no-cast');
+      const dir = join(workspaceRoot, 'books', AUTHOR, 'Standalones', title, '.audiobook');
+      expect(existsSync(join(dir, 'cast.json'))).toBe(false);
+
+      const res = await request(app)
+        .post(`/api/books/${imported.body.bookId as string}/chapters/${OPS[name][0]}`)
+        .send(OPS[name][1]);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(existsSync(join(dir, 'manuscript-edits.json'))).toBe(false);
+    },
+  );
 });
 
 describe('the analysis cache after a chapter change (#6912)', () => {

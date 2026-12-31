@@ -81,6 +81,7 @@ import {
 } from '../workspace/manuscript-fingerprint.js';
 import {
   audioDir,
+  castJsonPath,
   manuscriptEditsJsonPath,
   manuscriptHintsJsonPath,
   stateJsonPath,
@@ -115,7 +116,7 @@ import { ensureChapterUuids } from '../workspace/chapter-uuid.js';
 import { getOrHydrateManuscript, putManuscript, type ManuscriptRecord } from '../store/manuscripts.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import { loadAnalysisCache } from '../store/analysis-cache.js';
-import { onRecheck } from '../workspace/rename-optional.js';
+import { existsOnRecheck, onRecheck } from '../workspace/rename-optional.js';
 import { deleteSubsetAnalysisState } from '../store/analysis-state.js';
 import { parseManuscript } from '../parsers/index.js';
 import { extractorVersionOf } from '../parsers/version.js';
@@ -315,20 +316,22 @@ async function readEditsOnRecheck(bookDir: string): Promise<EditsForCheck> {
 class SentencesHiddenError extends Error {
   constructor() {
     super(
-      "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If this keeps happening, the file may be missing. If the book's manuscript view still shows its lines, change who speaks one of them to save the lines again, check your latest changes, then try again.",
+      "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If this keeps happening, the file may be missing. If the book's manuscript view still shows its lines, change who speaks one of them to save the lines again, check your latest changes, then try again. If it shows no lines, run the analysis to the end, then try again.",
     );
     this.name = 'SentencesHiddenError';
   }
 }
 
 /** #6912 -- two looks cannot outlast a long hide, so a sign decides whether an absent edits file
-    is a book without sentences: a confirmed cast, or an analysis cache that holds some (or that
-    reached Confirm). A cache that cannot be read counts as a sign. */
+    is a book without sentences: a confirmed cast whose cast.json is there, or an analysis cache
+    that holds some (or that reached Confirm). A cast.json or a cache that cannot be read counts.
+    `castConfirmed` alone is no sign: a 1.18.0 backup restores it with no cast and no sentences. */
 async function hasSentencesToLose(
+  bookDir: string,
   state: Pick<BookStateJson, 'manuscriptId' | 'castConfirmed'>,
 ): Promise<boolean> {
   return (
-    state.castConfirmed === true ||
+    (state.castConfirmed === true && (await existsOnRecheck(castJsonPath(bookDir)))) ||
     (await onRecheck(async () => {
       try {
         const cache = await loadAnalysisCache(state.manuscriptId);
@@ -595,7 +598,7 @@ async function settleRestructureSlugs(
     const editsRead = await readEditsOnRecheck(bookDir);
     if (editsRead.kind === 'corrupt' || editsRead.kind === 'unreadable') return unplanned;
     /* #6912 -- no plan, so step 0 settles no take and mints no id over a hidden file. */
-    if (editsRead.kind === 'absent' && (await hasSentencesToLose(freshState))) {
+    if (editsRead.kind === 'absent' && (await hasSentencesToLose(bookDir, freshState))) {
       return { ...unplanned, editsHidden: true };
     }
     const edits =
@@ -883,7 +886,7 @@ async function applyRestructureClaimed(
     const editsPath = manuscriptEditsJsonPath(bookDir);
     const editsRead = await readEditsOnRecheck(bookDir);
     /* #6912 -- before the pairing backstop, so a hidden file is named as what it is. */
-    if (step0.editsHidden || (editsRead.kind === 'absent' && (await hasSentencesToLose(freshState)))) {
+    if (step0.editsHidden || (editsRead.kind === 'absent' && (await hasSentencesToLose(bookDir, freshState)))) {
       throw new SentencesHiddenError();
     }
 
