@@ -2877,7 +2877,8 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
       }
       if (statelessRemoved === 'changed') {
         return res.status(409).json({
-          error: 'This book changed while it was being deleted. Reload and try again.',
+          error:
+            'Nothing was deleted: this book has changed or is already gone. If it is still in your library, reload the page and try again.',
           code: 'book_changed',
         });
       }

@@ -22,6 +22,7 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
+import { STATUS_UI } from '../components/library/library-status-ui';
 import { AssignLibraryVoiceDialog } from './assign-library-voice';
 import { librarySlice } from '../store/library-slice';
 import { uiSlice } from '../store/ui-slice';
@@ -204,6 +205,12 @@ describe('the book picker', () => {
       expect(getBookState).not.toHaveBeenCalled();
     },
   );
+
+  it('names a folder without book details as its library card does', async () => {
+    getLibrary.mockResolvedValue(libraryOf(book('b1', 'One', 'not_analysed')));
+    open();
+    expect((await screen.findByTestId('assign-book-reason-b1')).textContent).toBe(STATUS_UI.not_analysed.label);
+  });
 
   /* #7017 — a book whose state names no id parses, so its status can be any of these; no route finds it. */
   it.each(['voices_pending', 'generating', 'complete'])(

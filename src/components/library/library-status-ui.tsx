@@ -26,9 +26,14 @@ export function libraryRowKey(book: LibraryBook): string {
  *  that has the same id. Only Delete knows which row is meant. Null for every other row. */
 export function cannotOpenNote(book: LibraryBook): string | null {
   if (!book.idFromFolder) return null;
-  return book.status === 'not_analysed'
-    ? "This folder has a manuscript but no book details, so it can't be opened. Add the manuscript as a new book, then delete this one."
-    : `Castwright can't read this book's details right now, so it can't be opened. Reload the page to try again. If that doesn't help and you have a full backup (.zip) of this book, choose "Import portable bundle": the book comes back beside this one.`;
+  if (book.status === 'not_analysed') {
+    return "This folder has a manuscript but no book details, so it can't be opened. Add the manuscript as a new book, then delete this one.";
+  }
+  const backup = 'you have a full backup (.zip) of this book, choose "Import portable bundle": the book comes back beside this one.';
+  /* Any other status: the details can be read, but name no book id. */
+  return book.status === 'unreadable'
+    ? `Castwright can't read this book's details right now, so it can't be opened. Reload the page to try again. If that doesn't help and ${backup}`
+    : `Part of this book's details is missing, so it can't be opened. If ${backup}`;
 }
 
 /** What else goes when such a row is deleted (#7017): only its details cannot be read, the

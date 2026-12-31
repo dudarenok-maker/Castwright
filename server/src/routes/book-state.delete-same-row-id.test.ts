@@ -481,6 +481,31 @@ describe('DELETE names the folder of the row (#7017)', () => {
     expect(existsSync(dirOf('Book'))).toBe(true);
   });
 
+  /* The scan lists `Vol..1` but reads the sanitised `Vol_1`, so this row shows what is in
+     `Vol_1`: a delete must not remove the folder nobody looked into. */
+  it('a listed folder whose cleaned-up name is another folder is refused, and both stay', async () => {
+    mkdirSync(join(dirOf('Vol..1'), '.audiobook'), { recursive: true });
+    writeFileSync(join(dirOf('Vol..1'), '.audiobook', 'state.json'), Buffer.alloc(400));
+    mkdirSync(dirOf('Vol_1'), { recursive: true });
+    writeFileSync(join(dirOf('Vol_1'), 'manuscript.md'), '# One\n\nText.\n');
+    const row = (await rows()).find((b) => b.folder === folderOf('Vol..1'))!;
+    expect(row.status).toBe('not_analysed');
+    const res = await del(row.bookId, '1', row.folder);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('book_changed');
+    expect(existsSync(dirOf('Vol..1'))).toBe(true);
+    expect(existsSync(dirOf('Vol_1'))).toBe(true);
+  });
+
+  it('a row that is already gone: the answer is true for a book that is no longer there', async () => {
+    await importBook('Book');
+    damage('Book');
+    expect((await del(ROW_ID, '1', folderOf('Book'))).status).toBe(204);
+    const res = await del(ROW_ID, '1', folderOf('Book'));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/^Nothing was deleted: .*already gone/);
+  });
+
   it('an absolute path matches no folder', async () => {
     await importBook('Book');
     damage('Book');

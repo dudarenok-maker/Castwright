@@ -553,7 +553,7 @@ describe('LibraryTable — a row whose id came from its folder', () => {
 
   it.each([
     ['unreadable', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
-    ['complete', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
+    ['complete', /^Part of this book's details is missing.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
     ['not_analysed', /no book details.*Add the manuscript as a new book/, /manuscript and anything else in this folder.*only copy/],
   ] as const)('%s: a click opens nothing, the menu has only Delete, and the row says what to do', (status, note, loses) => {
     const onOpenBook = vi.fn();

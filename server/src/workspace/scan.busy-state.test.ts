@@ -7,11 +7,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const held = vi.hoisted(() => ({ path: '', times: 0, reads: 0 }));
+const held = vi.hoisted(() => ({ path: '', times: 0, reads: 0, all: false }));
+
+/* A length of its own, so the waits can be counted. Before any import reads it. */
+const WAIT_MS = vi.hoisted(() => {
+  (globalThis as { castwrightAbsentRecheckMs?: number }).castwrightAbsentRecheckMs = 7;
+  return 7;
+});
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const readFile = (async (...args: Parameters<typeof actual.readFile>) => {
+    if (held.all && String(args[0]).endsWith('state.json')) {
+      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    }
     if (String(args[0]) === held.path) {
       held.reads++;
       if (held.times > 0) {
@@ -49,7 +58,7 @@ beforeEach(() => {
     statePath,
     JSON.stringify({ bookId: 'own-id', manuscriptId: 'm', title: 'Book', author: 'A', series: 'S', chapters: [], castConfirmed: false }),
   );
-  Object.assign(held, { path: statePath, times: 0, reads: 0 });
+  Object.assign(held, { path: statePath, times: 0, reads: 0, all: false });
 });
 
 const row = async () => (await scan.scanLibrary()).authors[0].series[0].books[0];
@@ -63,6 +72,36 @@ describe('scanLibrary and a state.json another program holds (#7017)', () => {
   it('a file that stays held is unreadable', async () => {
     held.times = Infinity;
     expect(await row()).toMatchObject({ idFromFolder: true, status: 'unreadable' });
+  });
+
+  it.each(['the library', 'one series'])('many held files cost one wait, not one each (%s)', async (which) => {
+    for (let i = 0; i < 9; i++) {
+      const dir = join(workspaceRoot, 'books', 'A', 'S', `Book ${i}`, '.audiobook');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'state.json'), '{}');
+    }
+    held.all = true;
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const books =
+        which === 'one series'
+          ? await scan.scanSeriesBooks('A', 'S')
+          : (await scan.scanLibrary()).authors[0].series[0].books;
+      expect(books.map((b) => b.status)).toEqual(Array(10).fill('unreadable'));
+      expect(timers.mock.calls.filter(([, ms]) => ms === WAIT_MS)).toHaveLength(1);
+    } finally {
+      timers.mockRestore();
+    }
+  });
+
+  it('a library that can be read does not wait', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      await row();
+      expect(timers.mock.calls.filter(([, ms]) => ms === WAIT_MS)).toHaveLength(0);
+    } finally {
+      timers.mockRestore();
+    }
   });
 
   it('a damaged file is not asked for twice: the scan does not wait for it', async () => {

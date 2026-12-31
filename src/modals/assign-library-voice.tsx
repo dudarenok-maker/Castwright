@@ -40,7 +40,7 @@ interface Question {
 }
 
 const BLOCKED_BOOK: Partial<Record<LibraryBookStatus, string>> = {
-  not_analysed: 'Not analysed yet',
+  not_analysed: 'Not set up',
   analysing: 'Being analysed',
   cast_pending: 'Cast not confirmed yet',
   unreadable: "Can't be read",

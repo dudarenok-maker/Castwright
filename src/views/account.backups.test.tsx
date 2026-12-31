@@ -139,6 +139,13 @@ describe('AccountView — Backups card (srv-2)', () => {
     expect(screen.getByText(/Automatic snapshots of each book's state\.json/)).not.toHaveTextContent(/cast/i);
   });
 
+  it('says where snapshots are: not in the folder of the book', () => {
+    renderView();
+    expect(screen.getByText(/Automatic snapshots of each book's state\.json/)).toHaveTextContent(
+      "Snapshots are kept in the .backups folder of your workspace, not in the book's own folder.",
+    );
+  });
+
   /* #7017 — no backup route finds a book whose id came from its folder. */
   it('offers a book that cannot be opened as disabled, and says so', () => {
     const damaged = { ...SB_BOOK, bookId: 'dmg', title: 'Damaged', status: 'unreadable' as const, idFromFolder: true };

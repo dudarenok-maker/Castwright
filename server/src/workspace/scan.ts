@@ -21,7 +21,8 @@ import { coverImageUrlFor, type CoverImageSource } from '../cover/cover-url.js';
 import { honouredEmptiedChapterIds } from './emptied-chapters-io.js';
 import { borrowsVoiceLink, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { readJson } from './state-io.js';
-import { readStateJsonOnRecheck, readStateJsonWithRecovery, updateStateJsonLocked } from './state-migrate.js';
+import { readStateJsonWithRecovery, updateStateJsonLocked } from './state-migrate.js';
+import { recheckWait } from './rename-optional.js';
 import { ensureChapterUuids } from './chapter-uuid.js';
 import { withBookLock } from './book-lock.js';
 import { canonicalDirKey, isUnaddressedDir } from './book-dir-key.js';
@@ -687,12 +688,9 @@ export async function buildInputsFromBooks(books: LibraryBook[]): Promise<Series
  *  it can enumerate a specific series without re-scanning the whole library. */
 export async function scanSeriesBooks(author: string, series: string): Promise<LibraryBook[]> {
   ensureWorkspace();
-  const books: LibraryBook[] = [];
-  for (const titleName of listDirs(join(BOOKS_ROOT, author, series))) {
-    const book = await scanBook(author, series, titleName);
-    if (book) books.push(book);
-  }
-  return books;
+  const titles = listDirs(join(BOOKS_ROOT, author, series));
+  const rows = await scanBooks(titles.map((title) => [author, series, title]));
+  return rows.filter((b) => b !== null);
 }
 
 /** Full pipeline: enumerate + scan the series, then build SeriesBookInput[]
@@ -736,10 +734,27 @@ function mtimeMs(path: string): number {
   }
 }
 
+/** `scanBook` for each folder. #7017 — a state.json that could not be read may be held by
+ *  another program for a moment: such books get one more look, after one wait for all of
+ *  them. A damaged file is not looked at again. */
+async function scanBooks(
+  folders: Array<[author: string, series: string, title: string]>,
+): Promise<Array<LibraryBook | null>> {
+  const rows: Array<LibraryBook | null> = [];
+  const held: number[] = [];
+  for (const [i, folder] of folders.entries()) {
+    rows.push(await scanBook(...folder, () => held.push(i)));
+  }
+  if (held.length > 0) await recheckWait();
+  for (const i of held) rows[i] = await scanBook(...folders[i]);
+  return rows;
+}
+
 async function scanBook(
   author: string,
   series: string,
   title: string,
+  onHeld?: () => void,
 ): Promise<LibraryBook | null> {
   const bookDir = bookDirByDisplay(author, series, title);
   const manuscriptFile = findManuscriptFile(bookDir);
@@ -758,13 +773,10 @@ async function scanBook(
   let unreadable = false;
   if (hasState) {
     try {
-      state = await readStateJsonWithRecovery(stateJson).catch((e: unknown) => {
-        /* #7017 — damaged stays damaged; a file another program holds may be free again. */
-        if (e instanceof SyntaxError) throw e;
-        return readStateJsonOnRecheck(stateJson);
-      });
-    } catch {
+      state = await readStateJsonWithRecovery(stateJson);
+    } catch (e) {
       unreadable = true;
+      if (!(e instanceof SyntaxError)) onHeld?.();
     }
     /* State files exist but none parsed (a stranded book whose backups are all
        torn): the same total loss as a torn main, so it reads the same. */
@@ -1016,14 +1028,25 @@ async function scanBook(
 export async function scanLibrary(): Promise<LibraryResponse> {
   ensureWorkspace();
   const authors: LibraryAuthor[] = [];
-  for (const authorName of listDirs(BOOKS_ROOT)) {
+  const tree = listDirs(BOOKS_ROOT).map((authorName) => ({
+    authorName,
+    seriesDirs: listDirs(join(BOOKS_ROOT, authorName)).map((seriesName) => ({
+      seriesName,
+      titles: listDirs(join(BOOKS_ROOT, authorName, seriesName)),
+    })),
+  }));
+  /* All books in one go, in the order of the tree. */
+  const rows = await scanBooks(
+    tree.flatMap((a) =>
+      a.seriesDirs.flatMap((s) =>
+        s.titles.map((title): [string, string, string] => [a.authorName, s.seriesName, title]),
+      ),
+    ),
+  );
+  for (const { authorName, seriesDirs } of tree) {
     const seriesList: LibrarySeries[] = [];
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      const books: LibraryBook[] = [];
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
-        const book = await scanBook(authorName, seriesName, titleName);
-        if (book) books.push(book);
-      }
+    for (const { seriesName, titles } of seriesDirs) {
+      const books = rows.splice(0, titles.length).filter((b) => b !== null);
       if (books.length) {
         books.sort(
           (a, b) =>

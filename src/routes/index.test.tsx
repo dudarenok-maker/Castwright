@@ -1762,6 +1762,27 @@ describe('BooksRoute — re-parse wipes stale redux state', () => {
       await waitFor(() => expect(store.getState().ui.stage).toMatchObject({ kind: 'ready', bookId: 'b1', view: 'listen' }));
     });
 
+    it.each([
+      ['a damaged row that is already gone', [damaged, healthy], 'Book', [healthy]],
+      ['a healthy row', [healthy], 'Renamed', []],
+    ])('a refused delete says why and reads the library again: %s', async (_name, before, title, after) => {
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate(library(before)));
+      store.dispatch(uiActions.setPreviewRegen(previewOfB1));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue(library(after));
+      deleteBookMock.mockRejectedValue(new Error('Nothing was deleted.'));
+      const { showError } = renderBooks(store);
+      fireEvent.click(screen.getAllByLabelText('Book options')[0]);
+      fireEvent.click(screen.getByRole('button', { name: /Delete book/i }));
+      fireEvent.click(screen.getAllByRole('button', { name: /Delete book/i }).at(-1)!);
+      await waitFor(() => expect(store.getState().library.authors).toEqual(library(after).authors));
+      expect(showError.mock.calls).toEqual([[`Couldn't delete "${title}"`, 'Nothing was deleted.', 'Delete']]);
+      /* The refusal proves nothing about the book: what the page holds under the id stays. */
+      expect(store.getState().ui.previewRegen).toMatchObject({ bookId: 'b1' });
+      expect(store.getState().cast.characters).not.toHaveLength(0);
+    });
+
     /* The result dialog opens the book by id, with the manuscript of the row it finds. */
     it.each([
       ['re-parse', /Re-parse manuscript/i, 'Manuscript re-parsed'],

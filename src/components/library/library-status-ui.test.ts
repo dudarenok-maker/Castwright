@@ -54,6 +54,14 @@ describe('a row whose id came from its folder', () => {
     }
   });
 
+  it('only a book that could not be read is told to reload', () => {
+    for (const status of ALL_STATUSES) {
+      const note = cannotOpenNote(row({ status }));
+      if (status === 'unreadable') expect(note).toMatch(/right now.*Reload/);
+      else expect(note).not.toMatch(/right now|reload/i);
+    }
+  });
+
   it('a folder without book details is "Not set up", not ready for anything', () => {
     expect(STATUS_UI.not_analysed.label).toBe('Not set up');
   });

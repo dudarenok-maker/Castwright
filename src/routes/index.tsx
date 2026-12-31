@@ -167,6 +167,9 @@ export function BooksRoute() {
           await api.deleteBook(b.bookId, b.idFromFolder, b.folder);
         } catch (err) {
           showError(`Couldn't delete "${b.title}"`, (err as Error).message, 'Delete');
+          /* #7017 — the row can be gone already, deleted in another tab. */
+          const res = await api.getLibrary().catch(() => null);
+          if (res) dispatch(libraryActions.hydrate(res));
           return;
         }
         /* #7017 — a row whose id was made from its folder name can share it with a
