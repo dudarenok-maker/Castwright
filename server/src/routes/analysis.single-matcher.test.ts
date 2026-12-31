@@ -4,7 +4,8 @@
    tests (Tasks 23, 27); new cases about either go here. The rest was split into
    analysis.single-matcher-main-identity.test.ts (run start, Phase 0b, resume, cache, planned
    persist, identity acceptance and the narrator name) and
-   analysis.single-matcher-subset-job.test.ts (the subset job).
+   analysis.single-matcher-subset-job.test.ts (the subset job). Two rows under one
+   name (#6853) are in analysis.single-matcher-same-name.test.ts.
    Shared mocks and fixtures: __test-helpers__/analysis-single-matcher.ts. */
 import {
   mkSibling,
