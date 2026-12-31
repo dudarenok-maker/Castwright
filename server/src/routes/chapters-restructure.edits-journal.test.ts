@@ -10,13 +10,15 @@ import {
   readFileSync,
   readdirSync,
   existsSync,
+  cpSync,
 } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, open } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { fromBuffer as yauzlFromBuffer } from 'yauzl';
 
 const spy = vi.hoisted(() => ({
   log: [] as string[],
@@ -35,6 +37,17 @@ const spy = vi.hoisted(() => ({
   hideStateUnderLock: false,
   /* state.json is hidden for as long as one `backupBook` call runs. */
   hideStateForBackup: false,
+  /* Called just after each write a stopped process could end on (#6929). */
+  moment: null as null | ((name: string) => void),
+  /* The next N renames that would put the matching copy in place fail. */
+  copyRenameFails: 0,
+  /* The options of each rename of the matching copy, one entry per try. */
+  copyTries: [] as Array<{ retry?: boolean } | undefined>,
+  /* Every read of state.json fails EBUSY, as beside a scanner's lock (#6928). */
+  stateLocked: false,
+  /* The next `readCurrentStateJson` call misses state.json this many times. */
+  missCurrentLooks: 0,
+  stateReadMisses: 0,
 }));
 vi.mock('../workspace/auto-backup.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../workspace/auto-backup.js')>();
@@ -68,6 +81,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }) as typeof real.stat,
     readFile: (async (...args: Parameters<typeof real.readFile>) => {
       hidden(args[0]);
+      if (spy.stateLocked && String(args[0]).endsWith('state.json')) {
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      }
+      if (spy.stateReadMisses && String(args[0]).endsWith('state.json')) {
+        spy.stateReadMisses--;
+        throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+      }
       if (spy.editsHidden && String(args[0]).endsWith('manuscript-edits.json')) {
         throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
       }
@@ -84,7 +104,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       if (spy.journalUnlinkFail && String(args[0]).endsWith('restructure-edits-journal.json')) {
         throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
       }
-      return real.unlink(...args);
+      await real.unlink(...args);
+      if (String(args[0]).endsWith('restructure-edits-journal.json')) spy.moment?.('journal cleared');
     }),
   };
 });
@@ -96,7 +117,14 @@ vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
       if (spy.stateRenameFail && String(args[1]).endsWith('state.json')) {
         throw Object.assign(new Error('mock EPERM'), { code: 'EPERM' });
       }
-      return real.renameWithRetry(...args);
+      const isCopy = /state\.json\.bak\.1\.tmp-[^\\/]*$/.test(String(args[0]));
+      if (isCopy) spy.copyTries.push(args[2]);
+      if (isCopy && spy.copyRenameFails) {
+        spy.copyRenameFails--;
+        throw Object.assign(new Error('mock EPERM'), { code: 'EPERM' });
+      }
+      await real.renameWithRetry(...args);
+      if (isCopy) spy.moment?.('copy written');
     }) as typeof real.renameWithRetry,
   };
 });
@@ -122,7 +150,8 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
       if (spy.journalFail && path.endsWith('restructure-edits-journal.json')) {
         throw new Error('journal write boom');
       }
-      return real.writeJsonAtomic(...args);
+      await real.writeJsonAtomic(...args);
+      if (path.endsWith('manuscript-edits.json')) spy.moment?.('sentences written');
     }),
   };
 });
@@ -132,8 +161,14 @@ vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
     ...real,
     writeStateJsonAtomic: vi.fn(async (...args: Parameters<typeof real.writeStateJsonAtomic>) => {
       spy.log.push('STATE');
-      return real.writeStateJsonAtomic(...args);
+      await real.writeStateJsonAtomic(...args);
+      spy.moment?.('state written');
     }),
+    readCurrentStateJson: ((path) => {
+      spy.stateReadMisses = spy.missCurrentLooks;
+      spy.missCurrentLooks = 0;
+      return real.readCurrentStateJson(path);
+    }) as typeof real.readCurrentStateJson,
   };
 });
 
@@ -248,6 +283,12 @@ beforeEach(async () => {
   spy.stateHidden = false;
   spy.hideStateUnderLock = false;
   spy.hideStateForBackup = false;
+  spy.moment = null;
+  spy.copyRenameFails = 0;
+  spy.copyTries.length = 0;
+  spy.stateLocked = false;
+  spy.missCurrentLooks = 0;
+  spy.stateReadMisses = 0;
   for (const name of readdirSync(join(bookDir, '.audiobook'))) {
     if (name.startsWith('state.json.')) rmSync(join(bookDir, '.audiobook', name), { force: true });
   }
@@ -1050,18 +1091,18 @@ describe('a state.json that is gone for good (#6856)', () => {
   const backupNow = () => request(app).post(`/api/books/${bookId}/backups/now`);
   const exportBook = () => request(app).get(`/api/books/${bookId}/export/portable`);
 
-  async function worksAgain(): Promise<void> {
+  async function worksAgain(change = reorder, check = expectPaired): Promise<void> {
     expect((await saveDetails()).status).toBe(200);
     expect(existsSync(statePath())).toBe(true);
-    expect((await reorder()).status).toBe(200);
-    expectPaired();
+    expect((await change()).status).toBe(200);
+    check();
     expect((await exportBook()).status).toBe(200);
     expect((await backupNow()).status).toBe(200);
   }
 
   it('a chapter change names the way out, and saving the details is it', async () => {
     expect((await reorder()).status).toBe(200);
-    /* A later save, so `.bak.1` holds the list the sentences fit. */
+    /* A later save; since #6929 `.bak.1` already fits the sentences without it. */
     expect((await saveDetails()).status).toBe(200);
     loseState();
     const refused = await reorder();
@@ -1082,6 +1123,419 @@ describe('a state.json that is gone for good (#6856)', () => {
     const backup = await backupNow();
     expect(backup.status).toBe(409);
     expect(backup.body).toEqual({ error: WAY_OUT });
-    await worksAgain();
+    /* #6929 -- the copy holds the merged list: two chapters. */
+    await worksAgain(reorderTwo, () =>
+      expect(bodies(diskChapters(), readEdits().sentences)).toEqual([
+        'Gamma Gamma',
+        'Alpha Alpha Beta Beta',
+      ]),
+    );
+  });
+});
+
+/* #6928 -- with no chapter change pending, an older copy is never exported or
+   backed up in place of a state.json that cannot be read. */
+describe('export and back up now over a state.json they cannot read (#6928)', () => {
+  const LOCKED =
+    "The book's state file could not be read right now (it may be open in another program). Retry in a moment.";
+  const backupDir = (): string => join(workspaceRoot, '.backups', bookId);
+  const localDir = (): string => join(bookDir, 'exports');
+  const backupNow = () => request(app).post(`/api/books/${bookId}/backups/now`);
+  const exportBook = () =>
+    request(app)
+      .get(`/api/books/${bookId}/export/portable`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const parts: Buffer[] = [];
+        response.on('data', (part: Buffer) => parts.push(part));
+        response.on('end', () => callback(null, Buffer.concat(parts)));
+      });
+  const titles = (state: unknown): string[] =>
+    (state as { chapters: Array<{ title: string }> }).chapters.map((c) => c.title);
+  const zippedState = (zip: Buffer): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      yauzlFromBuffer(zip, { lazyEntries: true }, (err, file) => {
+        if (err) return reject(err);
+        file.on('entry', (entry) => {
+          if (entry.fileName !== 'state.json') return file.readEntry();
+          file.openReadStream(entry, (e, stream) => {
+            if (e) return reject(e);
+            const parts: Buffer[] = [];
+            stream.on('data', (part: Buffer) => parts.push(part));
+            stream.on('end', () => resolve(JSON.parse(Buffer.concat(parts).toString('utf8'))));
+          });
+        });
+        file.readEntry();
+      });
+    });
+  const clearOutputs = (): void => {
+    for (const dir of [backupDir(), localDir()]) {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  };
+  beforeEach(clearOutputs);
+  afterEach(clearOutputs);
+  const expectNothingWritten = (): void => {
+    expect(existsSync(backupDir())).toBe(false);
+    expect(existsSync(localDir())).toBe(false);
+  };
+
+  it('both refuse a file hidden at every look, and write nothing', async () => {
+    expect((await reorder()).status).toBe(200);
+    spy.stateHidden = true;
+    const exported = await exportBook();
+    const backup = await backupNow();
+    spy.stateHidden = false;
+    expect(exported.status).toBe(409);
+    expect(JSON.parse(exported.body.toString('utf8'))).toEqual({
+      error: 'state_unreadable',
+      message: WAY_OUT,
+    });
+    expect(backup.status).toBe(409);
+    expect(backup.body).toEqual({ error: WAY_OUT });
+    expectNothingWritten();
+  });
+
+  it('export uses a file that is back after two looks', async () => {
+    expect((await reorder()).status).toBe(200);
+    spy.missCurrentLooks = 2;
+    const exported = await exportBook();
+    expect(spy.missCurrentLooks + spy.stateReadMisses).toBe(0);
+    expect(exported.status).toBe(200);
+    expect(titles(await zippedState(exported.body))).toEqual(titles(readState()));
+  });
+
+  it('back up now uses a file that is back after two looks', async () => {
+    expect((await reorder()).status).toBe(200);
+    spy.missCurrentLooks = 2;
+    const backup = await backupNow();
+    expect(spy.missCurrentLooks + spy.stateReadMisses).toBe(0);
+    expect(backup.status).toBe(200);
+    const snapshot = readFileSync(join(backupDir(), backup.body.file as string), 'utf8');
+    expect(titles(JSON.parse(snapshot))).toEqual(titles(readState()));
+  });
+
+  it('back up now answers a locked file with the sentence and no path', async () => {
+    spy.stateLocked = true;
+    const backup = await backupNow();
+    spy.stateLocked = false;
+    expect(backup.status).toBe(409);
+    expect(backup.body).toEqual({ error: LOCKED });
+    expectNothingWritten();
+  });
+
+  it('a book saved only once, with no older copy, still exports', async () => {
+    expect(existsSync(`${statePath()}.bak.1`)).toBe(false);
+    expect((await exportBook()).status).toBe(200);
+  });
+});
+
+/* #6929 -- after a chapter change `.bak.1` must hold the new chapter list, so that
+   bringing state.json back from it never puts sentences under the wrong chapter. */
+describe('the matching copy of state.json after a chapter change (#6929)', () => {
+  const stateDir = (): string => join(bookDir, '.audiobook');
+  const chapterList = (path: string): unknown =>
+    (JSON.parse(readFileSync(path, 'utf8')) as { chapters: unknown }).chapters;
+  /* Each chapter with the sentences filed under it: what a user would read. */
+  const pairs = () =>
+    (readState().chapters as unknown as Array<{ id: number; title: string; excluded?: boolean }>).map(
+      (c) => [
+        c.title,
+        Boolean(c.excluded),
+        (readEdits().sentences as unknown as Array<{ chapterId: number; text: string }>)
+          .filter((s) => s.chapterId === c.id)
+          .map((s) => s.text)
+          .join(' '),
+      ],
+    );
+  const restart = async (): Promise<void> => {
+    const { removeManuscript } = await import('../store/manuscripts.js');
+    removeManuscript(MANUSCRIPT_ID);
+  };
+  const saveDetails = () =>
+    request(app)
+      .put(`/api/books/${bookId}/state`)
+      .send({
+        slice: 'state',
+        patch: {
+          title: TITLE,
+          author: AUTHOR,
+          series: SERIES,
+          seriesPosition: null,
+          isStandalone: true,
+          tags: ['restored'],
+          language: null,
+        },
+      });
+  const replay = async (): Promise<void> => {
+    const { replayRestructureEditsJournal } = await import(
+      '../workspace/restructure-edits-journal.js'
+    );
+    await replayRestructureEditsJournal(bookDir, bookId);
+  };
+  const lose = async (): Promise<void> => {
+    rmSync(statePath());
+    expect((await saveDetails()).status).toBe(200);
+  };
+  const damage = async (): Promise<void> => {
+    writeFileSync(statePath(), '{ torn');
+    expect((await saveDetails()).status).toBe(200);
+  };
+  const ORDERS = {
+    '(a) lose, save, replay': [lose, replay],
+    '(b) replay, lose, save': [replay, lose],
+    '(c) damage, save, replay': [damage, replay],
+  };
+  const MOMENTS = ['state written', 'copy written', 'sentences written', 'journal cleared'];
+
+  /* Red when: the copy is written only after the sentences, or (order b) the replay writes none. */
+  it.each([
+    ['reorder', 'reorder', { order: [3, 1, 2] }],
+    ['merge', 'merge', { chapterIds: [1, 2] }],
+    ['split', 'split', { chapterId: 2, afterSentenceId: 1 }],
+    ['exclude', 'exclude', { chapterIds: [1], excluded: true }],
+    ['rename', '1/rename', { title: 'Opening' }],
+  ] as const)('%s: stopped at any point, chapters and sentences still match', async (_n, op, body) => {
+    const stopped = await mkdtemp(join(tmpdir(), 'audiobook-stopped-'));
+    const taken = new Map<string, string>();
+    const before = pairs();
+    let changing = false;
+    spy.moment = (name) => {
+      /* Only the change's own state write has its journal on disk. */
+      if (name === 'state written') changing ||= existsSync(journalPath());
+      if (!changing || taken.has(name)) return;
+      const to = join(stopped, String(taken.size));
+      cpSync(bookDir, to, { recursive: true });
+      taken.set(name, to);
+    };
+    try {
+      const res = await request(app).post(`/api/books/${bookId}/chapters/${op}`).send(body);
+      expect(res.status).toBe(200);
+      spy.moment = null;
+      expect([...taken.keys()].sort()).toEqual([...MOMENTS].sort());
+      const after = pairs();
+      expect(after).not.toEqual(before);
+
+      const wrong: string[] = [];
+      for (const [moment, copy] of taken) {
+        for (const [order, steps] of Object.entries(ORDERS)) {
+          rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          cpSync(copy, bookDir, { recursive: true });
+          rmSync(cachePath, { force: true });
+          await restart();
+          for (const step of steps) await step();
+          const now = JSON.stringify(pairs());
+          if (now !== JSON.stringify(before) && now !== JSON.stringify(after)) {
+            wrong.push(`${moment} ${order}: ${now}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    } finally {
+      rmSync(stopped, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  /* Red when: the copy rotates the slots, or differs from the new main file. */
+  it('a healthy change differs only in .bak.1, which equals the new state.json', async () => {
+    expect((await reorder()).status).toBe(200);
+    const first = readFileSync(statePath(), 'utf8');
+    expect((await reorder()).status).toBe(200);
+    expect(JSON.parse(readFileSync(`${statePath()}.bak.1`, 'utf8'))).toEqual(
+      JSON.parse(readFileSync(statePath(), 'utf8')),
+    );
+    expect(chapterList(`${statePath()}.bak.2`)).toEqual(
+      (JSON.parse(first) as { chapters: unknown }).chapters,
+    );
+    expect(readdirSync(stateDir()).filter((n) => n.includes('.tmp-'))).toEqual([]);
+  });
+
+  /* Red when: a failed copy stops the sentences or fails the request. */
+  it('a copy that fails once does not stop the change, and is logged once', async () => {
+    const warn = vi.spyOn(console, 'warn');
+    try {
+      spy.copyRenameFails = 1;
+      expect((await reorder()).status).toBe(200);
+      expect(spy.copyRenameFails).toBe(0);
+      expectPaired();
+      expect(existsSync(journalPath())).toBe(false);
+      const logged = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('[state-copy]'));
+      expect(logged).toEqual([expect.stringContaining(bookId)]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  const listBefore = (): unknown => chapterList(statePath());
+  const copyLines = (warn: { mock: { calls: unknown[][] } }): string[] =>
+    warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('[state-copy]'));
+  const retries = () => spy.copyTries.map((o) => o?.retry);
+  /* A change whose sentences were not written: journal pending, `.bak.1` still on the old list. */
+  const parkWithoutCopy = async (): Promise<unknown> => {
+    const old = listBefore();
+    spy.editsFail = true;
+    spy.copyRenameFails = 2;
+    expect((await reorder()).status).toBe(500);
+    spy.editsFail = false;
+    await restart();
+    spy.copyTries.length = 0;
+    expect(chapterList(`${statePath()}.bak.1`)).toEqual(old);
+    return old;
+  };
+  const expectFinished = (): void => {
+    expectPaired();
+    expect(existsSync(journalPath())).toBe(false);
+  };
+  const FAILURES = [
+    ['held throughout', 2, 'old'],
+    ['failing only once', 1, 'new'],
+  ] as const;
+
+  /* Red when: there is no second try, it waits, or the option is not handed to the rename. */
+  it.each(FAILURES)('a change with the copy %s: %i log lines, .bak.1 is the %s list', async (_n, fails, list) => {
+    const warn = vi.spyOn(console, 'warn');
+    try {
+      const old = listBefore();
+      spy.copyRenameFails = fails;
+      expect((await reorder()).status).toBe(200);
+      expectFinished();
+      expect(retries()).toEqual([undefined, false]);
+      expect(copyLines(warn)).toHaveLength(fails);
+      expect(chapterList(`${statePath()}.bak.1`)).toEqual(list === 'old' ? old : listBefore());
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each(FAILURES)('a replay with the copy %s: %i log lines, .bak.1 is the %s list', async (_n, fails, list) => {
+    const old = await parkWithoutCopy();
+    const warn = vi.spyOn(console, 'warn');
+    try {
+      spy.copyRenameFails = fails;
+      await replay();
+      expectFinished();
+      expect(retries()).toEqual([undefined, false]);
+      expect(copyLines(warn)).toHaveLength(fails);
+      expect(chapterList(`${statePath()}.bak.1`)).toEqual(list === 'old' ? old : listBefore());
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  /* Red when: the second try is skipped because the sentences write was parked. */
+  it('a change whose sentences write is parked still tries the copy again', async () => {
+    spy.editsFail = true;
+    spy.copyRenameFails = 1;
+    expect((await reorder()).status).toBe(500);
+    expect(existsSync(journalPath())).toBe(true);
+    expect(retries()).toEqual([undefined, false]);
+    expect(chapterList(`${statePath()}.bak.1`)).toEqual(listBefore());
+  });
+
+  /* Red when: a replay that finds the sentences already written drops the journal without the second try. */
+  it('a replay that only has to drop the journal still tries the copy again', async () => {
+    spy.journalUnlinkFail = true;
+    spy.copyRenameFails = 2;
+    expect((await reorder()).status).toBe(200);
+    spy.journalUnlinkFail = false;
+    expect(existsSync(journalPath())).toBe(true);
+    spy.copyTries.length = 0;
+    spy.copyRenameFails = 1;
+    await replay();
+    expectFinished();
+    expect(retries()).toEqual([undefined, false]);
+    expect(chapterList(`${statePath()}.bak.1`)).toEqual(listBefore());
+  });
+
+  /* The handle travels with the rotation to `.bak.1`, so both renames onto it fail for real. */
+  it.runIf(process.platform === 'win32')('a change with state.json held open goes through', async () => {
+    const old = listBefore();
+    const warn = vi.spyOn(console, 'warn');
+    const held = await open(statePath(), 'r');
+    try {
+      expect((await reorder()).status).toBe(200);
+      expectFinished();
+      expect(retries()).toEqual([undefined, false]);
+      expect(copyLines(warn)).toHaveLength(2);
+      expect(chapterList(`${statePath()}.bak.1`)).toEqual(old);
+    } finally {
+      await held.close();
+      warn.mockRestore();
+    }
+  });
+
+  /* A replay rotates nothing: hold `.bak.1` itself. */
+  it.runIf(process.platform === 'win32')('a replay with .bak.1 held open goes through', async () => {
+    const old = await parkWithoutCopy();
+    const warn = vi.spyOn(console, 'warn');
+    const held = await open(`${statePath()}.bak.1`, 'r');
+    try {
+      await replay();
+      expectFinished();
+      expect(retries()).toEqual([undefined, false]);
+      expect(copyLines(warn)).toHaveLength(2);
+      expect(chapterList(`${statePath()}.bak.1`)).toEqual(old);
+    } finally {
+      await held.close();
+      warn.mockRestore();
+    }
+  });
+
+  /* Red when: the copy lacks `relabelJid`, or the audio moves without the chapter list. */
+  it.each([
+    ['reorder', { order: [3, 1, 2] }],
+    ['merge', { chapterIds: [1, 2] }],
+  ] as const)('%s: a stopped change leaves audio names that match the chapters', async (op, body) => {
+    const audio = join(bookDir, 'audio');
+    const mp3s = () =>
+      readdirSync(audio)
+        .filter((n) => n.endsWith('.mp3'))
+        .sort()
+        .map((n) => `${n}=${readFileSync(join(audio, n), 'utf8')}`);
+    const stopped = await mkdtemp(join(tmpdir(), 'audiobook-stopped-audio-'));
+    const taken = new Map<string, string>();
+    try {
+      mkdirSync(audio, { recursive: true });
+      for (const slug of ['01-chapter-one', '02-chapter-two', '03-chapter-three']) {
+        writeFileSync(join(audio, `${slug}.mp3`), `audio-${slug}`);
+        writeFileSync(join(audio, `${slug}.segments.json`), JSON.stringify({ segments: [] }));
+      }
+      const before = JSON.stringify([pairs(), mp3s()]);
+      let changing = false;
+      spy.moment = (name) => {
+        if (name === 'state written') changing ||= existsSync(journalPath());
+        if (!changing || taken.has(name) || !['state written', 'copy written'].includes(name)) return;
+        const to = join(stopped, String(taken.size));
+        cpSync(bookDir, to, { recursive: true });
+        taken.set(name, to);
+      };
+      expect((await request(app).post(`/api/books/${bookId}/chapters/${op}`).send(body)).status).toBe(200);
+      spy.moment = null;
+      expect(taken.size).toBe(2);
+      const after = JSON.stringify([pairs(), mp3s()]);
+      expect(after).not.toEqual(before);
+
+      const { withBookOp } = await import('../workspace/book-op-lock.js');
+      const take = await import('../workspace/chapter-take.js');
+      const wrong: string[] = [];
+      for (const [moment, copy] of taken) {
+        rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        cpSync(copy, bookDir, { recursive: true });
+        rmSync(cachePath, { force: true });
+        await restart();
+        await lose();
+        await replay();
+        await withBookOp(bookId, async (h) =>
+          take.reconcileBook(h, await take.listTakeJournals(h), { touches: 'book-wide' }),
+        );
+        const now = JSON.stringify([pairs(), mp3s()]);
+        if (now !== before && now !== after) wrong.push(`${moment}: ${now}`);
+      }
+      expect(wrong).toEqual([]);
+    } finally {
+      spy.moment = null;
+      rmSync(audio, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(stopped, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
   });
 });
