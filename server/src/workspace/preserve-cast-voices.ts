@@ -25,7 +25,7 @@ import {
 } from '../tts/clone-engines.js';
 import type { TtsEngine } from '../tts/index.js';
 import { qwenVoicePtPath, xttsVoiceLatentsPath } from './paths.js';
-import { existsOnRecheck } from './rename-optional.js';
+import { existsOnRecheckAfter } from './rename-optional.js';
 import { entryDir } from './voice-library.js';
 
 /** A cast write this module REFUSED on consent grounds — as opposed to one
@@ -187,6 +187,11 @@ export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
   });
 }
 
+/* #6891 — longer than the usual recheck: a wrong "gone" here takes a voice off the row for good,
+   and a file has been measured out of sight for 75 ms. The suite shortens it in test-setup.ts. */
+const DELETED_VOICE_RECHECK_MS: number =
+  (globalThis as { castwrightDeletedVoiceRecheckMs?: number }).castwrightDeletedVoiceRecheckMs ?? 150;
+
 /* #6891 — gone means no My voices entry folder and no voice file, each absent on two looks. Any
    other stat error, or an id no path can be built from, is doubt, and doubt keeps the row. */
 async function voiceIsGone(uuid: string): Promise<boolean> {
@@ -196,7 +201,8 @@ async function voiceIsGone(uuid: string): Promise<boolean> {
       qwenVoicePtPath(cloneStorageKey('qwen', uuid)),
       xttsVoiceLatentsPath(cloneStorageKey('coqui', uuid)),
     ];
-    return !(await Promise.all(paths.map(existsOnRecheck))).some(Boolean);
+    const there = paths.map((path) => existsOnRecheckAfter(path, DELETED_VOICE_RECHECK_MS));
+    return !(await Promise.all(there)).some(Boolean);
   } catch {
     return false;
   }

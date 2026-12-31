@@ -2,15 +2,30 @@
    voice back, and must not be refused for it either. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 
 /* Every stat of a voice path is recorded. A path ending in `hidden` is absent for its first look
-   only (OneDrive); one ending in `locked` answers EBUSY (another program). */
-const fsFault = vi.hoisted(() => ({ hidden: '', locked: '', looks: [] as string[] }));
+   only (OneDrive); one ending in `locked` answers EBUSY (another program). The path `away` is
+   really renamed away for 75 ms from its first look. */
+const fsFault = vi.hoisted(() => ({
+  hidden: '',
+  locked: '',
+  away: '',
+  looks: [] as string[],
+  back: Promise.resolve(),
+}));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const stat = async (...args: Parameters<typeof actual.stat>) => {
@@ -19,6 +34,16 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     if (fsFault.hidden && path.endsWith(fsFault.hidden)) {
       fsFault.hidden = '';
       throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+    }
+    if (fsFault.away === path) {
+      fsFault.away = '';
+      renameSync(path, `${path}.away`);
+      fsFault.back = new Promise((done) =>
+        setTimeout(() => {
+          renameSync(`${path}.away`, path);
+          done();
+        }, 75),
+      );
     }
     if (fsFault.locked && path.endsWith(fsFault.locked)) {
       throw Object.assign(new Error('mock EBUSY'), { code: 'EBUSY' });
@@ -67,7 +92,7 @@ beforeEach(async () => {
   process.env.WORKSPACE_DIR = root;
   process.env.USER_SETTINGS_FILE = join(root, 'user-settings.json');
   writeFileSync(process.env.USER_SETTINGS_FILE, '{}');
-  Object.assign(fsFault, { hidden: '', locked: '', looks: [] });
+  Object.assign(fsFault, { hidden: '', locked: '', away: '', looks: [] });
   vi.resetModules();
 
   const { bookStateRouter } = await import('./book-state.js');
@@ -286,6 +311,46 @@ describe('a voice that may still exist is saved as sent', () => {
   it('a row that is not on disk yet (first save of a new cast)', async () => {
     expect((await save(named())).status).toBe(200);
     expect(disk()[0].voiceUuid).toBe('gone');
+  });
+});
+
+/* The suite shortens the wait before the second look; these run it as production does. */
+describe('a voice out of sight for 75 ms', () => {
+  const holder = globalThis as { castwrightDeletedVoiceRecheckMs?: number };
+  const suiteWait = holder.castwrightDeletedVoiceRecheckMs;
+
+  beforeEach(async () => {
+    delete holder.castwrightDeletedVoiceRecheckMs;
+    vi.resetModules();
+    const { bookStateRouter } = await import('./book-state.js');
+    app = express();
+    app.use(express.json());
+    app.use('/api/books', bookStateRouter);
+  });
+  afterEach(async () => {
+    await fsFault.back;
+    holder.castwrightDeletedVoiceRecheckMs = suiteWait;
+  });
+
+  it('keeps a voiceUuid whose voice file is renamed away', async () => {
+    writePt('qwen-gone');
+    writeCast(row('wren'));
+    fsFault.away = ptPath('qwen-gone');
+    expect((await save(named())).status).toBe(200);
+    expect(fsFault.away).toBe('');
+    expect(disk()[0].voiceUuid).toBe('gone');
+    expect(disk()[0].overrideTtsVoices).toEqual({ qwen: { name: 'qwen-gone' } });
+  });
+
+  it('still refuses a libraryUuid slot whose entry folder is renamed away', async () => {
+    await writeEntry('lib-1');
+    writeCast(row('wren'));
+    const before = readFileSync(castPath, 'utf8');
+    fsFault.away = entryPath('lib-1');
+    const res = await save(row('wren', { overrideTtsVoices: { qwen: libSlot('qwen') } }));
+    expect(fsFault.away).toBe('');
+    expect(res.status).toBe(409);
+    expect(readFileSync(castPath, 'utf8')).toBe(before);
   });
 });
 
