@@ -84,6 +84,7 @@ import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import {
   apartFromOrigin,
   notWrittenWith,
+  type SaveReach,
   strangersTo,
   type ApartTest,
   type WriteOrigin,
@@ -768,8 +769,10 @@ const addressedBy =
 /* #6609 -- the rows on the voice id that the save of a Qwen voice leaves alone
    (series-voice-group.ts). None for another engine or a clear, and when nobody said which row the
    write starts at. */
-const leftAloneBySave = async (engine: TtsEngine | undefined, origin: WriteOrigin | undefined): Promise<ApartTest> =>
-  engine === 'qwen' && origin && !origin.guessed ? notWrittenWith(origin) : () => false;
+const leftAloneBySave = async (engine: TtsEngine | undefined, origin: WriteOrigin | undefined): Promise<SaveReach> =>
+  engine === 'qwen' && origin && !origin.guessed
+    ? notWrittenWith(origin)
+    : { leftOut: () => false, keepsEngine: () => false };
 
 /* Read-only scan: does any confirmed-cast character matching `voiceId`
    (optionally scoped to a series, optionally excluding one engine) carry a
@@ -826,7 +829,7 @@ export async function hasClonedSlotAmongMatches(
   /* #6609 -- read only once there is a clone to ask about. */
   let leftAlone: ApartTest | undefined;
   const reached = async (c: CastCharacter, bookDir: string): Promise<boolean> =>
-    !(leftAlone ??= await leftAloneBySave(otherThanEngine, origin))(c, bookDir);
+    !(leftAlone ??= (await leftAloneBySave(otherThanEngine, origin)).leftOut)(c, bookDir);
   const addressed = addressedBy(voiceId, onlyBook);
   const onlyBookDir = onlyBookPath(onlyBook);
 
@@ -1480,12 +1483,12 @@ export async function applyOverrideToCastFiles(
   }
   const skipped: Array<{ bookDir: string; characterId: string; reason: string }> = [];
   const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
-  const leftAlone = await leftAloneBySave(override?.engine, origin);
+  const { leftOut, keepsEngine } = await leftAloneBySave(override?.engine, origin);
   const updated = await forEachMatchingCastCharacter(
     voiceId,
     seriesFilter,
     (original, dir, borrowed) => {
-      if (apart(original, dir) || passOver(original, dir) || leftAlone(original, dir)) return original;
+      if (apart(original, dir) || passOver(original, dir) || leftOut(original, dir)) return original;
       const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
       /* #4948 -- the drawer's Save of a My voices entry on a row that only follows a link: it has
          no voice to be left on, so it takes the slot. */
@@ -1613,7 +1616,8 @@ export async function applyOverrideToCastFiles(
            propagates across the series: otherwise other books get the
            voice slot but keep the wrong active engine (plan 108 — "wrong
            model in this book"). */
-        replacement.ttsEngine = override.engine;
+        /* Plan 317 -- the Save must not silence a row it only fills a Qwen slot on. */
+        if (!keepsEngine(original, dir)) replacement.ttsEngine = override.engine;
       }
       /* Always remove the legacy singular field — normaliseCastCharacter
          already folded it into the map. */

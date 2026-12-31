@@ -3,7 +3,7 @@
    "Don't reuse" separation and "Not the same character": `inGroup` for the rebaseline's group, `declineApart`
    for two rows that must not share a voice, and `apartFromOrigin` for a write
    that starts at one row (a design, the drawer's Save, a pick). `notWrittenWith`
-   is the rest of the rule for the first two (#6609). */
+   is the rest of the rule for the first two (#6609), with the plan 317 rule for strangers. */
 
 import { join, resolve } from 'node:path';
 import type { CharacterOutput } from '../handoff/schemas.js';
@@ -472,6 +472,15 @@ export async function strangersTo(
   origin: WriteOrigin | undefined,
   { design }: { design: boolean },
 ): Promise<ApartTest> {
+  return (await strangerTests(origin, design)).stranger;
+}
+
+/* `stranger`: the rule as `strangersTo` words it. `byEveryEngine`: the same without the design's
+   look at the other row's Qwen slot first, so with every engine counted. */
+async function strangerTests(
+  origin: WriteOrigin | undefined,
+  design: boolean,
+): Promise<{ stranger: ApartTest; byEveryEngine: ApartTest }> {
   const books = await readableBooks();
   const originDir = origin && !origin.guessed ? resolve(origin.bookDir) : undefined;
   let home: GroupBook | undefined;
@@ -490,7 +499,9 @@ export async function strangersTo(
 
   const start = home?.rows.find((r) => r.id === origin!.characterId);
   if (!home || !start) {
-    return (candidate, bookDir) => ownHead(pathOf(candidate as ChainRow, resolve(bookDir))).own;
+    const underOwn: ApartTest = (candidate, bookDir) =>
+      ownHead(pathOf(candidate as ChainRow, resolve(bookDir))).own;
+    return { stranger: underOwn, byEveryEngine: underOwn };
   }
   const startPath = pathOf(start, home.dir);
   let mine = ownHead(startPath);
@@ -501,12 +512,12 @@ export async function strangersTo(
     mine = { at: head, own: voiceOfOwn(head.row, startPath[startPath.findIndex((l) => sameLinkRow(l, head!)) + 1]) };
   }
 
-  return (candidate, bookDir) => {
+  const differs = (candidate: object, bookDir: string, qwenFirst: boolean): boolean => {
     const c = candidate as ChainRow;
     const dir = resolve(bookDir);
     if (dir === home.dir && c.id === start.id) return false;
     const path = pathOf(c, dir);
-    if (head) {
+    if (head && qwenFirst) {
       /* By her Qwen voice first: the head of the starting row counts as having one. */
       const byQwen = headBy(path, (l, above) =>
         sameLinkRow(l, head) ||
@@ -518,6 +529,10 @@ export async function strangersTo(
     }
     const theirs = ownHead(path);
     return !sameLinkRow(theirs.at, mine.at) && (theirs.own || mine.own);
+  };
+  return {
+    stranger: (candidate, bookDir) => differs(candidate, bookDir, true),
+    byEveryEngine: (candidate, bookDir) => differs(candidate, bookDir, false),
   };
 }
 
@@ -621,14 +636,24 @@ export async function strangerToOrigin(origin: WriteOrigin): Promise<ApartTest> 
 /** The file a row's Qwen voice plays, or null when it has none. */
 const designedKeyOf = (row: BorrowableRow): string | null => (hasSlot(row) ? qwenVariantBaseKey(row) : null);
 
-/* #6609 -- the test the save of a Qwen voice applies beside `apartFromOrigin`, row by row: a
-   stranger to the origin is not written (`strangerToOrigin`). When she is linked and had a voice,
+/** Whom the save of a Qwen voice passes over, and which of the rows it does write keep their
+    `ttsEngine`: each plays a voice of her own, or her own source's, on another engine, and only a
+    Qwen slot that came through a link lets the save in. */
+export interface SaveReach {
+  leftOut: ApartTest;
+  keepsEngine: ApartTest;
+}
+
+/* #6609 -- the test the save of a Qwen voice applies beside `apartFromOrigin`, row by row. A
+   stranger by the plan 317 rule for a design is never written, also one with the same name. Of the
+   others, a stranger to the origin is not written (`strangerToOrigin`). When she is linked and had a voice,
    her link says who she is but not whose voice she has: the rows on her file change with her. A row
    that plays another file, its own or through its link, is not written then; nor is one without a
    voice that only her link makes the same person. */
-export async function notWrittenWith(origin: WriteOrigin): Promise<ApartTest> {
+export async function notWrittenWith(origin: WriteOrigin): Promise<SaveReach> {
   const start = await writeStart(origin);
-  if (!start) return () => false;
+  if (!start) return { leftOut: () => false, keepsEngine: () => false };
+  const { stranger, byEveryEngine } = await strangerTests(origin, true);
   const { self, chainOf } = start;
   const now = qwenVariantBaseKey(self.row);
   const before = origin.voiceBefore === undefined ? designedKeyOf(self.row) : origin.voiceBefore;
@@ -641,12 +666,15 @@ export async function notWrittenWith(origin: WriteOrigin): Promise<ApartTest> {
   const linkedWithVoice = before !== null && !!self.row.matchedFrom?.bookId;
   const withoutHerLink: ChainOf = (from) => (from.row === self.row ? [] : chainOf(from));
 
-  return (candidate, bookDir) => {
+  const leftOut: ApartTest = (candidate, bookDir) => {
     const other = start.otherAt(candidate, bookDir);
     if (!other) return false;
+    /* Before `samePerson`, so that a common name does not overrule a kept voice. */
+    if (stranger(candidate, bookDir)) return true;
     if (!linkedWithVoice) return !samePerson(self, other, chainOf);
     const played = playedBy([other, ...chainOf(other)]);
     if (played && !hers.has(played)) return true;
     return !samePerson(self, other, played ? chainOf : withoutHerLink);
   };
+  return { leftOut, keepsEngine: byEveryEngine };
 }
