@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A change made just after merging two characters is no longer lost if the first try to save it fails.** Castwright tried again, then said the book had been changed elsewhere, though nothing else had changed it. (#6911)
 - **Designing a voice for the same new character in two books of a series at once now gives both books one voice.** Before, each book could end up with its own, or the second design could stop with an error. (#6897)
 - **You can now delete a voice from My voices.** If any character uses it, Castwright lists them with their books before anything is deleted. (#6857)
 - **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back, and clicking a suggested merge twice no longer says it failed. (#5609)
@@ -22,6 +23,7 @@
 - **A book backup no longer leaves out your cast, corrections, cover or audio because another program, such as OneDrive or a virus scanner, was busy with the file for a moment.** If the cast really is missing, you still get the download, Castwright tells you, and it keeps your earlier saved backup. (#6714)
 - **A backup made after an interrupted chapter change is now much less likely to mix the old chapters with the new.** If one of the book's files is busy at that moment, Castwright asks you to try again. If it cannot read the list of chapters when you change chapters, it asks you to try again too, instead of working from an older copy of the list. (#6856)
 - **Your characters no longer lose their voices when you analyse a book again after a re-parse and another program, such as OneDrive or a virus scanner, is busy with the file for a moment.** Castwright now looks again, or stops and asks you to try again, and keeps the voices. The same goes for telling it that two characters are not the same person. (#6862)
+- **If the voices kept from before a re-parse are damaged, Castwright now asks before it analyses the book without them.** It stops first and changes nothing. You can import a full backup of the book, or choose "Analyse without the saved voices": the characters then get new voices, and the damaged file is kept beside the book. (#6868)
 - **The voice check now counts lines made before a voice was copied.** When a character gets its own copy of a voice inside a book, Castwright no longer treats the lines made before as a different voice. (#6707)
 - **The quality report no longer asks you to re-record a character it never checked.** A restored backup does not bring the voice check's measurements with it. Chapters from a backup stay unchecked until you generate them again. (#6716)
 - **Coqui no longer adds stray sounds after some lines of dialogue.** It could try to read a closing quote mark aloud when the speech had started in an earlier line. The same fix removes a stray sound before some lines that open with a dash, for example in French and Spanish books. Generate a chapter again to fix it. (#6758)
