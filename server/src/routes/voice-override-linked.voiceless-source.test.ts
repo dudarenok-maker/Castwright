@@ -1,6 +1,6 @@
 /* #6604 -- a series write from a book where the character has no voice takes the voice the same
    person has in another book, proved from the rows on disk and never a clone. */
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, onTestFinished, vi } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -801,9 +801,19 @@ describe('Propose leaves everybody alone whom the window does not name (#6604)',
       return { opened: new Promise<void>((r) => (open = r)), open };
     };
     const renders: ReturnType<typeof gate>[] = [];
+    const landing = gate();
+    /* A failure below must not leave the book held, or a design waiting, for the later tests. */
+    const pending: Promise<unknown>[] = [];
+    let released = false;
+    onTestFinished(async () => {
+      released = true;
+      renders.forEach((r) => r.open());
+      landing.open();
+      await Promise.allSettled(pending);
+    });
     const answer = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (url: unknown, init?: { body?: string }) => {
-      if (/design-voice/.test(String(url))) {
+      if (/design-voice/.test(String(url)) && !released) {
         const held = gate();
         renders.push(held);
         await held.opened;
@@ -811,17 +821,19 @@ describe('Propose leaves everybody alone whom the window does not name (#6604)',
       return answer(url, init);
     });
     const first = windowDesign(ONE, 'wren').then((r) => r);
+    pending.push(first);
     await vi.waitFor(() => expect(renders).toHaveLength(1));
     const second = windowDesign(TWO, id).then((r) => r);
+    pending.push(second);
     await vi.waitFor(() => expect(renders).toHaveLength(2));
     /* The first design's landing needs Book Two's book-op to share: hold it there, its uuid
        stamped, until the second has taken one. */
-    const landing = gate();
     const locked = gate();
     const holding = withBookOp(bookId(TWO), async () => {
       locked.open();
       await landing.opened;
     });
+    pending.push(holding);
     await locked.opened;
     renders[0].open();
     await vi.waitFor(() => expect(readRow(ONE).voiceUuid).toBeTruthy());
