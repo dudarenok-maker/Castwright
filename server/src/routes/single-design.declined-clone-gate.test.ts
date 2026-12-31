@@ -360,6 +360,9 @@ describe('single design -- a declined row is gated after its uuid step (#4074)',
     const moved = readRow('Book Two').voiceUuid;
     expect(moved).not.toBe('u_shared');
     expect(error).toMatchObject({ code: 'clone_protected', characterId: 'wren', separated: true, voiceUuid: moved });
+    /* #6867 -- with the voices as they are now, her emotions included. */
+    const [hers] = error!.castVoices as Array<Record<string, unknown>>;
+    expect(hers).toMatchObject({ id: 'wren', voiceUuid: moved });
   });
 
   it('a refusal on a row the design did not separate carries no separation', async () => {

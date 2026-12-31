@@ -171,6 +171,24 @@ describe('the take follows only a row the mint re-keyed (#4037)', () => {
     expect(rowOf('Book One').overrideTtsVoices.qwen.variants.sad.name).toBe('qwen-u_one__sad');
   });
 
+  it.each([
+    ['the series', 'Book Two', series],
+    ['one book', 'Book One', undefined],
+  ])('F: a mint copied the take without its json: it is made whole, not taken as out of date (%s)', async (_label, from, scope) => {
+    reset();
+    writeBook('Book One', [{ ...legacy, voiceUuid: 'u_one' }]);
+    writeBook('Book Two', [{ ...legacy }]);
+    for (const key of ['v_wren', 'u_one']) {
+      plant(`qwen-${key}.pt`, 'SAME-BASE');
+      plant(`qwen-${key}.json`, JSON.stringify({ rev: 'R' }));
+      plant(`qwen-${key}__sad.pt`, 'SAD');
+    }
+    plant('qwen-v_wren__sad.json', JSON.stringify({ baseRev: 'R' }));
+    expect(await persistVariant(bookDir(from), 'wren', 'sad', 'qwen-v_wren__sad', scope)).toBe('applied');
+    expect(rowOf('Book One').overrideTtsVoices.qwen.variants.sad.name).toBe('qwen-u_one__sad');
+    expect(await keptSlot('Book One', 'sad')).toBe(true);
+  });
+
   it('C: a library slot row on the link id gets no slot named for its uuid', async () => {
     reset();
     writeBook('Book One', [legacy]);

@@ -24,6 +24,7 @@ import {
   type MeasurementReport,
   isTurnSentence,
   classifySentence,
+  replayChapter,
   confidentReasonOf,
   type ChapterReplay,
   renderSheetItem,
@@ -819,17 +820,17 @@ const MERGED_SENTENCES: Array<[string, string]> = [
 ];
 
 /** A three-chapter ru run captured for real (mock analyzer, real engine); returns the scratch dir. */
-async function threeChapterRun() {
+async function threeChapterRun(body = MERGED_BODY, answers = MERGED_SENTENCES) {
   process.env.ATTRIBUTION_ESCALATION = 'local';
   process.env.STAGE2_COVERAGE_RETRIES = '0';
   const { dir, manifest } = fixtureDir(3);
-  for (const m of manifest) writeFileSync(m.chapterTextPath, MERGED_BODY);
+  for (const m of manifest) writeFileSync(m.chapterTextPath, body);
   const scratch = scratchOf(dir);
   let chapterId = 0;
   const analyzer = {
     runStage2Chapter: () =>
       Promise.resolve({
-        sentences: MERGED_SENTENCES.map(([characterId, text], i) => ({ id: i + 1, chapterId, characterId, confidence: 0.9, text })),
+        sentences: answers.map(([characterId, text], i) => ({ id: i + 1, chapterId, characterId, confidence: 0.9, text })),
       }),
     runAttributionEscalation: () => Promise.resolve(null),
   } as unknown as Analyzer;
@@ -894,6 +895,34 @@ test('1A replay: a clean three-chapter capture passes every control and counts e
   }
   assert.equal(rep.totals.changedAll, rep.picked.reduce((n, p) => n + p.changedAll, 0));
   assert.equal(rep.totals.chapters, 3);
+});
+
+/* #6841 — the engine stores such a line in pieces, so its lists are longer than the reply. */
+test('1A replay: a line the model returned with its tag does not shift the pairs behind it', async () => {
+  const first = '— Ты уверен, что это сработает? — спросил Антон.';
+  const conv = conventionsFor('ru')!;
+  const replayOf = async (answers: Array<[string, string]>) => {
+    const r = await threeChapterRun(MERGED_BODY, answers);
+    const { saved } = readSavedCaptures(r.scratch)[0]!;
+    return { saved, replay: replayChapter(saved, MERGED_BODY, conv, 'picked') };
+  };
+  const apart = await replayOf(MERGED_SENTENCES);
+  const lumped = await replayOf([['anton', first], ...MERGED_SENTENCES.slice(1)]);
+  assert.equal(lumped.saved.deterministic.length, lumped.saved.raw.length + 1);
+  assert.equal(lumped.replay.control.status, 'pass');
+  assert.equal(lumped.replay.sentences, lumped.saved.raw.length);
+  assert.ok(apart.replay.changed.length > 0);
+  const plain = (r: typeof apart) => r.replay.changed.map(({ index, text, onId, offId, cls }) => ({ index, text, onId, offId, cls }));
+  assert.deepEqual(plain(lumped), plain(apart));
+  /* One that only ends in the dash of its tag is filled by the engine; that is no effect of recovery. */
+  const touching = await replayOf([['narrator', '— Ты уверен, что это сработает? —'], ...MERGED_SENTENCES.slice(1)]);
+  assert.equal(touching.saved.deterministic[0]!.characterId, 'anton');
+  assert.equal(touching.replay.control.status, 'pass');
+  assert.deepEqual(plain(touching), plain(apart));
+  /* The one more confident decision is the tag, given to the narrator. */
+  const sum = (c: Record<string, number>) => Object.values(c).reduce((a, b) => a + b, 0);
+  const total = (r: typeof apart) => Object.values(r.replay.confident).reduce((n, c) => n + sum(c), 0);
+  assert.equal(total(lumped), total(apart) + 1);
 });
 
 test('1A replay: a control mismatch in one chapter of three is void, naming the chapter and sentence', async () => {

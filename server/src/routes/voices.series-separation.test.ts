@@ -491,21 +491,14 @@ describe('an emotion variant and My voices', () => {
   });
 });
 
-/* #4948 -- a My voice slot that a cast save copied from the linked source is not the row's own. */
+/* #4948, #6867 -- a My voice slot takes no variant, also when a cast save copied it from the linked
+   source: the variant would be saved under the row's own key, and the render asks for the My voice's. */
 describe('an emotion variant on a row linked to an earlier book', () => {
   const linkedRow = () => myVoiceRow(linkedTo(one));
 
-  it('is designed when the source holds the same My voice, and the source row takes none', async () => {
-    writeBook('Book One', 1, one, myVoiceRow());
-    writeBook('Book Two', 2, two, linkedRow());
-    const source = readRow('Book One');
-    expect((await variant(two)).status).toBe(200);
-    expect(readRow('Book Two').overrideTtsVoices.qwen.variants.angry.name).toBe('qwen-v_wren__angry');
-    expect(readRow('Book One')).toEqual(source);
-  });
-
   const other = { qwen: { name: 'qwen-L2', libraryUuid: 'L2', provenance: 'designed' } };
   it.each([
+    ['the source holds the same My voice', () => writeBook('Book One', 1, one, myVoiceRow()), {}],
     ['the source holds another My voice', () => writeBook('Book One', 1, one, wren({ overrideTtsVoices: other })), {}],
     ['the source book is not there', () => {}, {}],
     ['the source character is not there', () => writeBook('Book One', 1, one, myVoiceRow({ id: 'gone' })), {}],
