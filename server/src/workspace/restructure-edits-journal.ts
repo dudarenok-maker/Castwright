@@ -210,6 +210,7 @@ export async function replayRestructureEditsJournal(
 
   return withBookLock(bookId, async () => {
     let landedState: BookStateJson | null = null;
+    let rewritten: RestructureSentence[] = [];
     let carryNoText: Record<number, number> | undefined;
     let cacheRemap: RestructureEditsJournal['cacheRemap'];
     let nonce: string | undefined;
@@ -286,6 +287,7 @@ export async function replayRestructureEditsJournal(
       });
       await clearRestructureEditsJournal(bookDir);
       landedState = state;
+      rewritten = sentences;
       carryNoText = journal.carryNoText;
       cacheRemap = journal.cacheRemap;
       nonce = journal.nonce;
@@ -303,6 +305,7 @@ export async function replayRestructureEditsJournal(
       };
       await refreshCacheFromEdits(landedState, manuscriptEditsJsonPath(bookDir), {
         mode: 'replace',
+        edits: { sentences: rewritten }, // #6912 -- not re-read: a hidden file would empty the takes
         ...(carryNoText ? { carryNoText } : {}),
         ...(remap ? { remap } : {}),
       }).catch((e) => {
