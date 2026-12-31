@@ -94,6 +94,8 @@ castMergeSuggestionsRouter.post(
       return res.json({});
     } catch (err) {
       console.error('[cast-merge-suggestions] dismiss failed', err);
+      const e = err as { status?: number; error?: string };
+      if (e.status && e.error) return res.status(e.status).json({ error: e.error });
       return res
         .status(500)
         .json({ error: requestFailureMessageFs(err, 'Could not dismiss the suggestion.') });

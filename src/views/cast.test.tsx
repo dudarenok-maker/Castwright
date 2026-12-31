@@ -72,6 +72,7 @@ vi.mock('../lib/api', () => ({
        runs once busy is clear. */
     listMergeSuggestions: vi.fn().mockResolvedValue([]),
     acceptMergeSuggestion: vi.fn().mockResolvedValue(undefined),
+    dismissMergeSuggestion: vi.fn().mockResolvedValue(undefined),
     getBookBusy: vi.fn().mockResolvedValue([]),
     getBookState: vi.fn().mockResolvedValue(null),
     putBookState: vi.fn().mockResolvedValue(undefined),
@@ -4251,6 +4252,49 @@ describe('CastView — bulk 1.7B tier pin + reset', () => {
     );
     /* badge gone after reset */
     expect(screen.queryByTestId('tier-badge-qwenA')).toBeNull();
+  });
+});
+
+describe('CastView — a refused merge-suggestion dismissal (#6862)', () => {
+  it('shows the reason and keeps the suggestion, and a second click dismisses it', async () => {
+    vi.mocked(api.listMergeSuggestions).mockResolvedValueOnce([
+      { sourceId: 'marrow', targetId: 'narrator', reason: 'alias' } as never,
+    ]);
+    vi.mocked(api.dismissMergeSuggestion).mockRejectedValueOnce(new Error('Nothing was changed. Try again.'));
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+    });
+    store.dispatch(uiSlice.actions.openBook({ id: 'b_current', status: 'voices_pending' }));
+    store.dispatch(castSlice.actions.hydrateCharacters([narrator, marrow]));
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
+          library={library}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    fireEvent.click(await screen.findByTestId('merge-suggestion-dismiss'));
+    await waitFor(() =>
+      expect(store.getState().notifications.toasts).toEqual([
+        expect.objectContaining({ kind: 'error', message: 'Nothing was changed. Try again.' }),
+      ]),
+    );
+    expect(screen.getByTestId('merge-suggestion-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('merge-suggestion-dismiss'));
+    await waitFor(() => expect(screen.queryByTestId('merge-suggestion-card')).toBeNull());
   });
 });
 

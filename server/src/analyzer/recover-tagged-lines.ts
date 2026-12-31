@@ -11,7 +11,9 @@
    `scripts/recover-missing-character.mjs`: for a `<Name> <speech-verb>` tag
    sentence (the narrator action beat), the IMMEDIATELY-PRECEDING sentence is the
    speaker's quote — if it's currently `narrator` and `<Name>` resolves
-   unambiguously to one rostered character, flip it to that character. It only
+   unambiguously to one rostered character, flip it to that character. Where the
+   tag may also follow speech or interrupt it (es, ru, fr, de), neither neighbour
+   is taken across a proven paragraph break, but for a line behind a colon. It only
    ever moves a line OFF narrator onto a real, prose-named speaker, so a
    correctly-attributed book is a no-op (the quote before `"…," Wren said` is
    already `wren`, not narrator).
@@ -130,9 +132,11 @@ export function taggedSpeakerIds(
     `isNarration` names the sentences (by index) that are proven narration: with the
     adjacency rule they are never flipped, though they open with a dash (#6841).
     `startsNewParagraph` says that the sentence at an index is proven to stand in a later
-    paragraph than the one before it: it is then not taken as the speech after a tag (#6888).
+    paragraph than the one before it. The adjacency rule then does not take a line across that
+    break, neither the one after a tag (#6888) nor the one before it (#6898).
     A tag that ends in a colon introduces the line in the next paragraph, which is taken, unless
-    another tag behind it in the sentence does not name the same speaker. */
+    another tag behind it in the sentence does not name the same speaker. A tag in a later
+    paragraph than the following line says nothing about that line. */
 export function recoverTaggedNarratorLines<T extends Sentence>(
   sentences: T[],
   roster: RosterChar[],
@@ -190,7 +194,7 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     );
 
   // 'adjacent' (es/ru/fr/de) — preceding-first; following only under the interrupted
-  // signature (S+1 not itself immediately followed by its own tag). Never flip S.
+  // signature (S+1 not itself followed by its own tag in the same paragraph). Never flip S.
   const verbBeat = verbBeatRegexFor(g);
   const qualifies = (q: T | undefined, index: number, chapterId: number): boolean =>
     !!q &&
@@ -208,14 +212,18 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
     const chapterId = out[i].chapterId;
     const prev = out[i - 1];
     const next = out[i + 1];
-    if (qualifies(prev, i - 1, chapterId)) flipQ(prev, id);
+    if (qualifies(prev, i - 1, chapterId) && !startsNewParagraph(i)) flipQ(prev, id);
     /* The colon is the last tag's: `When Vera asked, Anton said:` introduces Anton's line. */
     const leadsIn =
       LEADS_IN_RE.test(stripAudioTagsKeepingLines(out[i].text)) &&
       !tagsAnother(out[i].text.slice(m.index + m[0].length), id);
     if (qualifies(next, i + 1, chapterId) && (leadsIn || !startsNewParagraph(i + 1))) {
       const after = out[i + 2];
-      const afterIsTag = !!after && after.chapterId === chapterId && verbBeat.test(after.text);
+      const afterIsTag =
+        !!after &&
+        after.chapterId === chapterId &&
+        verbBeat.test(after.text) &&
+        !startsNewParagraph(i + 2);
       if (!afterIsTag) flipQ(next, id);
     }
   }

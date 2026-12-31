@@ -59,7 +59,7 @@ A row another lane published to the live view has to be carried by every later p
 | Group | Setup | Rows |
 |---|---|---|
 | **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 38 |
-| **B** | Local Ollama analyzer only, no TTS sidecar | 5 |
+| **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
 | **E** | Not the GPU box (a phone, a Mac, a browser) | 12 |
@@ -68,7 +68,7 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 8 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**57 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
@@ -776,7 +776,7 @@ The automated tests use small synthetic books and a mocked sidecar, and nobody h
 
 ## Group B — local Ollama analyzer only
 
-<!-- next-id: B116 -->
+<!-- next-id: B117 -->
 
 A real Ollama daemon and a long (about 110,000 characters) chapter. No TTS engine resident. B1 has a CPU-only sub-case, the only check here that wants the analyzer off the GPU.
 
@@ -857,6 +857,23 @@ The dialogue parser no longer emits a quoted fragment inside a narration sentenc
 **Setup:** A local Ollama analyzer (model recorded), structure engine on, `allowCloudFallback` off, no TTS. Work on a scratch copy of the workspace; never write to the owner's library, and never name the book, its author or its path in a comment, a commit or a doc.
 
 **Criteria:** Issue [#6028](https://github.com/dudarenok-maker/Castwright/issues/6028) and its replay write-up in `docs/testing/6028-embedded-quote-calibration.md` ("Replay"); the before figures are in `docs/testing/5982-ch7-ch8-narrator-spoken.md`.
+
+### B116 · A full analysis of a Spanish and a French book voices the turns recovered inside run-together paragraphs ([#6804](https://github.com/dudarenok-maker/Castwright/issues/6804), PR [#6873](https://github.com/dudarenok-maker/Castwright/pull/6873)) · **a real local Ollama analyzer; a Spanish and a French dash-dialogue book with run-together paragraphs; no TTS**
+
+Spanish and French turns glued inside one paragraph now get lines of their own. The figures in the PR come from the parser and a model that answers every unit correctly. No Spanish or French book has had a full analysis with a real model on this change.
+
+**Owed** (once for the Spanish book, once for the French; read a sample of the changed passages against the printed text):
+
+- Dialogue inside a paragraph that is opened with a dash (`—¡Vete! —dijo Marta.`, `— De la neige ! dit Anne.`) is voiced by the right character. It is a failure if such speech goes to the wrong character, or if the parser recovered it and the narrator still reads much of it.
+- A quotation behind a recovered turn (`«…»`, `“…”` or `"…"`) is not sent to the narrator: whoever read it in an analysis on a build without this change still reads it.
+- French: speech resumed behind a comma tag stops at the full stop. In `— Non, dit Hugo, je reste. Puis il sortit.` the narrator reads `Puis il sortit.`
+- Count the narration newly read in a character's voice and weigh it against the speech gained, in both books. It is a failure if the narration is the larger of the two.
+
+Not failures, because they are stated limits of the change: an untagged next turn runs on to the next break; Spanish speech resumed behind a closed tag runs on; a comma or `;` behind a French tag keeps speech going to its first sentence end; a line over 4,000 characters is read as before.
+
+**Setup:** A local Ollama analyzer (model recorded), structure engine on, `allowCloudFallback` off, no TTS. One Spanish and one French book that mark dialogue with dashes and have several turns per paragraph, as a TXT to EPUB conversion leaves them; if neither exists, a public-domain novel with its paragraphs joined in groups of 2 to 10. A book with one turn per paragraph proves nothing, because it parses as before. Analyse a throwaway import, once with the change and once on a build without it.
+
+**Criteria:** The bullets above; PR [#6873](https://github.com/dudarenok-maker/Castwright/pull/6873) ("Figures" and "Limits"). No run sheet.
 
 ---
 
