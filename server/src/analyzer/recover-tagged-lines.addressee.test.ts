@@ -133,6 +133,8 @@ describe('a character who is only spoken to', () => {
     expect(flagged.map((s) => [s.id, s.sampleTag])).toEqual([['anton', ', sagte zu Vera Anton']]);
     const missing = validateRosterCoverage('Zu Vera sagte Anton: „Nein.“', [], undefined, 'de').missingSpeakers;
     expect(missing.map((s) => [s.name, s.sampleTag])).toEqual([['Anton', 'sagte Anton']]);
+    const opensTag = validateAttributionCoverage('Zu Vera sagte Anton: „Nein.“', cast, [], undefined, 'de').halfStateSpeakers;
+    expect(opensTag.map((s) => [s.id, s.sampleTag])).toEqual([['anton', 'sagte Anton']]);
   });
 });
 
@@ -252,6 +254,22 @@ describe('a cast name that holds a word for "to" is read as one name', () => {
     expect([...taggedSpeakerIds(sentences, named, language)]).toEqual([id]);
     const body = `—No. ${tag}`;
     expect(validateAttributionCoverage(body, named, [], undefined, language).halfStateSpeakers.map((s) => s.id)).toEqual([id]);
+  });
+
+  it('nor when only an alias holds the word', () => {
+    const roster = [{ id: 'leo', name: 'Leo', aliases: ['Graf zu Stein'] }];
+    expect(lineAfter('de', 'Graf zu Stein sagte:', roster)).toBe('leo');
+    const flagged = validateAttributionCoverage('Graf zu Stein sagte: „Nein.“', roster, [], undefined, 'de').halfStateSpeakers;
+    expect(flagged.map((s) => s.id)).toEqual(['leo']);
+  });
+
+  it('but not across two names or inside a longer word', () => {
+    const roster = [
+      { id: 'li', name: 'Li Zu' },
+      { id: 'stein', name: 'Stein' },
+      { id: 'karl', name: 'Karl zu Steinbach' },
+    ];
+    expect(lineAfter('de', 'Leise, sagte er zu Stein:', roster)).toBe('narrator');
   });
 
   it('nor does the roster check report the person asked', () => {

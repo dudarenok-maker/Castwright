@@ -207,11 +207,13 @@ export function blankAddressees(
     'gu',
   );
   const nextWord = new RegExp(`${gap}(${g.nameCapture})`, 'uy');
-  const names = ` ${castNames.join(' , ')} `.toLowerCase();
+  let names: string | undefined; // joined only when a phrase needs it
   const out = text.split('');
   for (const m of text.matchAll(addressee)) {
     const person = personOf(m[1]);
-    if (!person || names.includes(` ${m[0].replace(/\s+/g, ' ').toLowerCase()} `)) continue;
+    if (!person) continue;
+    names ??= ` ${castNames.join(' , ')} `.toLowerCase();
+    if (names.includes(` ${m[0].replace(/\s+/g, ' ').toLowerCase()} `)) continue;
     let end = m.index + m[0].length;
     nextWord.lastIndex = end;
     let next = nextWord.exec(text);
