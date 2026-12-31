@@ -59,7 +59,7 @@ A chapter change reads `state.json` the same way, with or without a journal: a m
 Limits:
 
 - The replay looks for the journal once. A journal that is missed at that one look cannot be told from no journal, even when the export saw it a moment earlier: that backup can mix old and new, and a chapter change that misses it mixes the book for good.
-- A chapter change while `manuscript-edits.json` is hidden reads it as "no edits yet", answers 200 and writes an empty sentence list over it (#6912). Unchanged from `main`.
+- A chapter change while `manuscript-edits.json` is hidden answers 409 `sentences_unreadable` and writes nothing (#6912), when the book has a sign of sentences: a confirmed cast, or an analysis cache that holds some. A book with neither (for example an unconfirmed one restored from a bundle, which has no cache) is changed as if it had no sentences: the file is not written, so nothing is erased, but its sentences stay on the old chapter numbers.
 - An analysis registration whose looks are all covered by one hide reads the file as gone and discards the journal. If that run is then cancelled, the book stays mixed.
 - A journal or edits file that stays unreadable refuses analysis until it can be read again or is removed. The refusal says the last chapter change could not be finished; it does not name the file.
 - With no chapter change pending, the export and the backups can still use an older `state.json.bak.N` for a main file that is hidden or lost, as on `main`: the zip or snapshot holds the older chapter list beside the current sentences, and reports success (#6928).

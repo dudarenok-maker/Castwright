@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Changing chapters no longer erases a book's sentences when their file is out of reach for a moment.** A virus scanner or sync program could hide it, and merging, reordering, excluding or renaming a chapter then saved an empty list over it. Castwright now changes nothing and asks you to try again. (#6912)
 - **Designing a voice for the same new character in two books of a series at once now gives both books one voice.** Before, each book could end up with its own, or the second design could stop with an error. (#6897)
 - **You can now delete a voice from My voices.** If any character uses it, Castwright lists them with their books before anything is deleted. (#6857)
 - **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back, and clicking a suggested merge twice no longer says it failed. (#5609)
