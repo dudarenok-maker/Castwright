@@ -17,7 +17,7 @@ vi.mock('../parsers/index.js', async (importOriginal) => {
   return {
     ...actual,
     parseManuscript: (input: Parameters<typeof actual.parseManuscript>[0]) =>
-      actual.parseManuscript({ ...input, fileName: input.fileName?.replace(/\.azw3$/, '.mobi') }),
+      actual.parseManuscript({ ...input, fileName: input.fileName?.replace(/\.azw3$/i, '.mobi') }),
   };
 });
 
@@ -52,11 +52,13 @@ const listed = async (title: string) =>
 const mobi = () => buildMinimalMobi('<html><body><h1>One</h1><p>Hello there.</p></body></html>');
 const text = () => Buffer.from('# A Title\n\n## Chapter One\n\nHello there.\n');
 
-/* azw3 has no binary fixture in the repo, so its stored name is covered below, on disk. */
+/* azw3 has no binary fixture in the repo: the parser mock above reads the .mobi bytes. */
 const UPLOADS: Array<[string, () => Buffer, string]> = [
   ['kindle.mobi', mobi, 'manuscript.mobi'],
   ['plain.txt', text, 'manuscript.txt'],
   ['marked.md', text, 'manuscript.md'],
+  ['kindle.azw3', mobi, 'manuscript.azw3'],
+  ['SHOUTED.AZW3', mobi, 'manuscript.azw3'],
 ];
 
 async function importBook(fileName: string, bytes: Buffer, title: string): Promise<string> {

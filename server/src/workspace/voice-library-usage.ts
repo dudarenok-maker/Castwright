@@ -10,8 +10,15 @@
    less: no voice aggregation, no sample-cache lookups, just a scan for the rows
    that use the voice (`withoutLibraryVoice`). */
 
+import { existsSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
+import {
+  BOOKS_ROOT,
+  castJsonPath,
+  castReuseCarryoverJsonPath,
+  manuscriptEditsJsonPath,
+  stateJsonPath,
+} from './paths.js';
 import { writeJsonAtomic } from './state-io.js';
 import { withCastLock } from './cast-lock.js';
 import { bookMoveState, withBookOp } from './book-op-lock.js';
@@ -20,9 +27,9 @@ import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError
 import { OR_DELETE_IF_IMPORTED, REPLACE_DAMAGED_BOOK } from '../routes/failure-remediations.js';
 import { SavedVoicesDamagedError } from './saved-voices.js';
 import { readHeldCast } from './voice-uuid-fork.js';
-import { castLeftProof, hadCast } from './had-cast.js';
+import { castLeftProof } from './had-cast.js';
 import { hasSlot, withoutDeadSlots, withoutQwenSlot } from './borrowed-voice-link.js';
-import { ABSENT_RECHECK_MS } from './rename-optional.js';
+import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
 import { markDuplicateBookIds, newWalkTrack, refuseIfMoveHidAnyBook, type WalkTrack } from './move-relist.js';
 import type { BookStateJson } from './scan.js';
 import type { CastLoader, ReuseHydratable } from '../tts/hydrate-reused-voice.js';
@@ -83,11 +90,20 @@ async function readState(bookDir: string): Promise<BookStateJson | null> {
   }
 }
 
+/* One look: does the book show that it was analysed? had-cast.ts, and here also a list of
+   lines, empty or not: a chapter change could save an empty one over an analysed book's
+   lines (#6912), and a delete cannot be undone (#7027). */
+const showsAnalysis = async (bookDir: string): Promise<boolean> =>
+  existsSync(manuscriptEditsJsonPath(bookDir)) || (await castLeftProof(bookDir));
+
 /* A book's rows, from the file they are in now (`readHeldCast`). A file that cannot
    be read is never empty: it throws `BookUnreadableError`. So does a confirmed book
-   with no cast.json that had one (#6665, had-cast.ts): one from an old backup never
-   did (#7027). A waiting file beside it there is an old one and says nothing. */
-async function readRows(bookDir: string, state: BookStateJson, recheck = true) {
+   with no cast.json that was analysed: one from an old backup never was (#7027). A
+   waiting file beside no cast.json there is left from an earlier re-parse, or is all a
+   restored snapshot or backup left: another re-parse makes it the book's cast again.
+   `seen`: an earlier look found a cast, a sign of analysis, or a book it could not read,
+   so finding nothing now is not "no users". */
+async function readRows(bookDir: string, state: BookStateJson, recheck = true, seen = false) {
   let held: Awaited<ReturnType<typeof readHeldCast<CastJson>>>;
   try {
     held = await readHeldCast<CastJson>(bookDir, recheck);
@@ -95,16 +111,19 @@ async function readRows(bookDir: string, state: BookStateJson, recheck = true) {
     const why = e instanceof SavedVoicesDamagedError ? 'waiting' : isBadJson(e) ? 'cast' : 'busy';
     throw new BookUnreadableError(why, bookDir, state.title, e);
   }
-  if (state.castConfirmed && held.waiting && held.absent) {
+  const refuse = (why: 'busy' | 'cast' | 'missing'): never => {
     assertBookDirStillThere(bookDir);
-    throw new BookUnreadableError('busy', bookDir, state.title);
-  }
-  const lost =
-    !held.cast && state.castConfirmed && (await (recheck ? hadCast : castLeftProof)(bookDir));
-  if (held.cast ? !Array.isArray(held.cast.characters) : lost) {
-    assertBookDirStillThere(bookDir);
-    throw new BookUnreadableError(held.cast ? 'cast' : 'missing', bookDir, state.title);
-  }
+    throw new BookUnreadableError(why, bookDir, state.title);
+  };
+  if (!held.cast) {
+    const look = () => showsAnalysis(bookDir);
+    const analysed = state.castConfirmed && (seen || (await (recheck ? onRecheck(look) : look())));
+    /* "Nothing found" says nothing about a book that went out of reach meanwhile: its
+       state.json is read again, after everything that was looked for. */
+    if (!(await readState(bookDir))) refuse('busy');
+    if (analysed || seen) refuse(state.castConfirmed ? 'missing' : 'busy');
+  } else if (state.castConfirmed && held.waiting && held.absent) refuse('missing');
+  else if (!Array.isArray(held.cast.characters)) refuse('cast');
   return held;
 }
 
@@ -147,23 +166,29 @@ async function* walkCasts(track?: WalkTrack): AsyncGenerator<{
   const finishMoveGuard = beginMoveGuard();
   const startEpoch = bookMoveState().epoch;
   if (track) await markDuplicateBookIds(track);
-  const again: Array<{ bookDir: string; state: BookStateJson | null }> = [];
+  const again: Array<{ bookDir: string; state: BookStateJson | null; seen: boolean }> = [];
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
     for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
         const bookDir = join(BOOKS_ROOT, authorName, seriesName, titleName);
         const state = await readState(bookDir);
         if (!state) assertBookDirStillThere(bookDir);
-        const held = state && (await readRows(bookDir, state, false).catch(() => null));
+        let unread = false;
+        const held =
+          state &&
+          (await readRows(bookDir, state, false).catch(() => {
+            unread = true;
+            return null;
+          }));
         if (state && held?.cast?.characters?.length && !held.waiting) yield { bookDir, state, cast: held.cast };
-        else again.push({ bookDir, state });
+        else again.push({ bookDir, state, seen: unread || !!held?.cast });
       }
     }
   }
   if (again.length > 0) await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
   const late = await fewAtATime(again, async (b) => {
     const state = b.state ?? (await readState(b.bookDir));
-    const cast = state && (await readRows(b.bookDir, state, false)).cast;
+    const cast = state && (await readRows(b.bookDir, state, false, b.seen)).cast;
     return state && cast?.characters?.length ? { bookDir: b.bookDir, state, cast } : null;
   });
   for (const book of late) if (book) yield book;
@@ -270,11 +295,11 @@ export async function scanLibraryVoiceUsage(voiceUuid: string): Promise<LibraryV
 export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<void> {
   /* The per-book read-through-write, under that book's cast lock. Its caller holds
      the book's book-op (a book with an id) or nothing (one without). */
-  const clearBook = (bookDir: string, state: BookStateJson): Promise<void> =>
+  const clearBook = (bookDir: string, state: BookStateJson, seen: boolean): Promise<void> =>
     withCastLock(bookDir, async () => {
       /* Which file is decided here, not by the walk: an analysis or a re-parse
          may have moved the rows since. */
-      const { cast, waiting } = await readRows(bookDir, state);
+      const { cast, waiting } = await readRows(bookDir, state, true, seen);
       if (!cast) return;
 
       let dirty = false;
@@ -308,7 +333,7 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
     if (!state.bookId) {
       /* No bookId: the resolver can never match this book, so no route can move
          it -- it still gets the write, under its cast lock alone. */
-      await clearBook(bookDir, state);
+      await clearBook(bookDir, state, true);
       track.handled.set(resolve(bookDir), null);
       continue;
     }
@@ -319,7 +344,8 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
         track.handled.set(resolve(b.bookDir), b.bookId);
         if (seen.get(b.bookDir) === b.bookId) return;
         seen.set(b.bookDir, b.bookId);
-        await clearBook(b.bookDir, b.state);
+        /* The walk saw rows in `bookDir`; a book resolved elsewhere is looked at afresh. */
+        await clearBook(b.bookDir, b.state, resolve(b.bookDir) === resolve(bookDir));
         track.handledIds.add(b.bookId);
       },
       { hintDir: bookDir },

@@ -187,9 +187,9 @@ interface OtherBook {
 
 /* #6597 -- the rows of a book, from the file they are in now: cast.json, or, when it is
    absent or has no characters (the book waits to be analysed again), the reuse carryover
-   (`waiting`). `absent`: there is no cast.json. In a confirmed book that means it is hidden, and a
-   carryover beside it is an old one: a re-parse writes it and nothing removes it after the next
-   analysis. Throws when the file that decides cannot be read, or is a damaged carryover
+   (`waiting`). `absent`: there is no cast.json. In a confirmed book a carryover beside no cast.json is
+   not taken for its cast: it is hidden and the carryover is left from an earlier re-parse (nothing
+   removes it after the next analysis), or a restored snapshot or backup left only the carryover. Throws when the file that decides cannot be read, or is a damaged carryover
    (#6868, `readSavedVoices`). `recheck`: false for the link
    walk, which reads the books one after another and would wait once or twice for each with no
    cast. */
