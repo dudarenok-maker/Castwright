@@ -3,6 +3,7 @@
 import {
   setupOwnVoiceApp,
   lockFault,
+  castFault,
   writeBook,
   writePt,
   row,
@@ -1003,5 +1004,228 @@ describe('a cast save that removes only a borrowed voice id', () => {
     expect(readRow(WREN, 'wren').voiceUuid).toBeTruthy();
     expect(await plays(WREN, 'wren')).toBe('OLD-VOICE');
     expect(readPt('qwen-bob')).toBe('OLD-VOICE');
+  });
+});
+
+/* Step 5a: she kept K, and the other "wren" is still on K. A design of either moves her onto a copy,
+   which must not take her own-voice mark away. On a kept My voice no row is moved, and a design
+   only writes the file of the row's uuid until Approve: what each of them plays stays. */
+const THIRD_KEY = 'qwen-k-uuid';
+
+const angry = { angry: { name: `${THIRD_KEY}__angry` } };
+const otherWren = (slot: Row = {}): Row => designed('wren', 'k-uuid', { name: 'Wren', ...slot });
+
+interface KeptK {
+  slot: () => Row;
+  sound: string;
+  emotion?: true;
+  library?: true;
+}
+const KEPT_K: Record<string, KeptK> = {
+  'a designed voice': { slot: () => ({}), sound: 'K-VOICE' },
+  'a designed voice with an emotion version': {
+    slot: () => ({ overrideTtsVoices: { qwen: { name: THIRD_KEY, variants: angry } } }),
+    sound: 'K-VOICE',
+    emotion: true,
+  },
+  'a My voice': { slot: () => libSlot, sound: 'LIB-VOICE', library: true },
+};
+
+/** Her and her follower's cast after an analysis removed her link to the other Wren. */
+async function keptK(hers: Row, others: Row) {
+  writePt(THIRD_KEY, 'K-VOICE');
+  writePt(`${THIRD_KEY}__angry`, 'K-ANGRY');
+  writePt('qwen-lib-1', 'LIB-VOICE');
+  await libraryEntry();
+  writeBook(BOB, 1, [others]);
+  writeBook(WREN, 2, [
+    {
+      ...row('wren', { name: 'Wren', voiceStyle: undefined }),
+      voiceId: 'wren',
+      voiceState: 'reused',
+      matchedFrom: from(BOB, 'wren'),
+      ...hers,
+    },
+  ]);
+  /* An earlier Wren: the link pass would link her to this one if she had no voice of her own. */
+  earlierWren();
+  later();
+  await analyse(WREN);
+  expectUnlinked(readRow(WREN, 'wren'));
+}
+
+/** A follower of hers in a third book, everything it has lent by her. */
+function addFollower() {
+  const her = readRow(WREN, 'wren');
+  const slots = her.overrideTtsVoices;
+  writeBook(LATER, 3, [
+    {
+      ...row('wren', { name: 'Wren', voiceStyle: her.voiceStyle }),
+      voiceId: 'wren',
+      voiceState: 'reused',
+      matchedFrom: from(WREN, 'wren'),
+      voiceUuid: her.voiceUuid,
+      ttsEngine: her.ttsEngine,
+      overrideTtsVoices: slots,
+      linkedVoice: {
+        from: { bookId: bookId(WREN), characterId: 'wren' },
+        voiceUuid: her.voiceUuid,
+        ttsEngine: her.ttsEngine,
+        voiceStyle: her.voiceStyle,
+        slots,
+      },
+    },
+  ]);
+}
+
+const angryBytes = (title: string) => readPt(`qwen-${readRow(title, 'wren').voiceUuid}__angry`);
+
+const expectHerMark = () => {
+  expect(readRow(WREN, 'wren').voiceId).toBe('wren');
+  expect(readRow(WREN, 'wren').ownVoiceId).toBe('wren');
+};
+
+/** A whole analysis: she gets no link and keeps what she plays. */
+async function expectAnalysisLeavesHer(sound: string) {
+  const before = readRow(WREN, 'wren');
+  await analyseAndLink(WREN);
+  expect(readRow(WREN, 'wren').matchedFrom).toBeUndefined();
+  expect(readRow(WREN, 'wren')).toEqual(before);
+  expect(await plays(WREN, 'wren')).toBe(sound);
+}
+
+async function designOk(title: string) {
+  const res = await designInPlace(title, 'wren');
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+}
+
+/** The file of the row's own uuid: what a design of it wrote. */
+const designedBytes = (title: string) => readPt(`qwen-${readRow(title, 'wren').voiceUuid}`);
+
+/** The other was designed: he has a new voice, she and her follower the one she kept. */
+async function expectOtherDesigned(kept: KeptK) {
+  expect(designedBytes(BOB)).not.toBe('K-VOICE');
+  if (!kept.library) expect(await plays(BOB, 'wren')).not.toBe(kept.sound);
+  expect(await plays(WREN, 'wren')).toBe(kept.sound);
+  expect(await plays(LATER, 'wren')).toBe(kept.sound);
+  if (kept.emotion) {
+    expect(angryBytes(WREN)).toBe('K-ANGRY');
+    expect(angryBytes(LATER)).toBe('K-ANGRY');
+  }
+  expectHerMark();
+}
+
+describe('a design leaves the own-voice mark on a kept voice', () => {
+  describe.each(Object.entries(KEPT_K))('%s', (_name, kept) => {
+    const set = async () => {
+      const lent = { ...qwen('k-uuid'), ...kept.slot() };
+      await keptK(lent, otherWren(kept.slot()));
+      addFollower();
+      expect(await plays(WREN, 'wren')).toBe(kept.sound);
+      expect(await plays(LATER, 'wren')).toBe(kept.sound);
+    };
+
+    it('a design of the other, twice', async () => {
+      await set();
+      await designOk(BOB);
+      await expectOtherDesigned(kept);
+      await expectAnalysisLeavesHer(kept.sound);
+
+      const her = readRow(WREN, 'wren');
+      const files = await voiceFiles();
+      await designOk(BOB);
+      expect(readRow(WREN, 'wren')).toEqual(her);
+      expect(await voiceFiles()).toEqual(files);
+      await expectOtherDesigned(kept);
+
+      /* Then a design of her: her follower hears it too, the other does not. */
+      const other = readRow(BOB, 'wren');
+      const otherSound = await plays(BOB, 'wren');
+      await designOk(WREN);
+      expect(await plays(LATER, 'wren')).toBe(await plays(WREN, 'wren'));
+      expect(await plays(BOB, 'wren')).toBe(otherSound);
+      expect(readRow(BOB, 'wren')).toEqual(other);
+      /* She was alone on her copy with her follower: written in place, not moved again. */
+      if (!kept.library) expect(readRow(WREN, 'wren').voiceUuid).toBe(her.voiceUuid);
+      expectHerMark();
+    });
+
+    it('the analysis after a design of the other gives her no link', async () => {
+      await set();
+      await designOk(BOB);
+      await expectAnalysisLeavesHer(kept.sound);
+    });
+
+    it.each([
+      ['confirmed', true],
+      ['not confirmed', false],
+    ])('a design of her, her book %s', async (_state, castConfirmed) => {
+      await set();
+      stateOf(WREN, { castConfirmed });
+      const other = readRow(BOB, 'wren');
+
+      await designOk(WREN);
+
+      const hers = await plays(WREN, 'wren');
+      expect(designedBytes(WREN)).not.toBe(kept.sound);
+      if (kept.library) expect(hers).toBe(kept.sound);
+      else expect(hers).not.toBe(kept.sound);
+      expect(await plays(BOB, 'wren')).toBe(kept.sound);
+      expect(readPt(THIRD_KEY)).toBe('K-VOICE');
+      expect(readRow(BOB, 'wren')).toEqual(other);
+      /* Nothing outside an unconfirmed book changes. */
+      expect(await plays(LATER, 'wren')).toBe(castConfirmed ? hers : kept.sound);
+      if (kept.emotion) expect(angryBytes(BOB)).toBe('K-ANGRY');
+      expectHerMark();
+      await expectAnalysisLeavesHer(hers);
+    });
+
+    it('a design of the other that stops half way and runs again', async () => {
+      await set();
+      const followerUuid = readRow(LATER, 'wren').voiceUuid;
+      /* The move writes the follower first: the next lock, hers, times out. */
+      lockFault.armed = true;
+      lockFault.when = () => readRow(LATER, 'wren').voiceUuid !== followerUuid;
+      const stopped = await designInPlace(BOB, 'wren');
+      const fired = !lockFault.armed;
+      lockFault.armed = false;
+      lockFault.when = undefined;
+      expect(fired).toBe(!kept.library);
+      if (fired) {
+        expect(stopped.status).not.toBe(200);
+        expect(await plays(WREN, 'wren')).toBe(kept.sound);
+        expectHerMark();
+      }
+
+      await designOk(BOB);
+
+      await expectOtherDesigned(kept);
+      await expectAnalysisLeavesHer(kept.sound);
+    });
+
+    it('a design of the other while her cast.json is missing at the move', async () => {
+      await set();
+      Object.assign(castFault, { from: 'writeMembers', book: WREN, skip: 0 });
+
+      await designOk(BOB);
+
+      expect(castFault.from === '').toBe(!kept.library); // the fault fired
+      castFault.from = '';
+      await expectOtherDesigned(kept);
+      await expectAnalysisLeavesHer(kept.sound);
+    });
+  });
+
+  it('a kept Kokoro voice: a design of the other leaves her row byte for byte', async () => {
+    /* His designed voice is newer than the removal: she took no Qwen slot from him. */
+    await keptK(kokoro('af_heart'), row('wren', { name: 'Wren', ...kokoro('af_heart') }));
+    writeBook(BOB, 1, [otherWren()]);
+    const her = readFileSync(join(bookDir(WREN), '.audiobook', 'cast.json'), 'utf8');
+
+    await designOk(BOB);
+
+    expect(readFileSync(join(bookDir(WREN), '.audiobook', 'cast.json'), 'utf8')).toBe(her);
+    expect(await plays(WREN, 'wren')).toBe('af_heart');
+    await expectAnalysisLeavesHer('af_heart');
   });
 });

@@ -1065,6 +1065,11 @@ function movedMember(
     /* A link to an earlier book stays; only the shared id goes. */
     if (matchedFrom?.bookId) next = { ...next, ...{ matchedFrom, matchFactors, voiceState } };
     if (!root.isRoot && row.id !== root.id) next.voiceId = root.id;
+    /* #6391 — a mark on the root's own id is no share: it is all that protects a kept voice. */
+    if (root.isRoot && row.ownVoiceId === row.id && row.voiceId === row.id) {
+      next.voiceId = row.id;
+      next.ownVoiceId = row.id;
+    }
   }
   delete next.voiceUuid;
   if (row.overrideTtsVoices?.qwen?.libraryUuid) return next;
