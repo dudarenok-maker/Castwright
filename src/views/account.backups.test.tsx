@@ -133,6 +133,12 @@ beforeEach(() => {
 });
 
 describe('AccountView — Backups card (srv-2)', () => {
+  /* A snapshot is state.json alone: a restore never brings back cast.json. */
+  it('does not promise the cast in a snapshot', () => {
+    renderView();
+    expect(screen.getByText(/Automatic snapshots of each book's state\.json/)).not.toHaveTextContent(/cast/i);
+  });
+
   it('renders the Backups card with all three controls', () => {
     renderView();
     expect(screen.getByTestId('account-backup-enabled')).toBeInTheDocument();

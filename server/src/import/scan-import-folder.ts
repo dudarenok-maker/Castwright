@@ -72,6 +72,7 @@ import {
   STANDALONES_SERIES,
   audioDir,
   bookDirByDisplay,
+  castJsonPath,
   dotAudiobook,
   ensureWorkspace,
   manuscriptEditsJsonPath,
@@ -104,6 +105,14 @@ import { editsMayHoldSentences, swapLeavesStaleEvidence } from '../workspace/sta
 import { removeManuscript } from '../store/manuscripts.js';
 import { withCastIdHistoryLock } from '../store/cast-id-history.js';
 import { withCastLock } from '../workspace/cast-lock.js';
+import {
+  SavedVoicesDamagedError,
+  readSavedVoices,
+  savedVoicesTextDamaged,
+  setAsideDamagedSavedVoices,
+} from '../workspace/saved-voices.js';
+import { onRecheck } from '../workspace/rename-optional.js';
+import { readJson } from '../workspace/state-io.js';
 import { updateStateAtDir } from '../workspace/book-state-update.js';
 import { clearAnalysisCacheWithRetry } from '../store/analysis-cache.js';
 import {
@@ -148,6 +157,22 @@ import {
 import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import { mintVoicesForBookCopy } from '../routes/qwen-voice.js';
 
+/* Whether an analysis of the book in `bookDir` would find voices: rows in cast.json, or else in a
+   good carryover. Throws when a file that decides cannot be read. CALLER HOLDS THE CAST LOCK. */
+async function hasLocalVoices(bookDir: string): Promise<boolean> {
+  const cast = await onRecheck(() => readJson<{ characters?: unknown }>(castJsonPath(bookDir))).catch((e) => {
+    if ((e as Error)?.name === 'SyntaxError') return null; // damaged: a re-parse goes to the carryover
+    throw e;
+  });
+  if (Array.isArray(cast?.characters) && cast.characters.length > 0) return true;
+  try {
+    return !!(await readSavedVoices(bookDir))?.characters?.length;
+  } catch (e) {
+    if (e instanceof SavedVoicesDamagedError) return false;
+    throw e;
+  }
+}
+
 export type ConflictStrategy = 'rename' | 'overwrite' | 'fail';
 
 export interface ImportPortableBundleOptions {
@@ -173,7 +198,7 @@ export interface ImportPortableBundleResult {
 }
 
 /** How complete the restore is: `no-cast` = a confirmed book whose bundle has no
-    cast.json; `not-confirmed` = the cast was never confirmed. */
+    cast.json, or one without characters; `not-confirmed` = the cast was never confirmed. */
 export type RestoredLevel = 'complete' | 'no-cast' | 'not-confirmed';
 
 const LIBRARY_CHANGED = 'The library changed while this book was being imported; try again.';
@@ -439,8 +464,9 @@ async function importOpenBundle(
   if (editsProblem) {
     throw new InvalidBundleError('malformed_edits', `${PORTABLE_EDITS_FILE} ${editsProblem}.`);
   }
+  const castHasRows = !!(cast && readPortableCast(cast)?.characters.length);
   const restored: RestoredLevel =
-    state.castConfirmed !== true ? 'not-confirmed' : cast ? 'complete' : 'no-cast';
+    state.castConfirmed !== true ? 'not-confirmed' : castHasRows ? 'complete' : 'no-cast';
 
   const author = state.author;
   const series = state.series || STANDALONES_SERIES;
@@ -515,8 +541,9 @@ async function importOpenBundle(
         continue;
       }
       if (castAndEditsNames.includes(name)) {
-        /* cast.json and the edits passed their check above. */
-        if (!isPortableJson(buf)) {
+        /* cast.json and the edits passed their check above. A damaged carryover is staged as it
+           is (#6868): its voices are still in it, and the book's next analysis asks. */
+        if (name !== 'cast-reuse-carryover.json' && !isPortableJson(buf)) {
           console.warn(`[import] skipping ${name}: not valid JSON`);
           continue;
         }
@@ -658,11 +685,15 @@ async function importOpenBundle(
         : mintBookIdFrom(ids, author, series, title);
 
     /* #6396 (plan 316 §4) -- the rows a copy needs voices of its own for: those
-       of cast.json, or of the carryover when cast.json is absent or empty. */
+       of cast.json, or of the carryover when cast.json is absent or empty. A damaged
+       carryover (#6868) gives none. */
+    const carryover = entries.get('cast-reuse-carryover.json');
+    const carryoverDamaged = carryover !== undefined && savedVoicesTextDamaged(carryover.toString('utf8'));
     const voiceRows = (['cast.json', 'cast-reuse-carryover.json'] as const)
       .map((name) => {
         const bytes = entries.get(name);
-        return { name, bytes, file: bytes && readPortableCast(bytes) };
+        const usable = name === 'cast.json' || !carryoverDamaged;
+        return { name, bytes, file: usable && bytes && readPortableCast(bytes) };
       })
       .find((candidate) => candidate.file && candidate.file.characters.length > 0);
     /* Another book here has the bundle's id, so this one is a copy beside it. */
@@ -757,9 +788,9 @@ async function importOpenBundle(
       return castAndEditsRel.has(rel) ? rel : undefined;
     };
     const editsRel = stagedSidecar(PORTABLE_EDITS_FILE);
-    const bundleHasCast =
-      stagedSidecar('cast.json') !== undefined ||
-      stagedSidecar('cast-reuse-carryover.json') !== undefined;
+    /* A cast with no characters is no cast to replace the local one with (#6940), and neither is
+       a damaged carryover (#6868). */
+    const bundleHasCast = voiceRows !== undefined;
     const restores = bundleHasCast || editsRel !== undefined;
 
     /* 'overwrite' into an existing folder, under the claim: re-check the target
@@ -874,6 +905,10 @@ async function importOpenBundle(
                 for (const name of PORTABLE_CAST_FILES) {
                   const rel = stagedSidecar(name);
                   const dest = join(dotAudiobook(targetDir), name);
+                  /* #6868 -- a damaged local one still holds voices: kept under another name. */
+                  if (name === 'cast-reuse-carryover.json') {
+                    await setAsideDamagedSavedVoices(targetDir, { orUnreadable: true });
+                  }
                   if (rel === undefined) {
                     await rm(dest, RM_LOCKED);
                     continue;
@@ -884,6 +919,21 @@ async function importOpenBundle(
                 }
               }),
             );
+          } else if (carryoverDamaged) {
+            /* #6868 -- placed as it is, so that the next analysis asks, but only in a book with no
+               voices of its own to lose. */
+            await withCastLock(targetDir, async () => {
+              if (await hasLocalVoices(targetDir)) {
+                console.warn(
+                  "[import] the bundle's cast-reuse-carryover.json is damaged; the local cast files are kept",
+                );
+                return;
+              }
+              await setAsideDamagedSavedVoices(targetDir);
+              const dest = join(dotAudiobook(targetDir), 'cast-reuse-carryover.json');
+              await renameWithRetry(join(dotAudiobook(stage), 'cast-reuse-carryover.json'), dest);
+              castPlaced += 1;
+            });
           }
           /* #4320 (A14) -- after the loop, never inside it: the stamp takes
              `book` -> `state-json`, which is not re-entrant. A failed chapter is

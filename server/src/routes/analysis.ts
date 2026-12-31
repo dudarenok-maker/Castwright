@@ -189,6 +189,7 @@ import { buildCastResolver } from '../store/cast-resolve.js';
 import { loadStoredSuggestions, pairKey } from '../store/cast-merge-suggestions.js';
 import { unionNotLinkedTo } from '../store/cast-name-match.js';
 import {
+  allowRunWithoutSavedVoices,
   materialisePriorAtRunStart,
   persistPlannedCast,
   readPriorCastLockFree,
@@ -6386,6 +6387,9 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
      view's "Accept smaller roster" button re-fires the same request
      with this flag so the next attempt skips the gate. */
   const allowStage1Shrink = req.body?.allowStage1Shrink === true;
+  /* #6868 — the user's "Analyse without the saved voices", for the one run this request
+     starts: a request that joins a running job changes nothing about it. */
+  const analyseWithoutSavedVoices = req.body?.analyseWithoutSavedVoices === true;
   /* Read the prior outcome FILE OUTSIDE the critical section (before the
      existing-job check). The .await below would otherwise insert a gap into
      what must be an atomic "check existing, then set new job" window (#3004
@@ -6665,6 +6669,7 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
     requestedModel,
     requestedPhase0Model,
     requestedPhase1Model,
+    analyseWithoutSavedVoices,
   }).catch((e) => console.error('[analysis] main job rejected', e));
   /* #3711 — hold the lease until the tracked units have actually drained (NOT the
      drain deadline). A job the runner never ended has nothing left to wait for. */
@@ -6716,6 +6721,8 @@ export interface MainAnalyzerJobOpts {
      single-model path. */
   requestedPhase0Model?: string | undefined;
   requestedPhase1Model?: string | undefined;
+  /* #6868 — go on without the voices in a damaged cast-reuse-carryover.json. */
+  analyseWithoutSavedVoices?: boolean;
 }
 
 /* Detached analyzer loop body. Runs as a background promise spawned
@@ -6879,7 +6886,10 @@ export function runMainAnalyzerJob(
   opts: MainAnalyzerJobOpts,
 ): Promise<void> {
   /* #3437 — the whole body runs inside the job's run-epoch fence when it has one. */
-  const body = () => runMainAnalyzerJobBody(job, record, selection, opts);
+  const body = () => {
+    if (opts.analyseWithoutSavedVoices) allowRunWithoutSavedVoices();
+    return runMainAnalyzerJobBody(job, record, selection, opts);
+  };
   return job.runEpoch ? runWithRunEpoch(job.runEpoch, body) : body();
 }
 
@@ -10328,6 +10338,7 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
     phase0Model?: unknown;
     phase1Model?: unknown;
     allowStage1Shrink?: unknown;
+    analyseWithoutSavedVoices?: unknown;
     origin?: unknown;
   };
   const requestedModel = typeof body?.model === 'string' ? body.model : undefined;
@@ -10430,6 +10441,7 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
   /* See main route comment on allowStage1Shrink — same opt-in flag for
      the subset-retry path's stage1 finalisation. */
   const allowStage1ShrinkSubset = body?.allowStage1Shrink === true;
+  const analyseWithoutSavedVoices = body?.analyseWithoutSavedVoices === true; // #6868, as in the main route
   const requestedIds = Array.from(
     new Set(rawIds.filter((n): n is number => typeof n === 'number' && Number.isInteger(n))),
   );
@@ -10751,6 +10763,7 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
     phase1Selection,
     leasedToRun,
     allowStage1ShrinkSubset,
+    analyseWithoutSavedVoices,
   ).catch((e) => console.error('[analysis-subset] subset job rejected', e));
   if (job.ended) await job.settled;
   });
@@ -10795,10 +10808,13 @@ export function runSubsetAnalyzerJob(
   phase1Selection: AnalyzerSelection,
   toRun: NonNullable<Awaited<ReturnType<typeof getOrHydrateManuscript>>>['chapterHints'],
   allowStage1ShrinkSubset: boolean,
+  analyseWithoutSavedVoices = false,
 ): Promise<void> {
   /* #3437 — the whole body runs inside the job's run-epoch fence when it has one. */
-  const body = () =>
-    runSubsetAnalyzerJobBody(job, record, selection, phase1Selection, toRun, allowStage1ShrinkSubset);
+  const body = () => {
+    if (analyseWithoutSavedVoices) allowRunWithoutSavedVoices();
+    return runSubsetAnalyzerJobBody(job, record, selection, phase1Selection, toRun, allowStage1ShrinkSubset);
+  };
   return job.runEpoch ? runWithRunEpoch(job.runEpoch, body) : body();
 }
 

@@ -29,6 +29,8 @@ describe('assertCacheChaptersShape', () => {
     } as never;
     expect(() => assertCacheChaptersShape(chapters, 'mns_X')).toThrowError(/chapter 3/);
     expect(() => assertCacheChaptersShape(chapters, 'mns_X')).toThrowError(/mns_X/);
+    /* No backup in the app holds this file. */
+    expect(() => assertCacheChaptersShape(chapters, 'mns_X')).not.toThrowError(/backup/);
   });
 
   it('throws for a null entry, reporting the type', () => {
