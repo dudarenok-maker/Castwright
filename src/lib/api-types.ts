@@ -6451,6 +6451,11 @@ export interface components {
              *     on the row. Its slot is in `overrideTtsVoices` too, as a borrowed one.
              */
             overrideTtsVoice?: components["schemas"]["BaseVoice"] | null;
+            /**
+             * @description #6391 — set on a cast save's answer: the save removed the row's link (or its borrowed
+             *     voice id), but the voice could not be read or copied then, so it stays on the row.
+             */
+            linkKept?: boolean;
         };
         Voice: {
             /** @description Stable id used to hash a TTS prebuilt voice. Defaults to character.voiceId or character.id. NOT globally unique across the whole workspace-wide voices array — a voiceId-less character (narrator, unknown-male, unknown-female) can share this bare id with an unrelated book's same-slug character. Safe for same-book joins (see src/lib/voice-character-link.ts); use `familyKey` for anything that needs a globally-unique identity (React keys, cross-book selection, pin state). */

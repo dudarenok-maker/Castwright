@@ -179,9 +179,20 @@ export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
       if (old[key] === undefined) delete merged[key];
       else merged[key] = old[key];
     }
+    /* Plan 317 — while the stored own-voice mark is valid and the link is the same, a page from
+       before the save that set it cannot break it with its old `voiceId`. */
+    if (old.ownVoiceId !== undefined && old.ownVoiceId === old.voiceId && sameLink(old, merged)) {
+      merged.voiceId = old.voiceId;
+    }
     return merged as T;
   });
 }
+
+const sameLink = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => {
+  type Link = { bookId?: string; characterId?: string } | null | undefined;
+  const [was, now] = [a.matchedFrom as Link, b.matchedFrom as Link];
+  return was?.bookId === now?.bookId && was?.characterId === now?.characterId;
+};
 
 /** [#1899] — reject a client-supplied clone-capable engine slot that would
     redirect rendering to an artifact this exact character didn't already

@@ -432,9 +432,12 @@ describe('a changed link takes the voice of the new link (#6259)', () => {
       { ...row, voiceId: undefined, matchedFrom: undefined, matchFactors: undefined, voiceState: 'tuned' },
     ]);
     const [saved] = onDisk(S, 'Later');
-    expect(saved).toEqual(eliza({ voiceState: 'tuned', lines: saved.lines }));
-    expect(held.overrideTtsVoices).toBeUndefined();
-    expect(await renderVoice(saved, 'kokoro')).not.toContain('qwen');
+    /* Plan 317, decision 17: the link goes and she keeps the voice, as her own. */
+    expect(saved).toEqual(
+      eliza({ voiceState: 'tuned', lines: saved.lines, voiceId: 'eliza', ownVoiceId: 'eliza', ...SOURCES['a design'] }),
+    );
+    expect(held.overrideTtsVoices.qwen.name).toBe('qwen-u-src');
+    expect(await renderVoice(saved, 'kokoro')).toBe('qwen-u-src');
   });
 
   it('when the earlier book took a new voice meanwhile', async () => {

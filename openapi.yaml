@@ -9709,6 +9709,11 @@ components:
           description: |
             The single pick of a cast.json from before `overrideTtsVoices`, still
             on the row. Its slot is in `overrideTtsVoices` too, as a borrowed one.
+        linkKept:
+          type: boolean
+          description: |
+            #6391 — set on a cast save's answer: the save removed the row's link (or its borrowed
+            voice id), but the voice could not be read or copied then, so it stays on the row.
     Voice:
       type: object
       required: [id, character, bookTitle, bookId, attributes, gradient, usedIn, source, ttsVoice]

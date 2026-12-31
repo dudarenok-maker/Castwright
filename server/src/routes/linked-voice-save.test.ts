@@ -750,3 +750,258 @@ describe('the voice cannot be read now: the link stays for this run', () => {
     expect(await plays(WREN, 'wren')).toBe('WREN-VOICE');
   });
 });
+
+/* Decision 17: a cast save that drops the link takes no voice. */
+const putCast = (title: string, characters: Row[]) =>
+  request(app)
+    .put(`/api/books/${bookId(title)}/state`)
+    .send({ slice: 'cast', patch: { characters } });
+
+/** The drawer's Save for a gender that no longer fits: no `matchedFrom`, no `voiceId`. With
+    `withQwen` it also pins the Qwen voice it shows, as the drawer does (`withoutBorrowedVoice`,
+    then the slot's name and the row's uuid). */
+async function drawerRow(extra: Row = {}, withQwen = false): Promise<Row> {
+  const shown = await rendered(WREN, 'wren');
+  const next: Row = { ...shown, gender: 'male', voiceState: 'tuned' };
+  delete next.matchedFrom;
+  delete next.voiceId;
+  const name = shown.ttsEngine === 'qwen' ? shown.overrideTtsVoices?.qwen?.name : undefined;
+  if (withQwen && name) {
+    const lent = shown.borrowedVoice ?? {};
+    delete next.borrowedVoice;
+    const slots = { ...next.overrideTtsVoices };
+    if (lent.overrideTtsVoices?.qwen) delete slots.qwen;
+    next.overrideTtsVoices = { ...slots, qwen: { ...(slots.qwen ?? {}), name } };
+    next.voiceUuid = shown.voiceUuid;
+  }
+  return { ...next, ...extra };
+}
+
+async function save(row: Row): Promise<Row> {
+  const res = await putCast(WREN, [row]);
+  expect(res.status).toBe(200);
+  return res.body.castVoices.find((v: Row) => v.id === 'wren');
+}
+
+const expectKept = (r: Row) => {
+  expect(r.matchedFrom).toBeUndefined();
+  expect(r.linkedVoice).toBeUndefined();
+  expect(r.voiceId).toBe('wren');
+  expect(r.ownVoiceId).toBe('wren');
+  expect(r.gender).toBe('male');
+};
+
+describe.each([
+  ['the plain row', false],
+  ['the row with its Qwen voice pinned', true],
+])('a cast save that removes the link, %s: she keeps the voice', (_shape, withQwen) => {
+  it.each(Object.entries(CASES))('%s', async (_name, c) => {
+    await world(c);
+    const files = await voiceFiles();
+    const bob = readRow(BOB, 'bob');
+
+    const answer = await save(await drawerRow({}, withQwen));
+
+    const after = readRow(WREN, 'wren');
+    expectKept(after);
+    expect(await plays(WREN, 'wren')).toBe(c.sound);
+    expect(after.voiceUuid).toBe(c.uuid);
+    if (c.library) expect(after.overrideTtsVoices.qwen.libraryUuid).toBe('lib-1');
+    expect(answer.voiceId).toBe('wren');
+    expect(answer.linkKept).toBeUndefined();
+    expect(readRow(BOB, 'bob')).toEqual(bob);
+    expect(await voiceFiles()).toEqual(files);
+  });
+});
+
+describe('a cast save that removes the link', () => {
+  it.each([
+    ['qwen', { name: 'qwen-lib-9', libraryUuid: 'lib-9', provenance: 'cloned' }],
+    ['coqui', { name: 'xtts-lib-9', libraryUuid: 'lib-9', provenance: 'cloned' }],
+  ])('passes on no %s clone she only had through the link', async (engine, slot) => {
+    books(
+      row('bob', { name: 'Bob', ttsEngine: engine, overrideTtsVoices: { [engine]: slot } }),
+      linkedWren(),
+    );
+    writePt('qwen-lib-9', 'CLONE-VOICE');
+
+    await save(await drawerRow());
+
+    const after = readRow(WREN, 'wren');
+    expect(after.matchedFrom).toBeUndefined();
+    expect(after.overrideTtsVoices).toBeUndefined();
+    expect(after.voiceUuid).toBeUndefined();
+  });
+
+  it.each([
+    ['still has the old voiceId', { voiceId: 'bob' }],
+    ['has no voiceId', {}],
+  ])('then a save from a page that %s changes neither row nor bytes', async (_name, stale) => {
+    await world(CASES['a lent designed voice, not stored']);
+    const page = await drawerRow();
+    await save(page);
+    const after = readRow(WREN, 'wren');
+
+    await save({ ...page, ...stale });
+    await save({ ...page, ...stale });
+
+    expect(readRow(WREN, 'wren')).toEqual(after);
+    expect(await plays(WREN, 'wren')).toBe('BOB-VOICE');
+  });
+
+  it('then a save from a page that took the answer changes neither row nor bytes', async () => {
+    await world(CASES['her own Kokoro voice beside a lent designed one']);
+    const page = await drawerRow();
+    const answer = await save(page);
+    const after = readRow(WREN, 'wren');
+
+    await save({ ...page, ...answer });
+
+    expect(readRow(WREN, 'wren')).toEqual(after);
+    expect(await plays(WREN, 'wren')).toBe('bm_george');
+  });
+
+  it('with a Kokoro pick in the same save: she plays the pick', async () => {
+    await world(CASES['a lent designed voice, not stored']);
+    const page = await drawerRow();
+
+    await save({
+      ...page,
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { ...page.overrideTtsVoices, kokoro: { name: 'bm_george' } },
+    });
+
+    const after = readRow(WREN, 'wren');
+    expectKept(after);
+    expect(await plays(WREN, 'wren')).toBe('bm_george');
+  });
+
+  it('with a newly designed voice in the same save: she plays the new one', async () => {
+    await world(CASES['a lent designed voice, not stored']);
+    writePt('qwen-new-uuid', 'NEW-VOICE');
+    const page = await drawerRow();
+
+    await save({
+      ...page,
+      ttsEngine: 'qwen',
+      voiceUuid: 'new-uuid',
+      overrideTtsVoices: { qwen: { name: 'qwen-new-uuid' } },
+    });
+
+    expectKept(readRow(WREN, 'wren'));
+    expect(readRow(WREN, 'wren').voiceUuid).toBe('new-uuid');
+    expect(await plays(WREN, 'wren')).toBe('NEW-VOICE');
+  });
+
+  it('keeps the voice across two languages', async () => {
+    await world(CASES['a lent designed voice, not stored']);
+    otherLanguage();
+
+    await save(await drawerRow());
+
+    expectKept(readRow(WREN, 'wren'));
+    expect(await plays(WREN, 'wren')).toBe('BOB-VOICE');
+  });
+
+  it('then a design of the other leaves her', async () => {
+    await world(CASES['a lent designed voice, not stored']);
+    await save(await drawerRow());
+
+    expect((await designInPlace(BOB, 'bob')).status).toBe(200);
+
+    expect(await plays(WREN, 'wren')).toBe('BOB-VOICE');
+    expect(await plays(BOB, 'bob')).not.toBe('BOB-VOICE');
+  });
+
+  it('then a design of her leaves the other', async () => {
+    await world(CASES['a lent designed voice, not stored']);
+    await save(await drawerRow());
+    const bob = readRow(BOB, 'bob');
+
+    expect((await designInPlace(WREN, 'wren')).status).toBe(200);
+
+    expect(await plays(WREN, 'wren')).not.toBe('BOB-VOICE');
+    expect(await plays(BOB, 'bob')).toBe('BOB-VOICE');
+    expect(readRow(BOB, 'bob')).toEqual(bob);
+  });
+
+  it('gives a voice without a uuid a copy of its file', async () => {
+    booksWithoutUuid();
+
+    await save(await drawerRow());
+
+    const after = readRow(WREN, 'wren');
+    expectKept(after);
+    const key = `qwen-${after.voiceUuid}`;
+    expect(after.overrideTtsVoices.qwen.variants).toEqual({ angry: { name: `${key}__angry` } });
+    expect(await plays(WREN, 'wren')).toBe('OLD-VOICE');
+    expect((await designInPlace(BOB, 'bob')).status).toBe(200);
+    expect(await plays(WREN, 'wren')).toBe('OLD-VOICE');
+  });
+
+  it('with a write that fails leaves no new file, and the link stays', async () => {
+    booksWithoutUuid();
+    const files = await voiceFiles();
+    const before = readRow(WREN, 'wren');
+    const page = await drawerRow();
+    const { qwenVoicePtPath } = await import('../workspace/paths.js');
+    /* The lock that would write, taken after the copy was made. */
+    lockFault.armed = true;
+    lockFault.when = () => readdirSync(dirname(qwenVoicePtPath('any'))).length > files.length;
+
+    const res = await putCast(WREN, [page]);
+    lockFault.when = undefined;
+
+    expect(lockFault.armed).toBe(false);
+
+    expect(res.status).not.toBe(200);
+    expect(await voiceFiles()).toEqual(files);
+    expect(readRow(WREN, 'wren')).toEqual(before);
+  });
+
+  it.each([
+    [
+      'the linked book cannot be read',
+      () => {
+        books(bobDesigned(), linkedWren(kokoro('af_heart')));
+        writeFileSync(join(bookDir(BOB), '.audiobook', 'cast.json'), '{ torn');
+      },
+    ],
+    ['the voice cannot be copied', () => books(bobWithoutUuid(), linkedWren())],
+  ])('keeps the link and saves the rest when %s', async (_name, arrange) => {
+    arrange();
+    const before = readRow(WREN, 'wren');
+    const page = await drawerRow();
+
+    const answer = await save(page);
+
+    const after = readRow(WREN, 'wren');
+    expect(after.matchedFrom).toEqual(before.matchedFrom);
+    expect(after.voiceId).toBe('bob');
+    expect(after.gender).toBe('male');
+    expect(answer.linkKept).toBe(true);
+  });
+});
+
+describe('a cast save that removes only a borrowed voice id', () => {
+  it('gives a voice without a uuid a copy of its file', async () => {
+    const wren = {
+      ...row('wren', { name: 'Wren' }),
+      voiceId: 'bob',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-bob' } },
+    };
+    writeBook(WREN, 2, [wren, row('bob', { name: 'Bob' })]);
+    writePt('qwen-bob', 'OLD-VOICE');
+    const [, bob] = readRows(WREN);
+    const page: Row = { ...wren };
+    delete page.voiceId;
+
+    const res = await putCast(WREN, [page, bob]);
+
+    expect(res.status).toBe(200);
+    expect(readRow(WREN, 'wren').voiceUuid).toBeTruthy();
+    expect(await plays(WREN, 'wren')).toBe('OLD-VOICE');
+    expect(readPt('qwen-bob')).toBe('OLD-VOICE');
+  });
+});

@@ -274,7 +274,8 @@ const LINK_AND_VOICE_FIELDS = [
   'overrideTtsVoice',
 ] as const;
 type Fields = Record<string, unknown>;
-const fieldsOf = (c: LinkableCharacter): string =>
+/** What a removal was judged on. */
+export const linkVoiceFields = (c: LinkableCharacter): string =>
   JSON.stringify(LINK_AND_VOICE_FIELDS.map((f) => (c as unknown as Fields)[f] ?? null));
 
 /* Every other removal takes no voice (plan 317, decision 12): `row` already stores what she plays.
@@ -562,6 +563,44 @@ async function judgeRemoval(
   return { next: clearStaleLink(stored), copy };
 }
 
+/** A cast save's removal of a link (plan 317, decision 17), judged before the cast lock. `next` is
+    the row to build from, valid while the row on disk still reads `judged` (`linkVoiceFields`); the
+    copy is the caller's to `discardUnusedVoiceCopies`. */
+export type SaveRemoval = Extract<StaleLink, { otherLanguage: false }>;
+
+/** `row` without the link it has on disk, with what it played only through it. `null`: the voice
+    cannot be read or copied now, so the link stays. */
+export async function judgeSaveRemoval(
+  row: LinkableCharacter,
+  rows: ReadonlyArray<LinkableCharacter>,
+  copyVoice: NonNullable<LinkSeriesReuseOptions['copyVoice']>,
+): Promise<SaveRemoval | null> {
+  try {
+    const removal = await judgeRemoval(row, rows, memoizeAsync(readLinkedBook), copyVoice);
+    return removal && { otherLanguage: false, judged: linkVoiceFields(row), ...removal };
+  } catch (e) {
+    console.warn(`[series-reuse-link] could not judge the link of ${row.id}; it stays`, e);
+    return null;
+  }
+}
+
+/** A row with no link whose save removes a borrowed voice id: a Qwen voice with no uuid goes by
+    that id, so it gets one with a copy of its file. `undefined`: nothing to copy. `null`: the copy
+    cannot be made now. */
+export async function judgeBorrowedIdRemoval(
+  row: LinkableCharacter,
+  copyVoice: NonNullable<LinkSeriesReuseOptions['copyVoice']>,
+): Promise<SaveRemoval | null | undefined> {
+  if (!needsCopy(row)) return undefined;
+  try {
+    const copy = await copyRowVoice(row, copyVoice);
+    return { otherLanguage: false, judged: linkVoiceFields(row), next: onCopy(row, copy), copy };
+  } catch (e) {
+    console.warn(`[series-reuse-link] could not copy the voice of ${row.id}; its id stays`, e);
+    return null;
+  }
+}
+
 /* Takes back every copy made for a removal whose row is not in `written`. Safe to call twice. */
 export async function discardUnusedVoiceCopies(
   links: StaleLinks,
@@ -650,7 +689,7 @@ export async function staleReuseLinkKeys(
         continue;
       }
       const removal = await judgeRemoval(c, characters, readBook, options.copyVoice);
-      if (removal) stale.set(key, { otherLanguage: false, judged: fieldsOf(c), ...removal });
+      if (removal) stale.set(key, { otherLanguage: false, judged: linkVoiceFields(c), ...removal });
     } catch (e) {
       console.warn(`[series-reuse-link] could not judge the link of ${c.id}; it stays`, e);
     }
@@ -683,7 +722,7 @@ export async function applyStaleLinkPrune(
       }
       next = unlinkOtherLanguage(next);
     } else {
-      if (fieldsOf(c) !== link.judged) continue;
+      if (linkVoiceFields(c) !== link.judged) continue;
       next = link.next;
     }
     for (const field of LINK_AND_VOICE_FIELDS) {

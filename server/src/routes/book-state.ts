@@ -196,6 +196,14 @@ import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { castAsRendered, castVoicesAfterWrite, dropBorrowedVoices } from '../tts/cast-as-rendered.js';
 import { findClonedVoiceIdsAmongMatches } from './voices.js';
+import {
+  applyDroppedLinks,
+  dropsLinks,
+  judgeDroppedLinks,
+  keptLinks,
+  withKeptLinks,
+  type DroppedLinks,
+} from './cast-save-links.js';
 
 export const bookStateRouter = Router();
 
@@ -1288,7 +1296,13 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
            leave the guards reading a snapshot that a concurrent writer (e.g.
            POST /voice-library/:voiceUuid/assign) can invalidate between the
            read and this write, silently erasing whatever it just planted. */
-        await withCastLock(bookDir, async () => {
+        /* Plan 317 — a save that drops a link keeps the voice. Reading the linked books and
+           copying a voice is slow, so such a save lets go of the cast lock once, judges, and takes
+           it again. */
+        let dropped: DroppedLinks | undefined;
+        let toJudge: unknown;
+        let onDisk: ReadonlyArray<object> = [];
+        const saveCast = () => withCastLock(bookDir, async () => {
           /* Plan 289 — the check runs on the `existing` cast.json read inside
              this same span, against the value that would be written. A consent
              refusal raised by the transform is judged on the raw patch first:
@@ -1298,12 +1312,22 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           /* #6259 — the rows came out of the GET with borrowed voices filled in. Dropped before
              any guard reads them: a borrowed My voices slot is not the client's write, and the row
              takes its voice from the link it has now. */
-          const { patch, held } = dropBorrowedVoices(body.patch, existing);
+          if (!dropped && dropsLinks(existing, body.patch)) {
+            toJudge = existing;
+            return;
+          }
+          const links = dropped ?? { rows: new Map(), discard: async () => {} };
+          const kept = keptLinks(links, existing);
+          const { patch, held } = dropBorrowedVoices(
+            withKeptLinks(body.patch, existing, kept),
+            existing,
+          );
           let toWrite: ReturnType<typeof stripDerivedCharacterFields>;
           try {
             const guarded = await preserveDesignedVoices(bookDir, patch);
             const denormalised = await denormaliseCastReusedVoices(guarded, book.state.bookId);
-            toWrite = await dropStaleCastVariants(stripDerivedCharacterFields(denormalised));
+            const removed = applyDroppedLinks(denormalised, existing, links, kept);
+            toWrite = await dropStaleCastVariants(stripDerivedCharacterFields(removed));
           } catch (err) {
             if (err instanceof CastVoiceConsentError) {
               assertRevisionFresh('cast', baseRevision, CAST_REVISION_FIELDS, existing, patch, salt);
@@ -1312,12 +1336,23 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           }
           assertRevisionFresh('cast', baseRevision, CAST_REVISION_FIELDS, existing, toWrite, salt);
           await writeJsonAtomic(castJsonPath(bookDir), toWrite);
+          onDisk = (toWrite as { characters?: object[] }).characters ?? [];
           revision = sliceRevision('cast', toWrite as unknown as Record<string, unknown>, salt);
           /* Measured against what the client sent, which is what it holds: a value that this save
              copied from the linked book is still borrowed there. On disk it is the row's own from
              now on, and a later link does not replace it. */
           castVoices = await castVoicesAfterWrite(bookDir, (held as { characters?: unknown } | null)?.characters);
+          castVoices = castVoices?.map((v) => (kept.has(v.id) ? { ...v, linkKept: true } : v));
         });
+        await saveCast();
+        if (toJudge) {
+          dropped = await judgeDroppedLinks(toJudge, body.patch);
+          try {
+            await saveCast();
+          } finally {
+            await dropped.discard(onDisk);
+          }
+        }
         break;
       }
       case 'manuscript': {
