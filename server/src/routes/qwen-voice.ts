@@ -796,6 +796,20 @@ async function copyVariantFamilies(oldKey: string, newKey: string): Promise<stri
   return copied;
 }
 
+/* #6859 -- a mint's file that only the second look saw may be a redesign's, newer than what
+   was copied before it: a save of the source key across the copy then refuses, leaving nothing. */
+async function refuseMixedMint(
+  sourceKey: string,
+  before: { active: number; begun: number },
+  late: Set<string>,
+  copied: string[],
+): Promise<void> {
+  const now = savesOf(sourceKey);
+  if (late.size === 0 || (before.active === 0 && now.active === 0 && now.begun === before.begun)) return;
+  await removeFiles(copied);
+  throw new RetryableForkError("This character's voice is being saved right now; try again.");
+}
+
 export class VoiceFilesMissingError extends Error {
   constructor() {
     super('the voice has no base file');
@@ -2697,7 +2711,9 @@ async function mintSeriesVoiceUuid(
   /* P11-2 — the mint's key is saving until its walk ends (savingKeys). */
   return whileSaving(`qwen-${uuid}`, async () => {
     const legacyKey = `qwen-${linkId}`;
-    const copied = await copyBaseFamily(legacyKey, `qwen-${uuid}`);
+    const before = savesOf(legacyKey);
+    const late = new Set<string>();
+    const copied = await copyBaseFamily(legacyKey, `qwen-${uuid}`, late);
     if (!copied.includes(qwenVoicePtPath(`qwen-${uuid}`))) {
       await removeFiles(copied);
       /* Owner decision (share a first design): the landing shares it when it
@@ -2716,6 +2732,7 @@ async function mintSeriesVoiceUuid(
       await removeFiles(copied);
       throw e;
     }
+    await refuseMixedMint(legacyKey, before, late, copied);
     /* A row that already has its own uuid keeps it: a separated row still shares
        `voiceId` with the earlier book, and restamping it would orphan its own
        designed voice. #4062 — `stampedAny` counts a book only once its cast.json
@@ -2813,7 +2830,9 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
        the cast written inside this one cast lock, so only another book sharing the
        bare legacy key could change a variant in between. */
     return whileSaving(`qwen-${uuid}`, async () => {
-      const copied = await copyBaseFamily(legacyKey, `qwen-${uuid}`);
+      const savesBefore = savesOf(legacyKey);
+      const late = new Set<string>();
+      const copied = await copyBaseFamily(legacyKey, `qwen-${uuid}`, late);
       const hasBase = copied.includes(qwenVoicePtPath(`qwen-${uuid}`));
       if (hasBase) {
         try {
@@ -2822,6 +2841,7 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
           await removeFiles(copied);
           throw e;
         }
+        await refuseMixedMint(legacyKey, savesBefore, late, copied);
       } else {
         await removeFiles(copied);
       }
