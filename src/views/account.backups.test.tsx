@@ -546,6 +546,36 @@ describe('AccountView — a list belongs to the book picked now (#7018)', () => 
     expect(screen.queryByText('first list failed')).toBeNull();
   });
 
+  it.each(['backup is corrupt', '409: the book is busy'])(
+    'a refused restore (%s) with a list read that fails too keeps the rows and the reason',
+    async (reason) => {
+      mocked(api.restoreBookBackup).mockRejectedValue(new Error(reason));
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const { user, pick, restoreButton } = open();
+      await pick('sb');
+      await reads[0].answer([snap()]);
+      await user.click(restoreButton());
+      await reads[1].fail('Failed to fetch');
+      expect(row()).toHaveTextContent(FILE);
+      expect(screen.getByText(reason)).toBeInTheDocument();
+      expect(screen.queryByText(/Failed to fetch|No snapshots yet/)).toBeNull();
+      confirmSpy.mockRestore();
+    },
+  );
+
+  it('a refused restore still refreshes the rows when the list can be read', async () => {
+    mocked(api.restoreBookBackup).mockRejectedValue(new Error('backup is corrupt'));
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { user, pick, restoreButton } = open();
+    await pick('sb');
+    await reads[0].answer([snap()]);
+    await user.click(restoreButton());
+    await reads[1].answer([snap(true)]);
+    expect(row()).toHaveTextContent(MARK);
+    expect(screen.getByText('backup is corrupt')).toBeInTheDocument();
+    confirmSpy.mockRestore();
+  });
+
   it('changing the book closes the question', async () => {
     const { user, pick, restoreButton } = open();
     await pick('sb');

@@ -630,7 +630,7 @@ function BackupRestoreSection() {
   const picked = useRef('');
   const latestRead = useRef(0);
 
-  const loadSnapshots = async (id: string) => {
+  const loadSnapshots = async (id: string, keepShownOnFailure = false) => {
     if (id !== picked.current) return;
     const read = ++latestRead.current;
     if (!id) {
@@ -643,7 +643,8 @@ function BackupRestoreSection() {
       const list = await api.listBookBackups(id);
       if (read === latestRead.current) setSnapshots(list);
     } catch (e) {
-      if (read !== latestRead.current) return;
+      /* After a failed restore the rows and its reason are worth more than this error. */
+      if (read !== latestRead.current || keepShownOnFailure) return;
       setError((e as Error).message);
       setSnapshots([]);
     } finally {
@@ -695,9 +696,11 @@ function BackupRestoreSection() {
     setBusy(true);
     setStatus(null);
     setError(null);
+    let restored = false;
     try {
       try {
         await api.restoreBookBackup(id, file);
+        restored = true;
       } finally {
         /* Plan 289 (D7) — the restore rewrites state.json behind the slices a
            kept book still holds, so its next open reads it in full. Marked on a
@@ -706,7 +709,7 @@ function BackupRestoreSection() {
         dispatch(bookMetaActions.markNeedsFullRead({ bookId: id, libraryReread: true }));
         /* #7018 — the restore can change the book's import, and with it the marks. Not
            awaited: the result is shown at once. */
-        void loadSnapshots(id);
+        void loadSnapshots(id, !restored);
       }
       if (picked.current === id) setStatus(`Restored from ${file}.`);
       /* srv-2 (#424) — a restore overwrites state.json, so the library's
