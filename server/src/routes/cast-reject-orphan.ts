@@ -236,6 +236,7 @@ import {
   rejectOrphanedPair,
   undoRejectedPairs,
   loadCastIdHistory,
+  loadCastIdHistoryRechecked,
 } from '../store/cast-id-history.js';
 import { buildCastResolver, rejectedPairsGoverning } from '../store/cast-resolve.js';
 import { isLockAcquisitionTimeout } from '../workspace/file-lock.js';
@@ -383,7 +384,7 @@ castRejectOrphanRouter.post(
          the module doc; the short version is that the `rejectedPairs` entry
          is what renders the chip and powers Undo, so a half-failure must
          leave THAT half, never the invisible one. */
-      const historyBeforeReject = await loadCastIdHistory(bookDir);
+      const { history: historyBeforeReject } = await loadCastIdHistoryRechecked(bookDir);
       const forgotSupersededTo =
         historyBeforeReject.supersededBy[orphanedId] === characterId
           ? historyBeforeReject.supersededBy[orphanedId]
@@ -606,7 +607,7 @@ castRejectOrphanRouter.delete(
          helper's own doc comment for why: it closes M-1, a legacy `rejected`
          block getting mis-attributed to an unrelated pair, and makes passing
          the wrong resolver structurally unrepresentable at this call site). */
-      const historyBeforeUndo = await loadCastIdHistory(bookDir);
+      const { history: historyBeforeUndo } = await loadCastIdHistoryRechecked(bookDir);
       const governingPairs = rejectedPairsGoverning(orphanedId, cast.characters, historyBeforeUndo);
       const matchingPairs = governingPairs.filter((p) => p.to === characterId);
       const wasRejected = matchingPairs.length > 0;

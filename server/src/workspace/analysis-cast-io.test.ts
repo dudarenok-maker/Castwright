@@ -15,7 +15,22 @@ const hooks = vi.hoisted(() => ({
   maxCastDepth: 0,
   bookLockCastDepths: [] as number[],
   libraryProvenance: null as 'cloned' | 'designed' | null,
+  /* The next read of this path fails (one look): no file, or `hideCode`. */
+  hideOnce: null as string | null,
+  hideCode: 'ENOENT',
 }));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = async (...a: Parameters<typeof actual.readFile>) => {
+    if (a[0] === hooks.hideOnce) {
+      hooks.hideOnce = null;
+      throw Object.assign(new Error(`${hooks.hideCode}: injected`), { code: hooks.hideCode });
+    }
+    return actual.readFile(...a);
+  };
+  return { ...actual, readFile, default: { ...actual, readFile } };
+});
 
 vi.mock('./cast-lock.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./cast-lock.js')>();
@@ -91,6 +106,7 @@ import {
   writePlanSnapshot,
 } from './analysis-cast-io.js';
 import { LockAcquisitionTimeoutError } from './file-lock.js';
+import { beginRunEpoch, runWithRunEpoch } from '../store/analysis-run-epoch.js';
 import { withBookLock } from './book-lock.js';
 import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } from './paths.js';
 import { castIdHistoryPath, loadCastIdHistoryWithStatus } from '../store/cast-id-history.js';
@@ -169,6 +185,8 @@ beforeEach(() => {
   mkdirSync(pathJoin(bookDir, '.audiobook'), { recursive: true });
   hooks.castFault = null;
   hooks.libraryProvenance = null;
+  hooks.hideOnce = null;
+  hooks.hideCode = 'ENOENT';
   hooks.fingerprintFault = false;
   hooks.editsWriteFault = null;
   hooks.castDepth = 0;
@@ -219,6 +237,23 @@ describe('materialisePriorAtRunStart', () => {
     expect(history.status).toBe('ok');
     expect(history.history.notSamePerson).toEqual([{ a: 'olga', b: 'olya', at: '2026-11-01T00:00:00.000Z' }]);
     expect(hooks.maxCastDepth).toBe(1);
+  });
+
+  it.each(['ENOENT', 'EBUSY'])('#6862: a history that fails one look (%s) keeps two dismissed same-named rows apart', async (code) => {
+    writeCast([row('ann-1', 'Ann Lee', { voiceUuid: 'U1' }), row('ann-2', 'Ann Lee', { voiceUuid: 'U2' })]);
+    writeHistory({ notSamePerson: [{ a: 'ann-1', b: 'ann-2', at: '2026-11-01T00:00:00.000Z' }] });
+    Object.assign(hooks, { hideOnce: castIdHistoryPath(bookDir), hideCode: code });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await materialisePriorAtRunStart({ bookDir, bookId: BOOK_ID, ...base });
+    } finally {
+      warn.mockRestore();
+    }
+    expect(hooks.hideOnce).toBeNull();
+    expect(readCast().map((c) => [c.id, c.voiceUuid])).toEqual([
+      ['ann-1', 'U1'],
+      ['ann-2', 'U2'],
+    ]);
   });
 
   it('the heal is written to cast.json, so a re-read does not undo it', async () => {
@@ -1255,6 +1290,96 @@ describe('fix round 1 (#4031 Task 8 review)', () => {
       const out = await materialisePriorAtRunStart({ bookDir, bookId: BOOK_ID, ...base });
       expect(out.source).toBe('carryover');
       expect(ids(readCast())).toEqual(['old']);
+    });
+  });
+
+  /* #6862 -- mid-run, "no cast.json" would drop every row and voice the overlay does not plan. */
+  it.each([
+    ['writePlanSnapshot', writePlanSnapshot],
+    ['persistPlannedCast', persistPlannedCast],
+  ])('%s: a cast.json hidden for one look keeps every row and voice', async (_name, write) => {
+    const voiced = [row('alice', 'Alice', { voiceUuid: 'U1' }), row('olga', 'Olga', { voiceUuid: 'U2' })];
+    writeCast(voiced);
+    hooks.hideOnce = castJsonPath(bookDir);
+    await write(
+      persistArgs({
+        plan: planOf(join('alice', 'alice'), fresh('dina')),
+        roster: roster(row('alice', 'Alice'), row('dina', 'Dina')),
+        sentences: sentences('alice', 'dina'),
+      }),
+    );
+    expect(hooks.hideOnce).toBeNull();
+    expect(readCast().map((c) => [c.id, c.voiceUuid])).toEqual([
+      ['alice', 'U1'],
+      ['olga', 'U2'],
+      ['dina', undefined],
+    ]);
+  });
+
+  it.each([
+    ['writePlanSnapshot', writePlanSnapshot],
+    ['persistPlannedCast', persistPlannedCast],
+  ])('%s: a cast.json absent at both looks is believed only by a run that has seen no rows', async (_name, write) => {
+    const args = (): ReturnType<typeof persistArgs> =>
+      persistArgs({ plan: planOf(fresh('dina')), roster: roster(row('dina', 'Dina')), sentences: sentences('dina') });
+    writeCast([row('alice', 'Alice', { voiceUuid: 'U1' })]);
+    await runWithRunEpoch(beginRunEpoch('m-6862'), async () => {
+      await readPriorCastLockFree(bookDir);
+      rmSync(castJsonPath(bookDir));
+      await expect(write(args())).rejects.toMatchObject({ name: 'PriorCastUnreadableError', reason: 'unreadable' });
+    });
+    expect(existsSync(castJsonPath(bookDir))).toBe(false);
+    // A first analysis: a run of its own that finds no cast, or an empty one, writes one.
+    writeCast([]);
+    await runWithRunEpoch(beginRunEpoch('m-6862'), async () => {
+      await readPriorCastLockFree(bookDir);
+      rmSync(castJsonPath(bookDir));
+      await write(args());
+    });
+    expect(readCast().map((c) => c.id)).toEqual(['dina']);
+  });
+
+  it('a waiting file that held no voices may go away during the run', async () => {
+    writeFileSync(castReuseCarryoverJsonPath(bookDir), JSON.stringify({ characters: [] }));
+    await runWithRunEpoch(beginRunEpoch('m-6862'), async () => {
+      expect(await readPriorCastLockFree(bookDir)).toEqual({ rows: [], source: 'carryover' });
+      rmSync(castReuseCarryoverJsonPath(bookDir));
+      expect(await readPriorCastLockFree(bookDir)).toEqual({ rows: [], source: 'none' });
+    });
+  });
+
+  /* A non-fresh run replays the saved edits, so the merged-away bucket is in the roster with no line. */
+  it.each(
+    (['ENOENT', 'EBUSY'] as const).flatMap((code) => [
+      ['writePlanSnapshot', code, writePlanSnapshot] as const,
+      ['persistPlannedCast', code, persistPlannedCast] as const,
+    ]),
+  )('%s: a history that fails one look (%s) keeps "Unknown male" merged away', async (_name, code, write) => {
+    writeCast([row('lord-vane', 'Lord Vane')]);
+    writeHistory({ supersededBy: { 'unknown-male': 'lord-vane' }, supersededByKind: { 'unknown-male': 'user' } });
+    Object.assign(hooks, { hideOnce: castIdHistoryPath(bookDir), hideCode: code });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await write(
+        persistArgs({
+          plan: planOf(join('lord-vane', 'lord-vane'), fresh('unknown-male')),
+          roster: roster(row('lord-vane', 'Lord Vane'), row('unknown-male', 'Unknown male')),
+          sentences: sentences('lord-vane'),
+        }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+    expect(hooks.hideOnce).toBeNull();
+    expect(ids(readCast())).toEqual(['lord-vane']);
+  });
+
+  it('a first analysis knows the rows its own snapshot wrote', async () => {
+    const args = persistArgs({ plan: planOf(fresh('dina')), roster: roster(row('dina', 'Dina')), sentences: sentences('dina') });
+    await runWithRunEpoch(beginRunEpoch('m-6862'), async () => {
+      await writePlanSnapshot(args);
+      rmSync(castJsonPath(bookDir));
+      await expect(persistPlannedCast(args)).rejects.toMatchObject({ reason: 'unreadable' });
     });
   });
 
