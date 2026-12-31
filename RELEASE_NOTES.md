@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **In Spanish, German and French books, a line said to someone is less often read in that person’s voice.** After “he said to Anna:”, the next line could go to Anna instead of the one speaking. Analyse a book again to get this. (#6902)
 - **A change made just after merging two characters is no longer lost if the first try to save it fails.** Castwright tried again, then said the book had been changed elsewhere, though nothing else had changed it. (#6911)
 - **Designing a voice for the same new character in two books of a series at once now gives both books one voice.** Before, each book could end up with its own, or the second design could stop with an error. (#6897)
 - **You can now delete a voice from My voices.** If any character uses it, Castwright lists them with their books before anything is deleted. (#6857)

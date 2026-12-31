@@ -28,6 +28,8 @@ import {
   tagScanRegexesFor,
   verbBeatRegexFor,
   isQuoteBearing,
+  blankAddressees,
+  speakerTags,
 } from './tag-grammar.js';
 import { stripAudioTagsKeepingLines } from '../parsers/audio-tags.js';
 
@@ -99,6 +101,10 @@ function resolveNameToId(rawName: string, nameToId: Map<string, string | null>, 
   return nameToId.get(key) ?? null;
 }
 
+function castNamesOf(roster: RosterChar[]): string[] {
+  return roster.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
+}
+
 /** Ids of rostered characters the prose tags with a `<Name> <speech-verb>` beat
     somewhere in `sentences`. Used by the fold to keep a 0-line tagged speaker.
     §4.3 — mapped languages (en/es/ru/fr/de) are detected; unmapped languages return an
@@ -113,12 +119,12 @@ export function taggedSpeakerIds(
   const stop = stopwordsFor(g.stopwords);
   const nameToId = buildNameToId(roster, stop);
   const tagRes = tagRegexesFor(g);
+  const personOf = (name: string) => resolveNameToId(name, nameToId, stop);
+  const castNames = castNamesOf(roster);
   const ids = new Set<string>();
   for (const s of sentences) {
-    for (const tagRe of tagRes) {
-      const m = tagRe.exec(s.text);
-      if (!m) continue;
-      const id = resolveNameToId(m[1], nameToId, stop);
+    for (const m of speakerTags(tagRes, s.text, blankAddressees(g, s.text, personOf, castNames))) {
+      const id = personOf(m[1]);
       if (id) ids.add(id);
     }
   }
@@ -154,13 +160,10 @@ export function recoverTaggedNarratorLines<T extends Sentence>(
   let flipped = 0;
 
   // helper local to recoverTaggedNarratorLines:
-  const firstTagMatch = (text: string): RegExpExecArray | null => {
-    for (const tagRe of tagRes) {
-      const m = tagRe.exec(text);
-      if (m) return m;
-    }
-    return null;
-  };
+  const personOf = (name: string) => resolveNameToId(name, nameToId, stop);
+  const castNames = castNamesOf(roster);
+  const firstTagMatch = (text: string): RegExpExecArray | undefined =>
+    speakerTags(tagRes, text, blankAddressees(g, text, personOf, castNames))[0];
 
   const flipQ = (q: T, id: string) => {
     if (q.characterId !== NARRATOR_ID || q.characterId === id) return;
