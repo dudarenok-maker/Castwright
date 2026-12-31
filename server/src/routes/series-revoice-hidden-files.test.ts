@@ -128,6 +128,8 @@ function book(title: string, characters: Row[], series = SERIES) {
   fs.writeFileSync(join(bookDir, 'manuscript.txt'), 'placeholder');
   const cast = paths.castJsonPath(bookDir);
   fs.writeFileSync(cast, JSON.stringify({ characters }));
+  /* What an analysis leaves too: the proof that this book had a cast. */
+  fs.writeFileSync(paths.manuscriptEditsJsonPath(bookDir), JSON.stringify({ sentences: [{ id: 1 }] }));
   return {
     bookDir,
     bookId,

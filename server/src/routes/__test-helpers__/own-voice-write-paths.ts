@@ -300,6 +300,8 @@ function writeBook(t: string, position: number, rows: Row[]) {
   );
   writeFileSync(join(bookDir(t), 'manuscript.txt'), 'placeholder');
   writeFileSync(join(bookDir(t), '.audiobook', 'cast.json'), JSON.stringify({ characters: rows }));
+  /* What an analysis leaves too: the proof that this book had a cast. */
+  writeFileSync(join(bookDir(t), '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences: [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'Hello.' }] }));
 }
 
 function writePt(name: string, bytes: string) {
@@ -313,6 +315,7 @@ function unanalysed() {
   const state = join(bookDir('Book Nine'), '.audiobook', 'state.json');
   writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), series: 'Another Series' }));
   rmSync(join(bookDir('Book Nine'), '.audiobook', 'cast.json'));
+  rmSync(join(bookDir('Book Nine'), '.audiobook', 'manuscript-edits.json'));
 }
 
 const row = (id: string, extra: Row = {}): Row => ({

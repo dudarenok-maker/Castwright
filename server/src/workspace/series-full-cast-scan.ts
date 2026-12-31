@@ -33,6 +33,7 @@ import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError
 import type { BookStateJson } from './scan.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
+import { castLeftProof } from './had-cast.js';
 import { onRecheckAll } from './rename-optional.js';
 import { findAuthorSeriesForBookId } from './series-cast-scan.js';
 
@@ -225,7 +226,12 @@ export async function scanSeriesFullCharacters(
     looks.map(({ bookDir, carry }) => async () => ({ ...(await readHeldFiles(bookDir, carry)), carry })),
     (read) => heldMissed(read, read.carry),
   );
-  for (const [i, { bookDir, state, exact }] of wanted.entries()) {
+  /* #6735 -- a confirmed book from an old backup never had a cast here: nothing is missing. */
+  const noCast = wanted.filter(({ state }, i) => state?.castConfirmed && !held[i].error && !held[i].cast);
+  const proven = await onRecheckAll(noCast.map(({ bookDir }) => () => castLeftProof(bookDir)));
+  const castless = new Set(noCast.filter((_, i) => !proven[i]));
+  for (const [i, book] of wanted.entries()) {
+    const { bookDir, state, exact } = book;
     const { cast, error } = held[i];
     if (!state) {
       /* The book's carryover alone does not make it a written one. */
@@ -245,7 +251,7 @@ export async function scanSeriesFullCharacters(
       damaged(error);
       continue;
     }
-    if (!state.castConfirmed) continue;
+    if (!state.castConfirmed || castless.has(book)) continue;
     if (!Array.isArray(cast?.characters)) {
       if (existsSync(bookDir)) damaged(new Error('cast.json is missing or has no list of characters'));
       continue; // else renamed or removed mid-walk

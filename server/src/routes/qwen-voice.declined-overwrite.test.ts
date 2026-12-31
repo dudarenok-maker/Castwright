@@ -248,7 +248,7 @@ async function designSafely(t: Title, extra: Record<string, unknown> = {}) {
 async function refusedUntilRepaired(t: Title, broken: Title, repaired: string) {
   const before = snapshot();
   const res = await design(t);
-  expect([res.status, res.body.error]).toEqual([500, expect.stringContaining(`the book "${broken}" in this series could not be read`)]);
+  expect([res.status, res.body.error]).toEqual([500, expect.stringContaining(`the book "${broken}" could not be read`)]);
   expect(snapshot()).toEqual(before);
   writeFileSync(castPath(broken), repaired);
   await designSafely(t);

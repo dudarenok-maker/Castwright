@@ -153,6 +153,8 @@ import {
   readBookCastConfirmed,
   readBookOwnStamp,
   RetryableForkError,
+  bookCalled,
+  bookUnreadRefusal,
 } from '../workspace/voice-uuid-fork.js';
 import { nanoid } from 'nanoid';
 import {
@@ -1166,14 +1168,13 @@ const rescanOnce = <T>(run: () => Promise<T>): Promise<T> =>
 const readCast = (dir: string) => onRecheck(() => readJson<CastFile>(castJsonPath(dir)));
 const readRows = async (dir: string): Promise<CastCharacter[]> => (await readCast(dir))?.characters ?? [];
 
+const NOT_SEPARATED = 'The voice was not separated';
+
 /* #6429 -- a book of the series that cannot be read may hold `key`, which already has a voice. */
 async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string, lost?: string): Promise<void> {
   const book = await unreadableBookOn(writer, key, lost);
   if (!book) return;
-  throw new RetryableForkError(
-    `The new voice was not saved: the book "${book}" in this series could not be read, and it may use this voice. ` +
-      "Repair that book's files, or move its folder out of the library, then design again.",
-  );
+  throw bookUnreadRefusal('The new voice was not saved', book);
 }
 
 /* #6429 -- a row with a voice of its own on `key` sits in a book that cannot be written. */
@@ -2040,7 +2041,7 @@ async function rollBack(written: CarriedBook[]): Promise<void> {
    rollback also failed keeps the copies it now points at.
    F1 (owner decision: refuse while unreadable) — a decline that must separate
    while a book that may be in the row's chain cannot be read (scanVoiceHolders'
-   `chainUnreadable`) fails with the retry sentence before anything is written, so
+   `chainUnreadable`) fails, naming that book, before anything is written, so
    no follower is ever left on the voice the row leaves. A repeat decline carries
    the rows an earlier decline left behind (`plannedStranded`, re-checked here)
    onto the row's own voice. */
@@ -2087,9 +2088,7 @@ export async function separateVoiceLocked(
     if (decline && x.voiceUuid) {
       /* Review pass 2 (owner decision: refuse while unreadable) — a repeat decline
          refuses too, so no row of an unreadable book is left behind. */
-      if (scan.chainUnreadable) {
-        throw new RetryableForkError('A book in this series could not be read while the voice was being separated; try again.');
-      }
+      if (scan.chainUnreadable) throw bookUnreadRefusal(NOT_SEPARATED, scan.chainUnreadable);
       if (chainKey(stranded) !== chainKey(decline.plannedStranded ?? []) || stranded.some((f) => !locked.has(resolve(f.dir)))) {
         throw new RetryableForkError('A book in this series changed while the voice was being separated; try again.');
       }
@@ -2127,8 +2126,9 @@ export async function separateVoiceLocked(
      the chain (any book of X's series but a declined one): every separation, a
      decline's or a design's (owner decision, review pass 1), refuses. */
   const unreadable = new Set(scan.unreadableDirs);
-  if (!unconfirmed && (planned.some((f) => unreadable.has(resolve(f.dir))) || scan.chainUnreadable)) {
-    throw new RetryableForkError('A book in this series could not be read while the voice was being separated; try again.');
+  const gone = unconfirmed ? undefined : planned.find((f) => unreadable.has(resolve(f.dir)));
+  if (gone || (!unconfirmed && scan.chainUnreadable)) {
+    throw bookUnreadRefusal(NOT_SEPARATED, gone ? await bookCalled(gone.dir) : scan.chainUnreadable!);
   }
   if (chainKey(followers) !== chainKey(planned) || followers.some((f) => !locked.has(resolve(f.dir)))) {
     throw new RetryableForkError('A book in this series changed while the voice was being separated; try again.');

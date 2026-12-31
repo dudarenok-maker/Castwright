@@ -174,7 +174,11 @@ function book(
   fs.writeFileSync(statePath, JSON.stringify(state));
   fs.writeFileSync(join(bookDir, 'manuscript.txt'), 'placeholder');
   const cast = paths.castJsonPath(bookDir);
-  if (characters) fs.writeFileSync(cast, JSON.stringify({ characters }));
+  if (characters) {
+    fs.writeFileSync(cast, JSON.stringify({ characters }));
+    /* What an analysis leaves too: the proof that this book had a cast. */
+    fs.writeFileSync(paths.manuscriptEditsJsonPath(bookDir), JSON.stringify({ sentences: [{ id: 1 }] }));
+  }
   const end = (file: string) => join(title, '.audiobook', file);
   return {
     bookDir,

@@ -39,6 +39,7 @@ import {
   manuscriptEditsJsonPath,
   stateJsonPath,
 } from './paths.js';
+import { hadCast } from './had-cast.js';
 import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
@@ -98,6 +99,8 @@ type BookRead = {
   held: Awaited<ReturnType<typeof readOtherBookRows>>;
   identity?: BookIdentity;
   error?: unknown;
+  /** Its cast.json was not found, though the book had one. */
+  hidden?: boolean;
 };
 async function readBookIdentity(
   dir: string,
@@ -121,13 +124,21 @@ async function readBookIdentity(
 }
 
 /* #6795 -- the proof that a folder with no state.json and no cast.json is a book that was
-   analysed, so both are hidden, not one never written. No import writes any of them into a
-   folder that has neither file (a sample load copies cast.json before them). Not the audio: a delete that cannot
-   remove a file a player holds open would leave it, and that folder would block every design. */
+   analysed, so both are hidden, not one never written. No import writes any of the files below the
+   manuscript into a folder that has neither (a sample load copies cast.json before them).
+   Without its manuscript the folder is what a delete left when it could not remove an open file: it
+   is no book in the library either, so nobody could end a refusal over it. */
 const wasAnalysed = (dir: string): boolean =>
-  existsSync(manuscriptEditsJsonPath(dir)) ||
-  existsSync(castIdHistoryPath(dir)) ||
-  (existsSync(audioDir(dir)) && readdirSync(audioDir(dir)).some((n) => n.endsWith('.segments.json')));
+  existsSync(dir) &&
+  readdirSync(dir).some((n) => /^manuscript\./i.test(n)) &&
+  (existsSync(manuscriptEditsJsonPath(dir)) ||
+    existsSync(castReuseCarryoverJsonPath(dir)) ||
+    existsSync(castIdHistoryPath(dir)) ||
+    (existsSync(audioDir(dir)) && readdirSync(audioDir(dir)).some((n) => n.endsWith('.segments.json'))));
+
+/* Of a book whose cast.json two looks did not find: did it have one? */
+const castIsHidden = async (dir: string, { castConfirmed, noState }: BookIdentity): Promise<boolean> =>
+  noState ? wasAnalysed(dir) : castConfirmed && (await hadCast(dir));
 
 /* F8 (owner decision: "not until confirmed") — is this book's cast confirmed? A
    design in a book whose cast is not shares nothing with the series. Throws like
@@ -169,19 +180,22 @@ interface OtherBook {
 
 /* #6597 -- the rows of a book, from the file they are in now: cast.json, or, when it is
    absent or has no characters (the book waits to be analysed again), the reuse carryover
-   (`waiting`). Throws when the file that decides cannot be read. `recheck`: false for the link
+   (`waiting`). `absent`: there is no cast.json. In a confirmed book that means it is hidden, and a
+   carryover beside it is an old one: a re-parse writes it and nothing removes it after the next
+   analysis. Throws when the file that decides cannot be read. `recheck`: false for the link
    walk, which reads the books one after another and would wait once or twice for each with no
    cast. */
 export async function readHeldCast<T extends { characters?: unknown[] }>(
   dir: string,
   recheck = true,
-): Promise<{ cast: T | null; waiting: boolean }> {
+): Promise<{ cast: T | null; waiting: boolean; absent: boolean }> {
   /* #6665 -- a file is missing only when it is missing at two looks. */
   const look = (path: string) => (recheck ? onRecheck(() => readJson<T>(path)) : readJson<T>(path));
   const cast = await look(castJsonPath(dir));
-  if (cast?.characters?.length) return { cast, waiting: false };
+  const absent = !cast;
+  if (cast?.characters?.length) return { cast, waiting: false, absent };
   const carried = await look(castReuseCarryoverJsonPath(dir));
-  return carried?.characters?.length ? { cast: carried, waiting: true } : { cast, waiting: false };
+  return carried?.characters?.length ? { cast: carried, waiting: true, absent } : { cast, waiting: false, absent };
 }
 
 /* readHeldCast for ANOTHER book's scan. A parse error or a non-ENOENT read error (a truncated
@@ -192,8 +206,8 @@ async function readOtherBookRows(
   dir: string,
 ): Promise<{ rows: CastRow[]; waiting: boolean; absent: boolean } | typeof UNREADABLE> {
   try {
-    const { cast, waiting } = await readHeldCast<CastFile>(dir);
-    return { rows: cast?.characters ?? [], waiting, absent: !cast };
+    const { cast, waiting, absent } = await readHeldCast<CastFile>(dir);
+    return { rows: cast?.characters ?? [], waiting, absent };
   } catch (e) {
     console.warn(`[voice-uuid-fork] skipping unreadable cast in ${dir}: ${(e as Error).message}`);
     return UNREADABLE;
@@ -220,8 +234,8 @@ async function loadOtherBooks(
   unreadable: UnreadableBook[];
   lost: UnreadableBook[];
 }> {
-  /* #6665 -- confirmed books with no cast.json, and (#6795) analysed ones with no state.json
-     either: they had characters this scan cannot see. */
+  /* #6665 -- confirmed books whose cast.json is not found, and (#6795) analysed ones with no
+     state.json either: they had characters this scan cannot see (castIsHidden). */
   const lost: UnreadableBook[] = [];
   const out: OtherBook[] = [];
   const waiting: OtherBook[] = [];
@@ -254,15 +268,18 @@ async function loadOtherBooks(
       const held = await readOtherBookRows(dir);
       /* A fail-closed scan reads the state of a book with no cast too: confirmed means lost. */
       if (held !== UNREADABLE && !held.rows.length && !(failClosed && held.absent)) return { held };
+      let identity: BookIdentity;
       try {
-        return { held, identity: await readBookIdentity(dir) };
+        identity = await readBookIdentity(dir);
       } catch (error) {
         return { held, error };
       }
+      const absent = failClosed && held !== UNREADABLE && held.absent;
+      return { held, identity, hidden: absent && (await castIsHidden(dir, identity)) };
     }),
   );
   for (const [i, dir] of dirs.entries()) {
-    const { held, identity, error } = reads[i];
+    const { held, identity, error, hidden } = reads[i];
     /* A book folder renamed or pruned since its series was listed reads as no
        cast: blind, not "no characters" (fail-closed scan only). */
     if (failClosed && held !== UNREADABLE && !held.rows.length) assertBookDirStillThere(dir);
@@ -276,15 +293,14 @@ async function loadOtherBooks(
       );
       continue;
     }
-    if (failClosed && held.absent && identity?.castConfirmed)
-      lost.push({ dir: resolve(dir), known: true, bookId: identity.bookId, series: identity.series });
     /* #6795 -- anything could be in it, whatever the writer's series: it names none. */
-    if (failClosed && held.absent && identity?.noState && wasAnalysed(dir)) {
-      const hidden = { dir: resolve(dir), known: false };
-      unreadableDirs.push(hidden.dir);
-      unreadable.push(hidden);
-      lost.push(hidden);
-    }
+    if (hidden && identity!.noState) {
+      const book = { dir: resolve(dir), known: false };
+      unreadableDirs.push(book.dir);
+      unreadable.push(book);
+      lost.push(book);
+    } else if (hidden) lost.push({ dir: resolve(dir), known: true, bookId: identity!.bookId, series: identity!.series });
+    /* The rows of a hidden cast's old carryover count too: they may still be right. */
     if (!held.rows.length) continue;
     if (!identity) {
       console.warn(`[voice-uuid-fork] skipping unreadable state.json in ${dir}: ${(error as Error).message}`);
@@ -442,7 +458,8 @@ async function chainFollowers(
 }
 
 export interface VoiceScan {
-  /** #6665 -- a confirmed book of X's series this scan found with no cast.json. */
+  /** #6665 -- what to call a book whose cast this scan did not find: a confirmed one of X's series,
+      or (#6795) any whose state.json is hidden too. */
   lostCast?: string;
   /** Every other book's readable cast, as this scan read it. */
   books: OtherBook[];
@@ -468,8 +485,8 @@ export interface VoiceScan {
       is not a link to a book that is gone. */
   unreadableBookIds?: ReadonlySet<string>;
   /** F1 — a book that could not be read may be in X's follower chain: it is in X's
-      series (or its series cannot be told), and it is not a book X declines. */
-  chainUnreadable?: boolean;
+      series (or its series cannot be told), and it is not a book X declines. What to call it. */
+  chainUnreadable?: string;
   /** Review pass 3 (C) — a book that could not be read may hold X's voice: it is in X's
       series (or its series cannot be told) and its rows, when they read, include one
       on the voice. An unconfirmed design isolates on this (never refuses). */
@@ -527,7 +544,7 @@ export async function scanVoiceHolders(
   const chainBookIds = new Set([selfIdentity.bookId, ...followers.map((f) => f.bookId)].filter(Boolean) as string[]);
   const linksIntoChain = (rows: CastRow[]): boolean =>
     rows.some((y) => (holds(y) || leftBehind(y)) && chainBookIds.has((y.matchedFrom as MatchedFrom)?.bookId ?? ''));
-  const chainUnreadable = unreadable.some((b) =>
+  const chainBook = unreadable.find((b) =>
     b.known ? !!b.bookId && !declined.has(b.bookId) && sameSeries(b.series) : b.rows ? linksIntoChain(b.rows) : true,
   );
   const stranded =
@@ -561,7 +578,8 @@ export async function scanVoiceHolders(
   }
   endMoveGuard();
   const lostBook = lost.find((b) => !b.known || sameSeries(b.series));
-  const lostCast = lostBook && bookLabel(lostBook.dir, (await readBookState(lostBook.dir).catch(() => null))?.title);
+  const lostCast = lostBook && (await bookCalled(lostBook.dir));
+  const chainUnreadable = chainBook && (await bookCalled(chainBook.dir));
   const unreadableBookIds = bookIdsOf(unreadable);
   return {
     books,
@@ -1142,6 +1160,17 @@ export async function planVoiceGroups(
 const bookLabel = (dir: string, title: string | undefined): string =>
   title || relative(BOOKS_ROOT, dir).replace(/\\/g, '/');
 
+/** `bookLabel`, with the title its state.json has now. */
+export const bookCalled = async (dir: string): Promise<string> =>
+  bookLabel(dir, (await readBookState(dir).catch(() => null))?.title);
+
+/** `why`: what did not happen. The book may be any in the library, and be back in a moment or not. */
+export const bookUnreadRefusal = (why: string, book: string): RetryableForkError =>
+  new RetryableForkError(
+    `${why}: the book "${book}" could not be read, and it may use this voice. A sync program or a virus scanner may be holding its files for a moment. ` +
+      "If you see this again, repair that book's files, re-parse or analyse it again, or move its folder out of the library.",
+  );
+
 /* #6429 -- a book with no bookId has a row that `holds` the voice and has to be kept apart (a voice
    of its own, or #6597 left behind, or (#6795) a follower of such a row, which has to move with
    it): it cannot be locked, so it cannot be moved. Its label, or null.
@@ -1316,23 +1345,16 @@ function listDirsOrNull(path: string): string[] | null {
    decides cannot be read, or when there are no rows and the book had characters
    (#6696): deleting is final, so any doubt keeps. */
 async function readCastRowsForVariants(dir: string): Promise<NonNullable<VariantCastFile['characters']> | typeof UNREADABLE> {
-  const look = async (path: string) => (await readJson<VariantCastFile>(path))?.characters;
   try {
-    /* #6665, #6696, #6862 -- no rows only when neither file has any at two looks. The books of a
-       series folder are read together, so they share one wait. */
-    const rows = await onRecheck(async () => {
-      const cast = await look(castJsonPath(dir));
-      if (cast?.length) return cast;
-      const carried = await look(castReuseCarryoverJsonPath(dir));
-      return carried?.length ? carried : null;
-    });
-    if (rows) return rows;
-    /* A confirmed cast, or (#6795) an analysed book showing no state.json either, is hidden.
-       A book never analysed has neither and names nothing. */
-    const { castConfirmed, noState } = await readBookIdentity(dir);
-    if (!castConfirmed && !(noState && wasAnalysed(dir))) return [];
-    console.warn(`[voice-uuid-fork] no characters found for a book that had them: ${dir}`);
-    return UNREADABLE;
+    /* #6665, #6696, #6862 -- each file is missing only at two looks of its own: the carryover may be
+       an old one, so its rows never stand in for a cast.json seen missing once. The books of a
+       series folder are read together, so they share the waits. */
+    const { cast, absent } = await readHeldCast<VariantCastFile>(dir);
+    if (absent && (await castIsHidden(dir, await readBookIdentity(dir)))) {
+      console.warn(`[voice-uuid-fork] no cast found for a book that had one: ${dir}`);
+      return UNREADABLE;
+    }
+    return cast?.characters ?? [];
   } catch (e) {
     console.warn(`[voice-uuid-fork] skipping unreadable book in ${dir}: ${(e as Error).message}`);
     return UNREADABLE;

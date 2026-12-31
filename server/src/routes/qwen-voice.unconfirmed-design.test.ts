@@ -438,7 +438,7 @@ describe('F8 — an unconfirmed row already on an earlier book\'s uuid moves ont
    before the decline route existed refuses too while a book in its chain cannot be
    read (F1's rule), instead of leaving the chain on Book One's voice. */
 describe('F1 — the design-time separation refuses while a chain member is unreadable', () => {
-  it('Book Three unreadable: the design of the marked Book Two answers "try again." and nothing moves; once it reads, the chain moves', async () => {
+  it('Book Three unreadable: the design of the marked Book Two names it and nothing moves; once it reads, the chain moves', async () => {
     reset();
     const ONE_PT = Buffer.from('BOOK-ONE-PT');
     writeFileSync(pt('qwen-u_shared'), ONE_PT);
@@ -452,7 +452,7 @@ describe('F1 — the design-time separation refuses while a chain member is unre
     writeFileSync(castPath('Book Three'), '{"characters":[');
     const res = await design('Book Two');
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     expect(row('Book Two').voiceUuid).toBe('u_shared');
     expect(row('Book Four').voiceUuid).toBe('u_shared');
     expect(readFileSync(pt('qwen-u_shared')).equals(ONE_PT)).toBe(true);

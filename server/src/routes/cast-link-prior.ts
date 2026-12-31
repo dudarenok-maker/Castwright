@@ -42,7 +42,7 @@ import type { CharacterOutput } from '../handoff/schemas.js';
 import type { TtsEngine } from '../tts/index.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
-import { holdsUuid, RetryableForkError, scanVoiceHolders, voiceHeldBy, type LinkFollower } from '../workspace/voice-uuid-fork.js';
+import { bookUnreadRefusal, holdsUuid, RetryableForkError, scanVoiceHolders, voiceHeldBy, type LinkFollower } from '../workspace/voice-uuid-fork.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 
 export const castLinkPriorRouter = Router();
@@ -353,10 +353,12 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
       const locked = new Set(books.map((b) => b.bookId));
       /* A follower set other than the planned one is not what the locks were taken
          for, and a series book that cannot be read may hold one (F1's rule). */
-      if (scan.chainUnreadable || key(scan.followers) !== key(plannedFollowers) || scan.followers.some((f) => !locked.has(f.bookId))) {
-        return res.status(500).json({
-          error: new RetryableForkError('A book in this series changed or could not be read while the link was being saved; try again.').message,
-        });
+      const changed = key(scan.followers) !== key(plannedFollowers) || scan.followers.some((f) => !locked.has(f.bookId));
+      if (scan.chainUnreadable || changed) {
+        const refusal = scan.chainUnreadable
+          ? bookUnreadRefusal('The link was not saved', scan.chainUnreadable)
+          : new RetryableForkError('A book in this series changed while the link was being saved; try again.');
+        return res.status(500).json({ error: refusal.message });
       }
       followers = scan.followers;
     }

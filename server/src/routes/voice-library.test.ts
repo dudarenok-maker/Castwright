@@ -5539,6 +5539,18 @@ describe('POST /api/voice-library/promote (Task 11)', () => {
     expect((await send()).status).toBe(201);
   });
 
+  it('a save whose entry cannot be written leaves no new file, and a second try saves (#6735)', async () => {
+    const send = await promoteLosingJson('gone-4');
+    fsFault.copyGone = '';
+    Object.assign(fsFault, { locked: 'voice.json.tmp', lockedTimes: 1 });
+    const before = voiceFilesOf();
+    const res = await send();
+    expect(res.status).toBe(500);
+    expect(fsFault.lockedTimes).toBe(0); // the fault fired
+    expect(voiceFilesOf()).toEqual(before);
+    expect((await send()).status).toBe(201);
+  });
+
   it('a refused save leaves a file that was there before as it was (#6859)', async () => {
     const send = await promoteLosingJson('gone-2');
     fsFault.ids = ['taken'];

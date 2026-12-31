@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -370,6 +370,8 @@ describe('namedQwenVoices (#3992 P10-2, #4026)', () => {
     reset();
     const dir = book('One', ONE_ID, []);
     rmSync(join(dir, '.audiobook', 'cast.json'));
+    const state = join(dir, '.audiobook', 'state.json');
+    writeFileSync(state, readFileSync(state, 'utf8').replace('"castConfirmed":true', '"castConfirmed":false'));
     const waiting = join(dir, '.audiobook', 'cast-reuse-carryover.json');
     writeFileSync(waiting, JSON.stringify({ characters: [{ id: 'c', voiceUuid: U, ...angry('x') }] }));
     const real = await vi.importActual<typeof import('./state-io.js')>('./state-io.js');

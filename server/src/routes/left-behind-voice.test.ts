@@ -335,7 +335,7 @@ describe('a row that waits for a new analysis (#6597)', () => {
     const res = await design('Book One', 'zed');
 
     expect(res.status).not.toBe(200);
-    expect(res.body.error).toContain('"Book Three" in this series could not be read');
+    expect(res.body.error).toContain('"Book Three" could not be read');
     expect(res.body.error).not.toContain(workspaceRoot);
     expect(readPt('qwen-k')).toBe('K-VOICE');
   });
@@ -684,7 +684,7 @@ describe('a linked row whose source has another voice (#6597)', () => {
 
     expect(change.status).toBe(200);
     expect(res.status).not.toBe(200);
-    expect(res.body.error).toContain('"Book Two" in this series could not be read');
+    expect(res.body.error).toContain('"Book Two" could not be read');
     expect(readPt('qwen-k')).toBe('K-VOICE');
   });
 

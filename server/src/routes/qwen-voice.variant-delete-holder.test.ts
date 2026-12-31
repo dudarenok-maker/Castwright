@@ -14,7 +14,7 @@
    for whatever voice it is asked for. */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -129,6 +129,11 @@ function writeBook(t: Title, rows: Array<Record<string, unknown>>) {
   );
   writeFileSync(join(dir, 'manuscript.txt'), 'placeholder');
   writeFileSync(castPath(t), JSON.stringify({ characters: rows }));
+  /* What an analysis leaves too: the proof that this book had a cast. */
+  writeFileSync(
+    join(dir, '.audiobook', 'manuscript-edits.json'),
+    JSON.stringify({ sentences: [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'Hello.' }] }),
+  );
 }
 
 const legacy = {
@@ -580,6 +585,68 @@ describe('#4026 — the startup sweep of variant files no cast row names', () =>
     rmSync(castPath('Book Two'));
     expect(await sweepQuietly()).toBe(8);
     expect(onDisk()).toEqual([]);
+  });
+
+  /* #6735 -- nothing removes the carryover of a re-parse after the next analysis: a book re-parsed
+     once keeps one that does not know the emotions designed since. */
+  const oldCarryover = () => {
+    hiddenBook();
+    writeFileSync(carryoverPath('Book Two'), JSON.stringify({ characters: [{ ...legacy, voiceUuid: 'u_two' }] }));
+  };
+  it('looks twice at a cast.json beside an old carryover: hidden for one look, its variants stay', async () => {
+    oldCarryover();
+    hiddenOnce.path = castPath('Book Two');
+    expect(await sweepQuietly()).toBe(4);
+    expect(onDisk()).toEqual(namedOnly);
+  });
+  it('keeps every file while the cast.json of a confirmed book is hidden beside an old carryover', async () => {
+    oldCarryover();
+    rmSync(castPath('Book Two'));
+    expect(await sweepQuietly()).toBe(0);
+    expect(onDisk()).toEqual(everything);
+  });
+
+  /* #6735 -- a backup made before 1.19.0 holds no cast.json and no analysed lines. */
+  it.each([
+    ['no list of lines', null],
+    ['an empty list of lines', '{"sentences":[]}'],
+  ])('a book from an old backup, with no cast and %s, does not stop the cleanup', async (_what, edits) => {
+    hiddenBook();
+    rmSync(castPath('Book One'));
+    const edited = join(bookDir('Book One'), '.audiobook', 'manuscript-edits.json');
+    if (edits) writeFileSync(edited, edits);
+    else rmSync(edited);
+    mkdirSync(join(bookDir('Book One'), 'audio'), { recursive: true });
+    writeFileSync(join(bookDir('Book One'), 'audio', '01-one.segments.json'), '{}');
+    expect(await sweepQuietly()).toBe(4);
+    expect(onDisk()).toEqual(namedOnly);
+  });
+
+  it('one file left of a deleted book does not stop the cleanup', async () => {
+    hiddenBook();
+    const left = join(workspaceRoot, 'books', 'Oren Vale', 'Standalones', 'Gone', 'audio');
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, '01-one.segments.json'), '{}');
+    expect(await sweepQuietly()).toBe(4);
+    expect(onDisk()).toEqual(namedOnly);
+  });
+
+  /* #6735 -- a re-parse stopped after it removed cast.json, before it cleared the confirmation. */
+  it('a re-parse stopped half way stops a design in the series until the book is re-parsed again', async () => {
+    hiddenBook();
+    writeBook('Book One', [designedOn('u_two')]);
+    plant(family('qwen-u_two'));
+    renameSync(castPath('Book Two'), carryoverPath('Book Two'));
+    const refused = await design('Book One');
+    expect(refused.status).toBe(500);
+    expect(refused.body.error).toMatch(/"Book Two" could not be read.*re-parse or analyse it again/);
+    expect(readFileSync(pt('qwen-u_two')).toString()).toBe('x');
+    const again = await request(app).post(`/api/books/${ids['Book Two']}/reparse`);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    const res = await design('Book One');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    /* Its waiting voices are still there for the next analysis. */
+    expect(JSON.parse(readFileSync(carryoverPath('Book Two'), 'utf8')).characters[0].voiceUuid).toBe('u_two');
   });
 
   it('index.ts awaits it before the server starts listening', () => {

@@ -81,7 +81,7 @@ it.each(Object.keys(ways))('a design from the drawer is refused beside %s', asyn
   const before = voiceFiles();
   const res = await design({ moveOffUnreadable: false });
   expect(res.status).toBe(500);
-  expect(res.body.error).toMatch(/Book Three" in this series could not be read/);
+  expect(res.body.error).toMatch(/Book Three" could not be read/);
   expectKept(before);
 });
 
@@ -100,7 +100,7 @@ describe('a broken book whose series name is spelled differently (#6712)', () =>
     const before = voiceFiles();
     const panel = await design({ moveOffUnreadable: false });
     expect(panel.status).toBe(500);
-    expect(panel.body.error).toMatch(/Book Three" in this series could not be read/);
+    expect(panel.body.error).toMatch(/Book Three" could not be read/);
     const res = await design();
     expect([res.status, res.body.error]).toEqual([200, undefined]);
     expect((await approve(res.body.voiceId)).body.unreadableBooks).toEqual([]);
@@ -309,7 +309,7 @@ describe('the ways such a design can go wrong (#6601)', () => {
   });
 
   it.each([
-    ['a folder with neither file', () => rmSync(file(THREE, 'state.json'))],
+    ['a folder with none of its files', () => ['state.json', 'manuscript-edits.json'].forEach((f) => rmSync(file(THREE, f)))],
     ['a book whose cast is not confirmed yet', () => writeBook(THREE, [], { castConfirmed: false })],
   ])('%s is not a book that cannot be read', async (_label, make) => {
     series(on('u1'));

@@ -1512,8 +1512,18 @@ describe('a voice held in a book with a lost or waiting cast (#6795, #6836)', ()
   const marked = () => world({ linked: false, mark: 'ownVoiceId', slot: true, here: false });
   const shared = () => world({ linked: false, mark: 'sharedVoiceId', slot: true, here: false });
 
-  it.each(ROUTES)('%s of a marked row while the owner cast.json is hidden until after the scan', async (route) => {
+  /* #6735 -- the old carryover of a book re-parsed once holds her row as it was before her voice. */
+  const oldCarryover = () =>
+    writeFileSync(
+      join(bookDir('Book One'), '.audiobook', 'cast-reuse-carryover.json'),
+      JSON.stringify({ characters: [{ id: 'wren', name: 'Wren' }] }),
+    );
+
+  it.each(
+    ROUTES.flatMap((route) => [[route, 'no carryover'] as const, [route, 'an old carryover'] as const]),
+  )('%s of a marked row while the owner cast.json, beside %s, is hidden until after the scan', async (route, beside) => {
     marked();
+    if (beside === 'an old carryover') oldCarryover();
     await write(route, () => {
       Object.assign(hide, { file: join('Book One', '.audiobook', 'cast.json'), looks: 1e9 });
       /* Keep's move off her own group reads the library once before the scan in question. */
@@ -1525,6 +1535,18 @@ describe('a voice held in a book with a lost or waiting cast (#6795, #6836)', ()
       Object.assign(forkHook, { at: 'scanVoiceHolders', run: lift });
     });
     expect(forkHook.at).toBe(''); // every scan under the hide ran
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+
+  it.each(ROUTES)('%s of a marked row while the owner cast.json is hidden beside an old carryover', async (route) => {
+    marked();
+    const res = await write(route, () => {
+      oldCarryover();
+      noCast('Book One');
+    });
+    /* A design first gives her a voice of her own; a Keep has nowhere else to go. */
+    if (route === 'Keep') expect(res.body.error).toMatch(/"Book One" could not be read/);
+    else expect(readRow('Book Two', SPARROW).voiceUuid).not.toBe('wren-uuid');
     expect(readPt(KEY)).toBe('WREN-VOICE');
   });
 
@@ -1666,17 +1688,20 @@ describe('a book whose files are hidden together (#6795)', () => {
     'its edited manuscript': ['.audiobook', 'manuscript-edits.json'],
     'its retired ids': ['.audiobook', 'cast-id-history.json'],
     "a chapter's segments": ['audio', '01-one.segments.json'],
+    'an old carryover': ['.audiobook', 'cast-reuse-carryover.json'],
   };
   it.each(ROUTES.flatMap((route) => Object.keys(PROOFS).map((proof) => [route, proof] as const)))(
     '%s is refused while state.json and cast.json are both hidden in a book with %s',
     async (route, proof) => {
       shared();
+      rmSync(join(bookDir('Book Two'), '.audiobook', 'manuscript-edits.json'));
       const [folder, file] = PROOFS[proof];
       mkdirSync(join(bookDir('Book Two'), folder), { recursive: true });
       writeFileSync(join(bookDir('Book Two'), folder, file), '{}');
       const before = readRows('Book Two');
       const res = await write(route, /Book Two[\\/]\.audiobook[\\/](state|cast)\.json$/);
       expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+      expect(res.body.error).toMatch(/Book Two" could not be read/);
       expect(readPt(KEY)).toBe('WREN-VOICE');
       expect(readRows('Book Two')).toEqual(before);
     },
@@ -1700,6 +1725,29 @@ describe('a book whose files are hidden together (#6795)', () => {
       mkdirSync(join(dir, '.audiobook'), { recursive: true });
       mkdirSync(join(dir, 'audio'), { recursive: true });
     },
+    ...Object.fromEntries(
+      Object.entries(PROOFS).map(([what, [folder, file]]) => [
+        `a deleted book of which only ${what} is left`,
+        (dir: string) => {
+          mkdirSync(join(dir, folder), { recursive: true });
+          writeFileSync(join(dir, folder, file), '{}');
+        },
+      ]),
+    ),
+    /* #6735 -- confirmed, yet with no cast: a backup made before 1.19.0 left it out. */
+    ...Object.fromEntries(
+      ['this series', 'another series'].map((where) => [
+        `a book of ${where} from an old backup`,
+        (dir: string) => {
+          writeBook('Book Five', 5, []);
+          rmSync(join(dir, '.audiobook', 'cast.json'));
+          rmSync(join(dir, '.audiobook', 'manuscript-edits.json'));
+          mkdirSync(join(dir, 'audio'), { recursive: true });
+          writeFileSync(join(dir, 'audio', '01-one.segments.json'), '{}');
+          if (where !== 'this series') edit('Book Five', { series: 'Another Series' });
+        },
+      ]),
+    ),
   };
   it.each(ROUTES.flatMap((route) => Object.keys(NEVER_WRITTEN).map((what) => [route, what] as const)))(
     '%s is not refused beside %s',
@@ -1713,6 +1761,32 @@ describe('a book whose files are hidden together (#6795)', () => {
       expect(readPt(KEY)).toBe('STAGED-BY-SIDECAR');
     },
   );
+
+  it.each(Object.keys(NEVER_WRITTEN))('"Don\'t reuse" is not refused beside %s', async (what) => {
+    shared();
+    NEVER_WRITTEN[what](bookDir('Book Five'));
+    const res = await post('Book Two', `${SPARROW}/decline-voice-link`, { fromBookId: bookId('Book One') });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readRow('Book Two', SPARROW).voiceUuid).not.toBe('wren-uuid');
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+
+  it('"Don\'t reuse" names the book of another author whose files are hidden', async () => {
+    shared();
+    const dir = join(bookDir('Book Five'), '..', '..', '..', 'Oren Vale', 'Standalones', 'Far Book');
+    mkdirSync(join(dir, '.audiobook'), { recursive: true });
+    writeFileSync(join(dir, 'manuscript.txt'), 'placeholder');
+    writeFileSync(join(dir, '.audiobook', 'manuscript-edits.json'), '{}');
+    try {
+      const res = await post('Book Two', `${SPARROW}/decline-voice-link`, { fromBookId: bookId('Book One') });
+      expect(res.status).toBe(500);
+      expect(res.body.error).toMatch(/^The voice was not separated: the book "Oren Vale\/Standalones\/Far Book" could not be read/);
+      expect(res.body.error).not.toMatch(/this series|try again/);
+      expect(readRow('Book Two', SPARROW).voiceUuid).toBe('wren-uuid');
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
 
   /* Standalones: Book Three follows the row in Book Two, which leaves Wren's file before she is
      written. Without its id that follower cannot go along. */

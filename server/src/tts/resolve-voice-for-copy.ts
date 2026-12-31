@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs';
 import { normaliseCastCharacter } from '../routes/voices.js';
 import { castJsonPath, stateJsonPath } from '../workspace/paths.js';
+import { hadCast } from '../workspace/had-cast.js';
 import { onRecheck } from '../workspace/rename-optional.js';
 import { findBookByBookId, findStatelessBookDirByBookId } from '../workspace/scan.js';
 import { readJson } from '../workspace/state-io.js';
@@ -47,16 +48,19 @@ export async function resolveVoiceForCopy<T extends ReuseHydratable>(start: T): 
     seen.add(`${bookId}::${characterId}`);
     let rows: T[] | undefined;
     try {
-      const located = await onRecheck(() => findBookByBookId(bookId)); // #6715
+      let located = await onRecheck(() => findBookByBookId(bookId)); // #6715
       if (!located) {
         const stateless = await findStatelessBookDirByBookId(bookId);
         /* #6859 -- a state file that is there but does not parse is damage, not a hidden file. */
-        return stateless ? { kind: 'unreadable', linked: !existsSync(stateJsonPath(stateless)) } : { kind: 'none' };
+        if (stateless) return { kind: 'unreadable', linked: !existsSync(stateJsonPath(stateless)) };
+        /* Its state.json may have come back between the two walks, which then both miss the book. */
+        located = await findBookByBookId(bookId);
+        if (!located) return { kind: 'none' };
       }
       const path = castJsonPath(located.bookDir);
       const cast = await onRecheck(() => readJson<{ characters?: T[] }>(path)); // #6677
-      /* #6715 -- a confirmed book has a cast: missing at both looks is not "no voice". */
-      if (!cast && located.state.castConfirmed) return { kind: 'unreadable', linked: true };
+      /* #6715 -- a confirmed book that had a cast: missing at both looks is not "no voice". */
+      if (!cast && located.state.castConfirmed && (await hadCast(located.bookDir))) return { kind: 'unreadable', linked: true };
       rows = cast?.characters;
     } catch (e) {
       console.warn('[copy-voice] a linked book could not be read', e);

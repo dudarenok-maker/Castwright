@@ -101,6 +101,8 @@ function writeBook(title: string, id: string, characters: object[], language = '
   );
   writeFileSync(join(dir, 'manuscript.txt'), 'placeholder');
   writeFileSync(castFile(title), JSON.stringify({ characters }));
+  /* What an analysis leaves too: the proof that this book had a cast. */
+  writeFileSync(join(dir, '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences: [{ id: 1 }] }));
 }
 
 type Extra = Record<string, unknown>;
@@ -535,6 +537,29 @@ describe('POST copy-voice', () => {
       expect(existsSync(join(qwenDir(), `${BOB_KEY}.pt`))).toBe(true);
     },
   );
+
+  /* #6735 -- the lookup by state.json and the one by folder can both miss a book whose state.json
+     comes back in between. */
+  it('never drops the link unasked, however many looks at the linked book’s state.json miss', async () => {
+    for (let times = 1; times <= 24; times++) {
+      linkedBob();
+      Object.assign(unread, { suffix: 'Book Three/.audiobook/state.json', times });
+      const res = await copy();
+      unread.times = 0;
+      /* The voice's own book is looked for in the same walk: 503 when that lookup misses. */
+      expect([times, res.status >= 400]).toEqual([times, true]);
+      expect(row('Book Two', 'bob').matchedFrom.bookId).toBe(threeId);
+    }
+  });
+
+  it('copies without asking onto a row linked to a book from an old backup, which has no cast (#6735)', async () => {
+    linkedBob();
+    rmSync(castFile('Book Three'));
+    rmSync(join(dirOf('Book Three'), '.audiobook', 'manuscript-edits.json'));
+    const res = await copy();
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.copied).toBe(true);
+  });
 
   it('asks when the library voice at the end of the link cannot be read (#6859)', async () => {
     libraryVoice('{ damaged');
