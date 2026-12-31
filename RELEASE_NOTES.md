@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A voice you delete from My voices no longer comes back when a page you opened earlier saves the cast.** The character stays without it, and the rest of that save is kept. A cloned voice is the exception: the older page still has to be reloaded before it can save. (#6891)
 - **Designing a voice for the same new character in two books of a series at once now gives both books one voice.** Before, each book could end up with its own, or the second design could stop with an error. (#6897)
 - **You can now delete a voice from My voices.** If any character uses it, Castwright lists them with their books before anything is deleted. (#6857)
 - **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back, and clicking a suggested merge twice no longer says it failed. (#5609)

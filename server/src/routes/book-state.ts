@@ -179,6 +179,7 @@ import {
   preserveDesignedVoicesOnCastWrite,
   preserveNotLinkedToOnCastWrite,
   preserveSharedVoiceIdOnCastWrite,
+  dropDeletedVoicesOnCastWrite,
   rejectForeignCloneKeys,
 } from '../workspace/preserve-cast-voices.js';
 import { voiceLinkId, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
@@ -260,15 +261,17 @@ async function preserveDesignedVoices(bookDir: string, patch: unknown): Promise<
     castJsonPath(bookDir),
   );
   const existingChars = existing?.characters ?? [];
+  /* #6891 — first, or a deleted voice's slot from an older page refuses the whole save. */
+  const live = await dropDeletedVoicesOnCastWrite(existingChars, cast.characters);
   /* [#1899] — reject a foreign clone storage key before merging; throws a
      CastVoiceConsentError, which this route's outer catch maps to 409 (a
      refusal, not a fault). */
-  rejectForeignCloneKeys(existingChars, cast.characters);
+  rejectForeignCloneKeys(existingChars, live);
   /* [GATE 2 C-B1] — and refuse (or restore) the ERASE/REPLACE half: a present
      `overrideTtsVoices` map that drops or overwrites a stored cloned slot.
      Runs BEFORE preserveDesignedVoicesOnCastWrite, whose slot-blind
      fill-the-gap pass only ever restores a wholly-absent map. */
-  const restored = preserveClonedSlotsOnCastWrite(existingChars, cast.characters);
+  const restored = preserveClonedSlotsOnCastWrite(existingChars, live);
   const characters = preserveSharedVoiceIdOnCastWrite(
     existingChars,
     preserveDeclinedVoiceFromOnCastWrite(
