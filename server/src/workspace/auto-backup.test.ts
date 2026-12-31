@@ -111,7 +111,7 @@ describe('backupBook + retention', () => {
     await writeFile(paths.restructureEditsJournalPath(bookDir), '{}', 'utf8');
     const snap = () => mod.backupBook({ bookId, bookDir }, { keep: 5, now: new Date() });
 
-    Object.assign(fsFault, { path: state, times: 2 });
+    Object.assign(fsFault, { path: state, times: 3 });
     await expect(snap()).resolves.toBeNull();
     expect(fsFault.times).toBe(0);
 
@@ -128,14 +128,13 @@ describe('backupBook + retention', () => {
     expect(file).toBeNull();
   });
 
-  /* Three misses: the first look, then both of the recovering read's if no wait
-     and second look came between. */
+  /* Two misses: both timed looks. The one after the existence check finds it. */
   it('snapshots the current state.json when it is missed, not the older backup (#6714)', async () => {
     const { bookId, bookDir } = bookDirFor('hidden');
     await seedBook(bookId, bookDir, { v: 2 });
     const sp = paths.stateJsonPath(bookDir);
     await writeFile(`${sp}.bak.1`, JSON.stringify(makeState(bookId, { v: 1 })), 'utf8');
-    Object.assign(fsFault, { path: sp, times: 3 });
+    Object.assign(fsFault, { path: sp, times: 2 });
     const file = await mod.backupBook({ bookId, bookDir }, { keep: 5, now: new Date() });
     const snap = await readFile(join(paths.bookBackupsDir(bookId), file!), 'utf8');
     expect(JSON.parse(snap).v).toBe(2);
@@ -195,12 +194,33 @@ describe('runBackupSweep', () => {
     await seedBook(b.bookId, b.bookDir, { v: 7 });
     const sp = paths.stateJsonPath(b.bookDir);
     await rename(sp, `${sp}.bak.1`);
+    /* The marker a real write leaves beside it. */
+    await writeFile(`${sp}.writing-1-1`, '', 'utf8');
     const res = await mod.runBackupSweep({ keep: 5, now: new Date(2026, 0, 1, 12, 0, 0) });
     expect(res.booksBackedUp).toBe(2);
     const [snap] = await mod.listBackups(b.bookId);
     expect(snap).toBeDefined();
     const saved = JSON.parse(await readFile(join(paths.bookBackupsDir(b.bookId), snap.file), 'utf8'));
     expect(saved.v).toBe(7);
+  });
+});
+
+describe('runBackupSweep: a book whose state.json is gone (#6928)', () => {
+  /* Red when: the sweep snapshots the older copy, or skips the book silently. */
+  it('backs up the others and logs one line with the book id', async () => {
+    const a = bookDirFor('alpha');
+    const b = bookDirFor('beta');
+    await seedBook(a.bookId, a.bookDir, { v: 1 });
+    await seedBook(b.bookId, b.bookDir, { v: 2 });
+    const sp = paths.stateJsonPath(b.bookDir);
+    await rename(sp, `${sp}.bak.1`);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const res = await mod.runBackupSweep({ keep: 5, now: new Date(2026, 0, 1, 12, 0, 0) });
+    const lines = warn.mock.calls.map((args) => args.join(' '));
+    warn.mockRestore();
+    expect(res.booksBackedUp).toBe(1);
+    expect(await mod.listBackups(b.bookId)).toHaveLength(0);
+    expect(lines.filter((line) => line.includes(b.bookId))).toHaveLength(1);
   });
 });
 
