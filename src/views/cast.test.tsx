@@ -72,6 +72,7 @@ vi.mock('../lib/api', () => ({
        runs once busy is clear. */
     listMergeSuggestions: vi.fn().mockResolvedValue([]),
     acceptMergeSuggestion: vi.fn().mockResolvedValue(undefined),
+    dismissMergeSuggestion: vi.fn().mockResolvedValue(undefined),
     getBookBusy: vi.fn().mockResolvedValue([]),
     getBookState: vi.fn().mockResolvedValue(null),
     putBookState: vi.fn().mockResolvedValue(undefined),
@@ -4254,6 +4255,49 @@ describe('CastView — bulk 1.7B tier pin + reset', () => {
   });
 });
 
+describe('CastView — a refused merge-suggestion dismissal (#6862)', () => {
+  it('shows the reason and keeps the suggestion, and a second click dismisses it', async () => {
+    vi.mocked(api.listMergeSuggestions).mockResolvedValueOnce([
+      { sourceId: 'marrow', targetId: 'narrator', reason: 'alias' } as never,
+    ]);
+    vi.mocked(api.dismissMergeSuggestion).mockRejectedValueOnce(new Error('Nothing was changed. Try again.'));
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+    });
+    store.dispatch(uiSlice.actions.openBook({ id: 'b_current', status: 'voices_pending' }));
+    store.dispatch(castSlice.actions.hydrateCharacters([narrator, marrow]));
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
+          library={library}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    fireEvent.click(await screen.findByTestId('merge-suggestion-dismiss'));
+    await waitFor(() =>
+      expect(store.getState().notifications.toasts).toEqual([
+        expect.objectContaining({ kind: 'error', message: 'Nothing was changed. Try again.' }),
+      ]),
+    );
+    expect(screen.getByTestId('merge-suggestion-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('merge-suggestion-dismiss'));
+    await waitFor(() => expect(screen.queryByTestId('merge-suggestion-card')).toBeNull());
+  });
+});
+
 describe('CastView — a rejected merge-suggestion accept re-reads the cast (plan 291, #4031)', () => {
   it('a rejected merge or accept re-hydrates the cast', async () => {
     const { manuscriptSlice } = await import('../store/manuscript-slice');
@@ -4357,12 +4401,18 @@ describe('CastView — a rejected merge-suggestion accept re-reads the cast (pla
     fireEvent.click(merge);
     expect(api.acceptMergeSuggestion).toHaveBeenCalledTimes(1);
     expect(merge).toBeDisabled();
+    /* #6866 — the page is blocked while the accept runs. */
+    const page = merge.closest('body > *')!;
+    expect(page).toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBe('b_current');
     expect(store.getState().notifications.toasts).toEqual([]);
 
     await act(async () => {
       finish();
       await new Promise((r) => setTimeout(r, 0));
     });
+    expect(page).not.toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBeNull();
     if (outcome === 'succeeds') {
       expect(screen.queryByTestId('merge-suggestion-merge')).toBeNull();
       expect(store.getState().notifications.toasts).toEqual([]);

@@ -37,6 +37,8 @@ import {
   stateJsonPath,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
+import { ABSENT, UNREADABLE, readJsonWithStatus } from '../workspace/cast-fingerprint.js';
+import { onRecheck } from '../workspace/rename-optional.js';
 import {
   CAST_REVISION_FIELDS,
   CHANGELOG_REVISION_FIELDS,
@@ -1856,9 +1858,9 @@ async function applyReparse(
        already in flight, so an unhandled throw here would leave the others
        to complete while this arm never deletes cast.json — a worse partial
        state than either succeeding or failing cleanly. The .catch below is
-       narrowed to that one case: a JSON parse failure degrades to the same
-       path as a missing cast.json (existingCast === null: the carryover is
-       left exactly as it is, cast.json is deleted, reparse succeeds).
+       narrowed to that one case: a JSON parse failure reads as a cast with no
+       rows (the carryover is left exactly as it is, cast.json is deleted,
+       reparse succeeds). A missing cast.json leaves both files alone (#6862).
        #4039 — the carryover must survive a second reparse or a
        replace-manuscript before re-analysis. For an ABSENT cast.json it is
        the newest record of the cast. For an UNPARSEABLE one it is older than
@@ -1879,19 +1881,31 @@ async function applyReparse(
        that needs the wider Promise.allSettled reshape this ticket
        deliberately doesn't take. */
     withCastLock(bookDir, async () => {
-      const existingCast = await readJson<{
-        characters?: Array<{ id?: string; name?: string } & Record<string, unknown>>;
-      }>(castJsonPath(bookDir)).catch((err) => {
+      // #6862 -- absent only at two looks: a cast.json can be hidden for a moment.
+      let existingCast = await onRecheck(() =>
+        readJson<{
+          characters?: Array<{ id?: string; name?: string } & Record<string, unknown>>;
+        }>(castJsonPath(bookDir)),
+      ).catch((err) => {
         if (err instanceof SyntaxError || (err as { name?: string })?.name === 'SyntaxError') {
-          return null;
+          return { characters: undefined };
         }
         console.error('[book-state] reparse: cast.json unreadable, refusing to discard it', err);
         throw err;
       });
+      /* #6862 -- `null` says absent, or the bytes `null`; a plain read, still in the lock, decides.
+         Absent: nothing to carry, and nothing deleted, since a file that comes back now would go
+         with its voices saved nowhere. Anything it reads is carried, then deleted, as below. */
+      if (existingCast === null) {
+        const cast = await readJsonWithStatus<NonNullable<typeof existingCast>>(castJsonPath(bookDir));
+        if (cast.status === ABSENT) return;
+        if (cast.status === UNREADABLE) throw new Error("Couldn't read this book's cast.");
+        existingCast = cast.value ?? { characters: undefined };
+      }
       // A parseable file whose `characters` is not an array (#4031: the corrupt-cast
       // refusal sends users here) is shape-corrupt: no rows to carry, like no cast.
-      if (existingCast === null || !Array.isArray(existingCast.characters)) {
-        // Absent, unparseable or shape-corrupt cast.json: keep the carryover untouched (#4039).
+      if (!Array.isArray(existingCast.characters)) {
+        // Unparseable or shape-corrupt cast.json: keep the carryover untouched (#4039).
         await rm(castJsonPath(bookDir), { force: true });
         return;
       }
