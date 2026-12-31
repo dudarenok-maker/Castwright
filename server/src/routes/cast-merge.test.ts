@@ -175,6 +175,7 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/api/books', castMergeRouter);
   app.use('/api/books', castMergeSuggestionsRouter);
+  app.use('/api/books', (await import('./book-state.js')).bookStateRouter);
 });
 
 afterAll(() => {
@@ -193,7 +194,10 @@ function readDisk<T>(rel: string): T {
    in, then merges them. A test built on this never depends on an earlier
    `it` having already run a merge — it seeds and drives its own. Returns the
    merge's response plus the ids/sentence-ids the caller can assert against. */
-async function mergeFreshPair(extraEdits: Record<string, unknown> = {}): Promise<{
+async function mergeFreshPair(
+  extraEdits: Record<string, unknown> = {},
+  beforePost?: () => Promise<void>,
+): Promise<{
   res: request.Response;
   sourceId: string;
   targetId: string;
@@ -222,6 +226,7 @@ async function mergeFreshPair(extraEdits: Record<string, unknown> = {}): Promise
     JSON.stringify({ ...edits, ...extraEdits }),
   );
 
+  await beforePost?.();
   const res = await request(app)
     .post(`/api/books/${bookId}/cast/merge`)
     .set('Content-Type', 'application/json')
@@ -303,6 +308,28 @@ describe('cast-merge router', () => {
       for (const s of arr) {
         expect(s.characterId).not.toBe('wren');
       }
+    }
+  });
+
+  /* #6911 — every imported book has an `editEpoch`, and it is part of each revision. */
+  it('answers the GET /state revisions from before and after the merge', async () => {
+    const statePath = join(bookDir, '.audiobook', 'state.json');
+    const state = readFileSync(statePath, 'utf8');
+    writeFileSync(statePath, JSON.stringify({ ...JSON.parse(state), editEpoch: 'epoch-1' }));
+    const revisions = async () => {
+      const { cast, manuscript } = (await request(app).get(`/api/books/${bookId}/state`)).body
+        .sliceRevisions;
+      return { cast, manuscript };
+    };
+    try {
+      let before: unknown;
+      const { res } = await mergeFreshPair({}, async () => {
+        before = await revisions();
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.mergeRevisions).toEqual({ before, after: await revisions() });
+    } finally {
+      writeFileSync(statePath, state);
     }
   });
 

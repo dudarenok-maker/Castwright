@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { failOpen, failRead } from '../test-utils/fail-open.js';
 import { encodePcmToAudio } from '../tts/mp3.js';
 
 const ffmpegPresent = (() => {
@@ -976,6 +977,41 @@ describeIfFfmpeg('export download sendFile callback: client abort vs real failur
     expect(errSpy).toHaveBeenCalledTimes(1);
     expect(String(errSpy.mock.calls[0][0])).toContain('[export] sendFile failed for');
     expect(errSpy.mock.calls[0][1]).toEqual({ status: 404 });
+  }, 60_000);
+
+  /* A real download whose artifact `fault` breaks as it is sent. */
+  async function downloadBroken(fault: (artifact: string) => void) {
+    const exportId = await makeDoneExport();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sendFile = express.response.sendFile;
+    vi.spyOn(express.response, 'sendFile').mockImplementation(function (
+      this: express.Response,
+      p: string,
+      o: object,
+      cb: (e?: Error) => void,
+    ) {
+      fault(p);
+      return sendFile.call(this, p, o, cb);
+    } as never);
+    return request(app).get(`/api/books/${bookId}/exports/${exportId}/download`).timeout(5000);
+  }
+
+  it('a file deleted just before the send answers 404 "not found" (#6918)', async () => {
+    const dl = await downloadBroken((p) => failOpen(p, 'ENOENT'));
+    expect(dl.status).toBe(404);
+    expect(dl.body).toEqual({ error: 'export_artifact_missing' });
+  }, 60_000);
+
+  it('a read that fails part-way closes the connection (#6918)', async () => {
+    await expect(downloadBroken((p) => failRead(p))).rejects.toThrow(/aborted/);
+  }, 60_000);
+
+  it('a file that cannot be opened answers a complete 500 without the path (#6918)', async () => {
+    const dl = await downloadBroken((p) => failOpen(p));
+    expect(dl.status).toBe(500);
+    expect(dl.headers['content-type']).toContain('application/json');
+    expect(dl.headers['content-disposition']).toBeUndefined();
+    expect(dl.body).toEqual({ error: 'Files could not be read or written right now. Try again.' });
   }, 60_000);
 });
 
