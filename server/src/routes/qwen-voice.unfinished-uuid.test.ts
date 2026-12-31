@@ -299,6 +299,18 @@ describe('a voice id whose first design left no file (#6901)', () => {
     expect(readPt('qwen-done')).toBe('DONE-VOICE');
   });
 
+  /* A slot naming the id's own key is written only once its file has landed. */
+  it('takes none while an id of the same person is named by a voice slot, its file missing', async () => {
+    writeBook(ONE, 1, [
+      row('wren', { voiceUuid: 'zzz', overrideTtsVoices: { qwen: { name: 'qwen-zzz' } } }),
+    ]);
+    writeBook(TWO, 2, [row('wren')]);
+    writeBook(THREE, 3, [unfinished()]);
+
+    expect((await design(TWO)).status).toBe(200);
+    expect([OLD, 'zzz']).not.toContain(readRow(TWO).voiceUuid);
+  });
+
   it('does not take for unfinished an id whose file is hidden for one look', async () => {
     writeBook(ONE, 1, [unfinished()]);
     writeBook(TWO, 2, [row('wren')]);

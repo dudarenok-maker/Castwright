@@ -2563,6 +2563,8 @@ async function takeUnfinishedUuid(
         if (row.voiceUuid) return undefined;
         const held = new Set<string>();
         const keptApart = new Set<string>();
+        /* A slot naming the id's own key is written only once its file has landed. */
+        const voiced = new Set<string>();
         for (const dir of dirs) {
           const rows = await readRows(dir);
           for (const c of rows) {
@@ -2574,6 +2576,7 @@ async function takeUnfinishedUuid(
               characterHasClonedSlot(c) ||
               !!c.overrideTtsVoices?.qwen?.libraryUuid;
             (excluded ? keptApart : held).add(c.voiceUuid);
+            if (c.overrideTtsVoices?.qwen?.name === `qwen-${c.voiceUuid}`) voiced.add(c.voiceUuid);
           }
         }
         const uuids: string[] = [];
@@ -2582,7 +2585,7 @@ async function takeUnfinishedUuid(
           if (keptApart.has(uuid) || (await isSeparatedVoice(uuid))) continue;
           if (!(await isLibraryVoiceUuidOnRecheck(uuid))) uuids.push(uuid);
         }
-        if (!uuids.length) return undefined;
+        if (!uuids.length || uuids.some((u) => voiced.has(u))) return undefined;
         const bare = await keysWithoutBaseFiles(uuids.map((u) => `qwen-${u}`));
         if (bare.size < uuids.length) return undefined;
         own.characters[idx] = { ...row, voiceUuid: uuids[0] };
