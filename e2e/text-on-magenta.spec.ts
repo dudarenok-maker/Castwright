@@ -397,7 +397,7 @@ test('#6840 — a tap under the compare box selects the voice', async ({ browser
     .getByLabel(/^(Select voice for compare|Deselect voice)$/)
     .filter({ visible: true })
     .first();
-  await tapBelow(page, box, '[role="button"]');
+  await tapBelow(page, box, 'div.group');
   await expect(box).toHaveAttribute('aria-pressed', 'true');
   expect(new URL(page.url()).hash).toBe('#/voices');
   await context.close();

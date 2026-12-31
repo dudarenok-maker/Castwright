@@ -8,7 +8,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useKeyBinding } from '../../lib/keybindings';
 import { librarySlice } from '../../store/library-slice';
 import { accountSlice } from '../../store/account-slice';
 import { LibraryTable } from './library-table';
@@ -542,6 +544,46 @@ describe('LibraryTable — unusable cover URL (#5968)', () => {
   );
 });
 
+describe('LibraryTable — the title is a button (#6860)', () => {
+  const authors: LibraryAuthor[] = [
+    {
+      name: 'Author One',
+      series: [{ name: 'Series Alpha', books: [makeBook({ bookId: 'a1', title: 'Alpha One' })] }],
+    },
+  ];
+
+  it('opens the book exactly once from a click on the title', () => {
+    const onOpenBook = vi.fn();
+    renderTable({ authors, onOpenBook });
+    fireEvent.click(screen.getByRole('button', { name: 'Alpha One' }));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('still opens the book from a click elsewhere on the row', () => {
+    const onOpenBook = vi.fn();
+    renderTable({ authors, onOpenBook });
+    fireEvent.click(screen.getByText('today'));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the series number outside the button', () => {
+    renderTable({ authors });
+    expect(screen.getByRole('button', { name: 'Alpha One' })).toHaveTextContent(/^Alpha One$/);
+    expect(screen.getByText('#1').closest('button')).toBeNull();
+  });
+
+  it('keeps Space from the global play/pause shortcut', async () => {
+    const playPause = vi.fn();
+    const onOpenBook = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    renderTable({ authors, onOpenBook });
+    screen.getByRole('button', { name: 'Alpha One' }).focus();
+    await userEvent.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+});
+
 /* #7017 — no route finds a book by an id that came from its folder name: everything
    but Delete fails, or reaches a healthy book with the same id. */
 describe('LibraryTable — a row whose id came from its folder', () => {
@@ -550,6 +592,42 @@ describe('LibraryTable — a row whose id came from its folder', () => {
     { name: 'A', series: [{ name: 'S', books: [makeBook({ bookId: 'a1', title: 'Book', isStandalone: true, idFromFolder: true, ...over }), healthy] }] },
   ];
   const rowOf = (title: string) => screen.getByText(title).closest('tr')!;
+
+  it.each(['unreadable', 'complete', 'not_analysed'] as const)(
+    '%s: the title is plain text, so neither a click nor a key on it opens anything',
+    async (status) => {
+      const user = userEvent.setup();
+      const on = { onOpenBook: vi.fn(), onDeleteBook: vi.fn() };
+      renderTable({ authors: authorsWith({ status }), ...on });
+      const rowNow = () => rowOf('Book');
+      const title = within(rowNow()).getByText('Book');
+      expect(within(rowNow()).queryByRole('button', { name: 'Book' })).toBeNull();
+      await user.click(title);
+      await user.keyboard('{Enter}');
+      await user.keyboard(' ');
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+      expect(title).not.toHaveFocus();
+      expect(title).not.toHaveClass('cursor-pointer');
+      /* The menu and its Delete stay reachable by keyboard. */
+      within(rowNow()).getByLabelText('Actions for Book').focus();
+      await user.keyboard('{Enter}');
+      within(rowNow()).getByRole('button', { name: /Delete book/ }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+    },
+  );
+
+  it('an ordinary row beside a locked one still opens from its title, by click and by Enter', async () => {
+    const user = userEvent.setup();
+    const on = { onOpenBook: vi.fn(), onDeleteBook: vi.fn() };
+    renderTable({ authors: authorsWith({ status: 'unreadable' }), ...on });
+    const title = screen.getByRole('button', { name: 'Renamed' });
+    await user.click(title);
+    await user.keyboard('{Enter}');
+    expect(on.onOpenBook).toHaveBeenCalledTimes(2);
+    expect(on.onOpenBook).toHaveBeenLastCalledWith(healthy);
+  });
 
   it.each([
     ['unreadable', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
