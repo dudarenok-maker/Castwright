@@ -2031,6 +2031,13 @@ describe('PUT /api/voices/:voiceId/override', () => {
     castTwo.characters[0].voiceUuid = 'U1';
     writeFileSync(castPathOne, JSON.stringify(castOne));
     writeFileSync(castPathTwo, JSON.stringify(castTwo));
+    /* The designed voice the name stands for (#6891). The row in the other series has no uuid,
+       so the write stamps one on it: its cast is put back below. */
+    const ptPath = join(workspaceRoot, 'voices', 'qwen', 'qwen-wren.pt');
+    mkdirSync(join(workspaceRoot, 'voices', 'qwen'), { recursive: true });
+    writeFileSync(ptPath, 'PT');
+    const castPathOther = join(workspaceRoot, 'books', AUTHOR, OTHER_SERIES, OTHER_BOOK, '.audiobook', 'cast.json');
+    const otherBefore = readFileSync(castPathOther, 'utf8');
 
     const res = await request(app)
       .put('/api/voices/v_brann/override')
@@ -2047,6 +2054,8 @@ describe('PUT /api/voices/:voiceId/override', () => {
     delete castTwo.characters[0].voiceUuid;
     writeFileSync(castPathOne, JSON.stringify(castOne));
     writeFileSync(castPathTwo, JSON.stringify(castTwo));
+    writeFileSync(castPathOther, otherBefore);
+    rmSync(ptPath);
     await request(app).put('/api/voices/v_brann/override').send({ override: null });
   });
 

@@ -194,7 +194,7 @@ const DELETED_VOICE_RECHECK_MS: number =
 
 /* #6891 — gone means no My voices entry folder and no voice file, each absent on two looks. Any
    other stat error, or an id no path can be built from, is doubt, and doubt keeps the row. */
-async function voiceIsGone(uuid: string): Promise<boolean> {
+export async function voiceIsGone(uuid: string): Promise<boolean> {
   try {
     const paths = [
       entryDir(uuid),
@@ -211,8 +211,9 @@ async function voiceIsGone(uuid: string): Promise<boolean> {
 /** #6891 — a page opened before a My voice was deleted still sends the link. Dropped here:
     a `libraryUuid` slot the stored row does not have, not cloned, whose voice is gone; and a
     `voiceUuid` the stored row does not have, whose voice is gone, with the name-only Qwen slot
-    that would render from it. Nothing of the client's is written: a dropped slot gives way to
-    the stored one. Runs before `rejectForeignCloneKeys`, which would refuse the whole save.
+    that would render from it. A dropped slot gives way to the stored one; on a row that dropped
+    one, a stored slot the page does not know of stays, and so does the stored engine if the
+    page's engine is the dropped one. Runs before `rejectForeignCloneKeys`, which would refuse the whole save.
     Looks a file up only for a row one of the two can apply to. */
 export async function dropDeletedVoicesOnCastWrite<T extends { id: string }>(
   existing: ReadonlyArray<{ id: string } & Record<string, unknown>>,
@@ -256,12 +257,15 @@ export async function dropDeletedVoicesOnCastWrite<T extends { id: string }>(
       const next = { ...row };
       if (dropUuid) delete next.voiceUuid;
       if (dropped.length > 0) {
-        const kept = { ...slots };
+        /* The page is out of date: a voice given since the delete is one it does not have. */
+        const kept = { ...oldSlots, ...slots };
         for (const engine of dropped) {
           if (oldSlots?.[engine] !== undefined) kept[engine] = oldSlots[engine];
           else delete kept[engine];
         }
         next.overrideTtsVoices = kept;
+        /* The page chose that engine for the deleted voice. */
+        if (old && dropped.includes(row.ttsEngine as CloneEngine)) next.ttsEngine = old.ttsEngine;
       }
       return next as T;
     }),

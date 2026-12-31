@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **A voice you delete from My voices no longer comes back when a page you opened earlier saves the cast.** The character stays without it, and the rest of that save is kept. A cloned voice is the exception: the older page still has to be reloaded before it can save. While a book catches up after a delete, the page now says so, and tells you if the book can't be read. (#6891)
+- **A voice you delete from My voices no longer comes back when a page you opened earlier saves the cast or a character.** The character stays without it, or keeps the voice you gave it since, and the rest of that save is kept. If you save the character from that page, it tells you the voice was deleted. A cloned voice is the exception: the older page still has to be reloaded before it can save. While a book catches up after a delete, the page now says so, and tells you if the book can't be read. (#6891)
 - **A re-parse or “Replace manuscript” that fails now finishes its other work before you can rename or delete the book.** A rename made right away could leave the old folder behind, with the book's saved voices in it. (#7021)
 - **In Spanish, German and French books, a line said to someone is less often read in that person’s voice.** After “he said to Anna:”, the next line could go to Anna instead of the one speaking. Analyse a book again to get this. (#6902)
 - **A change made just after merging two characters is no longer lost if the first try to save it fails.** Castwright tried again, then said the book had been changed elsewhere, though nothing else had changed it. (#6911)

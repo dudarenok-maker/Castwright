@@ -3690,7 +3690,22 @@ paths:
                         characterId: { type: string }
                         reason: { type: string }
         '404':
-          description: No character with that voiceId exists in any confirmed cast
+          description: >-
+            No character with that voiceId exists in any confirmed cast, or the
+            open book's row now has another voice.
+            Or (#6891) `{ error, code: voice_deleted }`: a `qwen-<id>` name with
+            no My voices entry and no voice file, on a row it does not already
+            belong to. Nothing was written.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+                  code:
+                    type: string
+                    enum: [voice_deleted]
         '409':
           description: >-
             Refused entirely — a consented cloned voice exists on this

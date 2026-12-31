@@ -51,6 +51,9 @@ beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'castwright-override-book-op-'));
   process.env.WORKSPACE_DIR = root;
   const { voicesRouter } = await import('./voices.js');
+  /* The designed voice the saves name (#6891). */
+  mkdirSync(join(root, 'voices', 'qwen'), { recursive: true });
+  writeFileSync(join(root, 'voices', 'qwen', 'qwen-u3.pt'), 'PT');
   app = express();
   app.use(express.json());
   app.use('/api/voices', voicesRouter);

@@ -2526,6 +2526,17 @@ export function ProfileDrawer({
                       );
                       return;
                     }
+                    /* #6891 — the voice this drawer still showed is gone. */
+                    if ((err as { code?: string } | null)?.code === 'voice_deleted') {
+                      dispatch(
+                        notificationsActions.pushToast({
+                          kind: 'error',
+                          message: `The voice of ${character.name} was deleted, so it was not saved. Your other changes were saved.`,
+                          dedupeKey: `series-voice-override-${character.id}`,
+                        }),
+                      );
+                      return;
+                    }
                     if (ownRowOnly) {
                       dispatch(
                         notificationsActions.pushToast({

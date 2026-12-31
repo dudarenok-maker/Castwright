@@ -7952,6 +7952,17 @@ describe('Layout — the wait after a delete from My voices', () => {
     return { store, open, yes };
   }
 
+  it('gives no such notice for a 404 of a book that is not held', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    getBookStateMock.mockResolvedValue(null);
+    const store = makeStore([persistenceMiddleware]);
+    act(() => { store.dispatch(uiActions.openBook({ id: 'b1', status: 'complete' })); });
+    renderLayoutAt(store, 'b1');
+    await waitFor(() => expect(getBookStateMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+    expect(store.getState().notifications.toasts.map((t) => t.message)).not.toContain(UNREADABLE);
+  });
+
   it('says why while a yes has no answer', async () => {
     const { yes } = await openBook();
     deleteVoiceLibraryMock.mockReturnValue(new Promise(() => {}));

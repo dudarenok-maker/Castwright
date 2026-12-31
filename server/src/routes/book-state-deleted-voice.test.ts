@@ -84,6 +84,7 @@ let app: Express;
 let bookId: string;
 let castPath: string;
 let ptPath: (name: string) => string;
+let xttsPath: (name: string) => string;
 let writeEntry: (uuid: string) => Promise<void>;
 let entryPath: (uuid: string) => string;
 
@@ -99,10 +100,12 @@ beforeEach(async () => {
   const { voiceLibraryRouter } = await import('./voice-library.js');
   const paths = await import('../workspace/paths.js');
   const library = await import('../workspace/voice-library.js');
+  const { voicesRouter } = await import('./voices.js');
   bookId = paths.makeBookId(AUTHOR, 'Standalones', TITLE);
   const bookDir = join(root, 'books', AUTHOR, 'Standalones', TITLE);
   castPath = paths.castJsonPath(bookDir);
   ptPath = paths.qwenVoicePtPath;
+  xttsPath = paths.xttsVoiceLatentsPath;
   entryPath = library.entryDir;
   writeEntry = async (voiceUuid) => {
     await library.writeEntry({
@@ -142,6 +145,7 @@ beforeEach(async () => {
   app.use(express.json());
   app.use('/api/books', bookStateRouter);
   app.use('/api/voice-library', voiceLibraryRouter);
+  app.use('/api/voices', voicesRouter);
 });
 
 afterEach(() => {
@@ -161,9 +165,9 @@ const save = (...characters: Row[]) =>
 const page = async (): Promise<Row[]> =>
   (await request(app).get(`/api/books/${bookId}/state`)).body.cast.characters;
 
-async function assign(characterId: string) {
+async function assign(characterId: string, uuid = 'lib-1') {
   const res = await request(app)
-    .post('/api/voice-library/lib-1/assign')
+    .post(`/api/voice-library/${uuid}/assign`)
     .send({ bookId, characterId });
   expect(res.body).not.toHaveProperty('error');
   expect(res.status).toBe(200);
@@ -193,6 +197,33 @@ async function staleSave(ids: string[], extra: Record<string, unknown> = {}, moo
   expect(old.map((c) => c.overrideTtsVoices?.qwen?.libraryUuid)).toEqual(ids.map(() => 'lib-1'));
   await deleteVoice();
   return save(...old.map((c) => ({ ...c, role: 'major' })));
+}
+/** The PUT the profile drawer's Save sends before the cast save. */
+const override = (
+  engine: string,
+  name: string,
+  extra: Record<string, unknown> = { scope: 'series', bookId, characterId: 'wren' },
+) =>
+  request(app)
+    .put('/api/voices/wren/override')
+    .send({ override: { engine, name }, ...extra });
+/** Assign, open the old page, delete. */
+async function oldPageOfADeletedVoice(): Promise<Row[]> {
+  await writeEntry('lib-1');
+  writePt('qwen-lib-1');
+  writeCast(row('wren'), row('bob'));
+  await assign('wren');
+  const old = await page();
+  await deleteVoice();
+  return old;
+}
+/** The old page saves a change to Bob only. */
+async function saveBobOnly(old: Row[]) {
+  const res = await save(...old.map((c) => (c.id === 'bob' ? { ...c, role: 'major' } : c)));
+  expect(res.body).not.toHaveProperty('error');
+  expect(res.status).toBe(200);
+  expect(disk().find((c) => c.id === 'bob')!.role).toBe('major');
+  return disk().find((c) => c.id === 'wren')!;
 }
 function expectVoiceless(res: request.Response, ids: string[]) {
   expect(res.body).not.toHaveProperty('error');
@@ -314,6 +345,211 @@ describe('a voice that may still exist is saved as sent', () => {
   });
 });
 
+describe('a voice given after the delete survives a save from the old page', () => {
+  it.each([
+    ['kokoro', 'af_heart'],
+    ['coqui', 'Ana Florence'],
+    ['gemini', 'Kore'],
+  ])('%s catalogue voice', async (engine, name) => {
+    const old = await oldPageOfADeletedVoice();
+    expect((await override(engine, name)).body).not.toHaveProperty('error');
+    const wren = await saveBobOnly(old);
+    expect(wren.ttsEngine).toBe(engine);
+    expect(wren.overrideTtsVoices).toEqual({ [engine]: { name } });
+  });
+
+  it('another My voice', async () => {
+    const old = await oldPageOfADeletedVoice();
+    await writeEntry('lib-2');
+    writePt('qwen-lib-2');
+    await assign('wren', 'lib-2');
+    const before = disk().find((c) => c.id === 'wren')!;
+    const wren = await saveBobOnly(old);
+    expect(wren.ttsEngine).toBe(before.ttsEngine);
+    expect(wren.overrideTtsVoices).toEqual(before.overrideTtsVoices);
+    expect(wren.overrideTtsVoices?.qwen?.libraryUuid).toBe('lib-2');
+  });
+
+  it('a new design', async () => {
+    const old = await oldPageOfADeletedVoice();
+    writePt('qwen-new');
+    const designed = { voiceUuid: 'new', overrideTtsVoices: { qwen: { name: 'qwen-new' } } };
+    writeCast(...disk().map((c) => (c.id === 'wren' ? { ...c, ...designed } : c)));
+    expect(await saveBobOnly(old)).toMatchObject(designed);
+  });
+
+  it('keeps Kokoro as the engine when a design came before it', async () => {
+    const old = await oldPageOfADeletedVoice();
+    writePt('qwen-new');
+    const overrideTtsVoices = { qwen: { name: 'qwen-new' }, kokoro: { name: 'af_heart' } };
+    const given = { voiceUuid: 'new', ttsEngine: 'kokoro', overrideTtsVoices };
+    writeCast(...disk().map((c) => (c.id === 'wren' ? { ...c, ...given } : c)));
+    expect(await saveBobOnly(old)).toMatchObject(given);
+  });
+
+  it('keeps a Kokoro voice picked in the old page itself', async () => {
+    const old = await oldPageOfADeletedVoice();
+    const picked = { kokoro: { name: 'af_bella' } };
+    const res = await save(
+      ...old.map((c) =>
+        c.id === 'wren'
+          ? { ...c, ttsEngine: 'kokoro', overrideTtsVoices: { ...c.overrideTtsVoices, ...picked } }
+          : c,
+      ),
+    );
+    expect(res.status).toBe(200);
+    const wren = disk().find((c) => c.id === 'wren')!;
+    expect(wren.ttsEngine).toBe('kokoro');
+    expect(wren.overrideTtsVoices).toEqual(picked);
+  });
+
+  it('does not bring back a slot the page removed, on a row with nothing to drop', async () => {
+    const kokoro = { name: 'af_heart' };
+    writeCast(row('wren', { overrideTtsVoices: { kokoro, gemini: { name: 'Kore' } } }));
+    expect((await save(row('wren', { overrideTtsVoices: { kokoro } }))).status).toBe(200);
+    expect(disk()[0].overrideTtsVoices).toEqual({ kokoro });
+  });
+});
+
+describe('a save drops only what was deleted', () => {
+  const coqui = { name: 'Ana Florence' };
+
+  it('keeps a Coqui catalogue slot on a row whose new voiceUuid is gone', async () => {
+    writeCast(row('wren'));
+    const res = await save(named({ overrideTtsVoices: { qwen: { name: 'qwen-gone' }, coqui } }));
+    expect(res.status).toBe(200);
+    expect(disk()[0].overrideTtsVoices).toEqual({ coqui });
+  });
+
+  it('keeps the engine of a row that is not on disk yet', async () => {
+    const res = await save(row('wren', { overrideTtsVoices: { qwen: libSlot('qwen') } }));
+    expect(res.status).toBe(200);
+    expect(disk()[0].ttsEngine).toBe('qwen');
+    expect(disk()[0].overrideTtsVoices).toEqual({});
+  });
+
+  it('keeps a voiceUuid no path can be built from', async () => {
+    writeCast(row('wren'));
+    expect((await save(named({ voiceUuid: '..' }))).status).toBe(200);
+    expect(disk()[0].voiceUuid).toBe('..');
+  });
+
+  it('keeps a voiceUuid that has only its Coqui voice file', async () => {
+    const xtts = xttsPath('xtts-gone');
+    mkdirSync(dirname(xtts), { recursive: true });
+    writeFileSync(xtts, 'VOICE');
+    writeCast(row('wren'));
+    expect((await save(named())).status).toBe(200);
+    expect(disk()[0].voiceUuid).toBe('gone');
+  });
+});
+
+describe("the drawer's Save on an old page (PUT /override)", () => {
+  async function expectNotWritten(res: request.Response, before: string) {
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('voice_deleted');
+    expect(res.body.error).toBe('That voice was deleted, so it was not saved.');
+    expect(readFileSync(castPath, 'utf8')).toBe(before);
+  }
+
+  it.each([
+    ['series', () => ({ scope: 'series', bookId, characterId: 'wren' })],
+    ['book', () => ({ scope: 'book', bookId })],
+    ['workspace, no book named', () => ({})],
+  ])('writes nothing for a deleted voice (scope %s)', async (_name, extra) => {
+    await oldPageOfADeletedVoice();
+    const before = readFileSync(castPath, 'utf8');
+    await expectNotWritten(await override('qwen', 'qwen-lib-1', extra()), before);
+  });
+
+  it('leaves the character voiceless when the cast save comes first', async () => {
+    const old = await oldPageOfADeletedVoice();
+    await saveBobOnly(old);
+    const before = readFileSync(castPath, 'utf8');
+    await expectNotWritten(await override('qwen', 'qwen-lib-1'), before);
+  });
+
+  /** A second confirmed book beside the fixture's; returns its id and cast path. */
+  async function otherBook(series: string, title: string, rows: Row[]) {
+    const paths = await import('../workspace/paths.js');
+    const state = JSON.parse(readFileSync(join(dirname(castPath), 'state.json'), 'utf8'));
+    const dir = join(root, 'books', AUTHOR, series, title);
+    const id = paths.makeBookId(AUTHOR, series, title);
+    mkdirSync(dirname(paths.castJsonPath(dir)), { recursive: true });
+    writeFileSync(
+      paths.stateJsonPath(dir),
+      JSON.stringify({
+        ...state,
+        bookId: id,
+        title,
+        series,
+        isStandalone: series === 'Standalones',
+      }),
+    );
+    writeFileSync(paths.castJsonPath(dir), JSON.stringify({ characters: rows }));
+    return { id, cast: paths.castJsonPath(dir) };
+  }
+
+  it('writes nothing on a series mate either', async () => {
+    const home = await otherBook('Saga', 'Home', [row('wren')]);
+    const mate = await otherBook('Saga', 'Mate', [row('wren')]);
+    const read = () => [home, mate].map((b) => readFileSync(b.cast, 'utf8'));
+    const before = read();
+    const res = await override('qwen', 'qwen-lib-1', {
+      scope: 'series',
+      bookId: home.id,
+      characterId: 'wren',
+    });
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('voice_deleted');
+    expect(read()).toEqual(before);
+  });
+
+  it('answers with success when the name is the own key of one row and not of another', async () => {
+    writeCast(row('wren'));
+    const mate = await otherBook('Standalones', 'Mate', [row('wren', { voiceUuid: 'u-mate' })]);
+    const before = readFileSync(mate.cast, 'utf8');
+    const res = await override('qwen', 'qwen-wren', {});
+    expect(res.status).toBe(204);
+    expect(disk()[0].overrideTtsVoices?.qwen?.name).toBe('qwen-wren');
+    expect(readFileSync(mate.cast, 'utf8')).toBe(before);
+  });
+
+  async function expectWritten(name: string) {
+    const res = await override('qwen', name);
+    expect(res.body).not.toHaveProperty('error');
+    expect(res.status).toBe(204);
+    expect(disk()[0].overrideTtsVoices?.qwen?.name).toBe(name);
+  }
+
+  it('writes a voice that has only its My voices entry', async () => {
+    await writeEntry('lib-1');
+    writeCast(row('wren'));
+    await expectWritten('qwen-lib-1');
+  });
+
+  it.each([
+    ['only its voice file', () => {}],
+    ['a file hidden for the first look only', () => void (fsFault.hidden = 'qwen-other.pt')],
+    ['a file locked by another program', () => void (fsFault.locked = 'qwen-other.pt')],
+  ])('writes a voice with %s', async (_name, fault) => {
+    writePt('qwen-other');
+    writeCast(row('wren'));
+    fault();
+    await expectWritten('qwen-other');
+  });
+
+  it("writes the row's own key with no file and no entry", async () => {
+    writeCast(row('wren'));
+    await expectWritten('qwen-wren');
+  });
+
+  it('writes the name the row already has, with no file and no entry', async () => {
+    writeCast(row('wren', { overrideTtsVoices: { qwen: { name: 'qwen-Old Wren' } } }));
+    await expectWritten('qwen-Old Wren');
+  });
+});
+
 /* The suite shortens the wait before the second look; these run it as production does. */
 describe('a voice out of sight for 75 ms', () => {
   const holder = globalThis as { castwrightDeletedVoiceRecheckMs?: number };
@@ -323,9 +559,11 @@ describe('a voice out of sight for 75 ms', () => {
     delete holder.castwrightDeletedVoiceRecheckMs;
     vi.resetModules();
     const { bookStateRouter } = await import('./book-state.js');
+    const { voicesRouter } = await import('./voices.js');
     app = express();
     app.use(express.json());
     app.use('/api/books', bookStateRouter);
+    app.use('/api/voices', voicesRouter);
   });
   afterEach(async () => {
     await fsFault.back;
@@ -340,6 +578,15 @@ describe('a voice out of sight for 75 ms', () => {
     expect(fsFault.away).toBe('');
     expect(disk()[0].voiceUuid).toBe('gone');
     expect(disk()[0].overrideTtsVoices).toEqual({ qwen: { name: 'qwen-gone' } });
+  });
+
+  it('writes an override whose voice file is renamed away', async () => {
+    writePt('qwen-other');
+    writeCast(row('wren'));
+    fsFault.away = ptPath('qwen-other');
+    expect((await override('qwen', 'qwen-other')).status).toBe(204);
+    expect(fsFault.away).toBe('');
+    expect(disk()[0].overrideTtsVoices?.qwen?.name).toBe('qwen-other');
   });
 
   it('still refuses a libraryUuid slot whose entry folder is renamed away', async () => {
