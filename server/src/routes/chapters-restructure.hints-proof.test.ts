@@ -495,11 +495,15 @@ describe('exclude/include on a parse book whose count/id fails', () => {
     ['rename', 'chapters/2/rename', { title: 'A New Name' }, 'A New Name'],
     ['refresh-titles', 'chapters/refresh-titles', {}, undefined],
   ])('%s on same-count, non-positional ids: 200, no hints file (#3953)', async (_name, path, body, title) => {
-    seedState([
-      { id: 1, title: 'Harbour Lights' },
-      { id: 2, title: 'The Lighthouse' },
-      { id: 4, title: 'Storm Season' },
-    ]);
+    /* No edits file, so unconfirmed: a confirmed book without one is refused (#6912). */
+    seedState(
+      [
+        { id: 1, title: 'Harbour Lights' },
+        { id: 2, title: 'The Lighthouse' },
+        { id: 4, title: 'Storm Season' },
+      ],
+      { castConfirmed: false },
+    );
     const res = await post(path, body);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(existsSync(hintsPath())).toBe(false);
