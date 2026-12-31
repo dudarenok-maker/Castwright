@@ -1348,8 +1348,9 @@ export interface paths {
          *     An entry with `origin: "user"` (written by the not-linked-to route) is
          *     kept, as is one with no origin (a legacy entry or another writer's,
          *     treated as user-made).
-         *     When the history file cannot
-         *     be read the record is skipped (the edges and the removal still apply).
+         *     When the history file is damaged the record is skipped (the edges and
+         *     the removal still apply). When it is busy, twice, nothing is written
+         *     and the suggestion stays (500, try again) (#6862).
          *     Does NOT perform any merge.
          */
         post: operations["dismissCastMergeSuggestion"];
@@ -11311,7 +11312,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The dismissal could not be written; the body carries a curated sentence with no filesystem path */
+            /** @description The dismissal could not be written, or was refused because the merge history is busy; the body carries a curated sentence with no filesystem path */
             500: {
                 headers: {
                     [name: string]: unknown;
