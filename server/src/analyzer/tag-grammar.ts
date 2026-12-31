@@ -35,6 +35,15 @@ export interface TagGrammar {
   nameParticle?: string;
   /** A title or the verb right before the particle makes it part of the name. */
   particleAfterTitleOrVerb?: boolean;
+  /** Words and forms of address that, behind an article and before the particle,
+      describe the name (`el bueno de Diego`): the particle is then no word for "to".
+      No kinship words: `la madre de Ana` is not Ana. */
+  describingWords?: readonly string[];
+  /** The articles that open such a description. */
+  articles?: readonly string[];
+  /** The particle between a first name and a surname belongs to the name where the two
+      are a cast name without it (`Karl von Weber` for `Karl Weber`). */
+  particleInSurname?: boolean;
 }
 
 // Curated, inclusion-biased (a missing verb silently drops a real speaker; an
@@ -103,6 +112,13 @@ const ES_BETWEEN_WORDS = [
   'hermano', 'hermana', 'fray', 'sor', 'doctor', 'doctora', 'capitán', 'viejo', 'vieja', 'joven',
   'pequeño', 'pequeña', 'pobre', 'buen', 'buena', 'querido', 'querida',
 ] as const;
+const ES_DESCRIBING_WORDS = [
+  'bueno', 'buena', 'pobre', 'tonto', 'tonta', 'bobo', 'boba', 'pícaro', 'pícara', 'bribón',
+  'bribona', 'ingenuo', 'ingenua', 'infeliz', 'necio', 'necia',
+  'señor', 'señora', 'señorita', 'don', 'doña', 'sr', 'sra',
+] as const;
+// `al` and `del` carry the article; they are also words for "to" and are read as such next.
+const ES_ARTICLES = ['el', 'la', 'los', 'las', 'un', 'una', 'al', 'del'] as const;
 const DE_ADDRESSEE_WORDS = [
   'zu', 'zum', 'zur', 'an', 'gegen', 'mit', 'von', 'vom', 'über', 'nach',
 ] as const;
@@ -135,10 +151,10 @@ const UNI_NAME = "\\p{Lu}(?:[\\p{L}’']|-(?=\\p{L}))+";
    scanning for CJK languages. */
 const TAG_GRAMMARS: Record<string, TagGrammar> = {
   en: { verbs: DIALOGUE_VERBS, orders: ['name-verb'], nameCapture: EN_NAME, flipStrategy: 'preceding' },
-  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS, addresseeWords: ES_ADDRESSEE_WORDS, betweenWords: ES_BETWEEN_WORDS, nameParticle: 'de' },
+  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS, addresseeWords: ES_ADDRESSEE_WORDS, betweenWords: ES_BETWEEN_WORDS, nameParticle: 'de', describingWords: ES_DESCRIBING_WORDS, articles: ES_ARTICLES },
   ru: { verbs: RU_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: RU_STOPWORDS },
   fr: { verbs: FR_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: FR_STOPWORDS, addresseeWords: FR_ADDRESSEE_WORDS, betweenWords: FR_BETWEEN_WORDS },
-  de: { verbs: DE_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: DE_STOPWORDS, titles: [...DE_TITLES, 'Herrn'], addresseeWords: DE_ADDRESSEE_WORDS, betweenWords: DE_BETWEEN_WORDS, nameParticle: 'von', particleAfterTitleOrVerb: true },
+  de: { verbs: DE_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: DE_STOPWORDS, titles: [...DE_TITLES, 'Herrn'], addresseeWords: DE_ADDRESSEE_WORDS, betweenWords: DE_BETWEEN_WORDS, nameParticle: 'von', particleAfterTitleOrVerb: true, particleInSurname: true },
 };
 
 /** Grammar row for a book language, or null when unmapped (caller stays gated). */
@@ -219,6 +235,8 @@ function addresseeAt(
   const has = (list: readonly string[] | undefined, word: string) =>
     !!list?.some((w) => w.toLowerCase() === word.toLowerCase());
   const lastWord = /(?<![\p{L}’'-])(\p{L}[\p{L}’'-]*)(\.?)\s+$/u;
+  const inCast = (phrase: string) =>
+    castNames.some((c) => ` ${c.toLowerCase()} `.includes(` ${phrase.toLowerCase()} `));
   let before = text.slice(Math.max(0, index - 120), index);
   let head = name;
   for (let m = lastWord.exec(before); m; m = lastWord.exec(before)) {
@@ -229,10 +247,23 @@ function addresseeAt(
       if (word.toLowerCase() !== g.nameParticle) return head;
       const phrase = text
         .slice(index - (before.length - m.index), index + name.length)
-        .toLowerCase()
         .replace(/\s+/g, ' ');
-      if (castNames.some((c) => ` ${c.toLowerCase()} `.includes(` ${phrase} `))) return null;
-      const prior = lastWord.exec(before.slice(0, m.index))?.[1];
+      if (inCast(phrase)) return null;
+      const rest = before.slice(0, m.index);
+      const priorMatch = lastWord.exec(rest);
+      const prior = priorMatch?.[1];
+      // Go on in front of a description or a first name: a word for "to" may stand there.
+      if (priorMatch && has(g.describingWords, priorMatch[1])) {
+        const upToArticle = rest.slice(0, priorMatch.index);
+        if (has(g.articles, lastWord.exec(upToArticle)?.[1] ?? '')) {
+          before = upToArticle;
+          continue;
+        }
+      }
+      if (g.particleInSurname && priorMatch && inCast(`${priorMatch[1]} ${head}`)) {
+        before = rest.slice(0, priorMatch.index);
+        continue;
+      }
       const inName = !!prior && (has(g.titles, prior) || has(g.verbs, prior));
       return g.particleAfterTitleOrVerb && inName ? null : head;
     }

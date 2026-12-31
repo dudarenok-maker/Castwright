@@ -132,3 +132,51 @@ describe('a character who is only spoken to', () => {
     expect(validateAttributionCoverage(body, cast, [], undefined, 'de').halfStateSpeakers.map((s) => s.id)).toEqual(['anton']);
   });
 });
+
+const described = [
+  { id: 'diego', name: 'Diego' },
+  { id: 'carmen', name: 'Carmen' },
+  { id: 'salas', name: 'Bruno Salas' },
+  { id: 'weber', name: 'Karl Weber' },
+  { id: 'brandt', name: 'Liese Brandt' },
+  { id: 'ana', name: 'Ana' },
+  { id: 'anton', name: 'Anton' },
+];
+
+describe('Spanish: a speaker described with de is still the speaker', () => {
+  it.each([
+    ['El bueno de Diego dijo:', 'diego'],
+    ['La buena de Carmen preguntó:', 'carmen'],
+    ['El pobre de Diego murmuró:', 'diego'],
+    ['El tonto de Diego gritó:', 'diego'],
+    ['—Y el bueno de Diego añadió:', 'diego'],
+    ['El señor de Salas dijo:', 'salas'],
+  ])('%s', (tag, id) => {
+    expect(lineAfter('es', tag, described)).toBe(id);
+  });
+
+  it.each([
+    'Entonces, dijo a la buena de Carmen:',
+    'Entonces, dijo a la señora de Salas:',
+    'A la buena de Carmen preguntó:',
+    'A la señora de Salas preguntó:',
+    'Al bueno de Diego preguntó:',
+    'La madre de Ana dijo:',
+  ])('%s', (tag) => {
+    expect(lineAfter('es', tag, described)).toBe('narrator');
+  });
+});
+
+describe('German: von inside a cast name is not a word for "to"', () => {
+  it.each([
+    ['Karl von Weber sagte:', 'weber'],
+    ['Liese von Brandt sagte:', 'brandt'],
+    ['Zu Karl von Weber sagte Anton:', 'anton'],
+  ])('%s', (tag, id) => {
+    expect(lineAfter('de', tag, described)).toBe(id);
+  });
+
+  it('Leise, sagte er zu Karl von Weber:', () => {
+    expect(lineAfter('de', 'Leise, sagte er zu Karl von Weber:', described)).toBe('narrator');
+  });
+});
