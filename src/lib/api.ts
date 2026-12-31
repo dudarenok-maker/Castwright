@@ -635,6 +635,8 @@ export interface PromoteQwenVoiceArgs {
   previewVoiceId: string;
   sampleVoiceId: string;
   modelKey: TtsModelKey;
+  /** #6886 — the My voices id of the clone the page shows on the row, which the voice replaces. */
+  replacesClone?: string;
 }
 export interface PromoteQwenVoiceResponse {
   /** The committed (stable) voiceId. */
@@ -2680,14 +2682,14 @@ async function realDesignQwenVoice(
 async function realPromoteQwenVoice(
   bookId: string,
   characterId: string,
-  { previewVoiceId, sampleVoiceId, modelKey }: PromoteQwenVoiceArgs,
+  { previewVoiceId, sampleVoiceId, modelKey, replacesClone }: PromoteQwenVoiceArgs,
 ): Promise<PromoteQwenVoiceResponse> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/promote-voice`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ previewVoiceId, sampleVoiceId, modelKey }),
+      body: JSON.stringify({ previewVoiceId, sampleVoiceId, modelKey, replacesClone }),
     },
   );
   if (!res.ok) {

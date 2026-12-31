@@ -49,3 +49,28 @@ describe('selectBuildInfo (vite.config.ts)', () => {
     expect(selectBuildInfo({ VITE_PIN_BUILD_STAMP: '0' }).version).toBe(pkgVersion);
   });
 });
+
+/* #6565 — index.html preloads the `vendor` chunk, so a library the app only
+   `await import()`s must not be swept into it by the node_modules catch-all. */
+describe('vite.config.ts chunk groups (#6565)', () => {
+  const chunkFor = (id: string): string | undefined => {
+    const cfg = (config as UserConfigFnObject)({
+      mode: 'production',
+      command: 'build',
+      isSsrBuild: false,
+      isPreview: false,
+    } as ConfigEnv) as UserConfig;
+    const output = cfg.build?.rollupOptions?.output as {
+      codeSplitting: { groups: { name: string; test: RegExp }[] };
+    };
+    return output.codeSplitting.groups.find((g) => g.test.test(id))?.name;
+  };
+
+  it('leaves html-to-image out of every group, so it stays behind its dynamic import', () => {
+    expect(chunkFor('/repo/node_modules/html-to-image/es/index.js')).toBeUndefined();
+  });
+
+  it('still sends other packages to vendor', () => {
+    expect(chunkFor('/repo/node_modules/qrcode/lib/browser.js')).toBe('vendor');
+  });
+});

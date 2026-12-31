@@ -1566,7 +1566,9 @@ export interface paths {
          * Keep a previewed design (A/B compare) as the character's voice
          * @description Moves the staged preview design onto the character's stable voice id
          *     (`server/src/routes/qwen-voice.ts`). Refused with a 409 while an
-         *     analysis (main or subset) is running for the book (#5181).
+         *     analysis (main or subset) is running for the book (#5181). A cloned
+         *     voice assigned to the character gives way to the design in the same
+         *     step, on Coqui too, and stays in My voices (#6886).
          */
         post: operations["promoteVoice"];
         delete?: never;
@@ -11793,6 +11795,8 @@ export interface operations {
                     previewVoiceId: string;
                     sampleVoiceId: string;
                     modelKey: string;
+                    /** @description #6886 — the My voices id of the clone that the page shows on the character. Absent when it shows none. */
+                    replacesClone?: string;
                 };
             };
         };
@@ -11824,8 +11828,9 @@ export interface operations {
                 content?: never;
             };
             /**
-             * @description An analysis (main or subset) is running for the book (#5181), or
-             *     no staged preview voice exists to promote.
+             * @description An analysis (main or subset) is running for the book (#5181), no
+             *     staged preview voice exists to promote, or the character holds
+             *     another cloned voice than `replacesClone` names (#6886).
              */
             409: {
                 headers: {

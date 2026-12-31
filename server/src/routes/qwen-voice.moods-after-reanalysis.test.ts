@@ -1,7 +1,7 @@
 /* #6712 -- Re-parse and Start fresh keep a character's voice and moods and take the confirmation
    away. A mood designed for her before Confirm leaves the others, also when her voice once left a
    copy behind for a broken book. Driven through the real design, approve and re-parse routes and
-   the real analysis job; `qwen-voice.revoice-window.test.ts` covers the cases around it. */
+   the real analysis job; the `qwen-voice.revoice-window*.test.ts` files cover the cases around it. */
 import { describe, it, expect, vi, afterAll, afterEach, beforeEach } from 'vitest';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
