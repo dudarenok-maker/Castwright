@@ -1875,6 +1875,16 @@ describe('a book whose files are hidden together (#6795)', () => {
     expect(readPt(KEY)).toBe('WREN-VOICE');
   });
 
+  /* #7030 -- the library lists a Kindle book, so it counts as an EPUB does. */
+  it.each(WAYS)('%s names such a Kindle book of the same series', async (way) => {
+    shared();
+    const book = strip('the same series', 'manuscript.mobi');
+    const res = await act(way);
+    expect(res.status).toBe(500);
+    expect(res.body.error).toContain(`: the book "${book}" could not be read`);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+  });
+
   /* Nobody can tell it from a book lost for good, which would stop voice work in every series. */
   it.each(WAYS.flatMap((way) => (['another series', 'another author'] as const).map((where) => [way, where] as const)))(
     '%s is not stopped by such a book of %s',
@@ -1929,15 +1939,12 @@ describe('a book whose files are hidden together (#6795)', () => {
   });
 
   /* The library lists no folder by these alone, so nobody could delete it there. */
-  it.each(WAYS.flatMap((way) => ['manuscript.mobi', 'manuscript.txt.bak'].map((file) => [way, file] as const)))(
-    '%s is not stopped by such a folder with only a %s',
-    async (way, file) => {
-      shared();
-      strip('the same series', file);
-      const res = await act(way);
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-    },
-  );
+  it.each(WAYS)('%s is not stopped by such a folder with only a manuscript.txt.bak', async (way) => {
+    shared();
+    strip('the same series', 'manuscript.txt.bak');
+    const res = await act(way);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  });
 
   /* The refusal says: re-parse; if that is not possible, delete in the library, or move the folder. */
   const DAMAGE: Record<string, [number, (audiobook: string) => void]> = {

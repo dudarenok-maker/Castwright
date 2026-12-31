@@ -2,13 +2,24 @@
    has to know those names, or the book is no book: orphaned while its state.json
    is there, and gone from the library (with its files on disk) once it is not. */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { buildMinimalMobi } from '../test-utils/minimal-mobi.js';
+
+/* There is no azw3 fixture, and its reader rejects the built .mobi one: parse those bytes under
+   the .mobi name. The route is given the .azw3 name. */
+vi.mock('../parsers/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../parsers/index.js')>();
+  return {
+    ...actual,
+    parseManuscript: (input: Parameters<typeof actual.parseManuscript>[0]) =>
+      actual.parseManuscript({ ...input, fileName: input.fileName?.replace(/\.azw3$/, '.mobi') }),
+  };
+});
 
 let workspaceRoot: string;
 let app: Express;
@@ -49,11 +60,20 @@ const UPLOADS: Array<[string, () => Buffer, string]> = [
 ];
 
 async function importBook(fileName: string, bytes: Buffer, title: string): Promise<string> {
-  const parsed = await request(app).post('/api/import').attach('file', bytes, { filename: fileName });
+  const parsed = await request(app)
+    .post('/api/import')
+    .attach('file', bytes, { filename: fileName });
   expect(parsed.status).toBe(200);
   const made = await request(app)
     .post('/api/books')
-    .send({ tempId: parsed.body.tempId, author: 'A', series: 'S', title, seriesPosition: 1, isStandalone: false });
+    .send({
+      tempId: parsed.body.tempId,
+      author: 'A',
+      series: 'S',
+      title,
+      seriesPosition: 1,
+      isStandalone: false,
+    });
   expect(made.status).toBe(201);
   return made.body.paths.bookDir as string;
 }
@@ -65,12 +85,15 @@ async function importKindle(ext: string, title: string): Promise<string> {
 }
 
 describe('#7030 — the scan knows every name the importer writes', () => {
-  it.each(UPLOADS)('%s is stored under a name the scan reads as a manuscript', async (name, bytes, stored) => {
-    const dir = await importBook(name, bytes(), `Listed ${name.replace('.', ' ')}`);
+  it.each(UPLOADS)(
+    '%s is stored under a name the scan reads as a manuscript',
+    async (name, bytes, stored) => {
+      const dir = await importBook(name, bytes(), `Listed ${name.replace('.', ' ')}`);
 
-    expect(readdirSync(dir)).toContain(stored);
-    expect(scan.findManuscriptFile(dir)).toBe(stored);
-  });
+      expect(readdirSync(dir)).toContain(stored);
+      expect(scan.findManuscriptFile(dir)).toBe(stored);
+    },
+  );
 
   it.each(['mobi', 'azw3'])('a healthy %s book is not orphaned', async (ext) => {
     const title = `Healthy ${ext}`;
@@ -94,6 +117,46 @@ describe('#7030 — the scan knows every name the importer writes', () => {
 
       expect(res.status).toBe(204);
       expect(existsSync(dir)).toBe(false);
+    },
+  );
+
+  /* The state is gone after an earlier delete could not remove everything; the library still
+     holds the row's id. The answer must not be 204 over files that stay. */
+  it.each(['mobi', 'azw3'])(
+    'a second delete of a half-deleted %s book removes its files',
+    async (ext) => {
+      const title = `Half ${ext}`;
+      const dir = await importKindle(ext, title);
+      const bookId = (await listed(title))!.bookId;
+      rmSync(join(dir, '.audiobook'), {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+
+      const res = await request(app).delete(`/api/books/${encodeURIComponent(bookId)}`);
+
+      expect(res.status).toBe(204);
+      expect(existsSync(dir)).toBe(false);
+    },
+  );
+
+  /* A later re-parse picks the reader by this name (parsers/mobi.ts). */
+  it.each(['azw3', 'mobi'])(
+    'replacing a manuscript with a .%s file keeps that extension',
+    async (ext) => {
+      const dir = await importBook('seed.txt', text(), `Replaced ${ext}`);
+      const bookId = (await listed(`Replaced ${ext}`))!.bookId;
+
+      const res = await request(app)
+        .post(`/api/books/${encodeURIComponent(bookId)}/replace-manuscript`)
+        .attach('file', mobi(), { filename: `new.${ext}` });
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(readdirSync(dir).filter((f) => f.startsWith('manuscript.'))).toEqual([
+        `manuscript.${ext}`,
+      ]);
     },
   );
 });

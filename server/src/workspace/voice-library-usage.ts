@@ -20,6 +20,7 @@ import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError
 import { OR_DELETE_IF_IMPORTED, REPLACE_DAMAGED_BOOK } from '../routes/failure-remediations.js';
 import { SavedVoicesDamagedError } from './saved-voices.js';
 import { readHeldCast } from './voice-uuid-fork.js';
+import { castLeftProof, hadCast } from './had-cast.js';
 import { hasSlot, withoutDeadSlots, withoutQwenSlot } from './borrowed-voice-link.js';
 import { ABSENT_RECHECK_MS } from './rename-optional.js';
 import { markDuplicateBookIds, newWalkTrack, refuseIfMoveHidAnyBook, type WalkTrack } from './move-relist.js';
@@ -84,7 +85,8 @@ async function readState(bookDir: string): Promise<BookStateJson | null> {
 
 /* A book's rows, from the file they are in now (`readHeldCast`). A file that cannot
    be read is never empty: it throws `BookUnreadableError`. So does a confirmed book
-   with no cast.json, which had characters (#6665). */
+   with no cast.json that had one (#6665, had-cast.ts): one from an old backup never
+   did (#7027). A waiting file beside it there is an old one and says nothing. */
 async function readRows(bookDir: string, state: BookStateJson, recheck = true) {
   let held: Awaited<ReturnType<typeof readHeldCast<CastJson>>>;
   try {
@@ -93,7 +95,13 @@ async function readRows(bookDir: string, state: BookStateJson, recheck = true) {
     const why = e instanceof SavedVoicesDamagedError ? 'waiting' : isBadJson(e) ? 'cast' : 'busy';
     throw new BookUnreadableError(why, bookDir, state.title, e);
   }
-  if (held.cast ? !Array.isArray(held.cast.characters) : state.castConfirmed) {
+  if (state.castConfirmed && held.waiting && held.absent) {
+    assertBookDirStillThere(bookDir);
+    throw new BookUnreadableError('busy', bookDir, state.title);
+  }
+  const lost =
+    !held.cast && state.castConfirmed && (await (recheck ? hadCast : castLeftProof)(bookDir));
+  if (held.cast ? !Array.isArray(held.cast.characters) : lost) {
     assertBookDirStillThere(bookDir);
     throw new BookUnreadableError(held.cast ? 'cast' : 'missing', bookDir, state.title);
   }

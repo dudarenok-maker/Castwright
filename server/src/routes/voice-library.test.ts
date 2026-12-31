@@ -2034,12 +2034,65 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       await seedFullVoiceArtifacts('no-cast');
       const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
       rmSync(paths.castJsonPath(book));
+      writeFileSync(join(book, '.audiobook', 'cast-id-history.json'), '{}');
 
       await refused(await request(app).delete('/api/voice-library/no-cast'), 'no-cast', MISSING);
 
       unconfirm(book);
       expect((await request(app).delete('/api/voice-library/no-cast')).body).toEqual({ deleted: true });
     });
+
+    /* #7027 -- a backup made by 1.18.0 brings in a confirmed book with no cast.json and no
+       analysed lines, only the chapters' audio. It never had characters here. */
+    it.each([
+      ['nothing else', {}],
+      ['its segments and an empty list of lines', {
+        'audio/01-one.segments.json': '{}',
+        '.audiobook/manuscript-edits.json': '{"sentences":[]}',
+      }],
+    ] as const)('a confirmed book from an old backup, with %s, has no users', async (_what, files) => {
+      await seedFullVoiceArtifacts('old-backup');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      rmSync(paths.castJsonPath(book));
+      mkdirSync(join(book, 'audio'), { recursive: true });
+      for (const [name, bytes] of Object.entries(files)) writeFileSync(join(book, name), bytes);
+
+      expect((await request(app).delete('/api/voice-library/old-backup')).body).toEqual({ deleted: true });
+    });
+
+    it.each([
+      ['analysed lines', 'manuscript-edits.json', '{"sentences":[{}]}'],
+      ['a damaged list of lines', 'manuscript-edits.json', '{"sentences":['],
+      ['an empty waiting file', 'cast-reuse-carryover.json', '{"characters":[]}'],
+    ])('a confirmed book with no cast.json but %s refuses', async (_what, name, bytes) => {
+      await seedFullVoiceArtifacts('proof');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      rmSync(paths.castJsonPath(book));
+      writeFileSync(join(book, '.audiobook', name), bytes);
+
+      await refused(await request(app).delete('/api/voice-library/proof'), 'proof', MISSING);
+    });
+
+    /* #7027 -- a re-parse writes the waiting file and the next analysis leaves it there. In a
+       confirmed book it is an old one: the voices are in the cast.json that cannot be seen. */
+    it.each([
+      ['does not name', [{ id: 'wren', name: 'Wren' }]],
+      ['names', [onLibraryVoice('wren', 'Wren', 'old-file')]],
+    ])(
+      'a hidden cast.json beside an old waiting file that %s the voice refuses the delete',
+      async (_what, carried) => {
+        const artifacts = await seedFullVoiceArtifacts('old-file');
+        const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', [
+          onLibraryVoice('wren', 'Wren', 'old-file'),
+        ]);
+        writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: carried }));
+        renameSync(paths.castJsonPath(book), `${paths.castJsonPath(book)}.away`);
+
+        await refused(await request(app).delete('/api/voice-library/old-file'), 'old-file', BUSY);
+        expect(existsSync(artifacts.ptPath)).toBe(true);
+        expect(waitingRows(book)).toEqual(carried);
+      },
+    );
 
     it('a cast.json or state.json hidden at the first look is read at the second', async () => {
       await seedFullVoiceArtifacts('hidden');

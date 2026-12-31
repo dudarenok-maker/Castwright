@@ -129,7 +129,7 @@ async function readBookIdentity(
    analysed, so both are hidden, not one never written. No import writes any of the files below the
    manuscript into a folder that has neither (a sample load copies cast.json before them).
    Without a manuscript the library lists, the folder is what a delete left when it could not remove
-   an open file, or a Kindle book: it is not in the library, so nobody could delete it there. */
+   an open file: it is not in the library, so nobody could delete it there. */
 const wasAnalysed = (dir: string): boolean =>
   !!findManuscriptFile(dir) &&
   (existsSync(manuscriptEditsJsonPath(dir)) ||
