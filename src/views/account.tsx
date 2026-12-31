@@ -608,7 +608,7 @@ export function AccountView() {
 /* #7018 — a snapshot whose manuscript id is not the book's current one. */
 const OTHER_IMPORT_MARK = 'from a different import of this book';
 const OTHER_IMPORT_QUESTION =
-  "This snapshot is from a different import of this book. Restoring it replaces this book's chapters and details with that import's, and the book may need a new analysis. Restore it?";
+  "This snapshot is from a different import of this book. Restoring it replaces this book's chapters and details with that import's. The cast, the audio and the manuscript file stay as they are now, so the book may stop matching its manuscript. Restore it?";
 
 /* srv-2 — Restore-from-backup picker. Picks a book from the library,
    lists its on-disk snapshots, and offers "Back up now" + per-snapshot
@@ -624,27 +624,36 @@ function BackupRestoreSection() {
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   /* The marked snapshot the dialog is asking about. */
-  const [asking, setAsking] = useState<string | null>(null);
+  const [asking, setAsking] = useState<{ bookId: string; file: string } | null>(null);
+  /* #7018 — nothing that answers for another book is shown: every book's swept snapshot has
+     the same file name, so a row under the wrong book would still restore, unmarked. */
+  const picked = useRef('');
+  const latestRead = useRef(0);
 
   const loadSnapshots = async (id: string) => {
+    if (id !== picked.current) return;
+    const read = ++latestRead.current;
     if (!id) {
       setSnapshots([]);
       return;
     }
     setLoading(true);
-    setError(null);
     try {
-      setSnapshots(await api.listBookBackups(id));
+      const list = await api.listBookBackups(id);
+      if (read === latestRead.current) setSnapshots(list);
     } catch (e) {
+      if (read !== latestRead.current) return;
       setError((e as Error).message);
       setSnapshots([]);
     } finally {
-      setLoading(false);
+      if (read === latestRead.current) setLoading(false);
     }
   };
 
   const onPickBook = (id: string) => {
+    picked.current = id;
     setBookId(id);
+    setAsking(null);
     setStatus(null);
     setError(null);
     void loadSnapshots(id);
@@ -657,10 +666,10 @@ function BackupRestoreSection() {
     setError(null);
     try {
       await api.backupBookNow(bookId);
-      setStatus('Backup created.');
+      if (picked.current === bookId) setStatus('Backup created.');
       await loadSnapshots(bookId);
     } catch (e) {
-      setError((e as Error).message);
+      if (picked.current === bookId) setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -669,7 +678,7 @@ function BackupRestoreSection() {
   const onRestore = (s: BackupSnapshot) => {
     if (!bookId) return;
     if (s.otherImport) {
-      setAsking(s.file);
+      setAsking({ bookId, file: s.file });
       return;
     }
     if (
@@ -678,26 +687,27 @@ function BackupRestoreSection() {
       )
     )
       return;
-    void restore(s.file);
+    void restore(bookId, s.file);
   };
 
-  const restore = async (file: string) => {
+  const restore = async (id: string, file: string) => {
     setBusy(true);
     setStatus(null);
     setError(null);
     try {
       try {
-        await api.restoreBookBackup(bookId, file);
+        await api.restoreBookBackup(id, file);
       } finally {
         /* Plan 289 (D7) — the restore rewrites state.json behind the slices a
            kept book still holds, so its next open reads it in full. Marked on a
            rejection too: a restore that landed but lost its response has an
            unknown outcome. */
-        dispatch(bookMetaActions.markNeedsFullRead({ bookId, libraryReread: true }));
-        /* #7018 — the restore can change the book's import, and with it the marks. */
-        await loadSnapshots(bookId);
+        dispatch(bookMetaActions.markNeedsFullRead({ bookId: id, libraryReread: true }));
+        /* #7018 — the restore can change the book's import, and with it the marks. Not
+           awaited: the result is shown at once. */
+        void loadSnapshots(id);
       }
-      setStatus(`Restored from ${file}.`);
+      if (picked.current === id) setStatus(`Restored from ${file}.`);
       /* srv-2 (#424) — a restore overwrites state.json, so the library's
          cached metadata (title, cover, chapter counts) may now be stale.
          Re-hydrate from the authoritative server scan so the library view
@@ -705,7 +715,7 @@ function BackupRestoreSection() {
       const refreshed = await api.getLibrary().catch(() => null);
       if (refreshed) dispatch(libraryActions.hydrate(refreshed));
     } catch (e) {
-      setError((e as Error).message);
+      if (picked.current === id) setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -782,15 +792,15 @@ function BackupRestoreSection() {
 
       <ConfirmDialog
         open={asking !== null}
-        eyebrow={asking ?? ''}
+        eyebrow={asking?.file}
         title="Restore snapshot"
         body={OTHER_IMPORT_QUESTION}
         confirmLabel="Restore"
         variant="danger"
         onConfirm={() => {
-          const file = asking!;
+          const { bookId: id, file } = asking!;
           setAsking(null);
-          void restore(file);
+          void restore(id, file);
         }}
         onClose={() => setAsking(null)}
       />

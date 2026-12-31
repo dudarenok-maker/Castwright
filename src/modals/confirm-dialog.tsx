@@ -7,12 +7,23 @@
      - info: a single OK button. onConfirm/onClose collapse into the same
        handler so the caller doesn't have to wire both.
 
+   Keyboard (#7018): on open the focus goes to Cancel, or to the only button in
+   info mode. Escape does what Cancel does, Tab stays inside, and on close the
+   focus goes back to where it was unless the caller has moved it.
+
    Render the dialog when `open` is true. Conditional mount instead of CSS
    visibility so the backdrop event handler doesn't intercept clicks when
    closed. */
 
-import { useId, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { IconClose } from '../lib/icons';
+import { normalizeKeyEvent } from '../lib/keybindings';
 import { PrimaryButton } from '../components/primitives';
 
 export type ConfirmDialogVariant = 'default' | 'danger';
@@ -43,6 +54,20 @@ interface ConfirmDialogProps {
   onClose: () => void;
 }
 
+/* The open dialogs, oldest first: only the last one answers Escape and Tab. */
+const openPanels: HTMLElement[] = [];
+
+const TABBABLE =
+  'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/* A global Space shortcut must not take the press from a button in here, and a
+   key held down since before the dialog opened must not press one. */
+function keepKeys(e: ReactKeyboardEvent) {
+  const space = normalizeKeyEvent(e.nativeEvent) === 'Space';
+  if (space) e.stopPropagation();
+  if (e.repeat && (space || e.key === 'Enter')) e.preventDefault();
+}
+
 export function ConfirmDialog({
   open,
   eyebrow,
@@ -59,15 +84,65 @@ export function ConfirmDialog({
   onClose,
 }: ConfirmDialogProps) {
   const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const panel = panelRef.current!;
+    const opener = document.activeElement as HTMLElement | null;
+    const first = footerRef.current!.querySelector<HTMLElement>('button:not(:disabled)');
+    (first ?? panel).focus();
+    openPanels.push(panel);
+    /* Capture phase: what listens for Escape underneath must not close too. */
+    const onKey = (e: KeyboardEvent) => {
+      /* `inert` = the page lock (lib/page-lock.ts), which swallows every key. */
+      if (openPanels[openPanels.length - 1] !== panel || panel.closest('[inert]')) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRef.current();
+      } else if (e.key === 'Tab') {
+        const inside = [...panel.querySelectorAll<HTMLElement>(TABBABLE)];
+        const at = inside.indexOf(document.activeElement as HTMLElement);
+        const leaving = e.shiftKey ? at <= 0 : at === -1 || at === inside.length - 1;
+        if (!leaving) return;
+        e.preventDefault();
+        inside[e.shiftKey ? inside.length - 1 : 0]?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      openPanels.splice(openPanels.indexOf(panel), 1);
+      const now = document.activeElement;
+      if (opener?.isConnected && (!now || now === document.body || panel.contains(now))) {
+        opener.focus();
+      }
+    };
+  }, [open]);
+
   if (!open) return null;
   const isInfo = !confirmLabel;
   const isDanger = variant === 'danger';
   return (
-    <>
+    /* `contents`: no box of its own in the caller's layout. The second click of a double
+       click whose first one opened the dialog presses nothing in it. */
+    <div
+      className="contents"
+      onClickCapture={(e) => {
+        if (e.detail > 1) e.stopPropagation();
+      }}
+      onKeyDown={keepKeys}
+    >
       <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
       <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
         <div
-          className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden"
+          ref={panelRef}
+          tabIndex={-1}
+          className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden focus:outline-hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby={titleId}
@@ -103,7 +178,10 @@ export function ConfirmDialog({
             {typeof body === 'string' ? <p>{body}</p> : body}
           </div>
 
-          <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-end gap-3">
+          <div
+            ref={footerRef}
+            className="px-6 py-4 border-t border-ink/10 flex items-center justify-end gap-3"
+          >
             {!isInfo && (
               <button onClick={onClose} className="text-sm font-medium text-ink/60 hover:text-ink">
                 {cancelLabel}
@@ -135,6 +213,6 @@ export function ConfirmDialog({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }

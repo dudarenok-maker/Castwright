@@ -168,11 +168,14 @@ describe('GET /:bookId/backups — snapshots of a different import (#7018)', () 
     const texts = ['{ not json', 'null', '{}', '{"manuscriptId":""}', '{"manuscriptId":7}'];
     texts.forEach((text, i) => writeFileSync(join(dir, `20260101-00000${i}.json`), text));
     writeFileSync(join(dir, '20260101-000009.json'), '{"manuscriptId":"mns_other"}');
+    /* The oldest, so the list reads it last: every file is read, not the first few. */
+    writeFileSync(join(dir, '20251231-000000.json'), '{"manuscriptId":"mns_other"}');
 
     expect(Object.entries(await book.marks()).filter(([, marked]) => marked)).toEqual([
       ['20260101-000009.json', true],
+      ['20251231-000000.json', true],
     ]);
-    expect(Object.keys(await book.marks())).toHaveLength(texts.length + 1);
+    expect(Object.keys(await book.marks())).toHaveLength(texts.length + 2);
   });
 
   it('claims nothing when the book itself has no id', async () => {
