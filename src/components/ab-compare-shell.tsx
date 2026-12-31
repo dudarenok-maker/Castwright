@@ -24,6 +24,8 @@ interface Props {
   footerError: string | null;
   onRunAuto: () => void;
   onClose: () => void;
+  /** Shows the header's close button as disabled; `onClose` itself decides for Escape and the backdrop. */
+  closeDisabled?: boolean;
   sideA: ReactNode;
   sideB: ReactNode;
   /** Trailing footer slot (right-aligned) — e.g. a "Done" or
@@ -41,6 +43,7 @@ export function AbCompareShell({
   footerError,
   onRunAuto,
   onClose,
+  closeDisabled,
   sideA,
   sideB,
   footerEnd,
@@ -73,8 +76,9 @@ export function AbCompareShell({
               {subtitle && <p className="text-xs text-ink/60 ml-2">{subtitle}</p>}
               <button
                 onClick={onClose}
+                disabled={closeDisabled}
                 aria-label="Close"
-                className="ml-auto p-2 rounded-full hover:bg-ink/5 text-ink/60"
+                className="ml-auto p-2 rounded-full hover:bg-ink/5 text-ink/60 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <IconClose className="w-4 h-4" />
               </button>

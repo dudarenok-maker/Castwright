@@ -919,6 +919,42 @@ const drawerHandlerRow = (
 
 const newRow = (id: string) => ({ id, name: id, role: 'Supporting', color: 'peach' });
 
+/* #6886 — Wren and Moss on one clone. */
+const onClones = (h: H, book: string) => {
+  const clone = { name: 'qwen-lib1', libraryUuid: 'lib1', provenance: 'cloned' as const };
+  h.store.dispatch(
+    castActions.hydrateCharacters(
+      bookCast(book).map((c) =>
+        c.id === 'wren' || c.id === 'moss'
+          ? { ...c, ttsEngine: 'qwen' as const, overrideTtsVoices: { qwen: { ...clone } } }
+          : c,
+      ),
+    ),
+  );
+};
+
+/** Keep a new voice for Wren in the layout's drawer. */
+const keepForWren = async (h: H, book: string) => {
+  const promoted = pend('promoteQwenVoice');
+  layout(h, `/books/${book}/cast`);
+  await propsOf<DrawerProps>('ProfileDrawer');
+  const at = { bookId: book, characterId: 'wren', lastTickAt: 1 };
+  act(() => {
+    h.store.dispatch(castDesignActions.beginSingle({ ...at, name: 'Wren', mode: 'redesign' }));
+    h.store.dispatch(
+      castDesignActions.previewReady({
+        ...at,
+        previewVoiceId: 'qwen-u-kept-preview',
+        previewUrl: '/preview.mp3',
+        persona: 'a kept persona',
+      }),
+    );
+  });
+  click('voice-compare-approve');
+  await called('promoteQwenVoice');
+  await promoted({ voiceId: 'qwen-u-kept', url: '/a.mp3', voiceUuid: 'u-kept' });
+};
+
 const layoutRows: Row[] = [
   drawerHandlerRow(
     '[view] components/layout.tsx merge characters (cast)',
@@ -2013,3 +2049,23 @@ function writerSuite(r: Row) {
 }
 
 for (const r of rows) describe(r.writer, { timeout: 20_000 }, () => writerSuite(r));
+
+/* #6886 */
+it('a kept voice does not follow to the character opened next', { timeout: 20_000 }, async () => {
+  const h = createStageSliceHarness();
+  appStore.current = h.store;
+  act(() => {
+    h.holdBook('A');
+    onClones(h, 'A');
+    h.moveStage(drawerOpenOn('A'));
+  });
+  await keepForWren(h, 'A');
+  expect(row(h, 'wren').overrideTtsVoices?.qwen).toEqual({ name: 'qwen-u-kept' });
+  act(() => void h.store.dispatch(uiActions.setOpenProfileId('moss')));
+  await screen.findByRole('dialog', { name: 'Moss of A profile' });
+  clickButton('Save changes');
+  await flush();
+  expect(row(h, 'moss').overrideTtsVoices?.qwen).toMatchObject({ name: 'qwen-lib1', libraryUuid: 'lib1' });
+  expect(row(h, 'moss').voiceUuid).not.toBe('u-kept');
+  expect(row(h, 'moss').voiceStyle).not.toBe('a kept persona');
+});

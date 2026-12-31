@@ -1566,7 +1566,9 @@ export interface paths {
          * Keep a previewed design (A/B compare) as the character's voice
          * @description Moves the staged preview design onto the character's stable voice id
          *     (`server/src/routes/qwen-voice.ts`). Refused with a 409 while an
-         *     analysis (main or subset) is running for the book (#5181).
+         *     analysis (main or subset) is running for the book (#5181). A cloned
+         *     voice assigned to the character gives way to the design in the same
+         *     step, on Coqui too, and stays in My voices (#6886).
          */
         post: operations["promoteVoice"];
         delete?: never;
@@ -4135,11 +4137,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter from the Generate screen instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences) and `chapterId` is that chapter. `error` is a curated sentence with no filesystem path. `take_repair_pending` (#4324): some of the book's audio files could not be moved into place, so nothing was written; `error` is a fixed, path-free sentence to show as is (close any program using the book's folder, check free disk space and the folder's permissions, and retry). */
+        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter from the Generate screen instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences) and `chapterId` is that chapter. `error` is a curated sentence with no filesystem path. `take_repair_pending` (#4324): some of the book's audio files could not be moved into place, so nothing was written; `error` is a fixed, path-free sentence to show as is (close any program using the book's folder, check free disk space and the folder's permissions, and retry). `restructure_pending` (#6856): the last chapter change is unfinished and a file it needs cannot be read, so nothing was written; `error` is a fixed sentence to show as is. `state_unreadable` (#6856): `state.json` could not be read and only an older copy could answer, so this change wrote neither the chapter list nor the sentences (an earlier pending change may have been finished first, in the same request); `error` is a fixed sentence to show as is. */
         RestructureConflictError: {
             error: string;
             /** @enum {string} */
-            code: "analysis_running" | "book_busy" | "hints_out_of_sync" | "chapter_analysis_mismatch" | "take_repair_pending";
+            code: "analysis_running" | "book_busy" | "hints_out_of_sync" | "chapter_analysis_mismatch" | "take_repair_pending" | "restructure_pending" | "state_unreadable";
             /** @description Present only on `chapter_analysis_mismatch` (#5145): the id of the chapter named in `error`, the one to re-analyse. */
             chapterId?: number;
         };
@@ -11773,6 +11775,8 @@ export interface operations {
                     previewVoiceId: string;
                     sampleVoiceId: string;
                     modelKey: string;
+                    /** @description #6886 — the My voices id of the clone that the page shows on the character. Absent when it shows none. */
+                    replacesClone?: string;
                 };
             };
         };
@@ -11804,8 +11808,9 @@ export interface operations {
                 content?: never;
             };
             /**
-             * @description An analysis (main or subset) is running for the book (#5181), or
-             *     no staged preview voice exists to promote.
+             * @description An analysis (main or subset) is running for the book (#5181), no
+             *     staged preview voice exists to promote, or the character holds
+             *     another cloned voice than `replacesClone` names (#6886).
              */
             409: {
                 headers: {

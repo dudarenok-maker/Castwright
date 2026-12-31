@@ -5,7 +5,7 @@
    drawer render from it. Save, rename and voice-assign must be aria-disabled
    and the paused banner present. The voiced, locked prior is test-seeded (the
    frames carry no voice fields); it mirrors `LEAD_WREN` in
-   server/src/routes/analysis.single-matcher.test.ts. */
+   server/src/routes/analysis.single-matcher-main-identity.test.ts. */
 
 import { describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
