@@ -5653,6 +5653,16 @@ describe('CastView keyboard open and assign', () => {
     expect(onOpenProfile).not.toHaveBeenCalled();
   });
 
+  it.each(lists)('%s: Space on the drift badge shows drift, not play/pause', async (_, inTable) => {
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    const { onShowDrift, user } = renderKeyboard();
+    buttonIn(inTable, '1 chapter with voice drift').focus();
+    await user.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(onShowDrift).toHaveBeenCalledTimes(1);
+  });
+
   it('Enter on the row swatch only plays; a mouse click still opens the profile too', async () => {
     const { onOpenProfile, user } = renderKeyboard();
     const swatch = within(rowFor('Narrator')).getByRole('button', {

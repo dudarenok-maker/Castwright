@@ -2085,6 +2085,7 @@ export function CastView({
                           type="button"
                           title={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
                           aria-label={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
+                          onKeyDown={keepSpaceForButton}
                           onClick={(e) => {
                             e.stopPropagation();
                             onShowDrift(c.id);
@@ -2305,6 +2306,7 @@ export function CastView({
                           type="button"
                           title={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
                           aria-label={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
+                          onKeyDown={keepSpaceForButton}
                           onClick={(e) => {
                             e.stopPropagation();
                             onShowDrift(c.id);
