@@ -1,15 +1,20 @@
 /* #6608, plan 317 part 2 and its state table. Expected values are written by hand from the plan.
    Which voice a render plays after a link is tested in linked-voice.plays.test.ts. */
 import { describe, expect, it } from 'vitest';
+import type { TtsEngine } from '../tts/model-keys.js';
+import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
   carryLent,
   dropLink,
   hasOwnVoiceMark,
+  holdsOwnVoice,
+  playingEngine,
   lentOf,
   markFilled,
   oldLent,
   ownValue,
   takeFromLink,
+  withLinkId,
   type LinkedVoice,
 } from './linked-voice.js';
 
@@ -220,6 +225,134 @@ describe('takeFromLink', () => {
 
   it('drops the own-voice mark also when neither row has a Qwen voice', () => {
     expect(link(unlinked(), silentBob).ownVoiceId).toBeUndefined();
+  });
+});
+
+describe('takeFromLink: a My voice she had only through the old link, and a clone', () => {
+  const myVoice = { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' as const };
+  const clone = { name: 'qwen-c', libraryUuid: 'c', provenance: 'cloned' as const };
+  const cloned = bob({ voiceUuid: 'c', overrideTtsVoices: { qwen: clone } });
+  /** Her stored row holds nothing: the voice comes to her through the old link. */
+  const bare: Row = { id: 'x', voiceId: 'wren', matchedFrom: WREN };
+
+  it.each(['lib', undefined])('she keeps and plays the My voice (voiceUuid %s)', (voiceUuid) => {
+    const shown: Row = {
+      ...bare,
+      voiceUuid,
+      voiceStyle: 'a sly voice',
+      overrideTtsVoices: { qwen: myVoice },
+    };
+    const next = takeFromLink(bare, cloned, BOB, context(shown));
+    expect(next.overrideTtsVoices).toEqual({ qwen: myVoice });
+    expect(next.voiceUuid).toBe(voiceUuid);
+    expect(next.voiceStyle).toBe('a sly voice');
+    expect(next.ttsEngine).toBe('qwen');
+    expect(playingEngine(next, context(shown))).toBe('qwen');
+    expect(next.linkedVoice).toEqual({ from: BOB });
+  });
+
+  it('a My voice on a row without a uuid leaves the voiceUuid she has', () => {
+    const row: Row = { ...bare, voiceUuid: 'old' };
+    const shown: Row = { ...bare, overrideTtsVoices: { qwen: myVoice } };
+    expect(takeFromLink(row, cloned, BOB, context(shown)).voiceUuid).toBe('old');
+  });
+
+  it('she gets nothing of a lent clone', () => {
+    const shown: Row = { ...bare, voiceUuid: 'c', overrideTtsVoices: { qwen: clone } };
+    const next = takeFromLink(bare, cloned, BOB, context(shown));
+    expect(next.overrideTtsVoices).toBeUndefined();
+    expect(next.voiceUuid).toBeUndefined();
+    expect(next.linkedVoice).toEqual({ from: BOB });
+  });
+});
+
+describe('takeFromLink: a voice she keeps is never named by the mark', () => {
+  const myVoice = { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' as const };
+  const theirs = { name: 'qwen-their-lib', libraryUuid: 'their', provenance: 'designed' as const };
+  const clone = { name: 'qwen-c', libraryUuid: 'c', provenance: 'cloned' as const };
+  const kept: [string, TtsEngine, Partial<Row>][] = [
+    ['designed', 'qwen', { voiceUuid: 't', overrideTtsVoices: { qwen: T } }],
+    ['My', 'qwen', { voiceUuid: 'lib', overrideTtsVoices: { qwen: myVoice } }],
+    ['Kokoro', 'kokoro', { overrideTtsVoices: { kokoro: { name: 'af_mine' } } }],
+  ];
+  const others: [string, Row][] = [
+    ['a designed voice', bob({ overrideTtsVoices: { qwen: B } })],
+    ['a My voice', bob({ voiceUuid: 'their', overrideTtsVoices: { qwen: theirs } })],
+    ['a Kokoro voice', { id: 'bob', overrideTtsVoices: { kokoro: { name: 'am_p' } } }],
+    ['a clone', bob({ voiceUuid: 'c', overrideTtsVoices: { qwen: clone } })],
+    ['no voice', silentBob],
+  ];
+  const cases = kept.flatMap(([mine, engine, voice]) =>
+    others.map(([his, other]) => [mine, his, engine, voice, other] as const),
+  );
+
+  it.each(cases)('her %s voice, the new character has %s', (_mine, _his, engine, voice, other) => {
+    const row: Row = {
+      id: 'x',
+      voiceId: 'wren',
+      matchedFrom: WREN,
+      linkedVoice: { from: WREN },
+      ...voice,
+    };
+    const next = link(row, other);
+    expect(next.overrideTtsVoices?.[engine]).toEqual(voice.overrideTtsVoices?.[engine]);
+    expect(next.linkedVoice?.from).toEqual(BOB);
+    expect(lentOf(next).slots).not.toContain(engine);
+    expect(holdsOwnVoice(next, other.voiceUuid)).toBe(true);
+  });
+});
+
+describe('withLinkId', () => {
+  /** Her row with a voice of her own, and the own-voice mark on `ownVoiceId`. */
+  const own = (ownVoiceId: string | undefined): Row => ({
+    id: 'x',
+    voiceId: 'wren',
+    ...(ownVoiceId ? { ownVoiceId } : {}),
+    matchedFrom: WREN,
+    voiceUuid: 't',
+    overrideTtsVoices: { qwen: T },
+  });
+  const relink = (row: Row) => withLinkId(row, takeFromLink(row, bob(), BOB, context(row)), 'bob');
+
+  it('moves a valid own-voice mark to the new id', () => {
+    const next = relink(own('wren'));
+    expect(next.voiceId).toBe('bob');
+    expect(next.ownVoiceId).toBe('bob');
+  });
+
+  it('leaves an outdated own-voice mark as it is', () => {
+    const next = relink(own('older'));
+    expect(next.voiceId).toBe('bob');
+    expect(next.ownVoiceId).toBe('older');
+  });
+
+  it('adds no mark', () => {
+    const next = relink(own(undefined));
+    expect(next.voiceId).toBe('bob');
+    expect(next).not.toHaveProperty('ownVoiceId');
+  });
+
+  it('gives no mark back that takeFromLink took off', () => {
+    const next = relink(lentA({ ownVoiceId: 'wren' }));
+    expect(next.voiceId).toBe('bob');
+    expect(next).not.toHaveProperty('ownVoiceId');
+  });
+
+  it('a lent voice without a uuid is found by the new voiceId', () => {
+    const row: Row = { id: 'x', voiceId: 'wren', matchedFrom: WREN };
+    const source: Row = { id: 'bob', voiceId: 'bob', overrideTtsVoices: { qwen: B } };
+    const taken = takeFromLink(row, source, BOB, context(row));
+    const next: Row = { ...withLinkId(row, taken, 'bob'), matchedFrom: BOB };
+    expect(qwenStorageKey(next, next.id)).toBe(qwenStorageKey(source, source.id));
+    expect(lentOf(next).slots).toEqual(['qwen']);
+  });
+
+  it('changes neither row', () => {
+    const before = own('wren');
+    const next = takeFromLink(before, bob(), BOB, context(before));
+    const copies = structuredClone([before, next]);
+    withLinkId(before, next, 'bob');
+    expect([before, next]).toEqual(copies);
   });
 });
 

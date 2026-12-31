@@ -128,7 +128,8 @@ export function playingEngine(
 /** The row with the voice of the character `from`, whose row is `voice`, as a render sees it
     (`castAsRendered`), so that a voice `from` has through a link of its own counts too. `row` is
     the stored row, with its old `matchedFrom`, because the old link decides what was lent. The
-    caller sets the new `matchedFrom` and `voiceId`. A lent value is replaced, or removed when
+    caller sets the new `matchedFrom`, and then the new `voiceId` with `withLinkId`: this function
+    leaves `voiceId` alone. A lent value is replaced, or removed when
     `voice` has none; a missing one is filled; an own one stays.
 
     A voice of her own that plays before the link plays after it. Otherwise she plays what `from`
@@ -137,8 +138,9 @@ export function playingEngine(
     engine she therefore stays on it.
 
     A cloned voice is never copied: the row then keeps everything as its own, and stores what it
-    had only through the old link. Not a My voice or a clone, nor a Qwen voice with no uuid: she
-    can lose those. The caller relabels linked copies of a clone first (`markLinkedCloneSlots`). */
+    had only through the old link, a My voice too. Not a clone, nor a designed Qwen voice with no
+    uuid: she can lose those. The caller relabels linked copies of a clone first
+    (`markLinkedCloneSlots`). */
 export function takeFromLink<T extends Row>(
   row: T,
   voice: Row,
@@ -156,11 +158,12 @@ export function takeFromLink<T extends Row>(
     for (const engine of Object.keys(shown.overrideTtsVoices ?? {}) as TtsEngine[]) {
       const slot = shown.overrideTtsVoices?.[engine];
       if (hasVoice(slots[engine]) || !hasVoice(slot)) continue;
-      if (slot.libraryUuid || slot.provenance === 'cloned') continue;
+      if (slot.provenance === 'cloned') continue;
       if (engine === 'qwen') {
-        // With no uuid its file goes by `voiceId`, which the new link changes.
-        if (!shown.voiceUuid) continue;
-        next.voiceUuid = shown.voiceUuid;
+        // With no uuid a designed file goes by `voiceId`, which the new link changes. A My voice
+        // goes by its `libraryUuid`.
+        if (!shown.voiceUuid && !slot.libraryUuid) continue;
+        if (shown.voiceUuid) next.voiceUuid = shown.voiceUuid;
         if (shown.voiceStyle) next.voiceStyle = shown.voiceStyle;
       }
       slots[engine] = slot;
@@ -221,6 +224,14 @@ export function takeFromLink<T extends Row>(
     else if (lent.voiceStyle) delete next.voiceStyle;
   }
   return next as T;
+}
+
+/** `next`, the row `takeFromLink` made from `before`, under the link id `voiceId`. An own-voice mark
+    that was valid on `before` and is still on `next` moves along: otherwise the link would end her
+    protection from the file she shared. */
+export function withLinkId<T extends Row>(before: Row, next: T, voiceId: string): T {
+  const valid = !!before.ownVoiceId && before.ownVoiceId === before.voiceId;
+  return { ...next, voiceId, ...(valid && next.ownVoiceId ? { ownVoiceId: voiceId } : {}) };
 }
 
 /** The row a save writes, `filled`, with every value that was empty on `before` in the mark of its
