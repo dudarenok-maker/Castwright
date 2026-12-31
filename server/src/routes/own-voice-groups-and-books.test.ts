@@ -1538,6 +1538,52 @@ describe('a voice held in a book with a lost or waiting cast (#6795, #6836)', ()
     expect(readPt(KEY)).toBe('WREN-VOICE');
   });
 
+  /* #6735 -- the plan saw the other book; its file is hidden when it is her turn to move. */
+  const wrenWrites = async (route: Route, arm: () => void) => {
+    const own = (path: string, body: Row) =>
+      post('Book One', `wren/${path}`, { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...body });
+    const preview = route === 'Keep' ? await own('design-voice', { preview: true }) : undefined;
+    arm();
+    return preview ? own('promote-voice', { previewVoiceId: preview.body.voiceId }) : own('design-voice', {});
+  };
+  const refusedForBookTwo = (res: { status: number; body: Row }) => {
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+    expect(res.status, JSON.stringify(res.body)).toBe(500);
+    expect(res.body.error).toMatch(/"Book Two" could not be read/);
+  };
+
+  it.each(ROUTES.flatMap((route) => ['groupRootRow', 'writeMembers'].map((from) => [route, from] as const)))(
+    '%s is refused when the cast.json beside an old carryover is hidden while another character moves (%s)',
+    async (route, from) => {
+      marked();
+      const carryover = join(bookDir('Book Two'), '.audiobook', 'cast-reuse-carryover.json');
+      const old = JSON.stringify({ characters: [{ id: SPARROW, name: 'Wren Sparrow' }] });
+      writeFileSync(carryover, old);
+      const before = readRows('Book Two');
+      const res = await wrenWrites(route, () =>
+        Object.assign(hide, { file: join('Book Two', '.audiobook', 'cast.json'), from, looks: 1e9 }),
+      );
+      refusedForBookTwo(res);
+      expect(readRows('Book Two')).toEqual(before);
+      expect(readFileSync(carryover, 'utf8')).toBe(old);
+    },
+  );
+
+  it.each(ROUTES)('%s is refused when the waiting file of a book is hidden before its character moves', async (route) => {
+    marked();
+    await reparse('Book Two');
+    const path = join(bookDir('Book Two'), '.audiobook', 'cast-reuse-carryover.json');
+    /* The scan her move is planned from: Keep looks at the library once more before it. */
+    let scans = route === 'Keep' ? 3 : 2;
+    const run = async () => {
+      if (--scans) forkHook.at = 'scanVoiceHolders';
+      else renameSync(path, `${path}.hidden`);
+    };
+    const res = await wrenWrites(route, () => Object.assign(forkHook, { at: 'scanVoiceHolders', run }));
+    renameSync(`${path}.hidden`, path);
+    refusedForBookTwo(res);
+  });
+
   it.each(ROUTES)('%s of a marked row while the owner cast.json is hidden beside an old carryover', async (route) => {
     marked();
     const res = await write(route, () => {

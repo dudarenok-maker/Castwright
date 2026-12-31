@@ -141,6 +141,9 @@ const wasAnalysed = (dir: string): boolean =>
 const castIsHidden = async (dir: string, { castConfirmed, noState }: BookIdentity): Promise<boolean> =>
   noState ? wasAnalysed(dir) : castConfirmed && (await hadCast(dir));
 
+/** #6735 -- castIsHidden for a caller that has not read the book's state.json. */
+export const bookCastIsHidden = async (dir: string): Promise<boolean> => castIsHidden(dir, await readBookIdentity(dir));
+
 /* F8 (owner decision: "not until confirmed") — is this book's cast confirmed? A
    design in a book whose cast is not shares nothing with the series. Throws like
    any state read. */

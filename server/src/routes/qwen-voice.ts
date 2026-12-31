@@ -136,6 +136,7 @@ import {
   planVoiceGroups,
   CharacterGoneError,
   readHeldCast,
+  bookCastIsHidden,
   unmovableHolderBook,
   halfReadBook,
   unreadableSeriesBook,
@@ -1153,8 +1154,13 @@ async function unreadableBookOn(writer: VoiceWriter, key: string, lost?: string)
 const writtenPt = (writer: VoiceWriter, key: string): string =>
   qwenVoicePtPath(writer.emotion ? `${key}__${writer.emotion}` : key);
 
-/* #6429 -- a member of a group is no longer where the scan read it (its book was renamed). */
-class HolderBookGoneError extends Error {}
+/* #6429 -- a member of a group is no longer where the scan read it (its book was renamed, or
+   #6735 its cast is hidden now: `refusal` then names the book, for a second miss). */
+class HolderBookGoneError extends Error {
+  constructor(readonly refusal?: RetryableForkError) {
+    super();
+  }
+}
 
 /* Read the library once more and move it at its new place; a second miss refuses the write. */
 const rescanOnce = <T>(run: () => Promise<T>): Promise<T> =>
@@ -1244,10 +1250,26 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
   return { scan, plan };
 }
 
+/* #6735 -- the rows of a book the plan saw, for a move. A cast not found now is hidden: her row is
+   not passed over, and an old carryover is not read or written in its place. The library is read
+   once more, which sees that such a book is missing. Waiting rows not found refuse at once: a new
+   read would take the book for one never analysed. */
+async function readPlannedCast(dir: string) {
+  const held = await readHeldCast<CastFile>(dir);
+  if (held.absent && (await exists(dir))) {
+    const hidden = await bookCastIsHidden(dir);
+    if (hidden || !held.cast) {
+      const refusal = bookUnreadRefusal('The new voice was not saved', await bookCalled(dir));
+      throw hidden ? new HolderBookGoneError(refusal) : refusal;
+    }
+  }
+  return held;
+}
+
 /* #6665 -- one read says both whether the book is there and whether it has the group's root row,
-   from the file its rows are in now (#6597, readHeldCast). */
+   from the file its rows are in now (#6597, readPlannedCast). */
 async function groupRootRow(m: VoiceGroup['members'][number]): Promise<CastCharacter | undefined> {
-  const { cast } = await readHeldCast<CastFile>(m.dir);
+  const { cast } = await readPlannedCast(m.dir);
   if (!cast) throw new HolderBookGoneError();
   return (cast.characters ?? []).find((c) => c.id === m.characterId);
 }
@@ -1343,7 +1365,7 @@ async function writeMembers(
     const stepped = await withBookOp(m.bookId, async ({ bookDir }) =>
       withCastLock(bookDir, async () => {
         /* #6597 -- chosen under the lock: an analysis may have written cast.json since the plan. */
-        const { cast, waiting } = await readHeldCast<CastFile>(bookDir);
+        const { cast, waiting } = await readPlannedCast(bookDir);
         const row = cast?.characters?.find((c) => c.id === m.characterId);
         /* #6665 -- no cast is a book that went missing, not a row to pass over. */
         if (!cast) throw new HolderBookGoneError();
@@ -1364,6 +1386,7 @@ async function writeMembers(
 function moveFailure(e: unknown, key: string): unknown {
   if (e instanceof RetryableForkError || e instanceof ScanBlindError || isLockAcquisitionTimeout(e)) return e;
   if (e instanceof CharacterGoneError) return e;
+  if (e instanceof HolderBookGoneError && e.refusal) return e.refusal;
   console.error(`[qwen-voice] could not move the rows on ${key} onto copies`, e);
   return new RetryableForkError(
     "Another character's voice could not be kept apart, so the new voice was not saved. Try again.",
@@ -1438,7 +1461,7 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
       ];
       const first = members[0];
       const root = own?.departed ? undefined : first;
-      const rootRows = (await readHeldCast<CastFile>(first.dir)).cast?.characters ?? [];
+      const rootRows = (await readPlannedCast(first.dir)).cast?.characters ?? [];
       const rootRow = rootRows.find((c) => c.id === first.characterId);
       if (!rootRow) throw new HolderBookGoneError();
       if (!copy) {

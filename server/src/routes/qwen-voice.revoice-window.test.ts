@@ -439,6 +439,8 @@ describe('a follower the window moved along with a character on a My voice (#659
   it('a follower waiting to be analysed again is moved in the carryover with her group', async () => {
     series(on('u1', { voiceId: 'wren', ownVoiceId: 'wren' }), on('u1', { voiceId: 'wren' }));
     renameSync(file(TWO, 'cast.json'), file(TWO, 'cast-reuse-carryover.json'));
+    const state = JSON.parse(readFileSync(file(TWO, 'state.json'), 'utf8'));
+    writeFileSync(file(TWO, 'state.json'), JSON.stringify({ ...state, castConfirmed: false })); // as a re-parse does
     ways['a broken cast.json'](THREE);
     const before = voiceFiles();
     const res = await design();
