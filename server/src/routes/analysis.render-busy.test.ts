@@ -214,6 +214,18 @@ describe.each(['main', 'subset'] as const)('#3436 — a %s analysis start while 
     }
   });
 
+  /* #6856 -- a kept chapter-change journal refuses the run. Red when: the frame drops its sentence. */
+  it('(a2) a chapter-change journal that cannot be read → the error frame says why, with no path', async () => {
+    const { manuscriptId, bookDir } = await seedBook(`journal-${kind}`);
+    /* A folder under the journal's name: there, and unreadable. */
+    mkdirSync(join(bookDir, '.audiobook', 'restructure-edits-journal.json'), { recursive: true });
+    const res = await start(await analysisApp(), manuscriptId).buffer(true).parse(collectText);
+    const text = sseText(res);
+    expect(text).toContain("This book's last chapter change could not be finished. Try again in a moment.");
+    expect(text).not.toContain('Could not start the analysis.');
+    expect(text).not.toContain('render-busy');
+  });
+
   it('(b) control: a render job on ANOTHER book does not refuse it', async () => {
     const mine = await seedBook(`other-a-${kind}`);
     const other = await seedBook(`other-b-${kind}`);
