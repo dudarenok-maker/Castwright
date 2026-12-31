@@ -1177,12 +1177,18 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
           { host: '127.0.0.1', port, path: `/api/books/${bookId}/chapters/1/audio.mp3` },
           (r) => {
             r.on('error', () => {});
-            /* Anything but a 200 never went through sendFile, so there is no
-               socket to wait for: fail with the answer the route gave (#6913). */
+            /* Anything but a 200 has no stream to break: the route answered
+               early, or sendFile could not open the file. Fail with that answer,
+               and warn it too, because retry:1 drops the first attempt's error
+               when the retry passes (#6913). */
             if (r.statusCode !== 200) {
               let body = '';
               r.on('data', (c) => (body += c));
-              r.on('end', () => reject(new Error(`expected 200, got ${r.statusCode}: ${body}`)));
+              r.on('close', () => {
+                const answer = `expected 200, got ${r.statusCode}: ${body}`;
+                console.warn(answer);
+                reject(new Error(answer));
+              });
               return;
             }
             r.once('data', () => {
