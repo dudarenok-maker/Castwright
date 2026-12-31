@@ -1896,6 +1896,38 @@ describe('a book whose files are hidden together (#6795)', () => {
     expect(ptOf(readRow('Book Two', SPARROW))).toBe('WREN-VOICE');
   });
 
+  /* The voices such a book still shows, in its carryover, count wherever it is. */
+  const elsewhere = () => {
+    edit('Book Two', { series: 'Another Series' });
+    const dir = join(workspaceRoot, 'books', AUTHOR, 'Another Series', 'Book Two');
+    mkdirSync(dirname(dir), { recursive: true });
+    renameSync(bookDir('Book Two'), dir);
+    return dir;
+  };
+  const besideStandalone = () => {
+    for (const t of ['Book One', 'Book Two']) edit(t, { isStandalone: true });
+    return bookDir('Book Two');
+  };
+  it.each([
+    ['a waiting book of another series', elsewhere, true, /Book Two[\\/]\.audiobook[\\/]state\.json$/],
+    ['a waiting standalone beside a standalone', besideStandalone, true, /Book Two[\\/]\.audiobook[\\/]state\.json$/],
+    ['a confirmed book of another series with a current carryover', elsewhere, false, /Book Two[\\/]\.audiobook[\\/](state|cast)\.json$/],
+  ] as const)('Keep is refused while the files of %s are hidden', async (_what, place, waiting, files) => {
+    shared();
+    if (waiting) edit('Book Two', { castConfirmed: false });
+    const dir = place();
+    const cast = join(dir, '.audiobook', 'cast.json');
+    const carryover = join(dir, '.audiobook', 'cast-reuse-carryover.json');
+    const rows = readFileSync(cast, 'utf8');
+    writeFileSync(carryover, rows);
+    if (waiting) rmSync(cast);
+    const res = await write('Keep', files);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+    expect(res.status, JSON.stringify(res.body)).toBe(500);
+    expect(res.body.error).toMatch(/Book Two" has no book id, so the character in it that uses this voice cannot be kept apart/);
+    expect(readFileSync(carryover, 'utf8')).toBe(rows);
+  });
+
   /* The library lists no folder by these alone, so nobody could delete it there. */
   it.each(WAYS.flatMap((way) => ['manuscript.mobi', 'manuscript.txt.bak'].map((file) => [way, file] as const)))(
     '%s is not stopped by such a folder with only a %s',

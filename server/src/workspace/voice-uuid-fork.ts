@@ -303,13 +303,14 @@ async function loadOtherBooks(
     }
     /* #6795 -- anything could be in it, but it names no series, so its folder says which one it stops.
        It may be a book lost for good, which must not stop the voices of the whole library. None for a
-       standalone writer, as in halfReadBook. */
+       standalone writer, as in halfReadBook. The rows of its carryover count below wherever it is. */
     if (hidden && identity!.noState) {
-      if (dirname(resolve(dir)) !== dirname(selfDir) || (await readBookState(selfDir))?.isStandalone === true) continue;
-      const book = { dir: resolve(dir), known: false };
-      unreadableDirs.push(book.dir);
-      unreadable.push(book);
-      lost.push(book);
+      if (dirname(resolve(dir)) === dirname(selfDir) && (await readBookState(selfDir))?.isStandalone !== true) {
+        const book = { dir: resolve(dir), known: false };
+        unreadableDirs.push(book.dir);
+        unreadable.push(book);
+        lost.push(book);
+      }
     } else if (hidden) lost.push({ dir: resolve(dir), known: true, bookId: identity!.bookId, series: identity!.series });
     /* The rows of a hidden cast's old carryover count too: they may still be right. */
     if (!held.rows.length) continue;
