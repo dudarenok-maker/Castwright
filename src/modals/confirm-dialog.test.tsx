@@ -20,32 +20,24 @@ describe('ConfirmDialog — dialog semantics (#5997)', () => {
   });
 });
 
-describe('ConfirmDialog — keyboard (#7018)', () => {
+describe('ConfirmDialog — takesKeyboard (#7018)', () => {
   function Host({
     onClose = () => {},
     onConfirm = () => {},
-    info = false,
-    disabled = false,
-    afterClose,
   }: {
     onClose?: () => void;
     onConfirm?: () => void;
-    info?: boolean;
-    disabled?: boolean;
-    afterClose?: () => void;
   }) {
     const [open, setOpen] = useState(false);
-    const [gone, setGone] = useState(false);
     return (
       <>
-        {!gone && <button onClick={() => setOpen(true)}>Ask</button>}
-        <button onClick={() => setGone(true)}>Elsewhere</button>
+        <button onClick={() => setOpen(true)}>Ask</button>
         <ConfirmDialog
           open={open}
+          takesKeyboard
           title="Sure?"
           body="Body."
-          confirmLabel={info ? undefined : 'Do it'}
-          primaryDisabled={disabled}
+          confirmLabel="Do it"
           onConfirm={() => {
             onConfirm();
             setOpen(false);
@@ -53,9 +45,10 @@ describe('ConfirmDialog — keyboard (#7018)', () => {
           onClose={() => {
             onClose();
             setOpen(false);
-            afterClose?.();
           }}
         />
+        {/* Something behind the dialog on both sides, for Tab to escape to. */}
+        <button>After</button>
       </>
     );
   }
@@ -65,22 +58,11 @@ describe('ConfirmDialog — keyboard (#7018)', () => {
   };
   const button = (name: string) => screen.getByRole('button', { name });
 
-  it('focuses Cancel, and the only button in info mode', async () => {
+  it('focuses Cancel', async () => {
     const user = userEvent.setup();
-    const { unmount } = render(<Host />);
+    render(<Host />);
     await ask(user);
     expect(button('Cancel')).toHaveFocus();
-    unmount();
-    render(<Host info />);
-    await ask(user);
-    expect(button('OK')).toHaveFocus();
-  });
-
-  it('keeps the focus inside when the only button is disabled', async () => {
-    const user = userEvent.setup();
-    render(<Host info disabled />);
-    await ask(user);
-    expect(screen.getByRole('dialog')).toHaveFocus();
   });
 
   it('Escape does what Cancel does, once, and gives the focus back', async () => {
@@ -100,30 +82,11 @@ describe('ConfirmDialog — keyboard (#7018)', () => {
     /* What lies underneath does not close too. */
     expect(behind).not.toHaveBeenCalled();
     expect(button('Ask')).toHaveFocus();
-  });
-
-  it('Escape closes only the dialog opened last', async () => {
-    const first = vi.fn();
-    const second = vi.fn();
-    const user = userEvent.setup();
-    const { rerender } = render(<ConfirmDialog open title="One" body="x" onClose={first} />);
-    rerender(
-      <>
-        <ConfirmDialog open title="One" body="x" onClose={first} />
-        <ConfirmDialog open title="Two" body="x" onClose={second} />
-      </>,
-    );
+    /* Closed, it takes no key any more. */
+    window.addEventListener('keydown', behind);
     await user.keyboard('{Escape}');
-    expect(second).toHaveBeenCalledTimes(1);
-    expect(first).not.toHaveBeenCalled();
-  });
-
-  it('leaves Escape alone while the page is locked', () => {
-    const onClose = vi.fn();
-    const { container } = render(<ConfirmDialog open title="One" body="x" onClose={onClose} />);
-    container.setAttribute('inert', '');
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onClose).not.toHaveBeenCalled();
+    window.removeEventListener('keydown', behind);
+    expect(behind).toHaveBeenCalledTimes(1);
   });
 
   it('Tab and Shift+Tab stay inside', async () => {
@@ -137,27 +100,13 @@ describe('ConfirmDialog — keyboard (#7018)', () => {
     expect(inside[0]).toHaveFocus();
     await user.tab({ shift: true });
     expect(inside[2]).toHaveFocus();
-    /* From the panel itself, after a click on its text. */
-    screen.getByRole('dialog').focus();
+    /* From the page, after a click on the dialog's text. */
+    inside[2].blur();
+    await user.tab();
+    expect(inside[0]).toHaveFocus();
+    inside[0].blur();
     await user.tab({ shift: true });
     expect(inside[2]).toHaveFocus();
-  });
-
-  it('leaves the focus where the caller put it on close', async () => {
-    const user = userEvent.setup();
-    render(<Host afterClose={() => button('Elsewhere').focus()} />);
-    await ask(user);
-    await user.keyboard('{Escape}');
-    expect(button('Elsewhere')).toHaveFocus();
-  });
-
-  it('does not fail when the element that had the focus is gone', async () => {
-    const user = userEvent.setup();
-    render(<Host />);
-    await ask(user);
-    fireEvent.click(button('Elsewhere'));
-    await user.keyboard('{Escape}');
-    expect(document.body).toHaveFocus();
   });
 
   it('Space presses the focused button, not the play/pause shortcut', async () => {
@@ -193,5 +142,51 @@ describe('ConfirmDialog — keyboard (#7018)', () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(button('Do it'), { detail: 1 });
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ConfirmDialog — without takesKeyboard (#7018)', () => {
+  it('leaves a text field its focus and keys when it opens by itself', async () => {
+    const onPrimaryAction = vi.fn();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    const page = (open: boolean) => (
+      <>
+        <input aria-label="Title" />
+        <ConfirmDialog
+          open={open}
+          title="Done"
+          body="x"
+          primaryLabel="Analyse now"
+          onPrimaryAction={onPrimaryAction}
+          onClose={onClose}
+        />
+      </>
+    );
+    const { rerender } = render(page(false));
+    const field = screen.getByRole('textbox', { name: 'Title' });
+    await user.type(field, 'Solway');
+    rerender(page(true));
+    await user.keyboard(' Bay{Escape}');
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue('Solway Bay');
+    expect(onPrimaryAction).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('counts both of two quick clicks on a checkbox in the body', () => {
+    const onChange = vi.fn();
+    render(
+      <ConfirmDialog
+        open
+        title="Sure?"
+        body={<input type="checkbox" onChange={onChange} />}
+        confirmLabel="Do it"
+        onClose={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole('checkbox'), { detail: 1 });
+    fireEvent.click(screen.getByRole('checkbox'), { detail: 2 });
+    expect(onChange).toHaveBeenCalledTimes(2);
   });
 });

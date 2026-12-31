@@ -638,6 +638,7 @@ function BackupRestoreSection() {
       return;
     }
     setLoading(true);
+    setError(null);
     try {
       const list = await api.listBookBackups(id);
       if (read === latestRead.current) setSnapshots(list);
@@ -803,6 +804,7 @@ function BackupRestoreSection() {
           void restore(id, file);
         }}
         onClose={() => setAsking(null)}
+        takesKeyboard
       />
     </div>
   );

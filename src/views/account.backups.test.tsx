@@ -316,6 +316,7 @@ describe('AccountView — snapshots of a different import (#7018)', () => {
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText(QUESTION)).toBeInTheDocument();
     expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(api.restoreBookBackup).not.toHaveBeenCalled();
@@ -529,6 +530,20 @@ describe('AccountView — a list belongs to the book picked now (#7018)', () => 
     await reads[1].answer([snap()]);
     expect(screen.getByText('backup is corrupt')).toBeInTheDocument();
     confirmSpy.mockRestore();
+  });
+
+  it('a first list that failed during "Back up now" leaves no error beside its result', async () => {
+    const backup = held<{ file: string }>();
+    mocked(api.backupBookNow).mockReturnValue(backup.promise);
+    const { user, pick } = open();
+    await pick('sb');
+    await user.click(screen.getByRole('button', { name: /back up now/i }));
+    await reads[0].fail('first list failed');
+    expect(screen.getByText('first list failed')).toBeInTheDocument();
+    await act(async () => backup.resolve({ file: FILE }));
+    await reads[1].answer([snap()]);
+    expect(screen.getByText('Backup created.')).toBeInTheDocument();
+    expect(screen.queryByText('first list failed')).toBeNull();
   });
 
   it('changing the book closes the question', async () => {
