@@ -103,7 +103,7 @@ const MANUSCRIPT_ID = 'm_hidden_edits_test';
 /* The sentence as written, not imported: a change to it is a change to what the user reads. */
 const REFUSAL = {
   error:
-    "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If it keeps happening, reload the page and open the manuscript view. If it shows the lines, change who speaks one of them to save them all again, then check your latest changes. If it shows none, use Re-analyse (or Retry) on every chapter in the Generate view, twice.",
+    "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If it keeps happening, open the manuscript view. If it shows the lines, change who speaks one of them to save them all again, then check your latest changes. If it shows none, reload the page. If there are still none, use Re-analyse (or Retry) on every chapter in the Generate view, twice.",
   code: 'sentences_unreadable',
 };
 

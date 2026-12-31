@@ -1,4 +1,4 @@
-/* #6912 -- the way out the refusal names for a book whose manuscript view shows no lines:
+/* #6912 -- the way out the refusal names for a book whose manuscript view shows no lines, also after a reload:
  * Re-analyse on every chapter in the Generate view, twice over. Real routes; stub analyzer. */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
