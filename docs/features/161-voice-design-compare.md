@@ -45,14 +45,18 @@ better was guesswork.
   (stages under `qwen-<id>-preview`). New `POST …/promote-voice` moves the
   preview `.pt`/`.json` onto the real id, refreshes the cached audition, and
   evicts the sidecar's in-memory prompt cache. New `POST …/discard-voice` drops a
-  staged preview on Cancel. New sidecar `POST /qwen/evict-voice` (the prompt
+  staged preview on Cancel. Since #6886 `promote-voice` also puts the voice in place
+  of a clone assigned to the character, in one `cast.json` write after the files:
+  the page names the clone it shows (`replacesClone`), and another one on disk is a
+  409 that writes nothing. New sidecar `POST /qwen/evict-voice` (the prompt
   cache has no on-disk mtime check, so a file-move behind its back needs an
   explicit evict). The sidecar `design_voice` itself is unchanged — it designs
   whatever voiceId it's handed.
 - **Staging model preserved:** approve maps the promoted (stable) voiceId +
   persona back into the drawer's pending state (`designedVoiceId` / `persona`);
   the drawer's existing "Save changes" persists it series-scoped via
-  `api.setVoiceOverride` exactly as before.
+  `api.setVoiceOverride` exactly as before. Approve also puts the voice in the
+  character's own row when she had one there, so it counts without a Save (#6886).
 - **Reversibility:** revert the diff; no persisted shape changed. Orphaned
   `-preview` artifacts (if a process dies between design and discard) are inert
   and ignored by everything that resolves `qwen-<id>`.

@@ -18,7 +18,9 @@ import { useState } from 'react';
 import { useStore } from 'react-redux';
 import { useAppDispatch, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
+import { SAVE_FAILED_BEFORE_KEEP, saveCastBeforeAssign } from '../store/assign-voice-shared';
 import { takeCastVoices } from '../store/take-cast-voices';
+import { ownClone } from '../lib/saved-voices';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { IconPlay, IconPause, IconSpinner, IconRefresh, IconSparkle, IconCheck } from '../lib/icons';
 import { Avatar } from '../components/primitives';
@@ -49,7 +51,14 @@ interface Props {
   /** The proposed (preview) voice the drawer just designed before opening this
       form — `voiceId` is the staged `…-preview` id. */
   initial: { voiceId: string; previewUrl: string; persona: string };
-  onApprove: (next: { voiceId: string; persona: string; previewUrl: string; voiceUuid?: string }) => void;
+  onApprove: (next: {
+    voiceId: string;
+    persona: string;
+    previewUrl: string;
+    voiceUuid?: string;
+    /** #6886 — the clone that the server replaced on the character's row. */
+    replacedClone?: string;
+  }) => void;
   onClose: () => void;
 }
 
@@ -131,6 +140,7 @@ export function VoiceCompareModal({
     useAbAudition({ sides, playback });
 
   function handleClose() {
+    if (approveBusy) return; // #6886 — a Keep on its way cannot be cancelled.
     stopAndCancel();
     /* Cancel → drop the staged preview design (best-effort; never blocks the
        close). The live voice was never touched, so nothing else to undo. */
@@ -193,15 +203,20 @@ export function VoiceCompareModal({
       /* Commit the staged preview onto the character's stable voiceId, then
          hand the REAL id + persona back to the drawer to stage; the drawer's
          Save persists the override series-scoped. */
+      const replacedClone = ownClone(character)?.libraryUuid;
+      if (replacedClone && !(await dispatch(saveCastBeforeAssign(bookId)))) {
+        throw new Error(SAVE_FAILED_BEFORE_KEEP);
+      }
       const before = store.getState().cast.characters;
       const { voiceId, url, voiceUuid, castVoices } = await api.promoteQwenVoice(bookId, character.id, {
         previewVoiceId: proposed.voiceId,
         sampleVoiceId,
         modelKey: designModelKey,
+        replacesClone: replacedClone,
       });
       /* #6429 — Keep may have moved other rows of this book. */
       if (castVoices && selectHoldsBook(store.getState(), bookId)) dispatch(takeCastVoices(before, castVoices));
-      onApprove({ voiceId, persona: persona.trim(), previewUrl: url, voiceUuid });
+      onApprove({ voiceId, persona: persona.trim(), previewUrl: url, voiceUuid, replacedClone });
     } catch (e) {
       setError((e as Error).message || 'Could not keep the proposed voice.');
     } finally {
@@ -223,6 +238,7 @@ export function VoiceCompareModal({
       footerError={footerError}
       onRunAuto={runAuto}
       onClose={handleClose}
+      closeDisabled={approveBusy}
       sideA={
         <SideCard side="a" title="Current voice" character={character}>
           {/* Descriptor line for the CURRENT voice — provider · name · description,
@@ -344,8 +360,9 @@ export function VoiceCompareModal({
         <>
           <button
             onClick={handleClose}
+            disabled={approveBusy}
             data-testid="voice-compare-cancel"
-            className="px-4 py-2 rounded-full border border-ink/10 bg-white text-sm font-medium text-ink/70 hover:text-ink min-h-[44px] fine-pointer:min-h-0"
+            className="px-4 py-2 rounded-full border border-ink/10 bg-white text-sm font-medium text-ink/70 hover:text-ink disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] fine-pointer:min-h-0"
           >
             Cancel
           </button>

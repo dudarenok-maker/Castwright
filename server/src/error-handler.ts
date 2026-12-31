@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { clearFileHeaders } from './routes/send-file-abort.js';
 
 /* Express-5-native global error handler (srv-24).
 
@@ -77,5 +78,7 @@ export function errorHandler(
     next(err);
     return;
   }
+  /* `express.static` sets a file's headers before it opens the file (#6918). */
+  clearFileHeaders(res, 500);
   res.status(500).json({ error: 'Internal server error.' });
 }
