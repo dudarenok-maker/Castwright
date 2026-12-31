@@ -305,7 +305,8 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
 
 /* ---- Plan 291 Task 23 - mid-run user writes survive a re-analysis (main job) ---- */
 
-/* Task 27: through both jobs (R18). A16 is main-only: see its exemption in the run-start block. */
+/* Task 27: through both jobs (R18). A16 is main-only: see its exemption in the
+   run-start block of analysis.single-matcher-main-identity.test.ts. */
 describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Tasks 23, 27)', { timeout: LOADED_BOX_TIMEOUT_MS }, (kind) => {
   const go = runJob(kind);
   /* #5232 — a non-fresh main run now replays the saved edits, a user's merge included, so a test that
@@ -318,7 +319,8 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
   };
   const orig = process.env.STAGE2_COVERAGE_RETRIES;
   const books: HarnessBook[] = [];
-  /* No "<Name> asked" tag in the body (see the Task 22 block); `BODY` is used by the tests that
+  /* No "<Name> asked" tag in the body (see the Task 22 block in
+     analysis.single-matcher-main-identity.test.ts); `BODY` is used by the tests that
      measure attribution health, which need a spoken span. */
   const NEUTRAL = 'The rain fell on the quiet street.\n\nOlga nodded and looked away.';
   const seed = (characters: Row[], supersededBy?: Record<string, string>, body: string = NEUTRAL): HarnessBook => {

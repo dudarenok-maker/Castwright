@@ -40,7 +40,7 @@ const WORKSPACE = vi.hoisted(() => {
    Under box load they are slow, not stuck: no single await stalls (traced lock waits peaked at
    412 ms), the time is spread over many gaps of up to a few seconds, and a job run uses a few
    hundred ms of CPU over seconds of wall time. Measured 2026-12-05 on a 16-thread box at ~100%
-   CPU (other suites plus three looping runs of this whole file), against the 15 s default that
+   CPU (other suites plus three looping runs of the then single test file), against the 15 s default that
    failed them: slowest single test 35,918 ms over ten runs with the timeout raised out of the way,
    and 47,819 ms (main `P2-1`) over twenty runs with this budget. 90 s is 1.9x the larger. */
 const LOADED_BOX_TIMEOUT_MS = 90_000;
