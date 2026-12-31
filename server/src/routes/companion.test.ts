@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { companionRouter } from './companion.js';
-import { failOpen } from '../test-utils/fail-open.js';
+import { failOpen, failRead } from '../test-utils/fail-open.js';
 
 let app: Express;
 let tmpDir: string;
@@ -109,5 +109,35 @@ describe('GET /api/companion/apk when the APK cannot be opened (#6918)', () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  function apk(): string {
+    const apkPath = join(tmpDir, 'castwright-companion.apk');
+    writeFileSync(apkPath, Buffer.from('PK fake apk payload'));
+    process.env.COMPANION_APK_PATH = apkPath;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    return apkPath;
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('a deleted file answers 404 "not found"', async () => {
+    failOpen(apk(), 'ENOENT');
+    const res = await request(app).get('/api/companion/apk');
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'Companion APK not available' });
+  });
+
+  it('a Range past the end answers 416 with the file size', async () => {
+    apk();
+    const res = await request(app).get('/api/companion/apk').set('Range', 'bytes=99999999-');
+    expect(res.status).toBe(416);
+    expect(res.headers['content-range']).toMatch(/^bytes \*\/\d+$/);
+  });
+
+  it('a read that fails part-way closes the connection', async () => {
+    failRead(apk());
+    await expect(request(app).get('/api/companion/apk').timeout(5000)).rejects.toThrow(/aborted/);
   });
 });

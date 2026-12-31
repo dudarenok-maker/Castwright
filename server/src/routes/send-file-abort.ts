@@ -1,4 +1,5 @@
 import type { Request, Response } from '../http.js';
+import { requestFailureMessageFs } from '../workspace/file-lock.js';
 
 /* A listener who pauses, seeks or closes the player (or a browser that
    cancels a download) drops the socket mid-stream. Express 5's `sendfile`
@@ -43,4 +44,27 @@ export function clearFileHeaders(res: Response, status: number): void {
   ])
     res.removeHeader(name);
   if (status !== 416) res.removeHeader('Content-Range');
+}
+
+/* The answer to a send that failed and was not a client abort. Once headers are
+   out, only closing the connection tells the client that the rest of the file is
+   not coming. Before that, the error's own status is kept (404 for a file that
+   was deleted, 416 for a bad Range). The body is under `key`, the field the
+   route's other errors use. */
+export function answerSendFailure(
+  err: unknown,
+  res: Response,
+  key: 'error' | 'message',
+  notFound: string,
+  failed: string,
+): void {
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  const status = (err as { status?: number }).status ?? 500;
+  clearFileHeaders(res, status);
+  res
+    .status(status)
+    .json({ [key]: status === 404 ? notFound : requestFailureMessageFs(err, failed) });
 }

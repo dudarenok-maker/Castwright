@@ -25,7 +25,7 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
-import { clearFileHeaders, isClientAbort } from './send-file-abort.js';
+import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import multer from 'multer';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -190,10 +190,7 @@ coverRouter.get('/:bookId/cover', async (req: Request, res: Response) => {
           `[cover] sendFile failed for ${path}${res.headersSent ? ' (after headers sent)' : ''}: ${err.message}`,
           { status: (err as { status?: number }).status ?? 500 },
         );
-        if (!res.headersSent) {
-          clearFileHeaders(res, 500);
-          res.status(500).json({ error: requestFailureMessageFs(err, 'Failed to send cover.') });
-        }
+        answerSendFailure(err, res, 'error', 'No cover cached for this book.', 'Failed to send cover.');
       }
     });
   } catch (e) {

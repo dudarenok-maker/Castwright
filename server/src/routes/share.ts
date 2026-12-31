@@ -21,8 +21,7 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
-import { clearFileHeaders, isClientAbort } from './send-file-abort.js';
-import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -207,10 +206,7 @@ sharePublicRouter.get('/share/:slug', async (req: Request, res: Response) => {
         `[share] sendFile failed for ${m4bPath}${res.headersSent ? ' (after headers sent)' : ''}: ${err.message}`,
         { status: (err as { status?: number }).status ?? 500 },
       );
-      if (!res.headersSent) {
-        clearFileHeaders(res, 500);
-        res.status(500).json({ error: requestFailureMessageFs(err, 'Could not send the audiobook file.') });
-      }
+      answerSendFailure(err, res, 'error', 'export_artifact_missing', 'Could not send the audiobook file.');
     },
   );
 });

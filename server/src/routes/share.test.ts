@@ -14,7 +14,7 @@
 
    Pairs with docs/features/archive/68-streaming-link-tile.md. */
 
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import {
   mkdtempSync,
   mkdirSync,
@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
-import { failOpen } from '../test-utils/fail-open.js';
+import { failOpen, failRead } from '../test-utils/fail-open.js';
 
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
@@ -302,5 +302,43 @@ describe('GET /share/:slug when the M4B cannot be opened (#6918)', () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  /* The slug of a share whose M4B `fault` breaks as it is sent. */
+  async function shareUrl(fault?: (artifact: string) => void): Promise<string> {
+    seedM4bExport();
+    const { slug } = (await request(app).post(`/api/books/${bookId}/share`)).body;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sendFile = express.response.sendFile;
+    vi.spyOn(express.response, 'sendFile').mockImplementation(function (
+      this: express.Response,
+      p: string,
+      o: object,
+      cb: (e?: Error) => void,
+    ) {
+      fault?.(p);
+      return sendFile.call(this, p, o, cb);
+    } as never);
+    return `/share/${slug}`;
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('a deleted file answers 404 "not found"', async () => {
+    const res = await request(app).get(await shareUrl((p) => failOpen(p, 'ENOENT')));
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'export_artifact_missing' });
+  });
+
+  it('a Range past the end answers 416 with the file size', async () => {
+    const res = await request(app).get(await shareUrl()).set('Range', 'bytes=99999999-');
+    expect(res.status).toBe(416);
+    expect(res.headers['content-range']).toMatch(/^bytes \*\/\d+$/);
+  });
+
+  it('a read that fails part-way closes the connection', async () => {
+    const url = await shareUrl((p) => failRead(p));
+    await expect(request(app).get(url).timeout(5000)).rejects.toThrow(/aborted/);
   });
 });

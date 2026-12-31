@@ -51,7 +51,7 @@ import {
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { findChapterAudio } from '../workspace/chapter-take.js';
 import { sanitizeIdSegment } from '../util/safe-path.js';
-import { clearFileHeaders, isClientAbort } from './send-file-abort.js';
+import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import { pathForClientOrNull } from '../lan-paths.js';
 import {
   AVG_CHAPTER_BYTES,
@@ -750,10 +750,7 @@ exportRouter.get('/:bookId/exports/:exportId/download', async (req: Request, res
         `[export] sendFile failed for ${path}${res.headersSent ? ' (after headers sent)' : ''}: ${err.message}`,
         { status },
       );
-      if (!res.headersSent) {
-        clearFileHeaders(res, status);
-        res.status(status).json({ error: requestFailureMessageFs(err, 'Could not send the export file.') });
-      }
+      answerSendFailure(err, res, 'error', 'export_artifact_missing', 'Could not send the export file.');
     },
   );
 });

@@ -53,9 +53,9 @@ import {
 } from '../workspace/chapter-take.js';
 import { isGenerationActive } from './generation.js';
 import { TakeEntryRefusal, reconcileBookForEntry, reconcileSlugForEntry } from './take-entry-refusal.js';
-import { isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR, requestFailureMessageFs } from '../workspace/file-lock.js';
+import { isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { hasPendingForChapter } from '../workspace/revisions-store.js';
-import { clearFileHeaders, isClientAbort } from './send-file-abort.js';
+import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
 
 /** Disk shape mirror of `ChapterPeaksFile` in `server/src/tts/mp3.ts`.
@@ -367,8 +367,8 @@ function makeFileHandler(variant: AudioVariant = 'current', onlyExt?: string) {
            ENOENT if the file is deleted between the existence check above
            and this call) carry a real `.status`; log unconditionally —
            including the mid-stream case where headers are already sent and
-           the response itself can't be changed — so a future failure is
-           never silent again. */
+           only the connection can be closed — so a future failure is never
+           silent again. */
         const status = (err as { status?: number }).status ?? 500;
         console.error(
           `[chapter-audio] sendFile failed for ${audio.path}${
@@ -376,10 +376,7 @@ function makeFileHandler(variant: AudioVariant = 'current', onlyExt?: string) {
           }: ${err.message}`,
           { status },
         );
-        if (!res.headersSent) {
-          clearFileHeaders(res, status);
-          res.status(status).json({ message: requestFailureMessageFs(err, 'Could not send the audio file.') });
-        }
+        answerSendFailure(err, res, 'message', 'Chapter audio not found.', 'Could not send the audio file.');
       },
     );
   };

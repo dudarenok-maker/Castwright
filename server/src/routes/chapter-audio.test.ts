@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
-import { failOpen } from '../test-utils/fail-open.js';
+import { failOpen, failRead } from '../test-utils/fail-open.js';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -1146,12 +1146,34 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
 
   it('a file that cannot be opened answers a complete 500 without the path (#6918)', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    const url = `/api/books/${bookId}/chapters/1/audio.mp3`;
+    const good = await request(app).get(url);
     failOpen(join(audioRoot, `${SLUG}.mp3`));
-    const res = await request(app).get(`/api/books/${bookId}/chapters/1/audio.mp3`);
+    const res = await request(app).get(url).set('Range', 'bytes=0-99');
     expect(res.status).toBe(500);
+    /* None of the file's own headers survive. Express tags the JSON body itself. */
+    expect(res.headers['content-range']).toBeUndefined();
+    expect(res.headers['last-modified']).toBeUndefined();
+    expect(res.headers.etag).not.toBe(good.headers.etag);
     expect(res.headers['content-type']).toContain('application/json');
     expect(res.headers['accept-ranges']).toBeUndefined();
     expect(res.body).toEqual({ message: 'Files could not be read or written right now. Try again.' });
+  });
+
+  it('a file deleted just before the send answers 404 "not found" (#6918)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failOpen(join(audioRoot, `${SLUG}.mp3`), 'ENOENT');
+    const res = await request(app).get(`/api/books/${bookId}/chapters/1/audio.mp3`);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ message: 'Chapter audio not found.' });
+  });
+
+  it('a read that fails part-way closes the connection (#6918)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failRead(join(audioRoot, `${SLUG}.mp3`));
+    await expect(
+      request(app).get(`/api/books/${bookId}/chapters/1/audio.mp3`).timeout(5000),
+    ).rejects.toThrow(/aborted/);
   });
 
   it('an unsatisfiable Range still answers 416 with the file size', async () => {

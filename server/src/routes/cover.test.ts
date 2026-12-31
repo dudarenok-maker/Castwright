@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
-import { failOpen } from '../test-utils/fail-open.js';
+import { failOpen, failRead } from '../test-utils/fail-open.js';
 
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
@@ -651,6 +651,40 @@ describe('GET /cover when cover.jpg cannot be opened (#6918)', () => {
       vi.restoreAllMocks();
       rmSync(coverPath, { force: true });
     }
+  });
+});
+
+describe('GET /cover send failures (#6918)', () => {
+  const coverPath = () => join(bookDir, '.audiobook', 'cover.jpg');
+  beforeEach(() => {
+    writeFileSync(coverPath(), SAMPLE_JPEG);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(coverPath(), { force: true });
+  });
+
+  it('a deleted file answers 404 "not found"', async () => {
+    failOpen(coverPath(), 'ENOENT');
+    const res = await request(app).get(`/api/books/${bookId}/cover`);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'No cover cached for this book.' });
+  });
+
+  it('a Range past the end answers 416 with the file size', async () => {
+    const res = await request(app)
+      .get(`/api/books/${bookId}/cover`)
+      .set('Range', 'bytes=99999999-');
+    expect(res.status).toBe(416);
+    expect(res.headers['content-range']).toMatch(/^bytes \*\/\d+$/);
+  });
+
+  it('a read that fails part-way closes the connection', async () => {
+    failRead(coverPath());
+    await expect(
+      request(app).get(`/api/books/${bookId}/cover`).timeout(5000),
+    ).rejects.toThrow(/aborted/);
   });
 });
 
