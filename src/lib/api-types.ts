@@ -12401,6 +12401,12 @@ export interface operations {
              *     Plain JSON, sent before any SSE header. Wait for the analysis to finish, then
              *     try again. Rendering audio rebuilds the analysis cache mid-run, which races the
              *     analysis's own persist. Any other job kind on the book does not refuse this.
+             *
+             *     `queue_paused` (#6598): the request carries a `queueEntryId` and the queue is paused,
+             *     so the chapter was not started. Nothing was written and a running job was not stopped.
+             *     Plain JSON, sent before any SSE header. Keep the entry queued, not failed, and send the
+             *     request again once the queue is resumed. A request without `queueEntryId` is never
+             *     refused this way.
              */
             409: {
                 headers: {
@@ -12410,7 +12416,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code: "book_busy";
+                        code: "book_busy" | "queue_paused";
                     };
                 };
             };

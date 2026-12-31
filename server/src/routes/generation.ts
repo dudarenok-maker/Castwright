@@ -1298,6 +1298,28 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   }
   const review: ReviewRequest | null = parsedReview ?? null;
 
+  /* #6598 — a paused queue starts no render, whichever tab asks. Only the queue dispatcher sends a
+     `queueEntryId`. Read inside the serializer so a pause still being written counts. Before the SSE
+     headers, and before anything that could abort a running job. */
+  if (typeof body.queueEntryId === 'string') {
+    let paused = false;
+    try {
+      paused = (await serializeQueueMutation(() => readQueueFile(queueJsonPath()))).paused;
+    } catch (e) {
+      console.warn(
+        '[generation] queue file unreadable, rendering without the pause check:',
+        (e as Error).message,
+      );
+    }
+    if (paused) {
+      return res.status(409).json({
+        error:
+          'The queue is paused, so this chapter was not started. Resume the queue to render it.',
+        code: 'queue_paused',
+      });
+    }
+  }
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
