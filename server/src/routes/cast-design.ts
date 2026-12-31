@@ -32,6 +32,7 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
+import { withGeneratedPersona } from '../workspace/linked-voice.js';
 import { requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
 import { BOOK_GONE } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
@@ -231,7 +232,7 @@ export async function writeVoiceStylePersona(
     const fresh = await readJson<CastFile>(castJsonPath(bookDir));
     const idx = fresh?.characters?.findIndex((c) => c.id === characterId) ?? -1;
     if (fresh && idx !== -1) {
-      fresh.characters[idx] = { ...fresh.characters[idx], voiceStyle: persona };
+      fresh.characters[idx] = withGeneratedPersona(fresh.characters[idx], persona);
       await writeJsonAtomic(castJsonPath(bookDir), fresh);
       return true;
     }

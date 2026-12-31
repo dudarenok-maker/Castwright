@@ -75,7 +75,6 @@ async function designPending(bookId: string, c: ReuseHydratable): Promise<boolea
 async function lentUuid(c: ReuseHydratable, load: CastLoader): Promise<boolean> {
   const { bookId, characterId } = c.matchedFrom ?? {};
   if (!bookId || !characterId) return false;
-  /* Not the `LinkedVoice` type: linked-voice.ts reaches back to this file. */
   const mark = (c as { linkedVoice?: { from?: ReuseHydratable['matchedFrom']; voiceUuid?: string } })
     .linkedVoice;
   if (

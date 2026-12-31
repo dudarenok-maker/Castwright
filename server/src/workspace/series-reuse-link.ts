@@ -44,7 +44,9 @@ import {
   hasAnyVoice,
   hasOwnVoiceMark,
   lentOf,
+  markFilled,
   oldLent,
+  playingEngine,
   type LinkedVoice,
 } from './linked-voice.js';
 import { scanLibraryCharacters, type LibraryCharacterRecord } from './library-cast-scan.js';
@@ -68,6 +70,8 @@ import { createWorkspaceCastLoader, voiceFileThere } from '../tts/hydrate-reused
 import type { TtsEngine } from '../tts/index.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
+import { engineForModelKey } from '../tts/model-keys.js';
+import { getCachedUserSettings } from './user-settings.js';
 
 /* Memoize a per-bookId async lookup within one linkSeriesReuseAtAnalysis /
    staleReuseLinkKeys call. Each of resolveAuthorSeries/isStandaloneBookId/
@@ -735,6 +739,50 @@ export async function applyStaleLinkPrune(
   return dropped;
 }
 
+/* Plan 317 — a row the link pass is about to link, ready for it: what has to be on the row for her
+   to play the same afterwards is stored. `null`: the pass must not link her, because her designed
+   voice has no uuid, so its file goes by the `voiceId` that the link changes. */
+async function readyForLink(
+  c: LinkableCharacter,
+  lenderUuid: string | undefined,
+  language: string,
+): Promise<LinkableCharacter | null> {
+  const held = normaliseCastCharacter(c as unknown as CastCharacter) as unknown as LinkableCharacter;
+  if (designedSlot(held) && !c.voiceUuid) return null;
+  const ownsUuid = !!c.voiceUuid && (await voiceFileThere(`qwen-${c.voiceUuid}`));
+  /* A voice designed for her and never saved. */
+  if (ownsUuid && c.voiceUuid !== lenderUuid && !held.overrideTtsVoices?.qwen) {
+    c.overrideTtsVoices = { ...held.overrideTtsVoices, qwen: { name: `qwen-${c.voiceUuid}` } };
+    delete (c as { overrideTtsVoice?: unknown }).overrideTtsVoice;
+  }
+  /* With no engine of its own the row takes the linked one, which could silence her voice. */
+  if (!c.ttsEngine && hasAnyVoice(c as unknown as CastCharacter)) {
+    const engine = engineForModelKey(getCachedUserSettings().defaultTtsModelKey);
+    const plays = playingEngine(c as unknown as CastCharacter, { engine, language });
+    if (plays) c.ttsEngine = plays;
+  }
+  const before = structuredClone(c);
+  /* A leftover uuid with no file is not a voice of hers. */
+  if (!ownsUuid) delete before.voiceUuid;
+  return before;
+}
+
+/* Plan 317 — the mark of a link just made: every value the pass put on the row. */
+function markOfLink(before: LinkableCharacter, c: LinkableCharacter, lenderUuid?: string): void {
+  const { bookId, characterId } = c.matchedFrom!;
+  c.linkedVoice = { from: { bookId: bookId!, characterId: characterId! } };
+  const marked = markFilled(
+    before as unknown as CastCharacter,
+    c as unknown as CastCharacter,
+    lenderUuid,
+  ) as unknown as LinkableCharacter;
+  c.linkedVoice = marked.linkedVoice;
+  /* A uuid that came with no slot was put there too. */
+  if (c.voiceUuid && c.voiceUuid !== before.voiceUuid && !c.overrideTtsVoices?.qwen) {
+    c.linkedVoice!.voiceUuid = c.voiceUuid;
+  }
+}
+
 /* Mutate `characters` in place, stamping reuse links against prior same-series
    confirmed cast. Returns the count of newly-linked characters (0 when the book
    is standalone / earliest / has no prior matches). Safe to call on every
@@ -854,13 +902,15 @@ export async function linkSeriesReuseAtAnalysis(
       }
     }
     if (!best) continue;
+    const before = await readyForLink(c, best.voice.voiceUuid, myLanguage!);
+    if (!before) continue;
 
     /* Stamp the link. Keep the actual score on confidence so a low-confidence
        auto-link stays visible/overridable in the UI. */
     c.voiceId = best.voice.voiceId;
     /* srv-43 — inherit the source voice's immutable identity so both books
-       share one uuid → one .pt (the intended reuse). */
-    if (best.voice.voiceUuid) c.voiceUuid = best.voice.voiceUuid;
+       share one uuid → one .pt (the intended reuse). Plan 317: never over a slot of her own. */
+    if (best.voice.voiceUuid && !c.overrideTtsVoices?.qwen) c.voiceUuid = best.voice.voiceUuid;
     c.matchedFrom = {
       bookId: best.voice.bookId,
       characterId: best.voice.characterId,
@@ -884,6 +934,7 @@ export async function linkSeriesReuseAtAnalysis(
       Object.assign(c, voiced);
       if (!voiced.voiceUuid) delete c.voiceUuid;
     }
+    markOfLink(before, c, best.voice.voiceUuid);
 
     linked += 1;
   }

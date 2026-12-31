@@ -1,7 +1,6 @@
 /* Plan 317 part 2: which voice values on a cast row came through its link (`matchedFrom`), and what
    a new link does to them. A value the mark does not name is the row's own. Pure: every function
    returns a new row, changes nothing it was given and reads no file. */
-import { normaliseCastCharacter } from '../tts/cast-as-rendered.js';
 import {
   characterHasClonedSlot,
   hasClonedProvenance,
@@ -9,6 +8,7 @@ import {
 } from '../tts/clone-engines.js';
 import { isNonEnglish, resolveEligibleEngines } from '../tts/language.js';
 import { ALL_TTS_ENGINES, type TtsEngine } from '../tts/model-keys.js';
+import { normaliseCastCharacter } from '../tts/normalise-cast-character.js';
 import { qwenFallbackEngine, resolveCharacterEngine } from '../tts/per-character-engine.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
@@ -46,14 +46,18 @@ const slotMark = ({ name, libraryUuid }: Slot): SlotMark => ({
 const markOf = (row: Row): LinkedVoice | undefined =>
   row.linkedVoice?.from?.bookId && row.linkedVoice.from.characterId ? row.linkedVoice : undefined;
 
+/** Was the row judged under the link it has now? */
+export function markedForItsLink(row: Row): boolean {
+  const mark = markOf(row);
+  const link = row.matchedFrom;
+  return !!mark && mark.from.bookId === link?.bookId && mark.from.characterId === link?.characterId;
+}
+
 /** Which values are lent. `voiceUuid` belongs to the Qwen slot: 'qwen' in `slots` covers both.
     Emotion variants are not compared. A cloned voice is never lent. */
 export function lentOf(row: Row): { slots: TtsEngine[]; ttsEngine: boolean; voiceStyle: boolean } {
-  const mark = markOf(row);
-  const link = row.matchedFrom;
-  if (!mark || mark.from.bookId !== link?.bookId || mark.from.characterId !== link?.characterId) {
-    return { slots: [], ttsEngine: false, voiceStyle: false };
-  }
+  if (!markedForItsLink(row)) return { slots: [], ttsEngine: false, voiceStyle: false };
+  const mark = row.linkedVoice!;
   const held = normaliseCastCharacter(row);
   const slots = (Object.keys(held.overrideTtsVoices ?? {}) as TtsEngine[]).filter((engine) => {
     const slot = held.overrideTtsVoices?.[engine];
@@ -72,6 +76,23 @@ export function lentOf(row: Row): { slots: TtsEngine[]; ttsEngine: boolean; voic
     ttsEngine: !!row.ttsEngine && row.ttsEngine === mark.ttsEngine,
     voiceStyle: !!row.voiceStyle && row.voiceStyle === mark.voiceStyle,
   };
+}
+
+/** Is the row's `voiceUuid` lent? It goes with the Qwen slot; with no slot the mark's decides. */
+export function lentUuidOf(row: Row): boolean {
+  if (!row.voiceUuid || !markedForItsLink(row)) return false;
+  return hasVoice(normaliseCastCharacter(row).overrideTtsVoices?.qwen)
+    ? lentOf(row).slots.includes('qwen')
+    : row.linkedVoice!.voiceUuid === row.voiceUuid;
+}
+
+/** The row with a persona the app wrote itself. On a row whose persona is lent or empty the new
+    one is lent too; over a persona of her own, and on a row with no mark for its link, the mark
+    is left as it is. */
+export function withGeneratedPersona<T extends Row>(row: T, persona: string): T {
+  const next: T = { ...row, voiceStyle: persona };
+  if (!markedForItsLink(row) || (row.voiceStyle && !lentOf(row).voiceStyle)) return next;
+  return { ...next, linkedVoice: { ...row.linkedVoice!, voiceStyle: persona } };
 }
 
 /** What decides which voice a render of her book plays. */
@@ -318,11 +339,8 @@ export function oldLent(row: Row, source: Row): LinkedVoice | undefined {
     of the row it is linked to, which a designed voice not saved yet may have come from. With `engine`,
     only that engine's slot is asked. */
 export function holdsOwnVoice(row: Row, lenderUuid?: string, engine?: TtsEngine): boolean {
-  const mark = markOf(row);
-  const link = row.matchedFrom;
-  if (!mark || mark.from.bookId !== link?.bookId || mark.from.characterId !== link?.characterId) {
-    return false;
-  }
+  if (!markedForItsLink(row)) return false;
+  const mark = row.linkedVoice!;
   const lent = lentOf(row).slots;
   const slots = normaliseCastCharacter(row).overrideTtsVoices ?? {};
   const own = (e: TtsEngine) => hasVoice(slots[e]) && !lent.includes(e);

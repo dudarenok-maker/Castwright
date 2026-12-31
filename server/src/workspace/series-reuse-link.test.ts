@@ -128,6 +128,8 @@ describe('linkSeriesReuseAtAnalysis (plan 126 Facet A)', () => {
       id: 'x',
       name: 'Wren',
       voiceId: 'marlow',
+      /* Plan 317: with no uuid its file would go by `voiceId`, and the pass would not link it. */
+      voiceUuid: 'x-uuid',
       overrideTtsVoices: { qwen: { name: 'qwen-x' } },
       notLinkedTo: [{ bookId: BOOK1, characterId: 'marlow' }],
     };
