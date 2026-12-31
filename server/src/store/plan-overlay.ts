@@ -321,7 +321,8 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
 
   // Group the roster rows by the cast row they land on.
   const byOutput = decisionsByOutput(plan);
-  const groups = new Map<string, { row: Rec; fresh: boolean; declines: NotLinkedEntry[] }>();
+  /* `merged`: more than one analyzer row landed on this one. */
+  const groups = new Map<string, { row: Rec; fresh: boolean; declines: NotLinkedEntry[]; merged: boolean }>();
   for (const c of roster) {
     const ds = byOutput.get(c.id);
     if (!ds) {
@@ -375,13 +376,14 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
         ...prev,
         row: collapseInto(prev.row, row),
         declines: unionNotLinkedTo(prev.declines, declines) as NotLinkedEntry[],
+        merged: true,
       });
-    } else groups.set(target, { row, fresh, declines });
+    } else groups.set(target, { row, fresh, declines, merged: ds.length > 1 });
   }
 
   const written = new Map<string, Rec>();
   const added: Rec[] = [];
-  for (const [target, { row, fresh, declines }] of groups) {
+  for (const [target, { row, fresh, declines, merged }] of groups) {
     if (fresh) {
       /* #4031 (Task 24, N1) - a row the overlay adds is never written without counts:
          a snapshot's roster leaves a reused decision's lines/scenes unset (the row is
@@ -414,12 +416,12 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     const slotOff = !!qwenOf(row) && !!cur.overrideTtsVoices && !qwenOf(cur);
     /* #6853 - a series link and its voice move together. A row the snapshot wrote unlinked takes
        them from the namesake merged into it, only while that row still holds the link untouched on
-       disk ("Don't reuse" and edits there are respected). No voice field is filled from a link this
-       row does not end up with. */
+       disk ("Don't reuse" and edits there are respected). A merged row that does not end up with the
+       link takes none of its voice fields either: they may be the namesake's. */
     const linked = typeof (row.matchedFrom as { bookId?: unknown } | null | undefined)?.bookId === 'string';
     const donor = (r: PriorRow) => r.id !== target && sameSeriesEntry(r.matchedFrom, row.matchedFrom) && untouchedRow(r);
     if (linked && out.matchedFrom == null && untouched && current.some(donor)) takeSeriesVoice(out, row);
-    const otherLink = linked && !sameSeriesEntry(out.matchedFrom, row.matchedFrom);
+    const otherLink = merged && linked && !sameSeriesEntry(out.matchedFrom, row.matchedFrom);
     for (const [k, v] of Object.entries(row)) {
       if (otherLink && (SERIES_VOICE_FIELDS as readonly string[]).includes(k)) continue;
       if (k === 'id' || k === 'name' || k === 'aliases' || k === 'notLinkedTo' || k === 'matchedFrom') continue;

@@ -305,7 +305,7 @@ describe('overlayPlanOntoCast', () => {
     return overlay({
       current,
       ledger: ledger ?? Object.fromEntries(current.map((r) => [r.id, { state: 'run-owned' as const, fp: fp(r) }])),
-      plan: planOf(nw('n1', 'newt')),
+      plan: planOf(nw('n1', 'newt'), nw('n2', 'newt')),
       roster: [{ id: 'n1', name: 'Newt', ...voice }],
     }).characters[0] as Record<string, unknown>;
   };
@@ -327,6 +327,17 @@ describe('overlayPlanOntoCast', () => {
     expect(out).not.toHaveProperty('voiceId');
     expect(out).not.toHaveProperty('overrideTtsVoices');
     expect(out.matchedFrom).toEqual((target as Record<string, unknown>).matchedFrom);
+  });
+
+  it('#6853: a row nothing was merged into still gets the voice of its own link filled', () => {
+    const current = [plain];
+    const out = overlay({
+      current,
+      ledger: { newt: { state: 'run-owned', fp: fp(plain) } },
+      plan: planOf(nw('n1', 'newt')),
+      roster: [{ id: 'n1', name: 'Newt', ...voice }],
+    }).characters[0] as Record<string, unknown>;
+    expect(out.voiceId).toBe('vx');
   });
 
   it('#6853: the narrator takes nothing', () => {
