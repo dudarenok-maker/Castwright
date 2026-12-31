@@ -82,6 +82,9 @@ describe('German: the person spoken to is not the speaker', () => {
     ['Zu Herrn Berger sagte Anton:', 'anton'],
     ['Leise, sagte er zu Vera, und Anton rief:', 'anton'],
     ['Leise, sagte der alte Anton:', 'anton'],
+    ['Gegen meinen Berger sagte Anton:', 'anton'],
+    ['Zu meinem Berger sagte Anton:', 'anton'],
+    ['Zu meiner Vera sagte Anton:', 'anton'],
     ['Leise, sagte Frau Vera:', 'vera'],
   ])('%s', (tag, id) => {
     expect(lineAfter('de', tag)).toBe(id);
@@ -93,7 +96,7 @@ it('German: a conjunction that the cast holds as a name is not the speaker', () 
 });
 
 describe('French: the person spoken to is not the speaker', () => {
-  it.each(['Puis, dit à Vera:', 'Puis, dit au vieux Anton:'])('%s', (tag) => {
+  it.each(['Puis, dit à Vera:', 'Puis, dit au vieux Anton:', 'Puis, dit aux Holm:'])('%s', (tag) => {
     expect(lineAfter('fr', tag)).toBe('narrator');
   });
 
@@ -129,7 +132,7 @@ describe('a character who is only spoken to', () => {
     const flagged = validateAttributionCoverage(body, cast, [], undefined, 'de').halfStateSpeakers;
     expect(flagged.map((s) => [s.id, s.sampleTag])).toEqual([['anton', ', sagte zu Vera Anton']]);
     const missing = validateRosterCoverage('Zu Vera sagte Anton: „Nein.“', [], undefined, 'de').missingSpeakers;
-    expect(missing.map((s) => s.name)).toEqual(['Anton']);
+    expect(missing.map((s) => [s.name, s.sampleTag])).toEqual([['Anton', 'sagte Anton']]);
   });
 });
 
@@ -220,4 +223,56 @@ it('keeps the first speaker of a sentence whose second tag names a person spoken
     { id: 2, chapterId: 1, characterId: 'narrator', text: 'Tomás respondió, y a Vera preguntó Anton por qué.' },
   ];
   expect(recoverTaggedNarratorLines(sentences, cast, 'es').sentences[0].characterId).toBe('tomas');
+});
+
+describe('a cast name that holds a word for "to" is read as one name', () => {
+  // Two names with `zu`: the word alone belongs to neither.
+  const named = [
+    { id: 'karl', name: 'Karl zu Falkenstein' },
+    { id: 'otto', name: 'Otto zu Stein' },
+    { id: 'anna', name: 'Anna zur Linden' },
+    { id: 'hans', name: 'Hans an der Heiden' },
+    { id: 'al', name: 'Al Stone' },
+    { id: 'yeung', name: 'Au Yeung' },
+    { id: 'clara', name: 'Clara' },
+  ];
+
+  it.each([
+    ['de', 'Karl zu Falkenstein sagte:', 'karl'],
+    ['de', 'Otto zu Stein sagte:', 'otto'],
+    ['de', 'Karl zu Falkenstein fragte Clara:', 'karl'],
+    ['de', 'Anna zur Linden sagte:', 'anna'],
+    ['de', 'Hans an der Heiden sagte:', 'hans'],
+    ['es', '—dijo Al Stone:', 'al'],
+    ['es', 'Al Stone dijo:', 'al'],
+    ['fr', 'Au Yeung dit:', 'yeung'],
+  ])('%s: %s', (language, tag, id) => {
+    expect(lineAfter(language, tag, named)).toBe(id);
+    const sentences = [{ id: 1, chapterId: 1, characterId: 'narrator', text: tag }];
+    expect([...taggedSpeakerIds(sentences, named, language)]).toEqual([id]);
+    const body = `—No. ${tag}`;
+    expect(validateAttributionCoverage(body, named, [], undefined, language).halfStateSpeakers.map((s) => s.id)).toEqual([id]);
+  });
+
+  it('nor does the roster check report the person asked', () => {
+    const body = '„Nein.“ Karl zu Falkenstein fragte Clara: „Ja?“';
+    expect(validateRosterCoverage(body, ['Karl zu Falkenstein'], undefined, 'de').missingSpeakers).toEqual([]);
+  });
+});
+
+describe('the words before a full stop or a paragraph break say nothing about the next name', () => {
+  it.each([
+    ['es', 'Se lo contó al doctor. Pedro preguntó:', 'pedro'],
+    ['es', 'Entonces, dijo al Sr. Pedro:', 'narrator'],
+    ['de', 'Er wandte sich an die Tante. Anton fragte Vera:', 'anton'],
+    ['de', 'Er hörte ihm zu\n\nAnton sagte:', 'anton'],
+    ['de', 'Er ging zu Vera\r\n\r\nVera sagte:', 'vera'],
+  ])('%s: %j', (language, tag, id) => {
+    expect(lineAfter(language, tag)).toBe(id);
+  });
+
+  it.each(['zu der Alten.', 'zu der Alten', 'nach'])('the roster check still reports the speaker after "%s"', (end) => {
+    const body = `»Nein.« Er ging ${end}\n\nKonrad sagte: »Ja.«`;
+    expect(validateRosterCoverage(body, [], undefined, 'de').missingSpeakers.map((s) => s.name)).toEqual(['Konrad']);
+  });
 });

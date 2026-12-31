@@ -190,34 +190,38 @@ export function tagScanRegexesFor(g: TagGrammar): RegExp[] {
 /** `text` with every person spoken to blanked out (#6902), at the same length, so that the
     tag regexes find the speaker around them: `Zu Vera sagte Anton`, `dijo a Vera Tomás`.
     `personOf` gives the id of a cast name; behind a word for "to" a name without one is kept.
-    The further words of the same person's name go with the first. */
+    The further words of the same person's name go with the first. A phrase that stands in one of
+    the `castNames` is part of that name (`Karl zu Falkenstein`) and is kept. */
 export function blankAddressees(
   g: TagGrammar,
   text: string,
   personOf: (name: string) => string | null | undefined,
+  castNames: readonly string[],
 ): string {
   if (!g.addresseeWords) return text;
   const either = (words: readonly string[] = []) =>
     words.flatMap((w) => [w, w[0].toUpperCase() + w.slice(1)]).join('|');
+  const gap = '(?:(?!\\n\\s*\\n)\\s)+'; // not over a blank line
   const addressee = new RegExp(
-    `(?<![\\p{L}’'-])(?:${either(g.addresseeWords)})\\s+(?:(?:${either(g.betweenWords)})\\.?\\s+)*(${g.nameCapture})`,
+    `(?<![\\p{L}’'-])(?:${either(g.addresseeWords)})${gap}(?:(?:${either(g.betweenWords)})${gap})*(${g.nameCapture})`,
     'gu',
   );
-  const nextWord = new RegExp(`\\s+(${g.nameCapture})`, 'uy');
-  let out = text;
+  const nextWord = new RegExp(`${gap}(${g.nameCapture})`, 'uy');
+  const names = ` ${castNames.join(' , ')} `.toLowerCase();
+  const out = text.split('');
   for (const m of text.matchAll(addressee)) {
     const person = personOf(m[1]);
-    if (!person) continue;
+    if (!person || names.includes(` ${m[0].replace(/\s+/g, ' ').toLowerCase()} `)) continue;
     let end = m.index + m[0].length;
     nextWord.lastIndex = end;
     let next = nextWord.exec(text);
     for (; next && personOf(next[1]) === person; next = nextWord.exec(text)) end = nextWord.lastIndex;
     // A comma lets a verb behind the blank open a tag, and keeps `dijo a Vera cuando Tomás` from
     // naming Tomás. Before another name there is none: `dijo a Vera Tomás`.
-    const blank = ' '.repeat(end - m.index - 1) + (next ? ' ' : ',');
-    out = out.slice(0, m.index) + blank + out.slice(end);
+    out.fill(' ', m.index, end);
+    if (!next) out[end - 1] = ',';
   }
-  return out;
+  return out.join('');
 }
 
 /** The first tag of each regex: as in `text` where that name is not a person spoken to, then
