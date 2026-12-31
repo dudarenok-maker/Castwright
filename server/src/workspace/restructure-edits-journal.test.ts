@@ -385,6 +385,33 @@ describe('restructure edits journal replay (#4227)', () => {
     },
   );
 
+  it.each(['restructure-edits-journal.json', 'state.json', 'manuscript-edits.json'])(
+    'J22 an analysis registration keeps the journal when %s is there but locked (#6856). Red if: a lock discards it',
+    async (name) => {
+      const f = await fixture();
+      landState(f);
+      Object.assign(fsFault, { name, times: Infinity, code: 'EBUSY' });
+      const outcome = await mod.replayRestructureEditsJournal(f.dir, 'test-book', { discardMissing: true });
+      Object.assign(fsFault, { times: 0, code: 'ENOENT' });
+      expect(outcome).toBe('kept');
+      expect(existsSync(f.journalPath)).toBe(true);
+    },
+  );
+
+  it.each(['state.json', 'manuscript-edits.json'])(
+    'J23 an analysis registration keeps the journal when %s was hidden and is back (#6856). Red if: the missed reads alone discard it',
+    async (name) => {
+      const f = await fixture();
+      landState(f);
+      Object.assign(fsFault, { name, times: 2 });
+      expect(
+        await mod.replayRestructureEditsJournal(f.dir, 'test-book', { discardMissing: true }),
+      ).toBe('kept');
+      expect(fsFault.times).toBe(0);
+      expect(existsSync(f.journalPath)).toBe(true);
+    },
+  );
+
   it('J10 write and clear helpers. Red if: the schema stamp is dropped or clear throws on ENOENT', async () => {
     const f = await fixture();
     expect(JSON.parse(readFileSync(f.journalPath, 'utf8'))).toEqual({ schema: 1, ...f.entry });

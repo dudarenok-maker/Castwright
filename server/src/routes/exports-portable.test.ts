@@ -350,6 +350,7 @@ describe('GET /export/portable: sending a large bundle (#6396)', () => {
 
 describe('GET /export/portable: cast and text corrections (#6396)', () => {
   const PENDING = "This book's last chapter change could not be finished. Try again in a moment.";
+  const STATE_HIDDEN = expect.stringContaining('open Edit details') as unknown as string;
   const castBytes = (id: string): string => JSON.stringify({ characters: [{ id }] });
   const editsBytes = (text: string): string =>
     JSON.stringify({ sentences: [{ id: 1, chapterId: 1, characterId: 'narrator', text }] });
@@ -538,7 +539,8 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
         fsMock.hidden = { name, times: Infinity, skip: 0 };
         const res = await exportZip();
         expect(res.status).toBe(409);
-        expect(res.body).toEqual({ error: 'restructure_pending', message: PENDING });
+        const message = name === 'state.json' ? STATE_HIDDEN : PENDING;
+        expect(res.body).toEqual({ error: 'restructure_pending', message });
         fsMock.hidden = { name: '', times: 0, skip: 0 };
         expect(snapshotBook()).toEqual(before);
         expect(existsSync(localDir())).toBe(false);
@@ -569,7 +571,7 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
       };
       const res = await exportZip();
       expect(res.status).toBe(409);
-      expect(res.body.error).toBe('restructure_pending');
+      expect(res.body).toEqual({ error: 'restructure_pending', message: STATE_HIDDEN });
       expect(existsSync(localDir())).toBe(false);
     });
 

@@ -46,8 +46,9 @@
    a main state.json that cannot be read (unless a write of it was cut off: then
    the older copy is the current state), or a journal whose read fails with
    anything but ENOENT, KEEP the journal (#6856). Only an analysis registration
-   discards it then, so a book whose file is gone for good can still be analysed
-   again.
+   discards it then, and only when the missing file is really gone, so a book
+   that lost it can still be analysed again. A file that is there but locked
+   refuses the registration and keeps the journal.
 
    Replay guards. Applying the remap to anything but its own input would corrupt
    the edits, so every other case, and a journal that does not parse, discards
@@ -95,8 +96,8 @@ import {
   type SentenceRemap,
 } from './restructure.js';
 import { writeJsonAtomic } from './state-io.js';
-import { onRecheck } from './rename-optional.js';
-import { readCurrentStateJson, StateFileHiddenError } from './state-migrate.js';
+import { existsOnRecheck, onRecheck } from './rename-optional.js';
+import { readCurrentStateJson, StateFileHiddenError, stateHiddenMessage } from './state-migrate.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
 import type { BookStateJson } from './scan.js';
 
@@ -219,8 +220,10 @@ export async function replayRestructureEditsJournal(
       return 'discarded';
     };
 
-    const keepOrDiscard = async (reason: string): Promise<Outcome> => {
-      if (opts.discardMissing) return discard(reason);
+    /* #6856 -- "cannot be read" is not "gone": a locked file, or one whose hide
+       has ended, keeps the journal for an analysis registration too. */
+    const keepOrDiscard = async (file: string, reason: string): Promise<Outcome> => {
+      if (opts.discardMissing && !(await existsOnRecheck(file))) return discard(reason);
       console.warn(`[restructure-edits-journal] keeping the journal for ${bookDir}: ${reason}`);
       return 'kept';
     };
@@ -233,7 +236,7 @@ export async function replayRestructureEditsJournal(
       } catch (err) {
         if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return 'none';
         /* A locked journal may still be good: only a parse failure proves it is not. */
-        return keepOrDiscard('the journal cannot be read');
+        return keepOrDiscard(restructureEditsJournalPath(bookDir), 'the journal cannot be read');
       }
       const journal = parseJournal(text);
       if (!journal) return discard('journal unreadable');
@@ -245,7 +248,7 @@ export async function replayRestructureEditsJournal(
         state = await readBookStateOrThrow(bookDir, readCurrentStateJson);
       } catch (err) {
         if (!(err instanceof StateFileHiddenError)) throw err;
-        return keepOrDiscard('state.json cannot be read');
+        return keepOrDiscard(stateJsonPath(bookDir), 'state.json cannot be read');
       }
       if (!state) return 'none';
 
@@ -262,7 +265,7 @@ export async function replayRestructureEditsJournal(
         const read = await readEditsForHintsCheck(bookDir);
         return read.kind === 'absent' || read.kind === 'unreadable' ? null : read;
       })) ?? null;
-      if (!editsRead) return keepOrDiscard('the edits cannot be read');
+      if (!editsRead) return keepOrDiscard(manuscriptEditsJsonPath(bookDir), 'the edits cannot be read');
       if (editsRead.kind !== 'ok' || editsRead.sha256 !== journal.editsSha256) {
         return discard('edits rewritten or replaced since');
       }
@@ -314,16 +317,22 @@ export async function replayRestructureEditsJournal(
     the chapter changes answer it as a 409 `restructure_pending`; the analysis
     routes answer their generic sentence, so there it reaches only the log. */
 export class PendingRestructureJournalError extends Error {
-  constructor() {
-    super("This book's last chapter change could not be finished. Try again in a moment.");
+  constructor(message = "This book's last chapter change could not be finished. Try again in a moment.") {
+    super(message);
     this.name = 'PendingRestructureJournalError';
   }
 }
 
+/** The refusal for a journal that was kept. When `state.json` is why, it carries
+    that file's sentence, which names the way out (#6856). */
+export async function keptJournalError(bookDir: string): Promise<PendingRestructureJournalError> {
+  return new PendingRestructureJournalError((await stateHiddenMessage(stateJsonPath(bookDir))) ?? undefined);
+}
+
 /** #3506 pass 3 — consume the book's pending journal (replay it, or discard it
     when a guard fails) before an analysis run registers. Only that registration
-    passes `discardMissing`; without it a missing file, or a locked journal,
-    keeps the journal and refuses (#6856). Only an analysis run
+    passes `discardMissing`, which discards over a file that is really gone;
+    any other unreadable file keeps the journal and refuses (#6856). Only an analysis run
     writes chapter-keyed cache records, and it may first clear or create the
     cache, dropping the nonce; a replay after that would remap records already
     on the new ids. Consumed here, the journal is gone before the run's first
@@ -349,7 +358,7 @@ export async function consumeRestructureEditsJournal(
   } finally {
     endRestructure(manuscriptId);
   }
-  if (existsSync(restructureEditsJournalPath(book.bookDir))) throw new PendingRestructureJournalError();
+  if (existsSync(restructureEditsJournalPath(book.bookDir))) throw await keptJournalError(book.bookDir);
 }
 
 export interface ReplayAllResult {

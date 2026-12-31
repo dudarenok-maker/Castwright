@@ -90,6 +90,7 @@ import { sliceRevision } from '../workspace/slice-revision.js';
 import {
   clearRestructureEditsJournal,
   replayRestructureEditsJournal,
+  keptJournalError,
   PendingRestructureJournalError,
   writeRestructureEditsJournal,
 } from '../workspace/restructure-edits-journal.js';
@@ -537,7 +538,7 @@ async function settleRestructureSlugs(
        (#4227), so the replay precedes it here as it does in the closure (a no-op there). */
     /* #6856 -- refused before step 0 writes anything. */
     if ((await replayRestructureEditsJournal(book.bookDir, book.bookId)) === 'kept') {
-      throw new PendingRestructureJournalError();
+      throw await keptJournalError(book.bookDir);
     }
     const record = await getOrHydrateManuscript(manuscriptId);
     if (!record) return none;

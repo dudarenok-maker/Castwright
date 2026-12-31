@@ -212,10 +212,13 @@ async function readMainStateJsonOnRecheck(path: string): Promise<BookStateJson |
 }
 
 /** `state.json` could not be read and only an older copy could answer. The
- *  message is fixed and path-free. */
+ *  message is fixed and path-free. It must be true for a brief lock and for a
+ *  lost file, so it names the way out of the second: a save from Edit details. */
 export class StateFileHiddenError extends Error {
   constructor() {
-    super("The book's state file could not be read right now. Try again in a moment.");
+    super(
+      "Castwright could not read one of this book's files. Try again in a moment. If this keeps happening, the file may be missing. To bring it back from the last saved copy, open Edit details from the book's menu in your library, change something (a tag, for example) and choose Save changes. Then check your latest changes and try again.",
+    );
     this.name = 'StateFileHiddenError';
   }
 }
@@ -234,6 +237,14 @@ export async function readCurrentStateJson(path: string): Promise<BookStateJson 
   if (older && !cutOff) throw new StateFileHiddenError();
   return older;
 }
+
+/** The `StateFileHiddenError` sentence when that is what is wrong with this
+ *  `state.json`, else null. For a refusal decided elsewhere (#6856). */
+export const stateHiddenMessage = (path: string): Promise<string | null> =>
+  readCurrentStateJson(path).then(
+    () => null,
+    (e: unknown) => (e instanceof StateFileHiddenError ? e.message : null),
+  );
 
 /** The options of that read, shared with the one reader that must not go through
  *  `readStateJsonWithRecovery` itself (move-relist.ts's duplicate-bookId count,

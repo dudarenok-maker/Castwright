@@ -102,7 +102,7 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
                must not mix it with the replayed edits. */
             const current = await readBookStateOrThrow(book.bookDir, readCurrentStateJson).catch(
               (err: unknown) => {
-                if (err instanceof StateFileHiddenError) throw new PendingRestructureJournalError();
+                if (err instanceof StateFileHiddenError) throw new PendingRestructureJournalError(err.message);
                 throw err;
               },
             );

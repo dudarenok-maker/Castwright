@@ -855,6 +855,9 @@ const diskChapters = () => readState().chapters as unknown as Array<{ id: number
 const expectPaired = (): void =>
   expect(bodies(diskChapters(), readEdits().sentences)).toEqual(titled(diskChapters()));
 
+const WAY_OUT =
+    "Castwright could not read one of this book's files. Try again in a moment. If this keeps happening, the file may be missing. To bring it back from the last saved copy, open Edit details from the book's menu in your library, change something (a tag, for example) and choose Save changes. Then check your latest changes and try again.";
+
 describe('a state.json write cut off by the change itself (#6856)', () => {
   /* The rename-in and the restore both fail: no state.json, the old list in
      .bak.1, the write's marker and the journal. The change never landed. */
@@ -913,10 +916,7 @@ describe('a chapter change with a state.json it cannot read (#6856)', () => {
         .map((e) => join(e.parentPath, e.name))
         .map((p) => [p, readFileSync(p, 'utf8')]),
     );
-  const BUSY = {
-    error: "The book's state file could not be read right now. Try again in a moment.",
-    code: 'state_unreadable',
-  };
+  const BUSY = { error: WAY_OUT, code: 'state_unreadable' };
 
   /* Each is red when the change builds on .bak.1. The first hides the file for
      the whole request; the second only from the read it writes from. */
@@ -983,5 +983,66 @@ describe('the refusal under the lock (#6856)', () => {
     expect(res.body.code).toBe('restructure_pending');
     expect(existsSync(journalPath())).toBe(true);
     expect(readFileSync(editsPath(), 'utf8')).toBe(before);
+  });
+});
+
+/* Only `.bak.1` is left and there is no write marker: "try again" alone never
+   comes true, so each refusal names the way out. Red when: a sentence does not. */
+describe('a state.json that is gone for good (#6856)', () => {
+  const loseState = (): void => {
+    rmSync(statePath());
+  };
+  /* What "Save changes" in Edit details sends. */
+  const saveDetails = () =>
+    request(app)
+      .put(`/api/books/${bookId}/state`)
+      .send({
+        slice: 'state',
+        patch: {
+          title: TITLE,
+          author: AUTHOR,
+          series: SERIES,
+          seriesPosition: null,
+          isStandalone: true,
+          tags: ['restored'],
+          language: null,
+        },
+      });
+  const backupNow = () => request(app).post(`/api/books/${bookId}/backups/now`);
+  const exportBook = () => request(app).get(`/api/books/${bookId}/export/portable`);
+
+  async function worksAgain(): Promise<void> {
+    expect((await saveDetails()).status).toBe(200);
+    expect(existsSync(statePath())).toBe(true);
+    expect((await reorder()).status).toBe(200);
+    expectPaired();
+    expect((await exportBook()).status).toBe(200);
+    expect((await backupNow()).status).toBe(200);
+  }
+
+  it('a chapter change names the way out, and saving the details is it', async () => {
+    expect((await reorder()).status).toBe(200);
+    /* A later save, so `.bak.1` holds the list the sentences fit. */
+    expect((await saveDetails()).status).toBe(200);
+    loseState();
+    const refused = await reorder();
+    expect(refused.status).toBe(409);
+    expect(refused.body).toEqual({ error: WAY_OUT, code: 'state_unreadable' });
+    await worksAgain();
+  });
+
+  it('with a pending journal too: chapter change, export and back up now', async () => {
+    await parkThenRestart();
+    loseState();
+    const change = await reorderTwo();
+    expect(change.status).toBe(409);
+    expect(change.body).toEqual({ error: WAY_OUT, code: 'restructure_pending' });
+    const exported = await exportBook();
+    expect(exported.status).toBe(409);
+    expect(exported.body).toEqual({ error: 'restructure_pending', message: WAY_OUT });
+    const backup = await backupNow();
+    expect(backup.status).toBe(409);
+    expect(backup.body).toEqual({ error: WAY_OUT });
+    await worksAgain();
   });
 });
