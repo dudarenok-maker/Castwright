@@ -205,6 +205,20 @@ describe('the book picker', () => {
     },
   );
 
+  /* #7017 — a book whose state names no id parses, so its status can be any of these; no route finds it. */
+  it.each(['voices_pending', 'generating', 'complete'])(
+    'lists a %s book whose id came from its folder as disabled, with a reason',
+    async (status) => {
+      getLibrary.mockResolvedValue(libraryOf({ ...book('b1', 'One', status), idFromFolder: true } as never));
+      open();
+      const button = await screen.findByTestId('assign-book-b1');
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByTestId('assign-book-reason-b1')).toHaveTextContent("Can't be read");
+      fireEvent.click(button);
+      expect(getBookState).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(['voices_pending', 'generating', 'complete'])('lets a %s book be picked', async (s) => {
     getLibrary.mockResolvedValue(libraryOf(book('b1', 'One', s)));
     open();

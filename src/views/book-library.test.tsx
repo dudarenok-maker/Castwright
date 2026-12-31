@@ -564,6 +564,23 @@ describe('BookLibraryView — loading affordance', () => {
   });
 
   describe('continue-listening rail (fs-15 E2)', () => {
+    /* #7017 */
+    it('shows the cover of the healthy book, not of a damaged row with the same id', async () => {
+      mockGetContinueListening.mockResolvedValue([
+        { bookId: 'b1', title: 'Renamed', chapterId: 2, currentSec: 120, remainingSec: 600, completionPct: 0.3, updatedAt: '2026-06-13T00:00:00Z' },
+      ]);
+      const row = {
+        bookId: 'b1', author: 'A', series: 'S', seriesPosition: 1, isStandalone: false, chapterCount: 1, completedChapters: 1,
+        characterCount: 1, voiceCount: 1, lastWorkedOn: 'today', coverGradient: ['#000', '#fff'] as [string, string], tags: [],
+      };
+      renderView({ loaded: true, authors: [{ name: 'A', series: [{ name: 'S', books: [
+        { ...row, title: 'Renamed', status: 'complete', coverImageUrl: '/cover-of-healthy', idFromFolder: false },
+        { ...row, title: 'Book', status: 'unreadable', idFromFolder: true },
+      ] }] }] });
+      const rail = (await screen.findByText('Continue listening')).closest('section')!;
+      expect(rail.querySelector('img')).toHaveAttribute('src', '/cover-of-healthy');
+    });
+
     it('fetches rail data on mount, renders the rail, and navigates to listen view at the saved chapter on card click', async () => {
       mockGetContinueListening.mockResolvedValue([
         {

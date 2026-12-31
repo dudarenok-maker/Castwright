@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { librarySlice } from '../../store/library-slice';
 import { accountSlice } from '../../store/account-slice';
 import { LibraryGrid } from './library-grid';
@@ -15,7 +15,7 @@ vi.mock('../../modals/cover-picker', () => ({
       <button onClick={() => props.onPicked({ coverImageUrl: '/cover?v=2' })}>stub pick</button>
     ) : null,
 }));
-import type { LibraryAuthor, LibraryBook } from '../../lib/types';
+import type { ActiveAnalysisSummary, LibraryAuthor, LibraryBook } from '../../lib/types';
 import type { EditBookMetaPatch } from '../../modals/edit-book-meta';
 
 const makeBook = (bookId: string, title: string): LibraryBook => ({
@@ -254,4 +254,70 @@ describe('LibraryGrid — unusable cover URL (#5968)', () => {
       expect(screen.getByRole('heading', { name: 'One' })).toBeInTheDocument();
     },
   );
+});
+
+/* #7017 — no route finds a book by an id that came from its folder name: everything
+   but Delete fails, or reaches a healthy book with the same id. */
+describe('a row whose id came from its folder', () => {
+  const healthy: LibraryBook = { ...makeBook('b1', 'Renamed'), idFromFolder: false };
+  const rowOf = (over: Partial<LibraryBook>): LibraryBook => ({ ...makeBook('b1', 'Book'), idFromFolder: true, ...over });
+  function renderRows(books: LibraryBook[], activeBookId: string | null = null) {
+    const authors: LibraryAuthor[] = [{ name: 'A. Kell', series: [{ name: 'The Ninth House', books }] }];
+    const store = configureStore({
+      reducer: { account: accountSlice.reducer, library: librarySlice.reducer },
+      preloadedState: {
+        library: {
+          loaded: true, error: null, authors, books,
+          pausedSnapshots: { b1: { bookId: 'b1', state: 'paused' } as ActiveAnalysisSummary },
+        },
+      },
+    });
+    const on = { onOpenBook: vi.fn(), onDeleteBook: vi.fn(), onReparseBook: vi.fn(), onReplaceManuscript: vi.fn(), onEditBook: vi.fn() };
+    render(
+      <Provider store={store}>
+        <LibraryGrid loaded isLibraryEmpty={false} authors={authors} activeBookId={activeBookId} onStartNew={vi.fn()} {...on} />
+      </Provider>,
+    );
+    return on;
+  }
+  const cardOf = (title: string) => screen.getAllByText(title)[0].closest('article')!;
+
+  it.each([
+    ['unreadable', /details are damaged.*full backup \(\.zip\)/],
+    ['complete', /details are damaged.*full backup \(\.zip\)/],
+    ['not_analysed', /no book details.*Add the manuscript as a new book/],
+  ] as const)('%s: a click opens nothing, the menu has only Delete, and the card says what to do', (status, note) => {
+    const on = renderRows([rowOf({ status }), healthy]);
+    const card = cardOf('Book');
+    fireEvent.click(card);
+    expect(on.onOpenBook).not.toHaveBeenCalled();
+    expect(card).not.toHaveClass('cursor-pointer');
+    expect(within(card).getByText(note)).toBeInTheDocument();
+    expect(within(card).queryByText(/Open to begin|ready to listen/)).toBeNull();
+    expect(within(card).queryByRole('button', { name: /Language unset/ })).toBeNull();
+    fireEvent.click(within(card).getByLabelText('Book options'));
+    expect(within(card).getAllByRole('button').map((b) => b.textContent!.trim())).toEqual(['', 'Delete book']);
+    fireEvent.click(within(card).getByRole('button', { name: /Delete book/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Delete book/ }));
+    expect(on.onDeleteBook).toHaveBeenCalledWith(expect.objectContaining({ title: 'Book', idFromFolder: true }));
+  });
+
+  it('the healthy book with the same id keeps every action and its own badge', () => {
+    const on = renderRows([rowOf({ status: 'unreadable' }), healthy]);
+    const card = cardOf('Renamed');
+    fireEvent.click(within(card).getByLabelText('Book options'));
+    for (const name of [/Edit details/, /Find cover image/, /Re-parse manuscript/, /Replace manuscript/, /Delete book/]) {
+      expect(within(card).getByRole('button', { name })).toBeInTheDocument();
+    }
+    fireEvent.click(card);
+    expect(on.onOpenBook).toHaveBeenCalledWith(healthy);
+    expect(screen.getAllByTestId('paused-badge-b1')).toHaveLength(1);
+    expect(within(card).getByTestId('paused-badge-b1')).toBeInTheDocument();
+  });
+
+  it('only the healthy card is marked as the open book', () => {
+    renderRows([rowOf({ status: 'unreadable' }), healthy], 'b1');
+    expect(within(cardOf('Renamed')).getByText('Open')).toBeInTheDocument();
+    expect(within(cardOf('Book')).queryByText('Open')).toBeNull();
+  });
 });

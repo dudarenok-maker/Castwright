@@ -708,8 +708,8 @@ function BackupRestoreSection() {
         >
           <option value="">Select a book…</option>
           {books.map((b) => (
-            <option key={b.bookId} value={b.bookId}>
-              {b.title}
+            <option key={b.bookId} value={b.bookId} disabled={b.idFromFolder}>
+              {b.idFromFolder ? `${b.title} (can't be opened)` : b.title}
             </option>
           ))}
         </select>

@@ -541,3 +541,48 @@ describe('LibraryTable — unusable cover URL (#5968)', () => {
     },
   );
 });
+
+/* #7017 — no route finds a book by an id that came from its folder name: everything
+   but Delete fails, or reaches a healthy book with the same id. */
+describe('LibraryTable — a row whose id came from its folder', () => {
+  const healthy = makeBook({ bookId: 'a1', title: 'Renamed', isStandalone: true, idFromFolder: false });
+  const authorsWith = (over: Partial<LibraryBook>): LibraryAuthor[] => [
+    { name: 'A', series: [{ name: 'S', books: [makeBook({ bookId: 'a1', title: 'Book', isStandalone: true, idFromFolder: true, ...over }), healthy] }] },
+  ];
+  const rowOf = (title: string) => screen.getByText(title).closest('tr')!;
+
+  it.each([
+    ['unreadable', /details are damaged.*full backup \(\.zip\)/],
+    ['complete', /details are damaged.*full backup \(\.zip\)/],
+    ['not_analysed', /no book details.*Add the manuscript as a new book/],
+  ] as const)('%s: a click opens nothing, the menu has only Delete, and the row says what to do', (status, note) => {
+    const onOpenBook = vi.fn();
+    const onDeleteBook = vi.fn();
+    renderTable({ authors: authorsWith({ status }), onOpenBook, onDeleteBook });
+    const row = rowOf('Book');
+    fireEvent.click(row);
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(row).not.toHaveClass('cursor-pointer');
+    expect(within(row).getByText(note)).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: /Language unset/ })).toBeNull();
+    fireEvent.click(within(row).getByLabelText('Actions for Book'));
+    expect(within(row).getAllByRole('button').map((b) => b.textContent!.trim())).toEqual(['', 'Delete book']);
+    fireEvent.click(within(row).getByRole('button', { name: /Delete book/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Delete book/ }));
+    expect(onDeleteBook).toHaveBeenCalledWith(expect.objectContaining({ title: 'Book', idFromFolder: true }));
+  });
+
+  it('the healthy book with the same id keeps every action, and only it is marked as open', () => {
+    const onOpenBook = vi.fn();
+    renderTable({ authors: authorsWith({ status: 'unreadable' }), onOpenBook, activeBookId: 'a1' });
+    const row = rowOf('Renamed');
+    fireEvent.click(within(row).getByLabelText('Actions for Renamed'));
+    for (const name of [/Edit details/, /Find cover image/, /Re-parse manuscript/, /Replace manuscript/, /Delete book/]) {
+      expect(within(row).getByRole('button', { name })).toBeInTheDocument();
+    }
+    fireEvent.click(row);
+    expect(onOpenBook).toHaveBeenCalledWith(healthy);
+    expect(within(row).getByText('Open')).toBeInTheDocument();
+    expect(within(rowOf('Book')).queryByText('Open')).toBeNull();
+  });
+});

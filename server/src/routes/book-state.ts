@@ -2225,6 +2225,28 @@ async function prepareReparse(
   }
 }
 
+/** #7017 — true when a row whose id came from its folder shares `book`'s id. Its own
+    folder does not count: a state another program holds for a moment reads as one. */
+async function sharesIdWithFolderRow(book: { bookId: string; bookDir: string }): Promise<boolean> {
+  const own = canonicalDirKey(book.bookDir);
+  return (await findDirsByFolderId(book.bookId)).some((d) => canonicalDirKey(d.dir) !== own);
+}
+
+/** #7017 — a re-parse or a replace throws the cast and the audio away, and always reaches
+    the book whose state names the id. An older page can send the id of the damaged row
+    beside it; the page of today says `?idFromFolder=0`, "the healthy one". */
+async function refuseIfAmbiguous(req: Request, book: { bookId: string; bookDir: string }) {
+  if (req.query.idFromFolder === '0' || !(await sharesIdWithFolderRow(book))) return null;
+  return {
+    status: 409,
+    body: {
+      error:
+        'Two books in your library have the same id, so Castwright cannot tell which one you mean. Nothing was changed. Reload the page and try again.',
+      code: 'book_ambiguous',
+    },
+  };
+}
+
 /* POST /api/books/:bookId/reparse — re-runs the parser against the on-disk
    manuscript so chapter detection picks up parser-rule updates without
    forcing the user to delete and re-upload. Destructive in the sense that
@@ -2250,6 +2272,8 @@ bookStateRouter.post('/:bookId/reparse', async (req: Request, res: Response) => 
     if (prep === 'gone') return res.status(404).json({ error: 'Book not found.' });
     const outcome = await withBookOp(req.params.bookId, async (book) => {
       const { bookDir, state } = book;
+      const ambiguous = await refuseIfAmbiguous(req, book);
+      if (ambiguous) return ambiguous;
 
       /* #3717 — refuse while ANY long job is registered for the book, FIRST:
          a reparse deletes `cast.json` and the `audio/` directory and resets
@@ -2334,6 +2358,8 @@ bookStateRouter.post(
 
       const outcome = await withBookOp(req.params.bookId, async (book) => {
         const { bookDir } = book;
+        const ambiguous = await refuseIfAmbiguous(req, book);
+        if (ambiguous) return ambiguous;
 
         /* #3717 — refuse while ANY long job is registered for the book, FIRST:
            a replace-manuscript deletes `cast.json` and the `audio/` directory
@@ -2749,12 +2775,7 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
        a long job registered for the book refuses it (409 `book_busy`). A book
        that is already gone is an idempotent 204. */
     const outcome = target === '1' ? BOOK_GONE : await withBookOp(req.params.bookId, async (book) => {
-      if (target === undefined) {
-        /* Not its own folder: a state another program holds for a moment reads as a folder-named row. */
-        const own = canonicalDirKey(book.bookDir);
-        const others = (await findDirsByFolderId(book.bookId)).filter((d) => canonicalDirKey(d.dir) !== own);
-        if (others.length > 0) return 'ambiguous' as const;
-      }
+      if (target === undefined && (await sharesIdWithFolderRow(book))) return 'ambiguous' as const;
       let partly: BookPartlyDeletedError | null = null;
       let removed: 'removed' | 'gone' = 'removed';
       try {

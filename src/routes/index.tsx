@@ -269,7 +269,7 @@ export function BooksRoute() {
             const target =
               refreshed?.authors
                 .flatMap((a) => a.series.flatMap((s) => s.books))
-                .find((book) => book.bookId === b.bookId) ?? b;
+                .find((book) => book.bookId === b.bookId && !book.idFromFolder) ?? b;
             dispatch(
               uiActions.openBook({
                 id: target.bookId,
@@ -392,7 +392,7 @@ export function BooksRoute() {
             const res = await refreshedLibrary;
             const updatedBook = res?.authors
               .flatMap((a) => a.series.flatMap((s) => s.books))
-              .find((book) => book.bookId === b.bookId);
+              .find((book) => book.bookId === b.bookId && !book.idFromFolder);
             const target = updatedBook ?? b;
             dispatch(
               uiActions.openBook({

@@ -21,6 +21,16 @@ export function libraryRowKey(book: LibraryBook): string {
   return book.idFromFolder ? `folder:${book.author}/${book.series}/${book.title}` : book.bookId;
 }
 
+/** What a row says instead of its actions when no route can find its book (#7017): its id
+ *  came from its folder name, so a request for it answers 404, or reaches a healthy book
+ *  that has the same id. Only Delete knows which row is meant. Null for every other row. */
+export function cannotOpenNote(book: LibraryBook): string | null {
+  if (!book.idFromFolder) return null;
+  return book.status === 'not_analysed'
+    ? "This folder has a manuscript but no book details, so it can't be opened. Add the manuscript as a new book, then delete this one."
+    : "This book's details are damaged, so it can't be opened. Import a full backup (.zip) of it, or its manuscript, then delete this one.";
+}
+
 export type StatusMeta = {
   color: 'library' | 'warning' | 'peach' | 'success' | 'danger';
   label: string;

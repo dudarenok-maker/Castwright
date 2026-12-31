@@ -1722,6 +1722,34 @@ describe('BooksRoute — re-parse wipes stale redux state', () => {
       expect(store.getState().cast.characters).toHaveLength(0);
     });
 
+    /* The result dialog opens the book by id, with the manuscript of the row it finds. */
+    it.each([
+      ['re-parse', /Re-parse manuscript/i, 'Manuscript re-parsed'],
+      ['replace', /Replace manuscript/i, 'Manuscript replaced'],
+    ] as const)('after a %s the result dialog opens the healthy book', async (kind, button, title) => {
+      const own = { ...healthy, manuscriptId: 'mns-healthy' };
+      const twin = { ...damaged, manuscriptId: 'mns-other' };
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate(library([twin, own])));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue(library([twin, own]));
+      reparseBookMock.mockResolvedValue({ state: { chapters: [] }, chapterCount: 0, chapterTitles: [], chapters: [] });
+      replaceManuscriptMock.mockResolvedValue({ chapterCount: 1 });
+      const { showInfo } = renderBooks(store);
+      if (kind === 'replace') {
+        fireEvent.change(screen.getAllByTestId('replace-manuscript-input').at(-1)!, {
+          target: { files: [new File(['# One'], 'new.md', { type: 'text/markdown' })] },
+        });
+      } else {
+        fireEvent.click(screen.getAllByLabelText('Book options')[1]);
+        fireEvent.click(screen.getByRole('button', { name: button }));
+      }
+      fireEvent.click(screen.getAllByRole('button', { name: button }).at(-1)!);
+      await waitFor(() => expect(showInfo).toHaveBeenCalledWith(expect.objectContaining({ title })));
+      await showInfo.mock.calls[0][0].onPrimary();
+      expect(store.getState().ui.stage).toMatchObject({ kind: 'analysing', bookId: 'b1', manuscriptId: 'mns-healthy' });
+    });
+
     it('a damaged book on its own still clears what the page held under its id', async () => {
       const store = await deleteRow('Book', [damaged], []);
       expect(deleteBookMock.mock.calls).toEqual([['b1', true]]);

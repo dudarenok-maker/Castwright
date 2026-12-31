@@ -94,7 +94,7 @@ const LIBRARY_FIXTURE: LibraryState = {
   pausedSnapshots: {},
 };
 
-function renderView(initial: Partial<UserSettings> = {}) {
+function renderView(initial: Partial<UserSettings> = {}, library = LIBRARY_FIXTURE) {
   const preloaded: AccountState = {
     ...SERVER_FIXTURE,
     ...initial,
@@ -114,7 +114,7 @@ function renderView(initial: Partial<UserSettings> = {}) {
       settings: settingsSlice.reducer,
       upgrade: upgradeSlice.reducer,
     },
-    preloadedState: { account: preloaded, library: LIBRARY_FIXTURE },
+    preloadedState: { account: preloaded, library },
   });
   return {
     store,
@@ -137,6 +137,14 @@ describe('AccountView — Backups card (srv-2)', () => {
   it('does not promise the cast in a snapshot', () => {
     renderView();
     expect(screen.getByText(/Automatic snapshots of each book's state\.json/)).not.toHaveTextContent(/cast/i);
+  });
+
+  /* #7017 — no backup route finds a book whose id came from its folder. */
+  it('offers a book that cannot be opened as disabled, and says so', () => {
+    const damaged = { ...SB_BOOK, bookId: 'dmg', title: 'Damaged', status: 'unreadable' as const, idFromFolder: true };
+    renderView({}, { ...LIBRARY_FIXTURE, books: [damaged, { ...SB_BOOK, idFromFolder: false }] });
+    expect(screen.getByRole('option', { name: "Damaged (can't be opened)" })).toBeDisabled();
+    expect(screen.getByRole('option', { name: 'Solway Bay' })).toBeEnabled();
   });
 
   it('renders the Backups card with all three controls', () => {

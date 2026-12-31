@@ -2,10 +2,11 @@
    bookId gets its id from its folder path; a healthy book that was renamed keeps
    the id its OLD folder path gave it. `DELETE /api/books/:bookId?idFromFolder=1|0`
    says which of the two is meant, and a request that says nothing deletes neither.
+   A re-parse and a replace refuse in the same way.
 
    Real routers against a temp workspace, no fs mocks. */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,13 @@ import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import type { LibraryBook } from '../workspace/scan.js';
+
+/* An import writes a cover into the book folder in the background, whenever it is
+   ready; the tests here compare whole folders. */
+vi.mock('../cover/store.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../cover/store.js')>()),
+  backgroundFetchCover: vi.fn(async () => {}),
+}));
 
 const AUTHOR = 'Two';
 const SERIES = 'Saga';
@@ -341,5 +349,49 @@ describe('DELETE with no healthy book behind the id (#7017)', () => {
   it('a row that is already gone is still a 204', async () => {
     expect((await del('no-such-book', '1')).status).toBe(204);
     expect((await del('no-such-book', '0')).status).toBe(204);
+  });
+});
+
+/* A re-parse and a "Replace manuscript" throw away the cast, the analysis and the
+   audio. No route finds a row whose id came from its folder, so sent for the damaged
+   row either one reached the healthy book. */
+describe('re-parse and replace-manuscript when two rows have one id (#7017)', () => {
+  const reparse = (id: string, which = '') => request(app).post(`/api/books/${id}/reparse${which}`).send({});
+  const replace = (id: string, which = '') =>
+    request(app)
+      .post(`/api/books/${id}/replace-manuscript${which}`)
+      .attach('file', Buffer.from('# Only\n\nOther words.\n'), 'other.md');
+
+  it.each([
+    ['re-parse', reparse, ''],
+    ['re-parse (idFromFolder=1)', reparse, '?idFromFolder=1'],
+    ['replace', replace, ''],
+    ['replace (idFromFolder=1)', replace, '?idFromFolder=1'],
+  ] as const)('%s that could mean the damaged row leaves both books as they were', async (_name, send, which) => {
+    const { healthyDir, damagedDir } = await twoBooks();
+    const before = [bytesUnder(healthyDir), bytesUnder(damagedDir)];
+    const res = await send(ROW_ID, which);
+    expect([bytesUnder(healthyDir), bytesUnder(damagedDir)]).toEqual(before);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('book_ambiguous');
+    expectNoPath(res.body);
+  });
+
+  it.each([
+    ['re-parse', reparse],
+    ['replace', replace],
+  ] as const)('%s of the healthy row still works, and the damaged one is not touched', async (_name, send) => {
+    const { damagedDir } = await twoBooks();
+    const before = bytesUnder(damagedDir);
+    expect((await send(ROW_ID, '?idFromFolder=0')).status).toBe(200);
+    expect(bytesUnder(damagedDir)).toEqual(before);
+  });
+
+  it.each([
+    ['re-parse', reparse],
+    ['replace', replace],
+  ] as const)('%s from an older page works when one book has the id', async (_name, send) => {
+    const id = await importBook('Book');
+    expect((await send(id)).status).toBe(200);
   });
 });

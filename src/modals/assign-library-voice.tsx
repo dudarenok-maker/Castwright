@@ -377,7 +377,9 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
           <>
             <p className="text-sm text-ink/70">Which book?</p>
             {books.map((b) => {
-              const reason = BLOCKED_BOOK[b.status];
+              /* #7017 — no route finds a book whose id came from its folder. */
+              const reason =
+                BLOCKED_BOOK[b.status] ?? (b.idFromFolder ? BLOCKED_BOOK.unreadable : undefined);
               return (
                 <button
                   key={b.bookId}
