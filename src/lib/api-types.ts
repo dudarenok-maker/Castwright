@@ -2278,6 +2278,12 @@ export interface paths {
          *     row is written with `scope: 'book'` + `bookId`: the path parameter is
          *     then a character id, and only that row of that book is written.
          *
+         *     When a Qwen voice is written and the request names `characterId`
+         *     (#6609), a row that is not the same person as that character is passed
+         *     over, also when it has the same `voiceId`. If the character is linked
+         *     and had a Qwen voice, so is a row that plays another Qwen voice, the
+         *     character she is linked to included.
+         *
          *     When a repaired book (#3713) is in scope (the series for `scope:
          *     'series'`, any gated book for the workspace-wide walk), whether or
          *     not a voice match would write it, and the request lacks the current
@@ -3397,9 +3403,9 @@ export interface paths {
          *     sets `voiceState` back to `generated` unless the voice is locked or tuned),
          *     and, when its voice is held by another book's character that is not a
          *     follower (or a book cannot be read), mints a fresh `voiceUuid`, copies the
-         *     voice's base files to it (never an emotion variant), stamps it onto the
-         *     character and all its followers and drops their emotion variant slots; the
-         *     voice it left is appended to `declinedVoiceUuids`. A character with no
+         *     voice's files to it, emotion variants included, and stamps it onto the
+         *     character and all its followers, whose emotion variant slots follow (one
+         *     with no file is dropped); the voice it left is appended to `declinedVoiceUuids`. A character with no
          *     `voiceUuid` always gets one. If the follower set changed, or a book in it
          *     became unreadable, between the plan and the locked step, the request fails
          *     with a retry sentence. Any failure rolls every write back and removes the
@@ -4337,8 +4343,10 @@ export interface components {
              * @description preview_ready / designed / error (`clone_protected` only) only. True when
              *     this design first separated a declined ("Don't reuse") row onto a voice of
              *     its own, which minted the
-             *     `voiceUuid`, renamed the row's qwen slot to `qwen-<voiceUuid>` and dropped
-             *     its emotion variants. The client mirrors exactly that when true; absent or
+             *     `voiceUuid` and renamed the row's qwen slot to `qwen-<voiceUuid>`. Its
+             *     emotion variants moved with it; a new base design then replaces them. The
+             *     client mirrors the new uuid and name when true and takes the variants from
+             *     `castVoices`, which all three then carry; absent or
              *     false, a `voiceUuid` the row had none of before is a plain first mint and
              *     the slot keeps its name (#4067).
              */
@@ -4347,7 +4355,7 @@ export interface components {
             voiceId?: string;
             /** @description designed only. */
             url?: string;
-            /** @description designed only (#6429) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back. */
+            /** @description designed (#6429), and preview_ready / error with `separated: true` (#6867) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back. */
             castVoices?: components["schemas"]["CastVoice"][];
             /**
              * @description error only. `language_unset` (Task 6, #2246) fires when the
@@ -12974,6 +12982,17 @@ export interface operations {
                      *     path parameter names the character.
                      */
                     characterId?: string;
+                    /**
+                     * @description The Qwen voice `characterId` had before the first change
+                     *     that has not reached the series yet, null for none (#6609):
+                     *     the rows that play it change with her. Left out: her voice
+                     *     as it is on disk. Not read with `scope: 'book'` or without
+                     *     `characterId`.
+                     */
+                    voiceBefore?: {
+                        voiceUuid?: string;
+                        libraryUuid?: string;
+                    } | null;
                 };
             };
         };
@@ -15402,7 +15421,7 @@ export interface operations {
                         declinedVoiceUuids: string[];
                         /** @description The character's voiceUuid after the step (a fresh one when it was moved onto a voice of its own). */
                         voiceUuid: string | null;
-                        /** @description True when the row was moved onto a voice of its own (the server renamed its qwen slot and dropped its variants); false when it already owned its voice and nothing moved. The client mirrors the fork only when true. */
+                        /** @description True when the row was moved onto a voice of its own (the server renamed its qwen slot and its variants, see `castVoices`); false when it already owned its voice and nothing moved. The client mirrors the fork only when true. */
                         separated: boolean;
                         /** @description Other characters in the same book that moved onto the new voiceUuid with it (they shared its voice key). Empty when nothing moved. The client mirrors their new voiceUuid. */
                         movedCharacterIds: string[];

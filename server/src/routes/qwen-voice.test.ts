@@ -2507,7 +2507,8 @@ describe('persistEmotionVariant', () => {
         expect(cast1.characters[0].overrideTtsVoices.qwen.variants.angry).toEqual({
           name: 'qwen-wren__angry',
         });
-        expect(cast2.characters[0].overrideTtsVoices?.qwen).toBeUndefined();
+        /* #6609: a book none of whose rows changed is not rewritten, so the file keeps what it had. */
+        expect(cast2).toEqual({ characters: [wrenChar] });
       } finally {
         spy.mockImplementation(actual.readJson);
         warnSpy.mockRestore();

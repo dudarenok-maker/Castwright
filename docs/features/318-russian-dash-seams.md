@@ -80,6 +80,8 @@ In the full stage-2 format the model often returns `— Идём, — сказа
 - when the sentence is not exactly the chapter's text. If the chapter has `— Вера прищурилась и подняла свой фонарь.` and the model returned it without `свой`, the sentence still goes to the speaker named beside it;
 - outside dash lines.
 
+**And it takes the line after a tag only in the tag's own paragraph (#6888, Russian, Spanish, French and German).** The step also takes the sentence after a tag, for speech that the tag interrupts (`— Идём, — сказала Вера. — Скорее!`). It took the first line of the next paragraph too, which is a new speaker's turn. `recoverNarratorLines` now reads from the chapter text where each sentence stands. A blank line between the two ends the paragraph, and so does a single line break, unless the chapter's lines break inside its paragraphs: there only a blank line ends one. Where a sentence's place is not found, the sentence is taken as before. A tag that ends in a colon introduces the line in the next paragraph (`Вера сказала:` / `— Пойдём домой.`), so that line is taken too. Closing marks, spaces and voice cues may stand behind the colon. A colon in the middle of the sentence does not count, and neither does one behind a second tag that does not name the same person (`Когда Вера спросила об этом, Антон ответил:`): the line then stays on the narrator. A line behind a colon is also not taken when the sentence after it holds a tag. This holds with the engine off and nothing is stored. A long tag that the chapter repeats can be placed on its first copy, which would put paragraphs between it and the speech on its own line, so no paragraph ends where the next sentence's own paragraph holds the tag in front of it. The sentence before a tag is taken as before, also across a paragraph break. English is unchanged: its tags take only the sentence before.
+
 **A dialogue that a character retells stays whole**, from the first retold piece to the end of the line. A real tag in front of it is still cut. A narration piece is taken for retold when one of these is true:
 
 1. A quotation runs over it (`— «Уходи, — сказал старик, — и не возвращайся».`).
@@ -95,8 +97,8 @@ In the full stage-2 format the model often returns `— Идём, — сказа
 | Now | 344 of 348 (98.9%) | 347 of 371 (93.5%) | 28 of 28 |
 | Pieces cut away | 205 | 111 | 26 |
 | Wrong cuts, by reading each one the short reply has on a character | 1 (0.5%) | 1 (0.9%) | 0 |
-| Pieces the parser reads as speech, moved to the narrator | 1, better | 0 | not counted |
-| Speech pieces with another speaker than before, that one included | 1, better | 1, better | not counted |
+| Pieces the parser reads as speech, moved to the narrator | 2, better | 0 | not counted |
+| Speech pieces with another speaker than before, those included | 2, better | 1, better | not counted |
 | Dash-line sentences that counted as both | 223 | 203 | 30 |
 | Of these only touching the span beside them, no longer marked as both | 19 | 68 | 0 |
 | Left whole and marked | 0 | 26 | 4 |
@@ -106,7 +108,10 @@ In the full stage-2 format the model often returns `— Идём, — сказа
 - Of the 24 real pieces still missing in the set-aside books, 20 are in one passage under the floor (75.9% aligned).
 - The 26 left whole are all in that same passage. In the two sections, 4 sentences and the rest of a fifth hold the 10 pieces left.
 - Of the sentences that only touch the span beside them, some are still marked for another reason, such as speech without a tag. The rule filled the speech of 1 sentence that the model gave to the narrator, with the speaker the short reply has too. No other speaker changed.
-- The recovery step takes 4 sentences in the 60 passages. The short reply agrees with 1. In the other 3, all in one passage, it has the narrator: lines of a storyteller who speaks as "I". The fix above changes none of the figures: no passage has a line in which the step took narration from a dash line.
+- The recovery step takes 1 sentence in the 60 passages, and the short reply agrees. Before #6888 it took 3 more, all in one passage and all the first line of a new paragraph: lines of a storyteller who speaks as "I", which the short reply has on the narrator.
+- The saved Spanish replies (297, for 60 passages of 10 public-domain books) leave no line that the step takes, before or after. As a test, every sentence was put on the narrator. The step then took 10 sentences from the next paragraph after a tag, 8 of them from another speaker than the reply's. It takes 8 now, all behind a colon (below). It still takes the same 2 sentences on the tag's own line, and 1 whose place is not found. In the same test, all 20 sentences taken only from before a tag across a line break belonged to another speaker than the reply's.
+- On the saved French replies (284, for 60 passages of 14 books) the step takes 14 lines, and on the German ones (232, for 60 passages of 15 books) 17. None is taken over a line break from after a tag, so #6888 changes nothing there. With every sentence put on the narrator, the step took 60 French and 76 German sentences from the next paragraph after a tag: 48 and 73 from another speaker than the reply's, 12 and 3 from the same one. It takes 11 of the French ones now and 12 of the German ones, all behind a colon.
+- What the colon rule keeps, in the same test: 4 Russian sentences and 11 French ones, all from the reply's speaker; 2 Spanish ones from it and 6 from another; 3 German ones from it and 9 from another. The wrong ones are in 3 passages, where the tag is read as naming the wrong person: the one spoken to (`dijo a Sancho:`), or a capitalised word that the cast holds as a character. They were taken before #6888 too. No saved reply has a real take of this kind.
 - Both wrong cuts are places where the parser reads speech behind a dash as narration.
 
 ## Measurements
@@ -192,6 +197,8 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
   - it looks retold but is a real tag: `— «Чайка», — сказала Вера.`, or `— Идём, — сказал я.` in a chapter where few or no plain paragraphs have a first-person word.
 - A retold dialogue with a full tag and no quotation marks (`— Он пришёл. — Уходи, — сказал старик. — Я и ушёл.`) is cut as if the tag were the narrator's.
 - Quotations in guillemets inside a narration paragraph, and other sentences outside dash lines that hold speech and narration, are not cut (30 in the 60 passages).
+- A chapter counts as having lines that break inside its paragraphs only from 8 such lines on. In a shorter one, speech that a tag interrupts at a line break stays on the narrator (#6888).
+- A long sentence that the chapter repeats after a tag can be placed on its first copy. If it starts a new paragraph, it can still go to the tag's speaker, as before #6888.
 - By the code, rule 13's gap also exists in Spanish and French ([#6804](https://github.com/dudarenok-maker/Castwright/issues/6804)).
 
 ## Test plan
@@ -203,6 +210,7 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 - `server/src/analyzer/dialogue-structure/paragraph-recovery.test.ts`: turns ending in `!`, `?`, `…` and `?..`, and lines that must stay whole.
 - `server/src/routes/analysis.ru-lumped-lines.test.ts`: full replies with speech and tag in one sentence: where they are cut, ids and fields, what stays whole, sentences that only touch their tag, narration kept by the recovery step, six other languages, and a chapter through `attributeChapterStage2`.
 - `server/src/routes/analysis.ru-recovered-lines.jobs.test.ts`: both jobs from the reply to the finished script, and a run resumed from the cache.
+- `server/src/routes/analysis.recovered-next-paragraph.test.ts`: the line after a tag in Russian, Spanish, French and German: the next paragraph, the next chapter, repeated texts, wrapped lines, engine off, and English.
 - `server/src/analyzer/attribution-eval/run-eval.test.ts` and `scripts/tests/paragraph-degradation-ab.inner.test.mts`: the two tools that pair the reply with the stored sentences.
 - `server/src/analyzer/dialogue-structure/parser.test.ts`: the older Russian cases. Two of them changed their expected spans.
 - `src/lib/api.mock-import-notice.test.ts`: the mock import counts turns beside a voice cue.

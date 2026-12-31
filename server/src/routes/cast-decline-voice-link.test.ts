@@ -232,7 +232,7 @@ describe('the marker', () => {
 });
 
 describe('the separation: after a decline the row is on a voice no other book holds', () => {
-  it('a voice the earlier book holds: a fresh uuid, the base family copied, variants dropped, Book One byte-identical', async () => {
+  it('a voice the earlier book holds: a fresh uuid, the voice copied with its emotions, Book One byte-identical', async () => {
     seedShared();
     const res = await decline(twoId, 'wren', { fromBookId: oneId });
     expect(res.status).toBe(200);
@@ -240,11 +240,10 @@ describe('the separation: after a decline the row is on a voice no other book ho
     const fresh = two.voiceUuid as string;
     expect(fresh).not.toBe('u_shared');
     expect(res.body).toEqual({ declinedVoiceFrom: [oneId], declinedVoiceUuids: ['u_shared'], voiceUuid: fresh, separated: true, movedCharacterIds: [], castVoices: expect.any(Array) });
-    expect(two.overrideTtsVoices.qwen.variants).toBeUndefined();
-    for (const base of ['.pt', '.json', '__1.7b.pt', '__master.wav']) {
+    expect(two.overrideTtsVoices.qwen.variants).toEqual({ angry: { name: `qwen-${fresh}__angry` } }); // #6867
+    for (const base of ['.pt', '.json', '__1.7b.pt', '__master.wav', '__angry.pt']) {
       expect(readFileSync(voiceFile(`qwen-${fresh}${base}`)).equals(FAMILY[`qwen-u_shared${base}`])).toBe(true);
     }
-    expect(voiceFiles()).not.toContain(`qwen-${fresh}__angry.pt`); // never an emotion variant
     familyIntact();
     expect(readRows('Book One')[0]).toEqual(wren({ voiceUuid: 'u_shared', ...slot('u_shared', ['angry']) }));
   });
@@ -277,7 +276,7 @@ describe('the separation: after a decline the row is on a voice no other book ho
     expect((await decline(twoId, 'wren', { fromBookId: 'a-deleted-book' })).body.voiceUuid).toBeTruthy();
   });
 
-  it('the whole chain moves with it and loses its variants (Three links Two, Four links Three); a stranger stays', async () => {
+  it('the whole chain moves with it and keeps its variants (Three links Two, Four links Three); a stranger stays', async () => {
     seedShared();
     book('Book Three', [
       wren({ voiceUuid: 'u_shared', ...linkTo('Book Two'), ...slot('u_shared', ['angry']) }),
@@ -290,13 +289,13 @@ describe('the separation: after a decline the row is on a voice no other book ho
     expect(fresh).not.toBe('u_shared');
     const three = readRows('Book Three');
     expect(three[0].voiceUuid).toBe(fresh);
-    expect(three[0].overrideTtsVoices.qwen.variants).toBeUndefined();
+    expect(three[0].overrideTtsVoices.qwen.variants).toEqual({ angry: { name: `qwen-${fresh}__angry` } });
     expect(three[0].matchedFrom.bookId).toBe(twoId); // the link itself is kept
     expect(three[1].voiceUuid).toBe(fresh);
     expect(three[2].voiceUuid).toBe('u_shared');
     const four = readRows('Book Four')[0];
     expect(four.voiceUuid).toBe(fresh);
-    expect(four.overrideTtsVoices.qwen.variants).toBeUndefined();
+    expect(four.overrideTtsVoices.qwen.variants).toEqual({ angry: { name: `qwen-${fresh}__angry` } });
     expect(four.matchedFrom.bookId).toBe(ids['Book Three']);
     expect(readRows('Book One')[0]).toEqual(wren({ voiceUuid: 'u_shared', ...slot('u_shared', ['angry']) }));
     familyIntact();
@@ -337,6 +336,15 @@ describe('the separation: after a decline the row is on a voice no other book ho
     expect(row.overrideTtsVoices.qwen.name).toBe('qwen-u_shared');
     expect(row.overrideTtsVoices.qwen.libraryUuid).toBe('lib_1');
     expect(row.overrideTtsVoices.qwen.variants).toBeUndefined();
+  });
+
+  it('#6867: a library-assigned slot keeps an emotion that has a file under the library key', async () => {
+    seedShared({
+      overrideTtsVoices: { qwen: { name: 'qwen-lib_1', libraryUuid: 'lib_1', variants: { angry: { name: 'qwen-lib_1__angry' } } } },
+    });
+    writeFileSync(voiceFile('qwen-lib_1__angry.pt'), Buffer.from('LIB-ANGRY'));
+    expect((await decline(twoId, 'wren', { fromBookId: oneId })).body.separated).toBe(true);
+    expect(readRows('Book Two')[0].overrideTtsVoices.qwen.variants).toEqual({ angry: { name: 'qwen-lib_1__angry' } });
   });
 
   it('a branch: two rows linking to Two both move, and what links to either', async () => {
@@ -436,7 +444,7 @@ describe('the separation: after a decline the row is on a voice no other book ho
     expect(readFileSync(castFile('Book Two'), 'utf8')).toBe(castTwo); // not even rewritten
   });
 
-  it('a double press separates once: two concurrent declines answer the same uuid and copy one family', async () => {
+  it('a double press separates once: two concurrent declines answer the same uuid and copy one voice', async () => {
     seedShared();
     book('Book Three', [wren({ voiceUuid: 'u_shared', ...linkTo('Book Two') })]);
     const [a, b] = await Promise.all([
@@ -450,8 +458,8 @@ describe('the separation: after a decline the row is on a voice no other book ho
     expect(b.body.voiceUuid).toBe(fresh);
     expect(readRows('Book Three')[0].voiceUuid).toBe(fresh);
     expect(readRows('Book Two')[0].declinedVoiceUuids).toEqual(['u_shared']);
-    // Book One's five files plus ONE copied base family (four files), never two
-    expect(voiceFiles().filter((f) => !f.startsWith('qwen-u_shared'))).toHaveLength(4);
+    // Book One's five files plus ONE copy of them, never two
+    expect(voiceFiles().filter((f) => !f.startsWith('qwen-u_shared'))).toHaveLength(5);
     familyIntact();
   });
 });
@@ -724,6 +732,16 @@ describe('a chain member that cannot be read refuses the decline', () => {
     expect(readFileSync(castFile('Book One'), 'utf8')).toBe(one);
     expect(voiceFiles()).toEqual(files);
     familyIntact();
+  });
+
+  it("#6867: a carried row keeps the emotions that the row's voice has a file for", async () => {
+    book('Book One', [wren({ voiceUuid: 'u_shared', ...slot('u_shared', ['angry', 'sad']) })]);
+    book('Book Two', [wren({ voiceUuid: 'u_new', voiceState: 'generated', declinedVoiceFrom: [oneId], declinedVoiceUuids: ['u_shared'], ...slot('u_new', ['angry']) })]);
+    book('Book Three', [wren({ voiceUuid: 'u_shared', ...linkTo('Book Two'), ...slot('u_shared', ['angry', 'sad']) })]);
+    writeFamily();
+    writeFileSync(voiceFile('qwen-u_new__angry.pt'), Buffer.from('NEW-ANGRY'));
+    expect((await decline(twoId, 'wren', { fromBookId: oneId })).status).toBe(200);
+    expect(readRows('Book Three')[0].overrideTtsVoices.qwen).toEqual({ name: 'qwen-u_new', variants: { angry: { name: 'qwen-u_new__angry' } } });
   });
 
   it("a legacy decline's left-behind follower (no uuid, on the legacy key) is carried too", async () => {
