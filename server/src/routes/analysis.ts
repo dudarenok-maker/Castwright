@@ -285,8 +285,13 @@ import { usesStraightSingleQuotes } from '../analyzer/dialogue-structure/straigh
 import { buildNameIndex } from '../analyzer/dialogue-structure/name-matcher.js';
 import { parseChapterStructure, type ParseChapterOptions } from '../analyzer/dialogue-structure/parser.js';
 import { resolveWindows, type WindowRoster } from '../analyzer/dialogue-structure/windows.js';
-import { alignSentences } from '../analyzer/dialogue-structure/aligner.js';
+import { alignSentences, locateSentenceRanges } from '../analyzer/dialogue-structure/aligner.js';
 import { crossExamine } from '../analyzer/dialogue-structure/cross-examine.js';
+import {
+  narrationInDashLines,
+  onlyDashLineNarration,
+  splitLumpedDashLines,
+} from '../analyzer/dialogue-structure/split-lumped.js';
 import { annotateSceneBreaks } from '../analyzer/scene-breaks.js';
 import { escalateFlaggedWindows } from '../analyzer/dialogue-structure/escalation.js';
 import type { DecisionBucket, EngineReport, LanguageConventions } from '../analyzer/dialogue-structure/types.js';
@@ -3702,32 +3707,157 @@ function buildCloudEscalationAnalyzer(): Analyzer | null {
 
    #6303 — a chapter with wrapped lines is read from its joined text when the lines can
    be joined. The returned `body` is the text every span offset belongs to; the stored
-   body is not. */
+   body is not.
+
+   #6841 — a Russian line that shares one sentence with its tag comes back as several
+   sentences, so the result can be longer than `sentences`; `alignment` and `examined`
+   are of one length. One that only touches its tag with a dash is no longer lumped.
+   `splitLumped: false` leaves out both and keeps one result a sentence. */
 export function runStructureEngine(args: {
   sentences: SentenceOutput[];
   body: string;
   stage1: Stage1Output;
   conventions: NonNullable<ReturnType<typeof conventionsFor>>;
   structureOptions?: ParseChapterOptions;
+  splitLumped?: boolean;
 }) {
-  const { sentences, stage1, conventions, structureOptions } = args;
+  const { sentences, stage1, conventions, structureOptions, splitLumped = true } = args;
   const { body, wrapped } = structureText(args.body, conventions);
   const index = buildNameIndex(stage1.characters, conventions);
   const paras = parseChapterStructure(body, index, structureOptions);
   const firstPersonId = findFirstPersonCharacter(stage1.characters, conventions);
   resolveWindows(paras, rosterGenderMap(stage1.characters), firstPersonId);
-  const alignment = alignSentences(sentences, paras, body, conventions.dialogueOpen !== null);
+  const modelAlignment = alignSentences(sentences, paras, body, conventions.dialogueOpen !== null);
+  const alignmentFloorPct = 80;
+  /* Only for Russian are the places where speech and narration meet measured. */
+  const split =
+    splitLumped &&
+    conventions.language === 'ru' &&
+    !wrapped &&
+    modelAlignment.alignedPct >= alignmentFloorPct;
+  const alignment = split
+    ? splitLumpedDashLines(modelAlignment, paras, body, conventions)
+    : modelAlignment;
   const rosterIds = new Set(stage1.characters.map((c) => c.id));
   const examined = crossExamine(alignment, {
     rosterIds,
     unknownBucketIds: new Set([MALE_BUCKET_ID, FEMALE_BUCKET_ID]),
-    alignmentFloorPct: 80,
+    alignmentFloorPct,
     /* #2253 — the language's own turn marker, so a merged paragraph (#2254)
        costs the engine its structural evidence but not the speaker. */
     dialogueOpen: conventions.dialogueOpen,
     ...(wrapped ? { wrapped: { body, conventions } } : {}),
   });
-  return { examined, body, paras, alignment, rosterIds };
+  return { examined, body, wrapped, paras, alignment, rosterIds };
+}
+
+/** Whether the sentence at an index stands in a later paragraph of its chapter than the
+    sentence before it (#6888). A blank line is a paragraph end; a single line break is one
+    too, unless the chapter's lines break inside its paragraphs. A sentence whose place is
+    not found proves nothing. A long sentence that the chapter repeats is placed on its first
+    copy, so no paragraph ends where the sentence's own paragraph already holds the one
+    before it. Read from the chapter text, one chapter when first asked, so nothing is stored
+    and a resumed chapter comes out like a fresh one. */
+function paragraphStarts(
+  sentences: SentenceOutput[],
+  chapters: Array<{ id: number; body: string }>,
+  conventions: LanguageConventions,
+): (index: number) => boolean {
+  const read = new Map<number, Set<number>>();
+  const startsIn = (chapterId: number): Set<number> => {
+    const starts = new Set<number>();
+    const chapter = chapters.find((c) => c.id === chapterId);
+    if (!chapter) return starts;
+    const { body, wrapped } = structureText(chapter.body, conventions);
+    const at = sentences.flatMap((s, i) => (s.chapterId === chapterId ? [i] : []));
+    const ranges = locateSentenceRanges(
+      at.map((i) => sentences[i]),
+      body,
+      conventions.dialogueOpen !== null,
+    );
+    const paragraphEnd = wrapped ? /\n\s*\n/ : /\n/;
+    const dash = conventions.dialogueOpen !== null;
+    const heldBefore = (index: number, end: number): boolean => {
+      const head = body.slice(0, end).split(paragraphEnd).at(-1)!;
+      return locateSentenceRanges([sentences[index]], head, dash)[0] !== null;
+    };
+    for (let n = 1; n < at.length; n++) {
+      const before = ranges[n - 1];
+      const own = ranges[n];
+      if (!before || !own || !paragraphEnd.test(body.slice(before.end, own.start))) continue;
+      if (!heldBefore(at[n - 1], own.start)) starts.add(at[n]);
+    }
+    return starts;
+  };
+  return (index) => {
+    const { chapterId } = sentences[index];
+    const starts = read.get(chapterId) ?? startsIn(chapterId);
+    read.set(chapterId, starts);
+    return starts.has(index);
+  };
+}
+
+/** The lines that stage 2 left on the narrator go to the speaker named beside them
+    (`recoverTaggedNarratorLines`), for both jobs.
+
+    #6841 — in Russian narration inside a line opens with a dash as speech does, so what the
+    chapter's structure reads as narration is kept. It is read here again and not marked on
+    the sentence, so a chapter resumed from the cache comes out like a fresh one. Words that
+    the chapter has only as such narration are kept also under the alignment floor; words that
+    it has as speech too are kept only where the reply lines up well enough to place them.
+
+    #6888 — the line after a tag is taken only in the tag's own paragraph (`paragraphStarts`),
+    or behind a tag that ends in a colon, in every language whose tags take it ('adjacent'). */
+export function recoverNarratorLines(args: {
+  sentences: SentenceOutput[];
+  characters: CharacterOutput[];
+  chapters: Array<{ id: number; body: string }>;
+  language: string;
+  constraints: DedupConstraints;
+}): ReturnType<typeof recoverTaggedNarratorLines<SentenceOutput>> {
+  const { sentences, characters, language } = args;
+  const conventions = conventionsFor(language);
+  /* Asked only by the 'adjacent' rule, so a chapter of another language is never read. */
+  const startsNewParagraph = conventions
+    ? paragraphStarts(sentences, args.chapters, conventions)
+    : undefined;
+  const recover = (isNarration?: (index: number) => boolean) =>
+    recoverTaggedNarratorLines(sentences, characters, language, isNarration, startsNewParagraph);
+  const recovered = recover();
+  if (
+    recovered.flipped === 0 ||
+    conventions?.language !== 'ru' ||
+    !configValue<boolean>('analyzer.structure.enabled')
+  ) {
+    return recovered;
+  }
+  const flippedIn = new Set(
+    sentences.flatMap((s, i) => (recovered.sentences[i].characterId !== s.characterId ? [s.chapterId] : [])),
+  );
+  const roster = dedupeRosterByName(characters, [], { language, constraints: args.constraints }).characters;
+  const narration = new Set<number>();
+  for (const { id, body } of args.chapters) {
+    if (!flippedIn.has(id)) continue;
+    const at = sentences.flatMap((s, i) => (s.chapterId === id ? [i] : []));
+    const read = runStructureEngine({
+      sentences: at.map((i) => sentences[i]),
+      body,
+      stage1: { characters: roster, chapters: [] },
+      conventions,
+      splitLumped: false,
+    });
+    if (read.wrapped) continue;
+    const isOnlyNarration = onlyDashLineNarration(read.paras, read.body, conventions);
+    for (const i of at) {
+      const taken = recovered.sentences[i].characterId !== sentences[i].characterId;
+      if (taken && isOnlyNarration(sentences[i].text)) narration.add(i);
+    }
+    if (read.examined.report.flagOnly) continue;
+    for (const i of narrationInDashLines(read.alignment, read.paras, read.body, conventions)) {
+      narration.add(at[i]);
+    }
+  }
+  return recover((i) => narration.has(i));
 }
 
 type UsageReport = Parameters<NonNullable<StageCall['onUsage']>>[0];
@@ -9375,7 +9505,13 @@ async function runMainAnalyzerJobBody(
     /* Recover dialogue lines stage-2 left on the narrator (a prose-tagged
        speaker who is in the roster but got 0 attributed lines) BEFORE the fold
        counts lines, so the fold doesn't drop them as 0-line. */
-    const recovered = recoverTaggedNarratorLines(allSentences, stage1.characters, bookLanguage);
+    const recovered = recoverNarratorLines({
+      sentences: allSentences,
+      characters: stage1.characters,
+      chapters: record.chapterHints,
+      language: bookLanguage,
+      constraints: planConstraints,
+    });
     if (recovered.flipped > 0) {
       const summary = [...recovered.byId.entries()].map(([id, n]) => `${id}=${n}`).join(', ');
       log(
@@ -11737,7 +11873,13 @@ async function runSubsetAnalyzerJobBody(
     /* Recover narrator-stranded tagged-speaker lines before the fold (see the
        main route's same block) so a re-analysed chapter's tagged speakers get
        their lines + aren't dropped as 0-line. */
-    const recovered = recoverTaggedNarratorLines(allSentences, stage1.characters, bookLanguage);
+    const recovered = recoverNarratorLines({
+      sentences: allSentences,
+      characters: stage1.characters,
+      chapters: record.chapterHints,
+      language: bookLanguage,
+      constraints: planConstraints,
+    });
     if (recovered.flipped > 0) {
       const summary = [...recovered.byId.entries()].map(([id, n]) => `${id}=${n}`).join(', ');
       log(

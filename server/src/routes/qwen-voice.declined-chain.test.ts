@@ -346,7 +346,7 @@ describe('#3992 — Book Three follows Book Two when Book Two forks', () => {
     expect(book1Intact()).toBe(true);
   });
 
-  it('a follower’s qwen variants map is dropped with the stamp (render re-derives <uuid>__<emotion>)', async () => {
+  it('a new base voice makes the qwen variants of a follower stale too (#6867: they came along with the old one)', async () => {
     seedChain();
     writeFileSync(join(qwenDir(), 'qwen-u_shared__angry.pt'), Buffer.from('ONE-ANGRY'));
     const withVariant = (extra: Record<string, unknown>) => ({
@@ -359,8 +359,11 @@ describe('#3992 — Book Three follows Book Two when Book Two forks', () => {
     writeRows('Book Two', [withVariant({ declinedVoiceFrom: [ids['Book One']] })]);
     writeRows('Book Three', [withVariant(linkTo('Book Two'))]);
     expect((await design('Book Two')).status).toBe(200);
-    expect(readRow('Book Three').overrideTtsVoices.qwen.variants).toBeUndefined();
-    expect(readRow('Book Two').overrideTtsVoices.qwen.variants).toBeUndefined();
+    const { dropStaleVariants } = await import('../workspace/variant-base-rev.js');
+    for (const t of ['Book Two', 'Book Three'] as const) {
+      const [now] = await dropStaleVariants([readRow(t)]);
+      expect(now.overrideTtsVoices.qwen.variants, t).toBeUndefined();
+    }
     expect(readFileSync(join(qwenDir(), 'qwen-u_shared__angry.pt')).equals(Buffer.from('ONE-ANGRY'))).toBe(true);
   });
 

@@ -59,7 +59,7 @@ import {
   hasDeclineMarker,
   persistEmotionVariant,
   moodNotAddedRefusal,
-  hasOwnMyVoiceQwenSlot,
+  hasMyVoiceQwenSlot,
   myVoiceVariantRefusal,
   readRowForDesign,
   resolveVariantPersona,
@@ -513,6 +513,8 @@ async function runDesignJob(
     job.failures.push({ characterId, name, error: reason });
     broadcast(job, { type: 'character_failed', characterId, name, errorReason: reason });
   };
+  const failMyVoiceVariant = (characterId: string, character: CastCharacter): void =>
+    failVariant(characterId, character, myVoiceVariantRefusal);
 
   for (const task of tasks) {
     if (job.controller.signal.aborted) break;
@@ -624,8 +626,8 @@ async function runDesignJob(
         continue;
       }
 
-      if (await hasOwnMyVoiceQwenSlot(character)) {
-        failVariant(characterId, character, myVoiceVariantRefusal);
+      if (hasMyVoiceQwenSlot(character)) {
+        failMyVoiceVariant(characterId, character);
         continue;
       }
 
@@ -854,7 +856,7 @@ async function runDesignJob(
                 reason: 'already_cloned',
               });
             } else if (outcome === 'skippedMyVoice') {
-              failVariant(characterId, character, myVoiceVariantRefusal);
+              failMyVoiceVariant(characterId, character);
             } else if (outcome === 'notFound') {
               failVariant(characterId, character, moodNotAddedRefusal); // #6715 -- put on nobody
             } else {

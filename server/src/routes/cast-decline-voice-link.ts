@@ -16,10 +16,11 @@
    (`declinedVoiceFrom`, plus `declinedVoiceUuids` for the voice it left), clears
    `matchedFrom`, and, when the row's voice is held by another book's row that is
    not a follower (or a book cannot be read: copying writes no other book's
-   file, so not knowing separates), mints a fresh uuid, copies the base family with
-   COPYFILE_EXCL and stamps it onto the row and every follower, dropping
-   their `variants`. The chain is re-computed inside the locks; one that differs
-   from the plan's fails the step with a retry sentence. A row with no uuid always gets one (a series mint would move
+   file, so not knowing separates), mints a fresh uuid, copies the voice, emotions
+   included (#6867), with COPYFILE_EXCL and stamps it onto the row and every
+   follower: one whose voice is saved in its own row sounds the same as before (one that only spoke
+   through the link has no voice after it, #6259). The chain is re-computed inside the locks; one
+   that differs from the plan's fails the step with a retry sentence. A row with no uuid always gets one (a series mint would move
    the earlier book's legacy key). Any failure rolls every write back and removes
    the copies; the route answers a curated error and nothing changes, so the
    client keeps the link and shows its failure toast.
@@ -120,7 +121,7 @@ castDeclineVoiceLinkRouter.post(
             declinedVoiceFrom: out.row.declinedVoiceFrom ?? [fromBookId],
             declinedVoiceUuids: out.row.declinedVoiceUuids ?? [],
             voiceUuid: out.voiceUuid ?? null,
-            /* Whether the row actually moved: the client mirrors the fork (rename + variant drop) only then. */
+            /* Whether the row actually moved: the client mirrors the fork only then. */
             separated: out.separated,
             /* Other rows of this book that moved with it, for the client to mirror. */
             movedCharacterIds: out.movedSameBook,

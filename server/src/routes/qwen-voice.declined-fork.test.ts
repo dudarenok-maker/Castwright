@@ -406,8 +406,8 @@ describe('#3992 — emotion variants stay off the earlier book', () => {
 
 /* Review pass 1, finding 1 — render never reads the stored variant name:
    `pickEmotionVariantVoice` re-derives `<base>__<emotion>` from the row's uuid,
-   and a fork copies only the base family. A variants map that survives a fork
-   therefore asks for a `.pt` that does not exist (`voice_not_designed`). */
+   and a fork copies the variants that have a file (#6867). An entry of any other
+   that survives a fork therefore asks for a `.pt` that does not exist (`voice_not_designed`). */
 describe('#3992 — a fork leaves no variant the render path cannot resolve', () => {
   const voiced = {
     ttsEngine: 'qwen',
@@ -841,7 +841,7 @@ describe('#3992 — fork internals', () => {
   const rowsOf = (title: string): Array<Record<string, unknown>> =>
     JSON.parse(readFileSync(castPath(title), 'utf8')).characters;
 
-  it('copies .pt, .json, __1.7b.pt and __master.wav, and never an emotion variant', async () => {
+  it('copies .pt, .json, __1.7b.pt and __master.wav, and the emotion variants (#6867)', async () => {
     seedFamily();
     const res = await design(() => bookTwoId, { preview: true });
     expect(res.status).toBe(200);
@@ -860,7 +860,7 @@ describe('#3992 — fork internals', () => {
         expect(readFileSync(join(qwenDir(), copy)).equals(bytes)).toBe(true);
       }
     }
-    expect(existsSync(join(qwenDir(), `qwen-${fresh}__angry.pt`))).toBe(false);
+    expect(existsSync(join(qwenDir(), `qwen-${fresh}__angry.pt`))).toBe(true);
     for (const [name, bytes] of Object.entries(family)) {
       expect(readFileSync(join(qwenDir(), name)).equals(bytes)).toBe(true);
     }

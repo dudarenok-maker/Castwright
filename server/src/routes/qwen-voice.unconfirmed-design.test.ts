@@ -153,6 +153,11 @@ const bookDir = (t: string) => join(workspaceRoot, 'books', AUTHOR, SERIES, t);
 const castPath = (t: string) => join(bookDir(t), '.audiobook', 'cast.json');
 const statePath = (t: string) => join(bookDir(t), '.audiobook', 'state.json');
 const row = (t: string): Record<string, any> => JSON.parse(readFileSync(castPath(t), 'utf8')).characters[0];
+/** The emotions of the row that are not out of date (#4040), as every reader takes them. */
+const currentVariants = async (t: string) => {
+  const { dropStaleVariants } = await import('../workspace/variant-base-rev.js');
+  return (await dropStaleVariants([row(t)]))[0].overrideTtsVoices.qwen.variants;
+};
 function writeBook(t: Title, rows: Array<Record<string, unknown>>, confirmed = true) {
   mkdirSync(join(bookDir(t), '.audiobook'), { recursive: true });
   writeFileSync(
@@ -390,7 +395,7 @@ describe('F8 — an unconfirmed row already on an earlier book\'s uuid moves ont
     expect(readFileSync(pt('qwen-u1__angry')).equals(BOOK_ONE_ANGRY)).toBe(true);
     expect(readFileSync(castPath('Book One'), 'utf8')).toBe(one);
     expect(readFileSync(castPath('Book Two'), 'utf8')).toBe(two);
-    expect(row('Book Three').overrideTtsVoices.qwen.variants).toBeUndefined();
+    expect(await currentVariants('Book Three')).toBeUndefined();
   });
 
   it('a VARIANT design: lands on Book Three\'s own key; Book One\'s angry take is unchanged', async () => {
@@ -726,7 +731,7 @@ describe('F8 (review pass 2) — Design & compare isolates only when kept', () =
     expect(readFileSync(pt(`qwen-${own}`)).equals(previewed)).toBe(true);
     expect(readFileSync(pt('qwen-u1')).equals(BOOK_ONE_PT)).toBe(true);
     expect(readFileSync(pt('qwen-u1__angry')).equals(BOOK_ONE_ANGRY)).toBe(true);
-    expect(row('Book Three').overrideTtsVoices.qwen.variants).toBeUndefined();
+    expect(await currentVariants('Book Three')).toBeUndefined();
     expect(readFileSync(castPath('Book One'), 'utf8')).toBe(one);
     expect(readFileSync(castPath('Book Two'), 'utf8')).toBe(two);
   });

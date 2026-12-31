@@ -1236,7 +1236,7 @@ interface MarkedRow {
    book's file, so separating on not knowing is safe.
    A REPEATED decline is a no-op: a row that already declined `fromBookId` and is
    not on a voice it declined was separated by the first one, so a double click or
-   a stale tab never separates it again (which would drop its variants and leave
+   a stale tab never separates it again (which would leave
    the rows a later analysis linked to it behind). A row with no uuid is checked
    first: it cannot have been separated. */
 export function mustSeparateOnDecline(row: MarkedRow, scan: VoiceScan, fromBookId: string): boolean {

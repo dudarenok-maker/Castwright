@@ -17,7 +17,7 @@
 import type { Middleware } from '@reduxjs/toolkit';
 import { castActions, type CastState } from './cast-slice';
 import type { ManuscriptState } from './manuscript-slice';
-import { selectHeldBookId, type LoadedBookState } from './loaded-book-slice';
+import { selectCastHeld, selectHeldBookId, type LoadedBookState } from './loaded-book-slice';
 import type { UiState } from './ui-slice';
 import type { ChangeLogState } from './change-log-slice';
 import type { BookMetaState } from './book-meta-slice';
@@ -639,6 +639,14 @@ export const persistenceMiddleware: Middleware = (store) => {
     let failures = 0;
     let ok = true;
     for (;;) {
+      /* #6857 — built from rows that may hold a deleted voice: never sent. */
+      if (slice === 'cast' && selectCastHeld(store.getState() as PersistableRootState, bookId)) {
+        box.clear();
+        const title = savedTitleOf(store.getState() as PersistableRootState, bookId);
+        toast(title ? staleMessage(title) : STALE_MESSAGE, `book-persist-stale:${bookId}`);
+        ok = false;
+        break;
+      }
       const sent = new Map(Array.from(box, ([u, e]) => [u, { value: e.value, based: !!e.base, handler: e.handler }]));
       const base: SliceRevision = Object.assign({}, ...Array.from(box.values(), (e) => e.base));
       const knownAtSend = { ...known.get(key) };
@@ -977,6 +985,13 @@ export const persistenceMiddleware: Middleware = (store) => {
       console.warn(
         `[persist] dropped ${type}: slices hold book ${held}, stage is ${bookId} (#3624)`,
       );
+      return result;
+    }
+
+    /* #6857 — the rows may hold a deleted voice until they are read again. The views are
+       gated meanwhile, so this drops no edit a user could see made. */
+    if (rule.slice === 'cast' && selectCastHeld(after, bookId)) {
+      console.warn(`[persist] dropped ${type}: the cast of ${bookId} waits for a read (#6857)`);
       return result;
     }
 

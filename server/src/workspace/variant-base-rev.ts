@@ -5,7 +5,8 @@
    records which base it was made from and is ignored once the base moves on:
 
    - a base REDESIGN (a design or a promote that replaces an existing base `.pt`)
-     writes a fresh `rev` into the base's sidecar json (`qwen-<key>.json`);
+     writes a fresh `rev` into the base's sidecar json (`qwen-<key>.json`), or, when that
+     json cannot be written, a `baseRev` no base has into each variant's own (#6867);
    - a variant design records the base's `rev`, read when its render began, as
      `baseRev` in its own json (`qwen-<key>__<emotion>.json`);
    - a variant is CURRENT iff `baseRev === rev`, absent counting as `undefined` on
