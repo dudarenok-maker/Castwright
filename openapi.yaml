@@ -536,7 +536,10 @@ paths:
                   ok: { type: boolean }
                   file: { type: string }
         '409':
-          description: No state.json on disk to back up
+          description: >-
+            Nothing was saved: there is no `state.json` to back up, or it is
+            hidden, gone or locked by another program (#6928). `error` is a
+            fixed, path-free sentence to show as is.
           content:
             application/json:
               schema:
@@ -4906,15 +4909,18 @@ paths:
           description: Book not found
         '409':
           description: >-
-            An interrupted chapter change of this book could not be finished
-            first. No bundle was built; try again in a moment.
+            No bundle was built. `restructure_pending`: an interrupted chapter
+            change of this book could not be finished first.
+            `state_unreadable` (#6928): `state.json` is hidden, gone or locked
+            by another program. `message` is a fixed, path-free sentence to
+            show as is.
           content:
             application/json:
               schema:
                 type: object
                 required: [error, message]
                 properties:
-                  error: { type: string, enum: [restructure_pending] }
+                  error: { type: string, enum: [restructure_pending, state_unreadable] }
                   message: { type: string }
         '500':
           description: Build failed (manuscript missing, etc.)

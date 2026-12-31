@@ -271,7 +271,8 @@ function countRawStateWrites(
    joining move-relist.ts with 1 -- the same read, not a write site. #5552 then added a
    second `stateJsonPath` site in move-relist.ts (the duplicate-bookId holder count:
    a lock-free, write-free recovering read). #6714 then joined routes/exports-portable.ts
-   with 1 -- the backup's second look at state.json, a read. #7017 then took scan.ts
+   with 1 -- the backup's second look at state.json, a read; #6928 removed it (the export
+   reads through readBookStateOrThrow). #7017 then took scan.ts
    3 -> 4: findDirsByFolderId reads the state itself, not through scanBook. Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
 const G3_STATE_SITES: Record<string, number> = {
@@ -282,7 +283,6 @@ const G3_STATE_SITES: Record<string, number> = {
   /* 3rd (#6929): the path of the matching `.bak.1` copy after the state write.
      4th: the same path for its second try. */
   'routes/chapters-restructure.ts': 4,
-  'routes/exports-portable.ts': 1,
   'routes/generation.ts': 1,
   'routes/import.ts': 2,
   'routes/library-sync-manifest.ts': 1,

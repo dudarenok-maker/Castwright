@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { fromBuffer as yauzlFromBuffer } from 'yauzl';
 
 const spy = vi.hoisted(() => ({
   log: [] as string[],
@@ -42,6 +43,11 @@ const spy = vi.hoisted(() => ({
   copyRenameFails: 0,
   /* The options of each rename of the matching copy, one entry per try. */
   copyTries: [] as Array<{ retry?: boolean } | undefined>,
+  /* Every read of state.json fails EBUSY, as beside a scanner's lock (#6928). */
+  stateLocked: false,
+  /* The next `readCurrentStateJson` call misses state.json this many times. */
+  missCurrentLooks: 0,
+  stateReadMisses: 0,
 }));
 vi.mock('../workspace/auto-backup.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../workspace/auto-backup.js')>();
@@ -75,6 +81,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }) as typeof real.stat,
     readFile: (async (...args: Parameters<typeof real.readFile>) => {
       hidden(args[0]);
+      if (spy.stateLocked && String(args[0]).endsWith('state.json')) {
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      }
+      if (spy.stateReadMisses && String(args[0]).endsWith('state.json')) {
+        spy.stateReadMisses--;
+        throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+      }
       if (spy.editsHidden && String(args[0]).endsWith('manuscript-edits.json')) {
         throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
       }
@@ -151,6 +164,11 @@ vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
       await real.writeStateJsonAtomic(...args);
       spy.moment?.('state written');
     }),
+    readCurrentStateJson: ((path) => {
+      spy.stateReadMisses = spy.missCurrentLooks;
+      spy.missCurrentLooks = 0;
+      return real.readCurrentStateJson(path);
+    }) as typeof real.readCurrentStateJson,
   };
 });
 
@@ -268,6 +286,9 @@ beforeEach(async () => {
   spy.moment = null;
   spy.copyRenameFails = 0;
   spy.copyTries.length = 0;
+  spy.stateLocked = false;
+  spy.missCurrentLooks = 0;
+  spy.stateReadMisses = 0;
   for (const name of readdirSync(join(bookDir, '.audiobook'))) {
     if (name.startsWith('state.json.')) rmSync(join(bookDir, '.audiobook', name), { force: true });
   }
@@ -1109,6 +1130,103 @@ describe('a state.json that is gone for good (#6856)', () => {
         'Alpha Alpha Beta Beta',
       ]),
     );
+  });
+});
+
+/* #6928 -- with no chapter change pending, an older copy is never exported or
+   backed up in place of a state.json that cannot be read. */
+describe('export and back up now over a state.json they cannot read (#6928)', () => {
+  const LOCKED =
+    "The book's state file could not be read right now (it may be open in another program). Retry in a moment.";
+  const backupDir = (): string => join(workspaceRoot, '.backups', bookId);
+  const localDir = (): string => join(bookDir, 'exports');
+  const backupNow = () => request(app).post(`/api/books/${bookId}/backups/now`);
+  const exportBook = () =>
+    request(app)
+      .get(`/api/books/${bookId}/export/portable`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const parts: Buffer[] = [];
+        response.on('data', (part: Buffer) => parts.push(part));
+        response.on('end', () => callback(null, Buffer.concat(parts)));
+      });
+  const titles = (state: unknown): string[] =>
+    (state as { chapters: Array<{ title: string }> }).chapters.map((c) => c.title);
+  const zippedState = (zip: Buffer): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      yauzlFromBuffer(zip, { lazyEntries: true }, (err, file) => {
+        if (err) return reject(err);
+        file.on('entry', (entry) => {
+          if (entry.fileName !== 'state.json') return file.readEntry();
+          file.openReadStream(entry, (e, stream) => {
+            if (e) return reject(e);
+            const parts: Buffer[] = [];
+            stream.on('data', (part: Buffer) => parts.push(part));
+            stream.on('end', () => resolve(JSON.parse(Buffer.concat(parts).toString('utf8'))));
+          });
+        });
+        file.readEntry();
+      });
+    });
+  const clearOutputs = (): void => {
+    for (const dir of [backupDir(), localDir()]) {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  };
+  beforeEach(clearOutputs);
+  afterEach(clearOutputs);
+  const expectNothingWritten = (): void => {
+    expect(existsSync(backupDir())).toBe(false);
+    expect(existsSync(localDir())).toBe(false);
+  };
+
+  it('both refuse a file hidden at every look, and write nothing', async () => {
+    expect((await reorder()).status).toBe(200);
+    spy.stateHidden = true;
+    const exported = await exportBook();
+    const backup = await backupNow();
+    spy.stateHidden = false;
+    expect(exported.status).toBe(409);
+    expect(JSON.parse(exported.body.toString('utf8'))).toEqual({
+      error: 'state_unreadable',
+      message: WAY_OUT,
+    });
+    expect(backup.status).toBe(409);
+    expect(backup.body).toEqual({ error: WAY_OUT });
+    expectNothingWritten();
+  });
+
+  it('export uses a file that is back after two looks', async () => {
+    expect((await reorder()).status).toBe(200);
+    spy.missCurrentLooks = 2;
+    const exported = await exportBook();
+    expect(spy.missCurrentLooks + spy.stateReadMisses).toBe(0);
+    expect(exported.status).toBe(200);
+    expect(titles(await zippedState(exported.body))).toEqual(titles(readState()));
+  });
+
+  it('back up now uses a file that is back after two looks', async () => {
+    expect((await reorder()).status).toBe(200);
+    spy.missCurrentLooks = 2;
+    const backup = await backupNow();
+    expect(spy.missCurrentLooks + spy.stateReadMisses).toBe(0);
+    expect(backup.status).toBe(200);
+    const snapshot = readFileSync(join(backupDir(), backup.body.file as string), 'utf8');
+    expect(titles(JSON.parse(snapshot))).toEqual(titles(readState()));
+  });
+
+  it('back up now answers a locked file with the sentence and no path', async () => {
+    spy.stateLocked = true;
+    const backup = await backupNow();
+    spy.stateLocked = false;
+    expect(backup.status).toBe(409);
+    expect(backup.body).toEqual({ error: LOCKED });
+    expectNothingWritten();
+  });
+
+  it('a book saved only once, with no older copy, still exports', async () => {
+    expect(existsSync(`${statePath()}.bak.1`)).toBe(false);
+    expect((await exportBook()).status).toBe(200);
   });
 });
 

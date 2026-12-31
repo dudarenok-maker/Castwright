@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A book's chapters and sentences now stay together when Castwright cannot read the book's main file.** After you change chapters, bringing that file back from the saved copy gives you the new chapter list, and exporting a book backup or choosing “Back up now” asks you to try again instead of saving an older chapter list beside newer sentences. (#6929, #6928)
 - **Changing chapters no longer erases a book's sentences when their file is out of reach for a moment.** A virus scanner or sync program could hide it, and merging, reordering, excluding or renaming a chapter then saved an empty list over it. Castwright now changes nothing and asks you to try again. (#6912)
 - **One character no longer turns up twice in your cast under the same name.** It happened when Castwright could tell that a character was a man or a woman in one part of the book, but not in another. Analyse a new book and you get one entry with one voice. One case is different: if the two are linked to two different characters from earlier books in the series, both stay, each with its own voice, and Castwright asks you whether to merge them. Before, the next analysis merged them without asking and one voice was lost. If a book you analysed before shows one as neutral, you can set it on the character’s profile. (#6853)
 - **Analysing a book again no longer folds a man and a woman with the same name into one character.** One of them used to lose their voice, and their lines could go to the other person. (#6853)
