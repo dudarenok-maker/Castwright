@@ -245,8 +245,18 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > `voiceUuid`, `ttsEngine`, `voiceStyle`, a voice slot or a locked voice; `voiceState: 'tuned'`
 > alone is not one, every profile save writes it), no "Don't reuse" and no "not the same person"
 > mark for that entry, and the other row is untouched or still holds the same link and voice. Other
-> edits on either entry do not stop it, and they stay. If the other entry's voice was changed in
-> between, the change stays on that row and the survivor takes nothing.
+> edits on the survivor do not stop it, and they stay. If the other entry's voice was changed in
+> between, the survivor has no voice only until the next one or two analyses, which put all lines
+> on the changed row.
+> Known limits, all after a stopped run or a failed chapter:
+> - The linked row was found first and the user edits the other one: the run-start clean-up keeps the
+>   edited row (every profile save writes `voiceState: 'tuned'`) and drops the linked one, so a
+>   later analysis ends with no link and no voice.
+> - The user corrects the gender on the second row: the finishing run merges on the analyzer's
+>   genders, so the first row keeps the lines and the corrected one stays with none. Setting the
+>   gender on the row with the lines and analysing again merges them.
+> - An engine choice, a locked voice or a persona on the unlinked row counts as a voice of its own:
+>   it takes nothing, and the linked row is dropped.
 > A `neutral` and a known-gender row linked to different earlier entries were merged silently by the
 > run-start heal at the second analysis before #6853, dropping one voice. They now stay two entries,
 > both voices kept, with one merge suggestion until the user answers (owner decision, 2026-12-31).

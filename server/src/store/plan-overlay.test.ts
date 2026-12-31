@@ -323,7 +323,6 @@ describe('overlayPlanOntoCast', () => {
     ['the row holds another link', { ...plain, matchedFrom: { bookId: 'b0', characterId: 'x' } }, donor, undefined],
   ] as const)('#6853: no voice field comes across when %s', (_label, target, from, ledger) => {
     const out = merged(target, from, ledger as RunAddedLedger | undefined);
-    console.log('DUMP', JSON.stringify(out));
     expect(out).not.toHaveProperty('voiceId');
     expect(out).not.toHaveProperty('overrideTtsVoices');
     expect(out.matchedFrom).toEqual((target as Record<string, unknown>).matchedFrom);
@@ -397,7 +396,6 @@ describe('overlayPlanOntoCast', () => {
   ])('#6853: nothing comes across when the linked row now holds %s', (_label, over) => {
     const out = merged(plain, { ...donor, ...over }, edited);
     expect(out).not.toHaveProperty('matchedFrom');
-    console.log('DUMP', JSON.stringify(out));
     expect(out).not.toHaveProperty('voiceId');
   });
 
