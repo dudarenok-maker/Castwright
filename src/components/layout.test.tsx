@@ -7241,6 +7241,33 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
     expect(getBookStateMock.mock.calls.length).toBeGreaterThan(reads);
   });
 
+  it('blocks the page while the drawer merge runs (#6866)', async () => {
+    getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
+    let finish!: () => void;
+    mergeCharactersMock.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ characters: [] }))),
+    );
+    const store = makeStore();
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    act(() => {
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    const button = await screen.findByTestId('mock-profile-merge');
+    const page = button.closest('body > *')!;
+    fireEvent.click(button);
+
+    expect(page).toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBe('A');
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(page).not.toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBeNull();
+  });
+
   it('sends no drawer merge while a queued save cannot be sent (#5609)', async () => {
     getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
     const unsent: Middleware = () => (next) => (action) =>

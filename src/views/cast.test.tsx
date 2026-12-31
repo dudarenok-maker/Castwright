@@ -4401,12 +4401,18 @@ describe('CastView — a rejected merge-suggestion accept re-reads the cast (pla
     fireEvent.click(merge);
     expect(api.acceptMergeSuggestion).toHaveBeenCalledTimes(1);
     expect(merge).toBeDisabled();
+    /* #6866 — the page is blocked while the accept runs. */
+    const page = merge.closest('body > *')!;
+    expect(page).toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBe('b_current');
     expect(store.getState().notifications.toasts).toEqual([]);
 
     await act(async () => {
       finish();
       await new Promise((r) => setTimeout(r, 0));
     });
+    expect(page).not.toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBeNull();
     if (outcome === 'succeeds') {
       expect(screen.queryByTestId('merge-suggestion-merge')).toBeNull();
       expect(store.getState().notifications.toasts).toEqual([]);
