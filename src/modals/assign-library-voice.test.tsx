@@ -22,6 +22,7 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
+import { STATUS_UI } from '../components/library/library-status-ui';
 import { AssignLibraryVoiceDialog } from './assign-library-voice';
 import { librarySlice } from '../store/library-slice';
 import { uiSlice } from '../store/ui-slice';
@@ -200,6 +201,26 @@ describe('the book picker', () => {
       const button = await screen.findByTestId('assign-book-b1');
       expect(button).toHaveAttribute('aria-disabled', 'true');
       expect(screen.getByTestId('assign-book-reason-b1').textContent).not.toBe('');
+      fireEvent.click(button);
+      expect(getBookState).not.toHaveBeenCalled();
+    },
+  );
+
+  it('names a folder without book details as its library card does', async () => {
+    getLibrary.mockResolvedValue(libraryOf(book('b1', 'One', 'not_analysed')));
+    open();
+    expect((await screen.findByTestId('assign-book-reason-b1')).textContent).toBe(STATUS_UI.not_analysed.label);
+  });
+
+  /* #7017 — a book whose state names no id parses, so its status can be any of these; no route finds it. */
+  it.each(['voices_pending', 'generating', 'complete'])(
+    'lists a %s book whose id came from its folder as disabled, with a reason',
+    async (status) => {
+      getLibrary.mockResolvedValue(libraryOf({ ...book('b1', 'One', status), idFromFolder: true } as never));
+      open();
+      const button = await screen.findByTestId('assign-book-b1');
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByTestId('assign-book-reason-b1')).toHaveTextContent("Can't be read");
       fireEvent.click(button);
       expect(getBookState).not.toHaveBeenCalled();
     },

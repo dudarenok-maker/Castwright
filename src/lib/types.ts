@@ -725,6 +725,11 @@ export type LibraryBookStatus =
 
 export interface LibraryBook {
   bookId: string;
+  /** #7017 — true when `bookId` was made from the folder path because no
+      state.json names it. A healthy book can then have the same id. */
+  idFromFolder?: components['schemas']['LibraryBook']['idFromFolder'];
+  /** #7017 — such a row's folder name, for the delete. */
+  folder?: components['schemas']['LibraryBook']['folder'];
   title: string;
   author: string;
   series: string;

@@ -104,7 +104,8 @@ import {
   sameFingerprint,
   type ManuscriptFingerprint,
 } from '../workspace/manuscript-fingerprint.js';
-import { findBookByBookId, findStatelessBookDirByBookId, type BookStateJson } from '../workspace/scan.js';
+import { findBookByBookId, findDirsByFolderId, type BookStateJson } from '../workspace/scan.js';
+import { canonicalDirKey, isUnaddressedDir } from '../workspace/book-dir-key.js';
 import { withLocatedBook } from '../workspace/book-state-update.js';
 import {
   hintsFromPersisted,
@@ -2231,6 +2232,28 @@ async function prepareReparse(
   }
 }
 
+/** #7017 — true when a row whose id came from its folder shares `book`'s id. Its own
+    folder does not count: a state another program holds for a moment reads as one. */
+async function sharesIdWithFolderRow(book: { bookId: string; bookDir: string }): Promise<boolean> {
+  const own = canonicalDirKey(book.bookDir);
+  return (await findDirsByFolderId(book.bookId)).some((d) => canonicalDirKey(d.dir) !== own);
+}
+
+/** #7017 — a re-parse or a replace throws the cast and the audio away, and always reaches
+    the book whose state names the id. An older page can send the id of the damaged row
+    beside it; the page of today says `?idFromFolder=0`, "the healthy one". */
+async function refuseIfAmbiguous(req: Request, book: { bookId: string; bookDir: string }) {
+  if (req.query.idFromFolder === '0' || !(await sharesIdWithFolderRow(book))) return null;
+  return {
+    status: 409,
+    body: {
+      error:
+        'Two books in your library have the same id, so Castwright cannot tell which one you mean. Nothing was changed. Reload the page and try again.',
+      code: 'book_ambiguous',
+    },
+  };
+}
+
 /* POST /api/books/:bookId/reparse — re-runs the parser against the on-disk
    manuscript so chapter detection picks up parser-rule updates without
    forcing the user to delete and re-upload. Destructive in the sense that
@@ -2256,6 +2279,8 @@ bookStateRouter.post('/:bookId/reparse', async (req: Request, res: Response) => 
     if (prep === 'gone') return res.status(404).json({ error: 'Book not found.' });
     const outcome = await withBookOp(req.params.bookId, async (book) => {
       const { bookDir, state } = book;
+      const ambiguous = await refuseIfAmbiguous(req, book);
+      if (ambiguous) return ambiguous;
 
       /* #3717 — refuse while ANY long job is registered for the book, FIRST:
          a reparse deletes `cast.json` and the `audio/` directory and resets
@@ -2340,6 +2365,8 @@ bookStateRouter.post(
 
       const outcome = await withBookOp(req.params.bookId, async (book) => {
         const { bookDir } = book;
+        const ambiguous = await refuseIfAmbiguous(req, book);
+        if (ambiguous) return ambiguous;
 
         /* #3717 — refuse while ANY long job is registered for the book, FIRST:
            a replace-manuscript deletes `cast.json` and the `audio/` directory
@@ -2702,11 +2729,36 @@ bookStateRouter.post(
   },
 );
 
+/* #7017 — the 409 when a delete could mean more than one library row. Nothing is deleted. */
+const AMBIGUOUS_DELETE = {
+  /** The caller did not say which row, and a healthy book and a folder-named one share the id. */
+  row: 'Two books in your library have the same id, so Castwright cannot tell which one to delete. Nothing was deleted. Reload the page and try again.',
+  /** Several folder-named rows share the id, and the request does not name a folder. */
+  folder:
+    'Several damaged or unread books in your library have folder names that give the same id, so Castwright cannot tell which one to delete. Nothing was deleted. Reload the page and try again.',
+} as const;
+
 /* DELETE /api/books/:bookId — removes the book directory (Author/Series/Title/)
    and its analysis cache. Destructive; the frontend confirms with the user
    before calling. Idempotent: 204 even if the book isn't found, so a
-   refresh-then-delete doesn't surface a noisy error. */
+   refresh-then-delete doesn't surface a noisy error.
+
+   #7017 — two rows can have one id: a row whose state names no id gets one from
+   its folder path, and a renamed healthy book keeps the id of its old path. The
+   page repeats the row's `idFromFolder` as `?idFromFolder=1|0`, and only that
+   row's folder is touched. A request without it (an older page) works as before
+   when one book answers to the id, and is refused when two do. Two folder-named rows
+   can have one id as well, so with `1` the page also repeats the row's `folder`: that
+   folder goes, or, when it is no longer such a row, nothing does. */
 bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
+  const target = req.query.idFromFolder;
+  if (target !== undefined && target !== '0' && target !== '1') {
+    return res.status(400).json({ error: 'idFromFolder must be 0 or 1.' });
+  }
+  const { folder } = req.query;
+  if (folder !== undefined && (typeof folder !== 'string' || target !== '1')) {
+    return res.status(400).json({ error: 'folder must be one name, sent with idFromFolder=1.' });
+  }
   /* Plan 102 — prune any queue entries that target the just-deleted book.
      Same write transaction shape (read → mutate → atomic write) as the
      directory drop below; runs after the directory is gone so a partial
@@ -2735,7 +2787,8 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
        finds the book gone and answers 404 instead of recreating the folder, and
        a long job registered for the book refuses it (409 `book_busy`). A book
        that is already gone is an idempotent 204. */
-    const outcome = await withBookOp(req.params.bookId, async (book) => {
+    const outcome = target === '1' ? BOOK_GONE : await withBookOp(req.params.bookId, async (book) => {
+      if (target === undefined && (await sharesIdWithFolderRow(book))) return 'ambiguous' as const;
       let partly: BookPartlyDeletedError | null = null;
       let removed: 'removed' | 'gone' = 'removed';
       try {
@@ -2748,6 +2801,9 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
       }
       return { state: book.state, partly, removed };
     });
+    if (outcome === 'ambiguous') {
+      return res.status(409).json({ error: AMBIGUOUS_DELETE.row, code: 'book_ambiguous' });
+    }
     if (outcome === BOOK_GONE) {
       /* #3625 — an `unreadable` or `not_analysed` book has no parseable state
          carrying a bookId, so `withBookOp` cannot resolve it: its row id comes
@@ -2756,20 +2812,43 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
          writing it; the folder is judged and removed under the workspace path
          claim (every creator and mover holds it, so nothing can turn the folder
          into a real book or move one into that path meanwhile) and its
-         state-json lock. Defence in depth: a long job registered under this id
-         refuses it (`book_busy`). The request's id is PATH-derived, so it cannot
-         name a renamed book's job (a rename keeps the id): inside the lock the
+         state-json lock. The request's id is PATH-derived, so a job of this
+         folder's own book, if it was renamed, is registered under another id and
+         is not seen below (a rename keeps the id): inside the lock the
          folder is re-read with a reader that rethrows a read failure (the scan's
          catch-all maps one to `unreadable`), an unreadable state refuses the
          delete, and a state that now parses to a real bookId is refused with 409
          `book_changed` (PR #3714 review pass 3). */
-      const kinds = bookJobKinds(req.params.bookId);
-      if (kinds.length > 0) throw new BookBusyError(kinds);
       let manifestIds: string[] = [];
       const forgetIds: string[] = [];
       const statelessRemoved = await withBookPathClaim(async () => {
-        const statelessDir = await findStatelessBookDirByBookId(req.params.bookId);
+        /* #7017 — a healthy book can own this id (`owner`). Everything keyed by the
+           id (jobs, queue entries, export rows, the repair gate) is then ITS, never
+           this folder's: every job and every such write resolves the id to the folder
+           whose state names it. So its job does not refuse this delete, and the
+           clean-up below leaves its state alone. With no owner a job under this id
+           started before this folder was damaged and can still write here: refused.
+           'unknown' (a state could not be read) keeps both. Without `1`, `withBookOp`
+           has just proved that nobody owns it. */
+        const owner =
+          target !== '1'
+            ? 'no'
+            : await peekBook(req.params.bookId).then(
+                (b) => (b ? 'yes' : 'no'),
+                () => 'unknown',
+              );
+        const kinds = bookJobKinds(req.params.bookId);
+        if (kinds.length > 0 && owner !== 'yes') throw new BookBusyError(kinds);
+        const sameId = await findDirsByFolderId(req.params.bookId);
+        const found = folder === undefined ? sameId : sameId.filter((d) => d.folder === folder);
+        /* The row asked for is gone; the other book with its id was not asked for. */
+        if (target === '0') return found.length > 0 ? ('changed' as const) : false;
+        if (found.length === 0 && (owner === 'yes' || folder !== undefined)) return 'changed' as const;
+        if (found.length > 1) return 'ambiguous' as const;
+        /* A state that parses but names no id is deleted only when its own row asks. */
+        const statelessDir = found[0]?.readable && target === undefined ? undefined : found[0]?.dir;
         if (!statelessDir) return false;
+        if (isUnaddressedDir(statelessDir)) throw new BookBusyError(['unaddressed-sweep']);
         const changed = await withStateJsonLock(stateJsonPath(statelessDir), async () => {
           /* A state that now parses to a real bookId is no longer a stateless
              book: removing it would bypass that id's `book-op` lock, and taking
@@ -2790,11 +2869,16 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
           if (twin) continue;
           forgetIds.push(id);
         }
-        return true;
+        if (owner === 'no') forgetIds.push(req.params.bookId);
+        return 'removed' as const;
       });
+      if (statelessRemoved === 'ambiguous') {
+        return res.status(409).json({ error: AMBIGUOUS_DELETE.folder, code: 'book_ambiguous' });
+      }
       if (statelessRemoved === 'changed') {
         return res.status(409).json({
-          error: 'This book changed while it was being deleted. Reload and try again.',
+          error:
+            'Nothing was deleted: this book has changed or is already gone. If it is still in your library, reload the page and try again.',
           code: 'book_changed',
         });
       }
@@ -2802,14 +2886,13 @@ bookStateRouter.delete('/:bookId', async (req: Request, res: Response) => {
         /* Same eviction as the main path (#5511 export rows, #3713 gate entry): this id is derived from the
            folder path, so it misses a book renamed by Library Edit (the folder moved, the bookId was kept).
            The real id is read from the folder's export manifests before the `rm` and forgotten too, unless a
-           readable twin still carries it (#5695); a folder with no manifest names no id and behaves as before. */
-        forgetBookExports(req.params.bookId);
-        await forgetRepairedBook(req.params.bookId);
+           readable twin still carries it (#5695); a folder with no manifest names no id and behaves as before.
+           The row's own id is in the list only when no healthy book owns it (#7017). */
         for (const id of forgetIds) {
           forgetBookExports(id);
           await forgetRepairedBook(id);
         }
-        await pruneQueue();
+        if (forgetIds.includes(req.params.bookId)) await pruneQueue();
       }
       res.status(204).end();
       return;

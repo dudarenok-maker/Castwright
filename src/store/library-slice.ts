@@ -23,7 +23,9 @@ export interface LibraryState {
    *  something to say. */
   error: { message: string; status?: number; fromServer?: boolean } | null;
   authors: LibraryResponse['authors'];
-  /** Flat denormalised list for quick lookup by bookId. */
+  /** Flat denormalised list for quick lookup by bookId. A row whose id came from
+   *  its folder is left out when a healthy book has the same id (#7017): every
+   *  route takes that id to mean the healthy one. */
   books: LibraryBook[];
   /** Paused/halted snapshots keyed by bookId, populated by the
    *  cold-boot `getActiveAnalyses()` scan. Kept as a separate map
@@ -48,9 +50,16 @@ function flattenAuthors(authors: LibraryResponse['authors']): LibraryBook[] {
   return out;
 }
 
-/** Every copy of one book's entry: the flat list and the `authors` tree. */
+function byIdList(authors: LibraryResponse['authors']): LibraryBook[] {
+  const all = flattenAuthors(authors);
+  const own = new Set(all.filter((b) => !b.idFromFolder).map((b) => b.bookId));
+  return all.filter((b) => !b.idFromFolder || !own.has(b.bookId));
+}
+
+/** Every copy of one book's entry: the flat list and the `authors` tree. Never a row
+    whose id came from its folder: what is written here was read or saved by id. */
 function entriesOf(s: LibraryState, bookId: string): LibraryBook[] {
-  return [...s.books, ...flattenAuthors(s.authors)].filter((b) => b.bookId === bookId);
+  return [...s.books, ...flattenAuthors(s.authors)].filter((b) => b.bookId === bookId && !b.idFromFolder);
 }
 
 /** Book ids sharing a series with `bookId`, per the already-loaded library
@@ -66,7 +75,7 @@ export function findSeriesBookIds(
   if (!bookId) return [];
   for (const author of authors) {
     for (const series of author.series) {
-      if (series.books.some((b) => b.bookId === bookId)) {
+      if (series.books.some((b) => b.bookId === bookId && !b.idFromFolder)) {
         return series.books.map((b) => b.bookId);
       }
     }
@@ -82,7 +91,7 @@ export const librarySlice = createSlice({
       s.loaded = true;
       s.error = null;
       s.authors = a.payload.authors;
-      s.books = flattenAuthors(a.payload.authors);
+      s.books = byIdList(a.payload.authors);
     },
     /** Sets loaded = true and records the error message so the books view
      *  can render a "Couldn't load — Retry" panel instead of an eternal

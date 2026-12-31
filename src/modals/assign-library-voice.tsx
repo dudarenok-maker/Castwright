@@ -40,7 +40,7 @@ interface Question {
 }
 
 const BLOCKED_BOOK: Partial<Record<LibraryBookStatus, string>> = {
-  not_analysed: 'Not analysed yet',
+  not_analysed: 'Not set up',
   analysing: 'Being analysed',
   cast_pending: 'Cast not confirmed yet',
   unreadable: "Can't be read",
@@ -377,7 +377,9 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
           <>
             <p className="text-sm text-ink/70">Which book?</p>
             {books.map((b) => {
-              const reason = BLOCKED_BOOK[b.status];
+              /* #7017 — no route finds a book whose id came from its folder. */
+              const reason =
+                BLOCKED_BOOK[b.status] ?? (b.idFromFolder ? BLOCKED_BOOK.unreadable : undefined);
               return (
                 <button
                   key={b.bookId}
