@@ -28,6 +28,8 @@ import {
   type HarnessBook,
   type Row,
 } from './__test-helpers__/analysis-job-harness.js';
+import { castDeclineVoiceLinkRouter } from './cast-decline-voice-link.js';
+import { castNotLinkedToRouter } from './cast-not-linked-to.js';
 
 setupSingleMatcher();
 
@@ -303,9 +305,9 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         return readCast(b.bookDir);
       };
 
-      it('an edit on the first row never gives it a voice without the link', async () => {
+      it('an edit on the first row that is not about the voice: it keeps the edit and takes both', async () => {
         const first = (await during('pell-a', { color: '#000000' })).find((c) => c.id === 'pell-a')!;
-        expect([first.color, !!first.matchedFrom, !!first.overrideTtsVoices]).toEqual(['#000000', false, false]);
+        expect([first.color, !!first.matchedFrom, !!first.overrideTtsVoices]).toEqual(['#000000', true, true]);
       });
 
       it('"Don\'t reuse" on the second row is respected', async () => {
@@ -388,6 +390,161 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       expect(res.status).toBeLessThan(300);
       expect(gender(b, id)).toBe(value);
     };
+  });
+
+  /* #6853 — a run stopped or failed, the user edited an entry, then Retry: the merged entry still
+     takes the link and voice, unless the edit or a refusal was about that voice. */
+  describe('#6853: the user edits an entry between a stopped run and its retry', () => {
+    const BODY_PELL = 'The hall was quiet.\n\nNothing moved.';
+    const siblings: string[] = [];
+    let bookA = '';
+    afterEach(() => {
+      for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    });
+    const found = (id: string, gender: string, name: string): typeof WREN_FRESH =>
+      ({ ...WREN_FRESH, id, name, gender, evidence: [{ quote: 'The hall was quiet' }] }) as typeof WREN_FRESH;
+    const failChapter3 = () => {
+      let failed = false;
+      return async (chapterId: number): Promise<void> => {
+        if (chapterId !== 3 || failed) return;
+        failed = true;
+        throw new Error('chapter three failed');
+      };
+    };
+    const HOW = {
+      'a failed chapter': ['main', failChapter3],
+      'a stopped main run': ['main', abortAtFirstPhase1],
+      'a stopped subset run': ['subset', abortAtFirstPhase1],
+    } as const;
+    type How = keyof typeof HOW;
+    const app = () => {
+      const a = mkApp();
+      a.use('/api/books', castDeclineVoiceLinkRouter);
+      a.use('/api/books', castNotLinkedToRouter);
+      return a;
+    };
+
+    /* Only the accented spelling is linked. `pell-a` survives the merge. */
+    const interrupted = async (how: How, first: string, survivorLinked = false) => {
+      const [kind, hook] = HOW[how];
+      const b = seed([], undefined, BODY_PELL);
+      bookA = mkSibling(
+        b,
+        [{ id: 'old', name: 'Renée Vall', gender: 'male', voiceState: 'tuned', voiceId: 'old', overrideTtsVoices: { qwen: { name: 'v' } } }],
+        siblings,
+        { title: 'Book A', position: 0.25 },
+      );
+      const names = survivorLinked ? ['Renée Vall', 'Renee Vall'] : ['Renee Vall', 'Renée Vall'];
+      const rows = {
+        roster: [NARR, found('pell-a', first, names[0]), found('pell-b', 'male', names[1])],
+        speakerId: ['pell-a', 'pell-b'],
+      };
+      setPhase1Hook(hook());
+      await run(b.manuscriptId, b.bookDir, kind, rows);
+      setPhase1Hook(undefined as never);
+      return { b, rows };
+    };
+    type Book = Awaited<ReturnType<typeof interrupted>>['b'];
+    const entries = (b: Book) =>
+      readCast(b.bookDir)
+        .filter((c) => c.id !== 'narrator')
+        .map((c) => {
+          const voices = c.overrideTtsVoices as { qwen?: { name: string } } | undefined;
+          const link = c.matchedFrom as { characterId: string } | undefined;
+          return [c.id, c.gender, link?.characterId ?? null, voices?.qwen?.name ?? null, c.lines];
+        });
+    /* What a profile save sends: the drawer writes `voiceState` and `ttsEngine` on every save. */
+    const edit = async (b: Book, id: string, change: Row) => {
+      const rows = readCast(b.bookDir).map((c) =>
+        c.id === id ? { ...c, voiceState: 'tuned', ttsEngine: null, ...change } : c,
+      );
+      expect((await putCast(app(), b.bookId, rows)).status).toBe(200);
+    };
+    const retry = async ({ b, rows }: Awaited<ReturnType<typeof interrupted>>) => {
+      await runSubsetRetry(b, rows);
+      const afterRetry = entries(b);
+      await run(b.manuscriptId, b.bookDir, 'main', rows);
+      return [afterRetry, entries(b)];
+    };
+
+    /* After a stopped subset run the next full analysis can drop the untouched `pell-a` instead:
+       the edited `pell-b` then holds the lines, and whatever voice it held. */
+    const onlyB = (b: unknown[]) => [[...b.slice(0, 4), 9]];
+
+    const EDITS = { colour: { color: 'magenta' }, role: { role: 'major' }, gender: { gender: 'female' } };
+    const CASES = [
+      ['a failed chapter', 'neutral', 'colour'],
+      ['a stopped main run', 'neutral', 'role'],
+      ['a stopped subset run', 'neutral', 'gender'],
+      ['a stopped main run', 'male', 'colour'],
+      ['a stopped subset run', 'male', 'role'],
+      ['a failed chapter', 'male', 'gender'],
+    ] as const;
+
+    it.each(CASES)('%s, %s + male, the unlinked entry gets a new %s: it takes link and voice', async (how, first, kind) => {
+      const s = await interrupted(how, first);
+      await edit(s.b, 'pell-a', EDITS[kind]);
+      const gender = kind === 'gender' ? 'female' : first;
+      const [afterRetry, after] = await retry(s);
+      expect(afterRetry).toEqual([
+        ['pell-a', gender, 'old', 'v', 9],
+        ['pell-b', 'male', 'old', 'v', 0],
+      ]);
+      expect(after).toEqual([['pell-a', gender, 'old', 'v', 9]]);
+    });
+
+    it.each(CASES)('%s, %s + male, the linked entry gets a new %s: no voice is lost', async (how, first, kind) => {
+      const s = await interrupted(how, first);
+      await edit(s.b, 'pell-b', EDITS[kind]);
+      const b = ['pell-b', kind === 'gender' ? 'female' : 'male', 'old', 'v', 0];
+      const expected = [['pell-a', 'male', 'old', 'v', 9], b];
+      const dropped = how === 'a stopped subset run' && kind === 'role';
+      expect(await retry(s)).toEqual([expected, dropped ? onlyB(b) : expected]);
+    });
+
+    it.each(CASES)('%s, %s + male, the linked entry found first and the other gets a new %s', async (how, first, kind) => {
+      const s = await interrupted(how, first, true);
+      await edit(s.b, 'pell-b', EDITS[kind]);
+      const b = ['pell-b', kind === 'gender' ? 'female' : 'male', null, null, 0];
+      const expected = [['pell-a', 'male', 'old', 'v', 9], b];
+      const dropped = how === 'a stopped subset run' && kind === 'role';
+      expect(await retry(s)).toEqual([expected, dropped ? onlyB(b) : expected]);
+    });
+
+    const picked = { overrideTtsVoices: { qwen: { name: 'picked' } } };
+    it.each(Object.keys(HOW) as How[])('%s: a voice picked on the unlinked entry is kept', async (how) => {
+      const s = await interrupted(how, 'neutral');
+      await edit(s.b, 'pell-a', picked);
+      const [afterRetry, after] = await retry(s);
+      expect(afterRetry[0]).toEqual(['pell-a', 'neutral', null, 'picked', 9]);
+      expect(after[0]).toEqual(['pell-a', 'neutral', null, 'picked', 9]);
+    });
+
+    it.each(Object.keys(HOW) as How[])('%s: a voice changed on the linked entry stays there only', async (how) => {
+      const s = await interrupted(how, 'neutral');
+      await edit(s.b, 'pell-b', picked);
+      const b = ['pell-b', 'male', 'old', 'picked', 0];
+      const expected = [['pell-a', 'male', null, null, 9], b];
+      expect(await retry(s)).toEqual([expected, how === 'a stopped subset run' ? onlyB(b) : expected]);
+    });
+
+    it.each(['pell-a', 'pell-b'])('"Don\'t reuse" on %s: the merged entry takes nothing', async (id) => {
+      const s = await interrupted('a stopped main run', 'neutral');
+      const res = await request(app())
+        .post(`/api/books/${s.b.bookId}/cast/${id}/decline-voice-link`)
+        .send({ fromBookId: bookA });
+      expect(res.status).toBe(200);
+      for (const state of await retry(s)) expect(state[0].slice(2, 4)).toEqual([null, null]);
+    });
+
+    it('a "not the same person" mark on the unlinked entry: it takes nothing', async () => {
+      const s = await interrupted('a stopped main run', 'neutral');
+      const res = await request(app())
+        .post(`/api/books/${s.b.bookId}/cast/pell-a/not-linked-to`)
+        .send({ otherBookId: bookA, otherCharacterId: 'old' });
+      expect(res.status).toBe(200);
+      for (const state of await retry(s)) expect(state[0].slice(2, 4)).toEqual([null, null]);
+    });
   });
 
   /* #6853 — a book that already holds a male and a female row under one name. */

@@ -97,6 +97,40 @@ function addAliases(display: unknown, base: unknown, names: unknown[]): string[]
 const knownOver = (mine: unknown, other: unknown): boolean =>
   mine === 'neutral' && (other === 'male' || other === 'female');
 
+/** #6853 — a voice the user can have set on a row that holds no series link. Not `voiceState:
+    'tuned'` alone: every profile save writes it, whatever was changed. */
+function hasOwnVoice(r: Rec): boolean {
+  const slots = r.overrideTtsVoices as Record<string, unknown> | null | undefined;
+  return (
+    !!(r.voiceId || r.voiceUuid || r.ttsEngine || r.voiceStyle) ||
+    r.voiceState === 'locked' ||
+    Object.keys(slots ?? {}).length > 0
+  );
+}
+
+/** #6853 — the row holds "Don't reuse" or "not the same person" for the earlier entry that
+    `from` is linked to. */
+function refusesLink(r: Rec, from: Rec): boolean {
+  const link = from.matchedFrom as { bookId?: unknown };
+  const holds = (list: unknown, v: unknown): boolean => Array.isArray(list) && list.includes(v);
+  return (
+    holds(r.declinedVoiceFrom, link.bookId) ||
+    holds(r.declinedVoiceUuids, from.voiceUuid) ||
+    (Array.isArray(r.notLinkedTo) && r.notLinkedTo.some((e) => sameSeriesEntry(e, link)))
+  );
+}
+
+/** #6853 — the same voice on both rows; in the JSON list `null` and absent are the same. */
+function sameVoice(a: Rec, b: Rec): boolean {
+  const of = (r: Rec) =>
+    JSON.stringify(
+      canonical(
+        ['voiceId', 'voiceUuid', 'ttsEngine', 'voiceStyle', 'overrideTtsVoices'].map((k) => r[k]),
+      ),
+    );
+  return of(a) === of(b);
+}
+
 /** Fold a second roster row that maps to the same output id into the first:
     lines add, scenes union, evidence concatenates, aliases union (its name
     included). A known gender replaces the first row's `neutral`, except on the narrator.
@@ -414,13 +448,20 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
        deleted meanwhile), and the uuid that went with the slot stays off with it. */
     const qwenOf = (r: Rec) => (r.overrideTtsVoices as { qwen?: unknown } | null | undefined)?.qwen;
     const slotOff = !!qwenOf(row) && !!cur.overrideTtsVoices && !qwenOf(cur);
-    /* #6853 - a series link and its voice move together. A row the snapshot wrote unlinked takes
-       them from the namesake merged into it, only while that row still holds the link untouched on
-       disk ("Don't reuse" and edits there are respected). A merged row that does not end up with the
-       link takes none of its voice fields either: they may be the namesake's. */
+    /* #6853 - a series link and its voice move together. A row this run or the main run added
+       without them takes them from the namesake merged into it, while that row still holds the same
+       link and voice on disk ("Don't reuse" or a voice change there is respected). The user's other
+       edits do not stop it; a voice of the row's own, or a refusal of that earlier entry, does. A
+       merged row that does not end up with the link takes none of its voice fields either: they may
+       be the namesake's. */
     const linked = typeof (row.matchedFrom as { bookId?: unknown } | null | undefined)?.bookId === 'string';
-    const donor = (r: PriorRow) => r.id !== target && sameSeriesEntry(r.matchedFrom, row.matchedFrom) && untouchedRow(r);
-    if (linked && out.matchedFrom == null && untouched && current.some(donor)) takeSeriesVoice(out, row);
+    const donor = (r: PriorRow) =>
+      sameSeriesEntry(r.matchedFrom, row.matchedFrom) &&
+      (untouchedRow(r) || sameVoice(r as Rec, row));
+    /* An untouched row's voice fields are the analyzer's own, not a choice of the user's. */
+    const free = untouched || (isRunRow(target) && !NARRATOR_CHARACTER_IDS.includes(target) && !hasOwnVoice(cur));
+    if (linked && out.matchedFrom == null && free && !refusesLink(cur, row) && current.some(donor))
+      takeSeriesVoice(out, row);
     const otherLink = merged && linked && !sameSeriesEntry(out.matchedFrom, row.matchedFrom);
     for (const [k, v] of Object.entries(row)) {
       if (otherLink && (SERIES_VOICE_FIELDS as readonly string[]).includes(k)) continue;

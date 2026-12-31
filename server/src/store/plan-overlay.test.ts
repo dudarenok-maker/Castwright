@@ -317,16 +317,88 @@ describe('overlayPlanOntoCast', () => {
   });
 
   it.each([
-    ['the edited row is the unlinked one', plain, donor, { newt: { state: 'run-owned', fp: 'stale' }, 'newt-2': { state: 'run-owned', fp: fp(donor) } }],
-    ['the linked row was edited since', plain, donor, { newt: { state: 'run-owned', fp: fp(plain) }, 'newt-2': { state: 'run-owned', fp: 'stale' } }],
+    ['no run added the row', plain, donor, { 'newt-2': { state: 'run-owned', fp: fp(donor) } }],
     ['the user declined the voice on the linked row', plain, { id: 'newt-2', name: 'Newt', declinedVoiceFrom: ['b1'] }, undefined],
     ['no row on disk holds the link', plain, null, undefined],
     ['the row holds another link', { ...plain, matchedFrom: { bookId: 'b0', characterId: 'x' } }, donor, undefined],
   ] as const)('#6853: no voice field comes across when %s', (_label, target, from, ledger) => {
     const out = merged(target, from, ledger as RunAddedLedger | undefined);
+    console.log('DUMP', JSON.stringify(out));
     expect(out).not.toHaveProperty('voiceId');
     expect(out).not.toHaveProperty('overrideTtsVoices');
     expect(out.matchedFrom).toEqual((target as Record<string, unknown>).matchedFrom);
+  });
+
+  /* At persist the roster carries the link the plan saw, which the row on disk may have lost
+     since. A row no run added is not given it back. */
+  it('#6853: a row no run added does not take the link and voice', () => {
+    const out = overlayPlanOntoCast({
+      current: [plain, donor],
+      roster: [{ id: 'newt', name: 'Newt', ...voice }],
+      plan: planOf(join('n1', 'newt'), join('n2', 'newt')),
+      resolve: same,
+      historyStatus: 'ok',
+      ledger: { 'newt-2': { state: 'run-owned', fp: fp(donor) } },
+      currentBookId: BOOK,
+      mode: 'persist',
+    }).characters[0] as Record<string, unknown>;
+    expect(out).not.toHaveProperty('voiceId');
+    expect(out).not.toHaveProperty('matchedFrom');
+  });
+
+  it('#6853: a row nobody has edited takes them over the voice fields the analyzer wrote on it', () => {
+    expect(merged({ ...plain, voiceStyle: 'the analyzer wrote this' }, donor)).toMatchObject(voice);
+  });
+
+  it('#6853: an untouched linked row gives them also when this run resolved another voice', () => {
+    expect(merged(plain, { ...donor, voiceId: 'older' })).toMatchObject(voice);
+  });
+
+
+  const edited: RunAddedLedger = { newt: { state: 'added-once' }, 'newt-2': { state: 'added-once' } };
+
+  it.each([
+    ['an edit that is not about the voice', { color: 'eliza', role: 'major', voiceState: 'tuned', ttsEngine: null }],
+    ['an empty voice map', { overrideTtsVoices: {} }],
+  ])('#6853: an edited run row still takes the link and voice after %s', (_label, over) => {
+    const out = merged({ ...plain, ...over }, { ...donor, color: 'eliza' }, edited);
+    expect(out).toMatchObject({ ...voice, ...('color' in over ? { color: 'eliza', role: 'major' } : {}) });
+  });
+
+  it.each([
+    ['a voiceId', { voiceId: 'own' }],
+    ['a voiceUuid', { voiceUuid: 'own' }],
+    ['an engine', { ttsEngine: 'kokoro' }],
+    ['a persona', { voiceStyle: 'gruff' }],
+    ['a locked voice', { voiceState: 'locked' }],
+    ['a voice slot', { overrideTtsVoices: { kokoro: { name: 'k' } } }],
+    ['the book declined', { declinedVoiceFrom: ['b1'] }],
+    ['the voice declined', { declinedVoiceUuids: ['u1'] }],
+    ['a "not the same person" mark', { notLinkedTo: [{ bookId: 'b1', characterId: 'x' }] }],
+  ])('#6853: an edited run row takes nothing when it holds %s', (_label, over) => {
+    const out = overlay({
+      current: [{ ...plain, ...over }, { ...donor, voiceUuid: 'u1' }],
+      ledger: edited,
+      plan: planOf(nw('n1', 'newt'), nw('n2', 'newt')),
+      roster: [{ id: 'n1', name: 'Newt', ...voice, voiceUuid: 'u1' }],
+    }).characters[0] as Record<string, unknown>;
+    expect(out).not.toHaveProperty('matchedFrom');
+    expect(out.overrideTtsVoices).toEqual((over as Record<string, unknown>).overrideTtsVoices);
+    expect(out.voiceId).toBe((over as Record<string, unknown>).voiceId);
+  });
+
+  it.each([
+    ['another voice', { overrideTtsVoices: { qwen: { name: 'other' } } }],
+    ['a persona', { voiceStyle: 'gruff' }],
+    ['another engine', { ttsEngine: 'kokoro' }],
+    ['another voiceId', { voiceId: 'other' }],
+    ['a voiceUuid', { voiceUuid: 'other' }],
+    ['no link', { matchedFrom: undefined }],
+  ])('#6853: nothing comes across when the linked row now holds %s', (_label, over) => {
+    const out = merged(plain, { ...donor, ...over }, edited);
+    expect(out).not.toHaveProperty('matchedFrom');
+    console.log('DUMP', JSON.stringify(out));
+    expect(out).not.toHaveProperty('voiceId');
   });
 
   it('#6853: a row nothing was merged into still gets the voice of its own link filled', () => {
