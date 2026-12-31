@@ -550,6 +550,163 @@ describe("the drawer's Save on an old page (PUT /override)", () => {
   });
 });
 
+/* The old page holds an engine and earlier slots of its own; the voice given since must stand. */
+describe('the voice given since the delete stands, whatever the old page holds', () => {
+  const EARLIER: Record<string, string> = {
+    kokoro: 'af_heart',
+    coqui: 'Claribel Dervla',
+    gemini: 'Puck',
+  };
+  const GIVEN: Record<string, string> = { kokoro: 'am_adam', coqui: 'Ana Florence', gemini: 'Kore' };
+  const wrenOnDisk = () => disk().find((c) => c.id === 'wren')!;
+
+  /** A row with `start`, assigned a My voice, then deleted. `pageEngine` is what the page holds. */
+  async function oldPage(start: Record<string, unknown>, pageEngine: string | null) {
+    await writeEntry('lib-1');
+    writePt('qwen-lib-1');
+    writeCast(row('wren', start), row('bob'));
+    await assign('wren');
+    const old = await page();
+    await deleteVoice();
+    return old.map((c) => (c.id === 'wren' ? { ...c, ttsEngine: pageEngine } : c)) as Row[];
+  }
+  async function expectStands(old: Row[]) {
+    const { ttsEngine, overrideTtsVoices } = wrenOnDisk();
+    await saveBobOnly(old);
+    expect({
+      ttsEngine: wrenOnDisk().ttsEngine,
+      overrideTtsVoices: wrenOnDisk().overrideTtsVoices,
+    }).toEqual({ ttsEngine, overrideTtsVoices });
+  }
+
+  const catalogue = ['kokoro', 'coqui', 'gemini'].flatMap((engine) =>
+    ['qwen', null, engine].flatMap((pageEngine) =>
+      [false, true].map((earlier) => [engine, String(pageEngine), earlier] as const),
+    ),
+  );
+  it.each(catalogue)('%s, page engine %s, an earlier one: %s', async (engine, held, earlier) => {
+    const pageEngine = held === 'null' ? null : held;
+    const start = earlier ? { overrideTtsVoices: { [engine]: { name: EARLIER[engine] } } } : {};
+    const old = await oldPage({ ttsEngine: pageEngine, ...start }, pageEngine);
+    expect((await override(engine, GIVEN[engine])).body).not.toHaveProperty('error');
+    expect(wrenOnDisk().overrideTtsVoices?.[engine]?.name).toBe(GIVEN[engine]);
+    await expectStands(old);
+  });
+
+  it.each(['qwen', 'null', 'kokoro'])('a new design, page engine %s', async (held) => {
+    const old = await oldPage({}, held === 'null' ? null : held);
+    writePt('qwen-new');
+    const given = {
+      voiceUuid: 'new',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-new' } },
+    };
+    writeCast(...disk().map((c) => (c.id === 'wren' ? { ...c, ...given } : c)));
+    await expectStands(old);
+  });
+
+  it.each(['qwen', 'null'])('a new My voice, page engine %s', async (held) => {
+    const old = await oldPage({}, held === 'null' ? null : held);
+    await writeEntry('lib-2');
+    writePt('qwen-lib-2');
+    await assign('wren', 'lib-2');
+    await expectStands(old);
+  });
+});
+
+/* Every cell of the rule, on the function. `lib` is the deleted My voice: the page's slot that is
+   dropped. K, K2: two Kokoro voices; Q: a Qwen design given since; X: an XTTS slot of the deleted
+   voice; C: a Coqui catalogue voice. */
+describe('which engine and slot a row that lost a voice ends up with', () => {
+  const lib = libSlot('qwen');
+  const V = {
+    lib,
+    X: libSlot('coqui'),
+    K: { name: 'af_heart' },
+    K2: { name: 'am_adam' },
+    Q: { name: 'qwen-wren' },
+    C: { name: 'Ana Florence' },
+  };
+  type Cell = [
+    stored: string | null | undefined,
+    storedSlots: (keyof typeof V)[],
+    page: string | null | undefined,
+    pageSlots: (keyof typeof V)[],
+    wantEngine: string | null | undefined,
+    wantSlots: (keyof typeof V)[],
+  ];
+  const ENGINE = { lib: 'qwen', X: 'coqui', K: 'kokoro', K2: 'kokoro', Q: 'qwen', C: 'coqui' };
+  const map = (keys: (keyof typeof V)[]) => Object.fromEntries(keys.map((k) => [ENGINE[k], V[k]]));
+
+  const cells: Cell[] = [
+    // nothing given since: no stored slot, so only a page engine that was dropped gives way
+    [undefined, [], undefined, ['lib'], undefined, []],
+    [undefined, [], null, ['lib'], null, []],
+    [undefined, [], 'qwen', ['lib'], undefined, []],
+    [undefined, [], 'kokoro', ['lib'], 'kokoro', []],
+    [null, [], 'qwen', ['lib'], null, []],
+    ['qwen', [], 'qwen', ['lib'], 'qwen', []],
+    ['qwen', [], null, ['lib'], null, []],
+    ['qwen', [], 'kokoro', ['lib'], 'kokoro', []],
+    ['kokoro', [], 'qwen', ['lib'], 'kokoro', []],
+    ['kokoro', [], null, ['lib'], null, []],
+    // the stored engine has a stored slot: it stands
+    ['kokoro', ['K2'], 'qwen', ['lib'], 'kokoro', ['K2']],
+    ['kokoro', ['K2'], null, ['lib'], 'kokoro', ['K2']],
+    ['kokoro', ['K2'], undefined, ['lib'], 'kokoro', ['K2']],
+    ['kokoro', ['K2'], 'kokoro', ['lib', 'K'], 'kokoro', ['K2']],
+    ['kokoro', ['K2'], 'qwen', ['lib', 'K'], 'kokoro', ['K2']],
+    ['kokoro', ['K2'], null, ['lib', 'K'], 'kokoro', ['K2']],
+    ['kokoro', ['K2'], 'coqui', ['lib', 'K', 'C'], 'kokoro', ['K2', 'C']],
+    ['qwen', ['Q'], 'qwen', ['lib'], 'qwen', ['Q']],
+    ['qwen', ['Q'], null, ['lib'], 'qwen', ['Q']],
+    ['qwen', ['Q'], 'kokoro', ['lib', 'K'], 'qwen', ['Q', 'K']],
+    // a stored slot of another engine stays; the engine without a stored slot does not pull
+    ['qwen', ['K2'], null, ['lib'], null, ['K2']],
+    ['qwen', ['K2'], 'kokoro', ['lib', 'K'], 'kokoro', ['K2']],
+    [null, ['K2'], 'kokoro', ['lib', 'K'], 'kokoro', ['K2']],
+    [undefined, ['K2'], null, ['lib'], null, ['K2']],
+    ['coqui', ['Q'], 'kokoro', ['lib'], 'kokoro', ['Q']],
+    // the page's own slot, one disk does not have, is added
+    ['qwen', [], 'kokoro', ['lib', 'K'], 'kokoro', ['K']],
+    // both clone engines of the deleted voice
+    ['kokoro', ['K2'], 'coqui', ['lib', 'X'], 'kokoro', ['K2']],
+    [undefined, [], 'coqui', ['lib', 'X'], undefined, []],
+  ];
+
+  it.each(cells)(
+    'stored %s %j, page %s %j',
+    async (stored, storedSlots, pageEngine, pageSlots, wantEngine, wantSlots) => {
+      const { dropDeletedVoicesOnCastWrite } = await import('../workspace/preserve-cast-voices.js');
+      const old = row('wren', { ttsEngine: stored, overrideTtsVoices: map(storedSlots) });
+      const inc = row('wren', { ttsEngine: pageEngine, overrideTtsVoices: map(pageSlots) });
+      const [out] = await dropDeletedVoicesOnCastWrite([old], [inc]);
+      expect({ ttsEngine: out.ttsEngine, slots: out.overrideTtsVoices }).toEqual({
+        ttsEngine: wantEngine,
+        slots: map(wantSlots),
+      });
+    },
+  );
+});
+
+describe('looking for a voice', () => {
+  it('stops at the first place found, without a second look', async () => {
+    const { voiceIsGone } = await import('../workspace/preserve-cast-voices.js');
+    writePt('qwen-other');
+    fsFault.looks.length = 0;
+    expect(await voiceIsGone('other')).toBe(false);
+    expect(fsFault.looks).toEqual([entryPath('other'), ptPath('qwen-other')]);
+  });
+
+  it('looks at every place twice before it says gone', async () => {
+    const { voiceIsGone } = await import('../workspace/preserve-cast-voices.js');
+    fsFault.looks.length = 0;
+    expect(await voiceIsGone('other')).toBe(true);
+    const places = [entryPath('other'), ptPath('qwen-other'), xttsPath('xtts-other')];
+    expect(fsFault.looks).toEqual([...places, ...places]);
+  });
+});
+
 /* The suite shortens the wait before the second look; these run it as production does. */
 describe('a voice out of sight for 75 ms', () => {
   const holder = globalThis as { castwrightDeletedVoiceRecheckMs?: number };

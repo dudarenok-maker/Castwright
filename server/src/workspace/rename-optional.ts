@@ -47,11 +47,15 @@ export async function onRecheck<T>(look: () => Promise<T>, waitMs = ABSENT_RECHE
 
 /** False only when the path is absent on two looks. Any other stat error counts as there. */
 export const existsOnRecheck = (path: string): Promise<boolean> =>
-  existsOnRecheckAfter(path, ABSENT_RECHECK_MS);
+  existsAnyOnRecheck([path], ABSENT_RECHECK_MS);
 
-/** `existsOnRecheck` with the caller's own wait between the looks. */
-export const existsOnRecheckAfter = (path: string, waitMs: number): Promise<boolean> =>
-  onRecheck(async () => !(await isAbsent(path)), waitMs);
+/** `existsOnRecheck` for any of several paths, stopping at the first one there, with the
+    caller's own wait between the two passes. */
+export const existsAnyOnRecheck = (paths: string[], waitMs: number): Promise<boolean> =>
+  onRecheck(async () => {
+    for (const path of paths) if (!(await isAbsent(path))) return true;
+    return false;
+  }, waitMs);
 
 export async function renameOptionalWithRetry(src: string, dest: string): Promise<boolean> {
   if (!(await existsOnRecheck(src))) return false;

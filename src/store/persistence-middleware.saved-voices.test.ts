@@ -106,3 +106,90 @@ describe('persistenceMiddleware — the voices a cast save answers with (#6259)'
     );
   });
 });
+
+/* #6891 — the server keeps a voice given since a delete over what an older page holds; a choice
+   made in that page must not vanish without a word. */
+describe('persistenceMiddleware — a cast save that lost a deleted voice (#6891)', () => {
+  const lib = { name: 'qwen-lib-1', libraryUuid: 'lib-1', provenance: 'designed' as const };
+  const kokoro = { name: 'af_heart' };
+  const NOTICE =
+    'This page was out of date, so some voice settings for Eliza were not saved. ' +
+    'Check the voice Eliza has now.';
+
+  async function notices(sent: Partial<Character>, answered: Record<string, unknown>) {
+    const store = makeStore();
+    putBookState.mockResolvedValueOnce({
+      revision: {},
+      castVoices: [{ id: 'eliza', ...answered }],
+    });
+    store.dispatch(castActions.updateCharacter({ ...eliza, ...sent } as Character));
+    await store.dispatch(flushBookPersistence('b1') as never);
+    return store.getState().notifications.toasts.map((t) => t.message);
+  }
+
+  it.each([
+    [
+      'the engine chosen here gave way',
+      { ttsEngine: 'coqui', overrideTtsVoices: { qwen: lib } },
+      { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro } },
+    ],
+    [
+      '"Default" chosen here gave way',
+      { ttsEngine: null, overrideTtsVoices: { qwen: lib } },
+      { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro } },
+    ],
+    [
+      'the slot held here gave way',
+      { ttsEngine: 'kokoro', overrideTtsVoices: { qwen: lib, kokoro } },
+      { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'am_adam' } } },
+    ],
+  ])('says so when %s', async (_name, sent, answered) => {
+    expect(await notices(sent as Partial<Character>, answered)).toEqual([NOTICE]);
+  });
+
+  it('says so though another book was loaded meanwhile', async () => {
+    const store = makeStore();
+    putBookState.mockImplementationOnce(async () => {
+      store.dispatch(manuscriptActions.resetForBook('b2'));
+      return { revision: {}, castVoices: [{ id: 'eliza', overrideTtsVoices: { kokoro } }] };
+    });
+    store.dispatch(
+      castActions.updateCharacter({
+        ...eliza,
+        ttsEngine: 'coqui',
+        overrideTtsVoices: { qwen: lib },
+      } as Character),
+    );
+    await store.dispatch(flushBookPersistence('b1') as never);
+    expect(store.getState().notifications.toasts.map((t) => t.message)).toEqual([NOTICE]);
+  });
+
+  it.each([
+    [
+      'only the deleted voice went',
+      { ttsEngine: 'kokoro', overrideTtsVoices: { qwen: lib, kokoro } },
+      { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro } },
+    ],
+    [
+      'the engine was that of the deleted voice',
+      { ttsEngine: 'qwen', overrideTtsVoices: { qwen: lib } },
+      { overrideTtsVoices: {} },
+    ],
+    [
+      'no voice was lost',
+      { ttsEngine: 'coqui' },
+      { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro } },
+    ],
+    [
+      'the lost slot was lent by an earlier book',
+      {
+        ttsEngine: 'coqui',
+        overrideTtsVoices: { qwen: lib },
+        borrowedVoice: { overrideTtsVoices: { qwen: lib } },
+      },
+      { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro } },
+    ],
+  ])('says nothing when %s', async (_name, sent, answered) => {
+    expect(await notices(sent as Partial<Character>, answered)).toEqual([]);
+  });
+});

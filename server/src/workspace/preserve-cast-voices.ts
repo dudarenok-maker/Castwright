@@ -25,7 +25,7 @@ import {
 } from '../tts/clone-engines.js';
 import type { TtsEngine } from '../tts/index.js';
 import { qwenVoicePtPath, xttsVoiceLatentsPath } from './paths.js';
-import { existsOnRecheckAfter } from './rename-optional.js';
+import { existsAnyOnRecheck } from './rename-optional.js';
 import { entryDir } from './voice-library.js';
 
 /** A cast write this module REFUSED on consent grounds — as opposed to one
@@ -201,8 +201,7 @@ export async function voiceIsGone(uuid: string): Promise<boolean> {
       qwenVoicePtPath(cloneStorageKey('qwen', uuid)),
       xttsVoiceLatentsPath(cloneStorageKey('coqui', uuid)),
     ];
-    const there = paths.map((path) => existsOnRecheckAfter(path, DELETED_VOICE_RECHECK_MS));
-    return !(await Promise.all(there)).some(Boolean);
+    return !(await existsAnyOnRecheck(paths, DELETED_VOICE_RECHECK_MS));
   } catch {
     return false;
   }
@@ -211,9 +210,10 @@ export async function voiceIsGone(uuid: string): Promise<boolean> {
 /** #6891 — a page opened before a My voice was deleted still sends the link. Dropped here:
     a `libraryUuid` slot the stored row does not have, not cloned, whose voice is gone; and a
     `voiceUuid` the stored row does not have, whose voice is gone, with the name-only Qwen slot
-    that would render from it. A dropped slot gives way to the stored one; on a row that dropped
-    one, a stored slot the page does not know of stays, and so does the stored engine if the
-    page's engine is the dropped one. Runs before `rejectForeignCloneKeys`, which would refuse the whole save.
+    that would render from it. On a row that dropped one the page is out of date, so every stored
+    slot wins over the page's (a voice given since), and the stored engine wins when it has a
+    stored slot or the page's engine is the dropped one. The client says what was not saved
+    (`rowsThatLostSettings`). Runs before `rejectForeignCloneKeys`, which would refuse the whole save.
     Looks a file up only for a row one of the two can apply to. */
 export async function dropDeletedVoicesOnCastWrite<T extends { id: string }>(
   existing: ReadonlyArray<{ id: string } & Record<string, unknown>>,
@@ -258,14 +258,13 @@ export async function dropDeletedVoicesOnCastWrite<T extends { id: string }>(
       if (dropUuid) delete next.voiceUuid;
       if (dropped.length > 0) {
         /* The page is out of date: a voice given since the delete is one it does not have. */
-        const kept = { ...oldSlots, ...slots };
-        for (const engine of dropped) {
-          if (oldSlots?.[engine] !== undefined) kept[engine] = oldSlots[engine];
-          else delete kept[engine];
-        }
+        const kept = { ...slots, ...oldSlots };
+        for (const engine of dropped) if (oldSlots?.[engine] === undefined) delete kept[engine];
         next.overrideTtsVoices = kept;
-        /* The page chose that engine for the deleted voice. */
-        if (old && dropped.includes(row.ttsEngine as CloneEngine)) next.ttsEngine = old.ttsEngine;
+        /* The stored engine stands when it has a stored voice, or the page's is the deleted one. */
+        const hasVoice = oldSlots?.[old?.ttsEngine as string] !== undefined;
+        if (old && (hasVoice || dropped.includes(row.ttsEngine as CloneEngine)))
+          next.ttsEngine = old.ttsEngine;
       }
       return next as T;
     }),
