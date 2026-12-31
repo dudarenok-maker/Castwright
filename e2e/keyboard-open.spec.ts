@@ -316,10 +316,13 @@ for (const target of ['a character', 'nothing']) {
 test('after a right click on a cast name, Space plays and pauses', async ({ page }) => {
   await openCast(page);
   await loadPlayer(page);
-  await page
+  const name = page
     .getByTestId('cast-row-marcus')
-    .getByRole('button', { name: 'Marcus the Cook', exact: true })
-    .click({ button: 'right' });
+    .getByRole('button', { name: 'Marcus the Cook', exact: true });
+  await name.click({ button: 'right' });
+  /* The deferred blur runs about 0.1 s after a right click in Chromium: faster than a hand, not
+     faster than Playwright. */
+  await expect(name).not.toBeFocused();
   await spaceTogglesPlayback(page);
   await expect(page.getByRole('dialog')).toBeHidden();
 });
