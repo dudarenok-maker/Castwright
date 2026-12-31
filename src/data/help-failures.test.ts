@@ -12,10 +12,10 @@ describe('help content (fe-29)', () => {
     }
     expect(HELP_FAILURE_ENTRIES.length).toBe(33);
   });
-  /* #6868 -- "Restore from backup" (Account) brings back state.json only. The voices are in the
-     full backup, and this is the label of the library's import button. */
-  it('the damaged saved voices entry sends the user to the full backup', () => {
-    const entry = HELP_FAILURE_ENTRIES.find((e) => e.code === 'saved-voices-damaged')!;
+  /* #6868 -- "Restore from backup" (Account) brings back state.json only. The cast and the voices are in
+     the full backup, and this is the label of the library's import button. */
+  it.each(['saved-voices-damaged', 'cast-unreadable'])('the %s entry sends the user to the full backup', (code) => {
+    const entry = HELP_FAILURE_ENTRIES.find((e) => e.code === code)!;
     expect(entry.remediation).toContain('full backup (.zip)');
     expect(entry.remediation).toContain('"Import portable bundle" in the library');
     expect(entry.remediation).not.toMatch(/restore/i);

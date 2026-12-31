@@ -1645,6 +1645,13 @@ describe('classifyAnalysisFailure - an unusable prior cast (#4031)', () => {
     expect(corrupt.userMessage).not.toMatch(/try again/i);
     expect(corrupt.remediation).toMatch(/re-parse/i);
     expect(corrupt.remediation).not.toBe(transient.remediation);
+    /* The in-app "Restore from backup" brings back state.json only: name the full backup. */
+    const midRun = classifyAnalysisFailure(new PriorCastUnreadableError('corrupt', { midRun: true }), 'gemini');
+    for (const f of [corrupt, midRun]) {
+      expect(f.userMessage).toContain('full backup (.zip)');
+      expect(f.remediation).toContain('"Import portable bundle"');
+      expect(`${f.userMessage} ${f.remediation}`).not.toMatch(/restore/i);
+    }
     /* #6862 - the busy file held the voices, not the cast. */
     expect(voices.code).toBe('cast-unreadable');
     for (const text of [voices.userMessage, voices.remediation]) {

@@ -17,6 +17,7 @@ import { withCastLock } from './cast-lock.js';
 import { bookMoveState, withBookOp } from './book-op-lock.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
+import { OR_DELETE_IF_IMPORTED, REPLACE_DAMAGED_BOOK } from '../routes/failure-remediations.js';
 import { SavedVoicesDamagedError } from './saved-voices.js';
 import { readHeldCast } from './voice-uuid-fork.js';
 import { hasSlot, withoutDeadSlots, withoutQwenSlot } from './borrowed-voice-link.js';
@@ -50,13 +51,13 @@ interface CastJson {
 const UNREADABLE = {
   busy: (t: string) => `"${t}" could not be read just now, so this voice was not deleted. Try again in a moment.`,
   cast: (t: string) =>
-    `The cast of "${t}" is damaged, so this voice was not deleted. Re-parse that book or restore its cast from a backup, then try again.`,
+    `The cast of "${t}" is damaged, so this voice was not deleted. Re-parse that book, ${OR_DELETE_IF_IMPORTED}, then try again.`,
   missing: (t: string) =>
-    `The cast of "${t}" is missing, so this voice was not deleted. Try again in a moment. If it stays missing, re-parse that book or restore its cast from a backup.`,
+    `The cast of "${t}" is missing, so this voice was not deleted. Try again in a moment. If it stays missing, re-parse that book, ${OR_DELETE_IF_IMPORTED}.`,
   waiting: (t: string) =>
-    `The saved voices of "${t}" are damaged, so this voice was not deleted. Analyse that book without the saved voices, or delete it if you have imported a full backup (.zip) of it, then try once more.`,
+    `The saved voices of "${t}" are damaged, so this voice was not deleted. Analyse that book without the saved voices, ${OR_DELETE_IF_IMPORTED}, then try once more.`,
   state: (t: string) =>
-    `The details of "${t}" are damaged, so this voice was not deleted. Restore that book from a backup, then try again.`,
+    `The details of "${t}" are damaged, so this voice was not deleted. ${REPLACE_DAMAGED_BOOK}`,
 };
 
 /** A book that may use the voice could not be read. `sentence` names it and carries

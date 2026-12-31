@@ -17,17 +17,19 @@
    is read the second time, and `unreadable` is also found mid-run. What always holds is that
    the file itself was left alone. */
 
+import { IMPORT_FULL_BACKUP } from '../routes/failure-remediations.js';
+
 export type PriorCastUnreadableReason = 'unreadable' | 'corrupt';
 
 export const PRIOR_CAST_UNREADABLE_MESSAGE =
   "One of this book's files could not be read right now, so the analysis stopped and left that file as it was. Try again.";
 export const PRIOR_CAST_CORRUPT_MESSAGE =
-  "This book's cast file is damaged, so the analysis stopped and left that file as it was. Re-parse the book or restore its cast from a backup, then analyse again.";
+  "This book's cast file is damaged, so the analysis stopped and left that file as it was. Re-parse the book and analyse again, or import a full backup (.zip) of it.";
 
 export const PRIOR_CAST_UNREADABLE_REMEDIATION =
   "Wait a few seconds (something else may have the book's files open), then run the analysis again.";
 export const PRIOR_CAST_CORRUPT_REMEDIATION =
-  'Re-parse the book, or restore its cast from a backup, then run the analysis again.';
+  `Re-parse the book, then run the analysis again. ${IMPORT_FULL_BACKUP}`;
 
 export const PRIOR_VOICES_UNREADABLE_MESSAGE =
   "This book's saved voices could not be read right now, so the analysis was stopped. The voices are still saved. Try again.";
@@ -42,9 +44,8 @@ export const PRIOR_VOICES_DAMAGED_MESSAGE =
    an earlier snapshot may have written cast.json, and the persist's state.json write
    still lands. Only the damaged file itself is guaranteed untouched. */
 export const PRIOR_CAST_CORRUPT_MID_RUN_MESSAGE =
-  "This book's cast file was damaged while the analysis ran, so the analysis stopped and left that file as it was. Re-parse the book or restore its cast from a backup, then analyse again.";
-export const PRIOR_CAST_CORRUPT_MID_RUN_REMEDIATION =
-  'Re-parse the book, or restore its cast from a backup, then run the analysis again.';
+  "This book's cast file was damaged while the analysis ran, so the analysis stopped and left that file as it was. Re-parse the book and analyse again, or import a full backup (.zip) of it.";
+export const PRIOR_CAST_CORRUPT_MID_RUN_REMEDIATION = PRIOR_CAST_CORRUPT_REMEDIATION;
 
 export class PriorCastUnreadableError extends Error {
   readonly reason: PriorCastUnreadableReason;
