@@ -3290,6 +3290,11 @@ export interface paths {
          *     (404) instead of recreating the folder. Idempotent: a book that is
          *     already gone answers `204`. Refused with `409` (nothing deleted, except
          *     `book_partly_deleted`) while a long job holds the book.
+         *
+         *     Two library rows can have the same `bookId` (see
+         *     `LibraryBook.idFromFolder`). Send the row's `idFromFolder` so only that
+         *     row's folder is deleted; without it, a delete that could mean two books
+         *     is refused with `book_ambiguous`.
          */
         delete: operations["deleteBook"];
         options?: never;
@@ -5392,6 +5397,22 @@ export interface components {
         LibraryBook: {
             /** @description slug(author)__slug(series)__slug(title) */
             bookId: string;
+            /**
+             * @description #7017 — true when no `state.json` names this book's id (the file is
+             *     damaged or missing, or carries no id), so `bookId` was made from the
+             *     folder path. A healthy book that was renamed keeps the id of its old
+             *     path, so another row can have the same `bookId`. Pass it to
+             *     `DELETE /api/books/{bookId}`. Always sent by the server; optional here
+             *     only so existing fixtures need no change.
+             */
+            idFromFolder?: boolean;
+            /**
+             * @description #7017 — only on a row with `idFromFolder` true: `Author/Series/Title` as
+             *     the folders are named on disk (`title` can come from the file instead).
+             *     Two such rows can have one `bookId`; pass it to
+             *     `DELETE /api/books/{bookId}` with `idFromFolder=1`.
+             */
+            folder?: string;
             title: string;
             author: string;
             series: string;
@@ -15133,7 +15154,21 @@ export interface operations {
     };
     deleteBook: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description #7017 — the row's `LibraryBook.idFromFolder`: `1` deletes only the
+                 *     folder the id was made from, and leaves alone a healthy book with the
+                 *     same id and everything kept under that id; `0` deletes only the book
+                 *     whose `state.json` names the id.
+                 */
+                idFromFolder?: "0" | "1";
+                /**
+                 * @description #7017 — the row's `LibraryBook.folder`, only with `idFromFolder=1`: this
+                 *     folder is deleted, or nothing is. It is compared with the folder names on
+                 *     disk and never used as a path.
+                 */
+                folder?: string;
+            };
             header?: never;
             path: {
                 bookId: string;
@@ -15142,20 +15177,35 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Book deleted (or already gone) */
+            /** @description Book deleted (or already gone; with `folder`, a folder that is gone answers `book_changed`) */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description `idFromFolder` is neither `0` nor `1`, or `folder` is repeated or sent without `idFromFolder=1`; nothing was deleted */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
             /**
              * @description `code` is one of: `book_busy` (a long job holds the book; stop it or
              *     wait), `book_folder_in_use` (the folder is open in another program;
              *     close it and retry), `book_partly_deleted` (the book left the
              *     library but some files were left behind; delete the leftover folder
-             *     by hand), or `book_changed` (a book with no readable state gained one
-             *     while the delete waited; reload and retry).
+             *     by hand), `book_changed` (a book with no readable state gained one
+             *     while the delete waited, or the row asked for is gone and only the
+             *     other book with its id is left, or `folder` is no longer the folder of
+             *     such a row; reload and retry), or `book_ambiguous` (more than one book
+             *     answers to the id, and the request does not say which; `error` is a
+             *     fixed, path-free sentence).
              */
             409: {
                 headers: {
@@ -15165,7 +15215,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code: "book_busy" | "book_folder_in_use" | "book_partly_deleted" | "book_changed";
+                        code: "book_busy" | "book_folder_in_use" | "book_partly_deleted" | "book_changed" | "book_ambiguous";
                     };
                 };
             };
@@ -15184,7 +15234,14 @@ export interface operations {
     };
     reparseBook: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description #7017 — the row's `LibraryBook.idFromFolder`. This always acts on the
+                 *     book whose `state.json` names the id; anything but `0` is refused with
+                 *     `book_ambiguous` when a damaged row has the same id.
+                 */
+                idFromFolder?: "0" | "1";
+            };
             header?: never;
             path: {
                 bookId: string;
@@ -15216,7 +15273,9 @@ export interface operations {
              *     an in-app rename waits for the re-parse instead; reload and retry),
              *     `book_busy` (a long job — render, audio fix, analysis, scoring, voice design,
              *     script review or export — holds the book; stop it or wait for it
-             *     to finish), or absent (the manuscript file is missing on disk).
+             *     to finish), `book_ambiguous` (a damaged row has the same id; send
+             *     `idFromFolder=0` for the healthy one), or absent (the manuscript
+             *     file is missing on disk).
              */
             409: {
                 headers: {
@@ -15226,7 +15285,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "manuscript_changed" | "book_moved" | "book_busy";
+                        code?: "manuscript_changed" | "book_moved" | "book_busy" | "book_ambiguous";
                     };
                 };
             };
@@ -15248,7 +15307,14 @@ export interface operations {
     };
     replaceManuscript: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description #7017 — the row's `LibraryBook.idFromFolder`. This always acts on the
+                 *     book whose `state.json` names the id; anything but `0` is refused with
+                 *     `book_ambiguous` when a damaged row has the same id.
+                 */
+                idFromFolder?: "0" | "1";
+            };
             header?: never;
             path: {
                 bookId: string;
@@ -15290,8 +15356,9 @@ export interface operations {
             /**
              * @description Refused (nothing was written). `code` is `book_moved` (the book was
              *     moved outside the app while it was being re-parsed; an in-app
-             *     rename waits for the replace instead; reload and retry), or
-             *     `book_busy` (a long job — render, audio fix, analysis, scoring, voice design,
+             *     rename waits for the replace instead; reload and retry),
+             *     `book_ambiguous` (a damaged row has the same id; send
+             *     `idFromFolder=0` for the healthy one), or `book_busy` (a long job — render, audio fix, analysis, scoring, voice design,
              *     script review or export — holds the book; stop it or wait for it
              *     to finish).
              */
@@ -15303,7 +15370,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "book_moved" | "book_busy";
+                        code?: "book_moved" | "book_busy" | "book_ambiguous";
                     };
                 };
             };
