@@ -113,7 +113,8 @@ export function stampStateSchema<T extends BookStateJson>(state: T): T & { schem
  *  Three slots cover the realistic recovery window: the last completed
  *  write, the one before it, and one earlier — enough to undo a
  *  schema-migration bug or a torn OneDrive write without ballooning
- *  workspace size. Tune up only with a clear motivating incident. */
+ *  workspace size. Tune up only with a clear motivating incident. After a
+ *  chapter change slot 1 holds the new state instead (#6929). */
 export const STATE_BACKUP_KEEP = 3;
 
 /** Stamp + atomic-write state.json with rotating backups. Use at every
@@ -136,6 +137,28 @@ export async function writeStateJsonAtomic(path: string, state: BookStateJsonWri
       rotate: { keep: STATE_BACKUP_KEEP },
     },
   );
+}
+
+/** #6929 -- write the `state.json` just written to `.bak.1` as well. After a
+ *  chapter change the rotation leaves the OLD chapter list there, beside
+ *  sentences already in the new order. No rotation, and it never throws: a
+ *  change must go on without its copy. Call it under `withStateJsonLock`.
+ *  Answers whether the copy was written; a caller that got `false` tries once
+ *  more at its end with `retry: false`, so a held file costs one backoff only. */
+export async function saveMatchingStateCopy(
+  path: string,
+  state: BookStateJsonWrite,
+  opts?: { retry?: boolean },
+): Promise<boolean> {
+  try {
+    await writeJsonAtomic(`${path}.bak.1`, { ...state, schema: CURRENT_STATE_SCHEMA }, opts);
+    return true;
+  } catch (err) {
+    console.warn(
+      `[state-copy] could not save the matching state.json.bak.1 of book ${state.bookId}: ${(err as NodeJS.ErrnoException).code ?? 'unknown error'}`,
+    );
+    return false;
+  }
 }
 
 /** #3700 — the ONE locked read-modify-write of state.json for call sites that
@@ -186,23 +209,10 @@ export async function readStateJsonWithRecovery(path: string): Promise<BookState
   return readJsonWithRecovery<BookStateJson>(path, STATE_RECOVERY_READ);
 }
 
-/** `readStateJsonWithRecovery` for a backup (#6714): a main that cannot be read
- *  is asked for again after a short wait first, so a file briefly hidden
- *  (OneDrive, antivirus) is not answered from the older `.bak.1`. */
-export async function readStateJsonOnRecheck(path: string): Promise<BookStateJson | null> {
-  await onRecheck(() =>
-    readFile(path).then(
-      () => true,
-      () => false,
-    ),
-  );
-  return readStateJsonWithRecovery(path);
-}
-
-/** Main `state.json` only, asked twice: `null` when it cannot be read at both
- *  looks. A corrupt main still recovers from the backups. */
-async function readMainStateJsonOnRecheck(path: string): Promise<BookStateJson | null> {
-  const text = await onRecheck(() => readFile(path, 'utf8').catch(() => null));
+/** Main `state.json` only, one look: `null` when it cannot be read. A corrupt
+ *  main still recovers from the backups. */
+async function readMainStateJson(path: string): Promise<BookStateJson | null> {
+  const text = await readFile(path, 'utf8').catch(() => null);
   if (text === null) return null;
   try {
     return JSON.parse(text.startsWith('\ufeff') ? text.slice(1) : text) as BookStateJson;
@@ -223,14 +233,20 @@ export class StateFileHiddenError extends Error {
   }
 }
 
-/** The state a caller may act on beside a pending or new chapter change (#6856):
- *  the main file (asked twice), else the older copy only when main is absent
+/** The state a caller may act on beside a pending or new chapter change (#6856),
+ *  and the one an export or a backup may copy (#6928): the main file (asked twice,
+ *  and once more when it turns out to be there), else the older copy only when main is absent
  *  beside the marker of a cut-off write. Any other unreadable main throws
  *  `StateFileHiddenError`; `null` means there is no state at all. */
 export async function readCurrentStateJson(path: string): Promise<BookStateJson | null> {
-  const main = await readMainStateJsonOnRecheck(path);
+  const main = await onRecheck(() => readMainStateJson(path));
   if (main) return main;
-  if (await existsOnRecheck(path)) throw new StateFileHiddenError();
+  if (await existsOnRecheck(path)) {
+    /* Hidden and back since the looks above (#6928). */
+    const back = await readMainStateJson(path);
+    if (back) return back;
+    throw new StateFileHiddenError();
+  }
   /* Before the read: it waits out a live write, whose marker is then gone. */
   const cutOff = hasWriteInFlightMarker(path);
   const older = await readStateJsonWithRecovery(path);
