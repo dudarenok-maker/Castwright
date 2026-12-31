@@ -2431,12 +2431,13 @@ export async function notePreviewRowMoved(from: string, to: string, bookId: stri
   }
 }
 
-/* Best-effort: the carried preview's manifest names the id it was asked for under. */
+/* Best-effort: the carried preview's manifest names the id it was asked for under. One is made
+   for a preview without any (#6886): the page asks by the old id again when the Keep fails later. */
 async function notePreviewCarried(id: string, from: string): Promise<void> {
   const path = qwenVoiceSidecarPath(id);
   try {
     const manifest = await onRecheck(() => readJson<Record<string, unknown>>(path)); // #6665
-    if (manifest) await writeJsonAtomic(path, { ...manifest, carriedFrom: from });
+    await writeJsonAtomic(path, { ...manifest, carriedFrom: from });
   } catch (e) {
     console.error('[qwen-voice] could not record the carry in a waiting preview', e);
   }
@@ -4299,6 +4300,26 @@ qwenVoiceRouter.post(
    endpoint's cost analysis). Single-digit seconds is generous for that. */
 export const EVICT_FETCH_TIMEOUT_MS = 3_000;
 
+/* #6886 -- is the clone in the row's Qwen slot the one the page showed at Keep (none: `named`
+   undefined)? Any other row changed since the page read it. */
+function cloneIsAsShown(row: CastCharacter, named: string | undefined): boolean {
+  const held = row.overrideTtsVoices?.qwen?.libraryUuid;
+  return named ? held === named : !held || !hasClonedProvenance(row, 'qwen');
+}
+
+/* #6886 -- the row with the kept design in place of its clone, which goes from every slot that holds
+   it, as an unassign would do. A row that spoke through its Coqui slot moves to Qwen: Coqui would
+   read it with a ready-made voice. */
+function withKeptOverClone(row: CastCharacter, clone: string, name: string): CastCharacter {
+  const { coqui, ...slots } = row.overrideTtsVoices ?? {};
+  const onCoqui = coqui?.libraryUuid === clone;
+  return {
+    ...row,
+    ...(onCoqui && (row.ttsEngine ?? 'coqui') === 'coqui' ? { ttsEngine: 'qwen' as const } : {}),
+    overrideTtsVoices: { ...slots, ...(coqui && !onCoqui ? { coqui } : {}), qwen: { name } },
+  };
+}
+
 /* POST /api/books/:bookId/cast/:characterId/promote-voice
 
    Plan 161 — commit a previewed design (from the drawer's A/B "Design &
@@ -4307,7 +4328,11 @@ export const EVICT_FETCH_TIMEOUT_MS = 3_000;
    id so "Play 12s" serves the approved take, and evicts the sidecar's
    in-memory prompt cache so a synth that loaded the OLD embedding earlier this
    session can't keep serving it. Body: `{ previewVoiceId, sampleVoiceId,
-   modelKey }`. Returns `{ voiceId, url }` (the real id + its audition URL). */
+   modelKey, replacesClone? }`. Returns `{ voiceId, url }` (the real id + its audition URL).
+
+   #6886 — a clone in the row's Qwen slot plays from its own file, so moving the design is not
+   enough: `replacesClone` names the clone the page shows, and the row takes the design in the
+   same step. The clone stays in My voices. 409 when the row holds another clone than that. */
 qwenVoiceRouter.post(
   '/:bookId/cast/:characterId/promote-voice',
   async (req: Request, res: Response) => {
@@ -4316,7 +4341,12 @@ qwenVoiceRouter.post(
       previewVoiceId?: unknown;
       sampleVoiceId?: unknown;
       modelKey?: unknown;
+      replacesClone?: unknown;
     };
+    const clone = typeof body.replacesClone === 'string' ? body.replacesClone : undefined;
+    const cloneRefusal = (row: CastCharacter) => ({
+      error: `The voice of "${row.name ?? characterId}" was changed elsewhere, so the new one was not kept. Reload the page, then design it again.`,
+    });
 
     /* #3711 — QUICK (every sidecar call here is bounded by EVICT_FETCH_TIMEOUT_MS),
        so book-op is held for the whole span: the cast.json write below hits the
@@ -4363,7 +4393,7 @@ qwenVoiceRouter.post(
        minted from the OLD embedding is now stale (each was anchored to a PT that
        no longer exists). #4040 — the promote gives the base a fresh `rev`
        (variant-base-rev.ts), which makes those variants stale in every book on
-       the key at once, this row included; no cast.json is written. The
+       the key at once, this row included; no cast.json is written for that. The
        character's tagged emotions then re-register as missing demand, so the
        cast's "Design full cast → Emotion variants" scope re-mints the ones the
        user still wants from the new base. #4026 — the variant FILES stay: the
@@ -4406,6 +4436,7 @@ qwenVoiceRouter.post(
         console.warn('[qwen-voice] promote: no staged preview', e);
         return { status: 409, body: { error: 'No staged preview voice to promote.' } };
       }
+      if (!cloneIsAsShown(character, clone)) return { status: 409, body: cloneRefusal(character) };
       /* #6597 -- before the live file is written; a refusal leaves the preview for another Keep. */
       try {
         await refuseIfGroupAppeared({ bookId, bookDir: located.bookDir, characterId }, realVoiceId);
@@ -4443,6 +4474,22 @@ qwenVoiceRouter.post(
           console.error('[qwen-voice] could not drop the copy record from a kept voice', e),
         );
       });
+      /* #6886 -- after the files: until this write she plays the clone, from then on the design. */
+      if (clone) {
+        const characters = fresh.characters!.map((c) => (c === character ? withKeptOverClone(c, clone, realVoiceId) : c));
+        try {
+          await writeJsonAtomic(castJsonPath(located.bookDir), { ...fresh, characters });
+        } catch (e) {
+          console.error('[qwen-voice] promote: could not put the kept voice in place of the clone', e);
+          /* Staged again, for another Keep. */
+          for (const path of [qwenVoicePtPath, qwenVoiceSidecarPath])
+            await (firstFile ? rename : copyFile)(path(realVoiceId), path(previewVoiceId)).catch(() => {});
+          answerFailure(
+            new RetryableForkError('The new voice could not be saved, so the character keeps the one she had. Try again.'),
+          );
+          return 'answered';
+        }
+      }
       /* Fix wave (consent-erasure gap) — carry the preview's retained reference
          clip (§2.3, written by the sidecar's design_voice) onto the real key too.
          Best-effort like the .json above (only the .pt is required): a voice
@@ -4541,6 +4588,9 @@ qwenVoiceRouter.post(
         return moveOwnGroup(writer, key, refuse);
       };
       try {
+        /* #6886 -- before the steps below move the row; decided again at the write. */
+        const shown = (await readCast(peeked.bookDir))?.characters?.find((c) => c.id === characterId);
+        if (shown && !cloneIsAsShown(shown, clone)) return res.status(409).json(cloneRefusal(shown));
         if ((await ownGroupFirst()) === 'refused') return;
         const carried = await isolateForKeep(peeked.bookDir, bookId, characterId, {
           previewVoiceId: typeof body.previewVoiceId === 'string' ? body.previewVoiceId.trim() : '',
