@@ -1835,7 +1835,7 @@ async function applyReparse(
 
   const carryoverPath = castReuseCarryoverJsonPath(bookDir);
   const ad = audioDir(bookDir);
-  await Promise.all([
+  const steps = [
     /* #2099 — the cast read, the derived reuseRows, the carryover write/rm
        and the cast.json delete all happen inside one withCastLock hold, as
        one arm of this Promise.all (not a sequential step before it): none of
@@ -1881,9 +1881,8 @@ async function applyReparse(
        already-unavoidable sibling loss, and far better than discarding an
        intact cast because of a transient read error. Residual: an
        EPERM/EBUSY from writeJsonAtomic(carryoverPath) inside this same
-       block still reaches the "siblings already deleted" state; closing
-       that needs the wider Promise.allSettled reshape this ticket
-       deliberately doesn't take. */
+       block still reaches the "siblings already deleted" state: waiting for
+       the arms (below) brings back nothing they removed. */
     withCastLock(bookDir, async () => {
       // #6862 -- absent only at two looks: a cast.json can be hidden for a moment.
       let existingCast = await onRecheck(() =>
@@ -1952,7 +1951,15 @@ async function applyReparse(
     /* R4-5 / R5-5: wipe every entry of audio/ EXCEPT the quarantine folder
        .orphaned/ (audio a boot check set aside; a reparse must not destroy it). */
     existsSync(ad) ? wipeAudioKeepingOrphaned(bookDir) : Promise.resolve(),
-  ]);
+  ];
+  /* #7021 -- a failure is passed on only once ALL four have ended: the caller
+     releases `book-op` when this throws, and an arm still writing would then
+     write into the old path of a book renamed or deleted in the meantime. The
+     error thrown is the first one in time. */
+  await Promise.all(steps).catch(async (err: unknown) => {
+    await Promise.allSettled(steps);
+    throw err;
+  });
 
   if (preservedEditCount > 0) {
     /* #3784 — the change-log append is a `book`-locked read -> write, shared
