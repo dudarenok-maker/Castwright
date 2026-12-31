@@ -46,6 +46,26 @@ export function normalizeKeyEvent(e: KeyboardEvent): string | null {
   return null;
 }
 
+/** `onKeyDown` for a button that must get Space itself: the keydown stops here, so a global
+    Space shortcut cannot cancel the button's click (#6860; other buttons: #7005). */
+export function keepSpaceForButton(e: {
+  nativeEvent: KeyboardEvent;
+  stopPropagation: () => void;
+}): void {
+  if (normalizeKeyEvent(e.nativeEvent) === 'Space') e.stopPropagation();
+}
+
+/** `onMouseDown` for such a button: the pointer also leaves focus on it, and Space is still the
+    global shortcut's then, so let go of it. Mouse down, not click: a drag, a right click or a
+    press released elsewhere has no click. Deferred, because the focus arrives after the event
+    (`preventDefault` would stop a voice card being dragged by its name). A tap sends a mouse
+    down too; a keyboard press or a scripted click does not, and keeps the focus.
+    `:focus-visible` cannot tell them apart: Chromium turns it on with the next key pressed. */
+export function blurAfterMouseDown(e: { currentTarget: HTMLElement }): void {
+  const button = e.currentTarget;
+  setTimeout(() => button.blur(), 0);
+}
+
 /** Human label for a normalised token, for the rebind UI. */
 export function formatKeyLabel(key: string): string {
   if (key === 'Space') return 'Space';

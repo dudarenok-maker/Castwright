@@ -21,9 +21,16 @@ import { selectCastHeld, selectHeldBookId, type LoadedBookState } from './loaded
 import type { UiState } from './ui-slice';
 import type { ChangeLogState } from './change-log-slice';
 import type { BookMetaState } from './book-meta-slice';
-import type { CastVoice, Character, PutStateResponse, SliceRevision, StateSlice } from '../lib/types';
+import type {
+  CastVoice,
+  Character,
+  MergeRevisions,
+  PutStateResponse,
+  SliceRevision,
+  StateSlice,
+} from '../lib/types';
 import { api } from '../lib/api';
-import { withSavedVoices } from '../lib/saved-voices';
+import { rowsThatLostSettings, withSavedVoices } from '../lib/saved-voices';
 import { libraryActions } from './library-slice';
 import { notificationsActions } from './notifications-slice';
 import { bookMetaActions, type EditableBookMeta, type EditableBookMetaField } from './book-meta-slice';
@@ -447,7 +454,10 @@ export const dropRetainedSaves = (bookId: string, onFullRead = false) => ({
    `learnSliceRevisions` is ignored for a field a PUT has landed on since,
    because the read may predate that write (pass 7, C4). Restructure's post-restructure re-read
    also learns tokens, for the manuscript slice only, via `learnSliceRevisions(..., ['manuscript'])`
-   (#4227). Not reducer actions. */
+   (#4227). A merge teaches `cast` and `manuscript` twice: from its answer, a field whose known
+   token equals `before` (`learnMergeRevisions`), and from the read after it, a slice for which the
+   book on disk holds what the page holds (cast-gate.ts `learnMergedSlices`, #5609, #6911). Not
+   reducer actions. */
 const BEGIN_FULL_READ = 'persistence/beginFullRead';
 export const beginFullRead = (bookId: string) => ({ type: BEGIN_FULL_READ, payload: bookId });
 const LEARN_REVISIONS = 'persistence/learnRevisions';
@@ -459,6 +469,15 @@ export const learnSliceRevisions = (
      token it knows. Omitted: all of them (Layout's full read hydrates every slice). */
   only?: StateSlice[],
 ) => ({ type: LEARN_REVISIONS, payload: { bookId, revisions, readSeq, only } });
+/* #6911 — a merge moved the cast's and the manuscript's revisions. A field whose token the page
+   knew is the one the merge started from takes the one it left, at once: a save that fails before
+   the next read is then re-sent against it. A page that knew another token keeps it, so the
+   server still refuses over a change the page never read. Not a reducer action. */
+const LEARN_MERGE = 'persistence/learnMergeRevisions';
+export const learnMergeRevisions = (bookId: string, revisions: MergeRevisions | undefined) => ({
+  type: LEARN_MERGE,
+  payload: { bookId, revisions },
+});
 /* #4227 — the token the client last learned for a slice's fields, or an empty map
    when it learned none. The Restructure view compares the manuscript's with the
    one a restructure response names, to tell that the edits moved under it. Not a
@@ -548,8 +567,9 @@ export const persistenceMiddleware: Middleware = (store) => {
      transit, and `flushBookPersistence` can await it. Settles, never rejects. */
   const flights = new Map<FlushKey, Promise<{ slice: StateSlice; ok: boolean }>>();
   /* Plan 289 (D6, C4) — each key's last-known token per field, learned from the
-     fields a PUT 200 carried and from full reads (see `beginFullRead`). An
-     absent field is unknown: a failed send of it stays unconditional. */
+     fields a PUT 200 carried, from full and re-reads (see `beginFullRead`) and
+     from a merge (`learnMergeRevisions` and the read after it). An absent field
+     is unknown: a failed send of it stays unconditional. */
   const known = new Map<FlushKey, SliceRevision>();
   /* Per field, the `clock` reading of the latest PUT 200 that carried it; a full
      read stamped before that teaches nothing for the field. */
@@ -711,7 +731,17 @@ export const persistenceMiddleware: Middleware = (store) => {
   const applySavedVoices = (bookId: string, patch: unknown, saved?: CastVoice[]) => {
     const s = store.getState() as PersistableRootState;
     const sent = (patch as { characters?: Character[] } | undefined)?.characters;
-    if (!saved || !sent || (selectHeldBookId(s) ?? bookIdFromState(s)) !== bookId) return;
+    if (!saved || !sent) return;
+    for (const row of rowsThatLostSettings(sent, saved)) {
+      store.dispatch(
+        notificationsActions.pushToast({
+          kind: 'warn',
+          message: `This page was out of date, so some voice settings for ${row.name} were not saved. Check the voice ${row.name} has now.`,
+          dedupeKey: `book-persist-voice:${bookId}:${row.id}`,
+        }),
+      );
+    }
+    if ((selectHeldBookId(s) ?? bookIdFromState(s)) !== bookId) return;
     const next = withSavedVoices(s.cast.characters, sent, saved);
     if (next !== s.cast.characters) store.dispatch(castActions.hydrateCharacters(next));
   };
@@ -967,6 +997,19 @@ export const persistenceMiddleware: Middleware = (store) => {
       if (answer === 'mayHaveMerged') d.since = ++clock;
       if (d.open === 0 && d.since === 0) dropped.delete(merged);
       else dropped.set(merged, d);
+      return result;
+    }
+
+    if (type === LEARN_MERGE) {
+      const { bookId: merged, revisions } = a.payload as ReturnType<typeof learnMergeRevisions>['payload'];
+      for (const slice of ['cast', 'manuscript'] as const) {
+        const key = flushKey(merged, slice);
+        const kn = { ...known.get(key) };
+        for (const [f, token] of Object.entries(revisions?.after[slice] ?? {})) {
+          if (kn[f] !== undefined && kn[f] === revisions!.before[slice]?.[f]) kn[f] = token;
+        }
+        known.set(key, kn);
+      }
       return result;
     }
 

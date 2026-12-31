@@ -5,6 +5,7 @@ import { diminutiveCanonical } from './ru-diminutives.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import type { DedupConstraints, NotLinkedEntry, StoredSuggestion } from '../store/reanalysis-types.js';
 import { pairKey } from '../store/cast-merge-suggestions.js';
+import { sameSeriesEntry, takeSeriesVoice } from '../store/cast-name-match.js';
 
 const NARRATOR_ID = 'narrator';
 
@@ -78,6 +79,8 @@ interface NodeState {
   declinedIds: Set<string>;
   inherited: NotLinkedEntry[];
   matchedFrom: unknown;
+  declinedVoiceFrom: string[];
+  declinedVoiceUuids: string[];
 }
 
 const compareIds = (x: string, y: string): number =>
@@ -85,6 +88,12 @@ const compareIds = (x: string, y: string): number =>
 
 const declineKey = (e: NotLinkedEntry): string =>
   typeof e === 'string' ? `\u0000${e}` : `${e.bookId ?? ''}\u0000${e.characterId}`;
+
+/** A link with no `characterId` means the row's own id. */
+function withCharacterId(link: unknown, rowId: string): unknown {
+  const l = link as { bookId?: unknown; characterId?: unknown } | null | undefined;
+  return typeof l?.bookId === 'string' && l.characterId === undefined ? { ...l, characterId: rowId } : link;
+}
 
 export function dedupeRosterByName(
   characters: CharacterOutput[],
@@ -117,7 +126,7 @@ export function dedupeRosterByName(
     state.set(
       ch,
       info?.kind === 'join'
-        ? { priorId: info.priorId, minted: false, members: new Set([ch.id]), candidates: new Set(), declinedIds: new Set(), inherited: [], matchedFrom: undefined }
+        ? { priorId: info.priorId, minted: false, members: new Set([ch.id]), candidates: new Set(), declinedIds: new Set(), inherited: [], matchedFrom: undefined, declinedVoiceFrom: [], declinedVoiceUuids: [] }
         : {
             priorId: null,
             minted: info?.minted ?? false,
@@ -125,7 +134,9 @@ export function dedupeRosterByName(
             candidates: new Set(info?.candidates ?? []),
             declinedIds: new Set(info?.declinedIds ?? []),
             inherited: [...(info?.inheritedDeclines ?? [])],
-            matchedFrom: info?.matchedFrom,
+            matchedFrom: withCharacterId(info?.matchedFrom, ch.id),
+            declinedVoiceFrom: [...(info?.declinedVoiceFrom ?? [])],
+            declinedVoiceUuids: [...(info?.declinedVoiceUuids ?? [])],
           },
     );
   }
@@ -141,7 +152,7 @@ export function dedupeRosterByName(
     return (
       [...x.declinedIds].some((id) => holds(y, id)) ||
       x.inherited.some((e) => sameBook(e) && holds(y, typeof e === 'string' ? e : e.characterId)) ||
-      (mf !== undefined &&
+      (mf != null &&
         x.inherited.some((e) => typeof e !== 'string' && e.bookId === mf.bookId && e.characterId === mf.characterId))
     );
   };
@@ -154,11 +165,10 @@ export function dedupeRosterByName(
       return 'join-vs-new';
     }
     if (declines(x, y) || declines(y, x)) return 'declined';
-    if (
-      x.matchedFrom !== undefined &&
-      y.matchedFrom !== undefined &&
-      JSON.stringify(x.matchedFrom) !== JSON.stringify(y.matchedFrom)
-    ) {
+    /* #6853 — two series links conflict only when they name different earlier entries (the
+       confidence counts the gender, so it may differ). `null` is no link, as the series linker
+       reads it. */
+    if (x.matchedFrom != null && y.matchedFrom != null && !sameSeriesEntry(x.matchedFrom, y.matchedFrom)) {
       return 'matched-from-conflict';
     }
     return null;
@@ -220,6 +230,19 @@ export function dedupeRosterByName(
     for (const m of sv.declinedIds) sb.declinedIds.add(m);
     sb.priorId = sb.priorId ?? sv.priorId;
     sb.minted = winnerMinted;
+    sb.declinedVoiceFrom.push(...sv.declinedVoiceFrom);
+    sb.declinedVoiceUuids.push(...sv.declinedVoiceUuids);
+    /* #6853 — only one of the two may have been linked (the linker does not ignore accents or
+       joined words): its link and voice come across as one set, never a declined voice. */
+    const linked = victim as { matchedFrom?: { bookId?: string } | null; voiceUuid?: string };
+    if (
+      sb.matchedFrom == null &&
+      linked.matchedFrom?.bookId &&
+      !sb.declinedVoiceFrom.includes(linked.matchedFrom.bookId) &&
+      !(linked.voiceUuid && sb.declinedVoiceUuids.includes(linked.voiceUuid))
+    ) {
+      takeSeriesVoice(base, victim);
+    }
     sb.matchedFrom = sb.matchedFrom ?? sv.matchedFrom;
     dropped.add(victim);
   };
@@ -272,9 +295,10 @@ export function dedupeRosterByName(
   for (const group of byKey.values()) {
     if (group.length < 2) continue;
 
-    // Gender conflict → leave the whole group un-merged (conservative).
-    const genders = new Set(group.map((g) => g.gender).filter(Boolean));
-    if (genders.size > 1) continue;
+    // Gender conflict → leave the whole group un-merged (conservative). Only male
+    // against female conflicts here: `neutral` is not evidence of a second person (#6853).
+    const genders = new Set(group.map((g) => g.gender));
+    if (genders.has('male') && genders.has('female')) continue;
 
     // A non-narrator row named "Narrator" must never be merged (as before #4031).
     if (safeId(group[0].name) === NARRATOR_ID) continue;

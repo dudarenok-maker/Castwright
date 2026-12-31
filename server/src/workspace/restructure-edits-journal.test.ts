@@ -181,7 +181,11 @@ describe('restructure edits journal replay (#4227)', () => {
     expect(readEdits(f).sentences.some((s) => s.chapterId === 3)).toBe(false);
     expect(existsSync(f.journalPath)).toBe(false);
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(refresh.mock.calls[0]![2]).toEqual({ mode: 'replace', carryNoText: f.entry.carryNoText });
+    expect(refresh.mock.calls[0]![2]).toEqual({
+      mode: 'replace',
+      carryNoText: f.entry.carryNoText,
+      edits: { sentences: f.result.sentences }, // #6912 -- what was written, not a second read
+    });
   });
 
   it.each([

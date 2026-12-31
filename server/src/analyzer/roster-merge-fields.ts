@@ -1,5 +1,6 @@
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { normaliseForMatch } from '../util/text-match.js';
+import { NARRATOR_CHARACTER_IDS } from './narrator-identity.js';
 
 /** Combine `incoming` into `existing` in place — the exact field logic
     mergeRosterChapter uses, factored out so the dedup pass agrees with it. */
@@ -23,7 +24,11 @@ export function mergeCharacterFields(existing: CharacterOutput, incoming: Charac
     }
     existing.evidence = next;
   }
-  if (!existing.gender && incoming.gender) existing.gender = incoming.gender;
+  /* #6853 — `neutral` means the text did not say, so a known gender replaces it.
+     Not on the narrator, whose `neutral` is its identity. */
+  const unsaid =
+    !existing.gender || (existing.gender === 'neutral' && !NARRATOR_CHARACTER_IDS.includes(existing.id));
+  if (unsaid && incoming.gender) existing.gender = incoming.gender;
   if (!existing.ageRange && incoming.ageRange) existing.ageRange = incoming.ageRange;
   const aliasCandidates = [incoming.name, ...(incoming.aliases ?? [])];
   const seen = new Set<string>([

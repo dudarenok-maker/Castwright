@@ -37,8 +37,9 @@ import { CoverPicker } from '../../modals/cover-picker';
 import { LibraryLanguageAffordance } from './library-language-affordance';
 import { computeCoverStyle } from '../../lib/cover-framing';
 import { safeImageSrc } from '../../lib/safe-url';
+import { keepSpaceForButton } from '../../lib/keybindings';
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
-import { STATUS_UI } from './library-status-ui';
+import { STATUS_UI, cannotOpenNote, deleteAlsoLoses, libraryRowKey } from './library-status-ui';
 import { EmptyLibrary, LibrarySkeleton, NoFilterMatch } from './library-empty-states';
 import { SeriesMemoryChip } from '../series-memory/series-memory-chip';
 
@@ -221,10 +222,10 @@ export function LibraryTable({
                   <tbody>
                     {group.books.map((book) => (
                       <BookRow
-                        key={book.bookId}
+                        key={libraryRowKey(book)}
                         book={book}
                         showAuthor={group.authorOverride === 'show'}
-                        active={book.bookId === activeBookId}
+                        active={book.bookId === activeBookId && !book.idFromFolder}
                         onOpen={() => onOpenBook(book)}
                         onDelete={() => onDeleteBook(book)}
                         onReparse={() => onReparseBook(book)}
@@ -266,6 +267,7 @@ function BookRow({
   onCoverChanged?: () => Promise<void> | void;
 }) {
   const meta = STATUS_UI[book.status];
+  const lockedNote = cannotOpenNote(book);
   const [from, to] = book.coverGradient;
   const coverGrad = `linear-gradient(135deg, ${from}, ${to})`;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -294,24 +296,42 @@ function BookRow({
     return () => document.removeEventListener('mousedown', onDown);
   }, [menuOpen]);
 
-  /* Title column copy: standalone → bare title; series → "#N  Title"
-     prefix to make the series position scannable down the column. */
-  const titleColumn = book.isStandalone ? (
-    <span className="font-semibold text-ink">{book.title}</span>
+  /* The keyboard way into the book. No 44 px size: the whole row is the touch target.
+     Plain text on a row no route can find: opening it can reach another book (#7017). */
+  const titleContent = lockedNote ? (
+    book.title
   ) : (
-    <span className="font-semibold text-ink">
+    <button
+      type="button"
+      onKeyDown={keepSpaceForButton}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen();
+      }}
+      className="min-w-0 text-left font-semibold cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
+    >
+      {book.title}
+    </button>
+  );
+  /* Title column copy: standalone → bare title; series → "#N  Title"
+     prefix to make the series position scannable down the column. Flex, so a
+     long title wraps beside the number: a button cannot wrap as inline text. */
+  const titleColumn = book.isStandalone ? (
+    <span className="font-semibold text-ink">{titleContent}</span>
+  ) : (
+    <span className="flex items-baseline font-semibold text-ink">
       {book.seriesPosition != null && (
         <span className="text-ink/60 tabular-nums mr-2">#{book.seriesPosition}</span>
       )}
-      {book.title}
+      {titleContent}
     </span>
   );
 
   return (
     <tr
       data-testid={`library-table-row-${book.bookId}`}
-      onClick={onOpen}
-      className={`border-t border-ink/5 cursor-pointer transition-colors ${active ? 'bg-peach/6' : 'hover:bg-ink/2'}`}
+      onClick={lockedNote ? undefined : onOpen}
+      className={`border-t border-ink/5 transition-colors ${lockedNote ? '' : 'cursor-pointer'} ${active ? 'bg-peach/6' : 'hover:bg-ink/2'}`}
     >
       <td className="py-2 pl-3 align-middle">
         <span
@@ -343,13 +363,17 @@ function BookRow({
           </span>
           {/* Task 9 — the language badge (set) or "unset" affordance (missing).
               The affordance opens the edit modal in guard mode. */}
-          <LibraryLanguageAffordance
-            book={book}
-            onSetLanguage={() => {
-              setEditLangGuard('409');
-              setEditOpen(true);
-            }}
-          />
+          {lockedNote ? (
+            <p className="text-xs text-red-700 leading-relaxed max-w-md">{lockedNote}</p>
+          ) : (
+            <LibraryLanguageAffordance
+              book={book}
+              onSetLanguage={() => {
+                setEditLangGuard('409');
+                setEditOpen(true);
+              }}
+            />
+          )}
         </div>
       </td>
       {showAuthor && (
@@ -393,42 +417,46 @@ function BookRow({
               className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white border border-ink/10 shadow-float overflow-hidden z-10 text-left"
               onClick={(e) => e.stopPropagation()}
             >
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  setEditOpen(true);
-                }}
-                className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
-              >
-                <IconPencil className="w-4 h-4" /> Edit details
-              </button>
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  setCoverPickerOpen(true);
-                }}
-                className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
-              >
-                <IconImage className="w-4 h-4" /> Find cover image
-              </button>
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  setConfirmReparse(true);
-                }}
-                className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
-              >
-                <IconRefresh className="w-4 h-4" /> Re-parse manuscript
-              </button>
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  replaceInputRef.current?.click();
-                }}
-                className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
-              >
-                <IconUpload className="w-4 h-4" /> Replace manuscript…
-              </button>
+              {!lockedNote && (
+                <>
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setEditOpen(true);
+                    }}
+                    className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
+                  >
+                    <IconPencil className="w-4 h-4" /> Edit details
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setCoverPickerOpen(true);
+                    }}
+                    className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
+                  >
+                    <IconImage className="w-4 h-4" /> Find cover image
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setConfirmReparse(true);
+                    }}
+                    className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
+                  >
+                    <IconRefresh className="w-4 h-4" /> Re-parse manuscript
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      replaceInputRef.current?.click();
+                    }}
+                    className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
+                  >
+                    <IconUpload className="w-4 h-4" /> Replace manuscript…
+                  </button>
+                </>
+              )}
               <button
                 onClick={() => {
                   setMenuOpen(false);
@@ -553,6 +581,7 @@ function BookRow({
             body={
               <div className="space-y-2">
                 <p>This removes the book directory from disk and discards any cached analysis.</p>
+                {deleteAlsoLoses(book) && <p>{deleteAlsoLoses(book)}</p>}
                 <p>This also permanently removes this book's listening history and stats.</p>
                 <p className="text-red-700/80 font-medium">Can't be undone.</p>
               </div>

@@ -13,7 +13,37 @@ import {
   IconSpinner,
   IconWarning,
 } from '../../lib/icons';
-import type { LibraryBookStatus } from '../../lib/types';
+import type { LibraryBook, LibraryBookStatus } from '../../lib/types';
+
+/** React key of a library row. Two rows can have one `bookId` (#7017): with it alone as
+ *  the key, one row's open Delete dialog could move to the other book. */
+export function libraryRowKey(book: LibraryBook): string {
+  return book.idFromFolder ? `folder:${book.folder ?? `${book.author}/${book.series}/${book.title}`}` : book.bookId;
+}
+
+/** What a row says instead of its actions when no route can find its book (#7017): its id
+ *  came from its folder name, so a request for it answers 404, or reaches a healthy book
+ *  that has the same id. Only Delete knows which row is meant. Null for every other row. */
+export function cannotOpenNote(book: LibraryBook): string | null {
+  if (!book.idFromFolder) return null;
+  if (book.status === 'not_analysed') {
+    return "This folder has a manuscript but no book details, so it can't be opened. Add the manuscript as a new book, then delete this one.";
+  }
+  const backup = 'you have a full backup (.zip) of this book, choose "Import portable bundle": the book comes back beside this one.';
+  /* Any other status: the details can be read, but name no book id. */
+  return book.status === 'unreadable'
+    ? `Castwright can't read this book's details right now, so it can't be opened. Reload the page to try again. If that doesn't help and ${backup}`
+    : `Part of this book's details is missing, so it can't be opened. If ${backup}`;
+}
+
+/** What else goes when such a row is deleted (#7017): only its details cannot be read, the
+ *  rest of the folder is usually fine. Null for every other row. */
+export function deleteAlsoLoses(book: LibraryBook): string | null {
+  if (!book.idFromFolder) return null;
+  return book.status === 'not_analysed'
+    ? 'The manuscript and anything else in this folder are deleted too. If this is your only copy, add it as a new book first: the new book keeps its own copy.'
+    : 'The finished audio, cast and voice choices in this folder are deleted too. Snapshots do not contain them.';
+}
 
 export type StatusMeta = {
   color: 'library' | 'warning' | 'peach' | 'success' | 'danger';
@@ -24,7 +54,7 @@ export type StatusMeta = {
 export const STATUS_UI: Record<LibraryBookStatus, StatusMeta> = {
   not_analysed: {
     color: 'library',
-    label: 'Ready to analyse',
+    label: 'Not set up',
     icon: <IconPlus className="w-3.5 h-3.5" />,
   },
   analysing: {

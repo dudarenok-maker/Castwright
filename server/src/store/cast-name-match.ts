@@ -81,3 +81,35 @@ export function unionKeepingUserMarks(a: unknown[] | undefined, b: unknown[]): u
   }
   return unionNotLinkedTo(a, b).map((e) => best.get(declineKeyOf(e)));
 }
+
+type SeriesLink = { bookId?: unknown; characterId?: unknown };
+
+/** #6853 — two `matchedFrom` links to the same earlier entry. A link with no `bookId` names no
+    entry, so only an identical one matches it. */
+export function sameSeriesEntry(a: unknown, b: unknown): boolean {
+  const x = a as SeriesLink | null | undefined;
+  const y = b as SeriesLink | null | undefined;
+  if (typeof x?.bookId !== 'string') return JSON.stringify(a) === JSON.stringify(b);
+  return x.bookId === y?.bookId && x.characterId === y.characterId;
+}
+
+/** A row's series link and voice, which only move together. */
+export const SERIES_VOICE_FIELDS = [
+  'matchedFrom',
+  'voiceId',
+  'voiceUuid',
+  'voiceState',
+  'ttsEngine',
+  'voiceStyle',
+  'overrideTtsVoices',
+] as const;
+
+/** #6853 — `target` takes `from`'s series link and voice, whole. */
+export function takeSeriesVoice(target: object, from: object): void {
+  const t = target as Record<string, unknown>;
+  const f = from as Record<string, unknown>;
+  for (const k of SERIES_VOICE_FIELDS) {
+    if (f[k] === undefined) delete t[k];
+    else t[k] = f[k];
+  }
+}

@@ -1721,15 +1721,21 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     expect(readFileSync(carryover, 'utf8')).toBe(before);
   });
 
-  it.each(['', '?confirm=1'])(
-    'a waiting file that cannot be read refuses the delete and names the book (%s)',
-    async (query) => {
+  it.each([
+    ['', '{not json'],
+    ['?confirm=1', '{not json'],
+    /* #6868 -- damaged, not empty: the shape hides who uses the voice as well as bad JSON does. */
+    ['?confirm=1', '{"characters":{}}'],
+    ['?confirm=1', '{"characters":[{"name":"Marlow"}]}'],
+  ])(
+    'a damaged waiting file refuses the delete and names the book (%s, %s)',
+    async (query, bytes) => {
       const artifacts = await seedFullVoiceArtifacts('bad-wait');
       const readable = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-one', [
         onLibraryVoice('wren', 'Wren', 'bad-wait'),
       ]);
       const broken = waitingBook([]);
-      writeFileSync(paths.castReuseCarryoverJsonPath(broken), '{not json');
+      writeFileSync(paths.castReuseCarryoverJsonPath(broken), bytes);
       const files = [
         join(artifacts.entryDir, 'voice.json'),
         artifacts.ptPath,
@@ -1745,7 +1751,7 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
         error:
-          'The saved voices of "Book Three" are damaged, so this voice was not deleted. Restore that book from a backup, or analyse it again, then try once more. An analysis does not bring the saved voices back.',
+          'The saved voices of "Book Three" are damaged, so this voice was not deleted. Analyse that book without the saved voices, or delete it if you have imported a full backup (.zip) of it, then try once more.',
         code: 'scan_blind',
       });
       expect(files.map((f) => readFileSync(f, 'utf8'))).toEqual(before);
@@ -1972,8 +1978,8 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       expect(await vl.readEntry(uuid)).not.toBeNull();
     };
     const BUSY = `"${TITLE}" could not be read just now, so this voice was not deleted. Try again in a moment.`;
-    const DAMAGED = `The cast of "${TITLE}" is damaged, so this voice was not deleted. Re-parse that book or restore its cast from a backup, then try again.`;
-    const MISSING = `The cast of "${TITLE}" is missing, so this voice was not deleted. Try again in a moment. If it stays missing, re-parse that book or restore its cast from a backup.`;
+    const DAMAGED = `The cast of "${TITLE}" is damaged, so this voice was not deleted. Re-parse that book, or delete it if you have imported a full backup (.zip) of it, then try again.`;
+    const MISSING = `The cast of "${TITLE}" is missing, so this voice was not deleted. Try again in a moment. If it stays missing, re-parse that book, or delete it if you have imported a full backup (.zip) of it.`;
 
     it.each(['EBUSY', 'EPERM', 'EACCES'])('a locked cast or waiting file (%s) asks to try again', async (code) => {
       await seedFullVoiceArtifacts('locked');
@@ -2043,7 +2049,7 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       await refused(
         await request(app).delete('/api/voice-library/bad-state'),
         'bad-state',
-        `The details of "${TITLE}" are damaged, so this voice was not deleted. Restore that book from a backup, then try again.`,
+        `The details of "${TITLE}" are damaged, so this voice was not deleted. Import a full backup (.zip) of that book, or its manuscript, then delete the damaged book in the library and try again.`,
       );
     });
   });
@@ -7854,6 +7860,9 @@ describe('POST /api/voice-library/:voiceUuid/assign — all books in the series 
       const res = await assign({ replace: true });
       expect(res.status).toBe(409);
       expect(res.body.error).toContain('Della Renwick/Old Folder/Bad Book');
+      expect(res.body.error).toContain(
+        'Import a full backup (.zip) of that book, or its manuscript, then delete the damaged book in the library and try again.',
+      );
       expect([picked, moved].map(rawCast)).toEqual(before);
     });
   });
@@ -7872,7 +7881,9 @@ describe('POST /api/voice-library/:voiceUuid/assign — all books in the series 
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('scan_blind');
     expect(res.body.error).toContain('The cast of "Title b-bad" could not be read');
-    expect(res.body.error).toContain('restore its cast from a backup');
+    expect(res.body.error).toContain(
+      'Re-parse that book, or delete it if you have imported a full backup (.zip) of it, then try again.',
+    );
     expect(res.body.error).not.toContain('in a moment');
     expect(res.body.error).not.toContain(dir);
     expect(rawCast(picked)).toBe(before);

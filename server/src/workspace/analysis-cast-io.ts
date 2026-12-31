@@ -52,6 +52,7 @@ import {
   type StaleLinks,
 } from './series-reuse-link.js';
 import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } from './paths.js';
+import { savedVoicesDamaged, setAsideDamagedSavedVoices } from './saved-voices.js';
 import { dropStaleVariants } from './variant-base-rev.js';
 import {
   followableHistory,
@@ -120,12 +121,40 @@ function refuseHidden(source: 'cast' | 'carryover'): void {
   }
 }
 
+/* #6868 -- the runs the user chose "Analyse without the saved voices" for. Keyed by the run's
+   fence, so the choice ends with its run. */
+const withoutSavedVoices = new WeakSet<RunEpochFence>();
+export function allowRunWithoutSavedVoices(): void {
+  const run = currentRunEpochFence();
+  if (run) withoutSavedVoices.add(run);
+}
+/* Not for voices this run has read itself: the choice was made about a file that was damaged. */
+function mayRunWithoutSavedVoices(): boolean {
+  const run = currentRunEpochFence();
+  return !!run && withoutSavedVoices.has(run) && rowsSeenIn.get(run) !== 'carryover';
+}
+
+/* The run that finishes a cast with characters keeps a damaged file under another name, once that
+   cast is on disk and not before: without a cast the next run asks again. Any run does it, also one
+   without the choice: the run the choice was made for may have stopped after its first cast write,
+   and nobody is asked beside a cast with characters. A failure is logged only: no reader looks at
+   the file there, the next run tries again, and a Re-parse keeps it too. */
+async function keepDamagedVoicesAside(bookDir: string, written: Rows): Promise<void> {
+  if (written.length === 0) return;
+  try {
+    await setAsideDamagedSavedVoices(bookDir);
+  } catch (err) {
+    console.warn('[analysis] the damaged cast-reuse-carryover.json could not be renamed yet', err);
+  }
+}
+
 /** The prior cast: cast.json, otherwise the reuse-carryover a Re-parse left - but
     the carryover is used ONLY when cast.json is absent or has `characters: []`;
     an unreadable, unparseable or wrong-shape cast.json throws
     `PriorCastUnreadableError` (reason `unreadable` | `corrupt`), and so does a
-    carryover that cannot be read (#6862, `unreadable`): "none" would write a cast
-    without the voices that wait in it. Each absent file costs one recheck wait
+    carryover that cannot be read (#6862, `unreadable`) or is damaged (#6868, `corrupt`,
+    unless the user chose to go on without it): "none" would write a cast without the
+    voices that wait in it. Each absent file costs one recheck wait
     (50 ms) under the lock; a cast.json with rows costs none. A file this run has
     already seen rows in is never absent (`refuseHidden`).
     CALLER HOLDS THE CAST LOCK - this is the lock-free inner read (it moved here
@@ -148,9 +177,12 @@ export async function readPriorCastLockFree(bookDir: string): Promise<PriorCastS
   }
   const carry = await readRecheckingAbsence(castReuseCarryoverJsonPath(bookDir));
   if (carry.status === UNREADABLE) throw new PriorCastUnreadableError('unreadable', { savedVoices: true });
-  if (carry.status === ABSENT) refuseHidden('carryover');
-  /* A DAMAGED carryover (not JSON, or no `characters`) still counts as none here:
-     stopping to ask first needs a screen change, and is a ticket of its own. */
+  if (carry.status === ABSENT) {
+    refuseHidden('carryover');
+  } else if (savedVoicesDamaged(carry.value)) {
+    if (!mayRunWithoutSavedVoices()) throw new PriorCastUnreadableError('corrupt', { savedVoices: true });
+    return { rows: [], source: 'none' };
+  }
   const fromCarryover = carry.value?.characters;
   /* #4040 — a reparse carries no emotion variant whose base was redesigned
      since: the merge would write it back into the fresh cast.json. */
@@ -507,7 +539,7 @@ export async function writePlanSnapshot<C extends { id: string }>(a: {
       resolve: makeResolve(current, historyRead),
       historyStatus: history.status,
       ledger: a.ledger,
-      knownRunIds: new Set(Object.keys(a.mainLedger ?? {})),
+      otherLedger: a.mainLedger,
       currentBookId: a.bookId,
       mode: 'snapshot',
     });
@@ -703,7 +735,7 @@ export async function persistPlannedCast(a: {
       resolve,
       historyStatus: history.status,
       ledger: a.ledger,
-      knownRunIds: new Set(Object.keys(a.mainLedger ?? {})),
+      otherLedger: a.mainLedger,
       currentBookId: a.bookId,
       mode: 'persist',
     });
@@ -766,10 +798,11 @@ export async function persistPlannedCast(a: {
       if (a.driftRefused && recreated) {
         await writeJsonAtomic(castJsonPath(a.bookDir), { characters: finalChars });
       }
+      if (!a.driftRefused && !sameJson(finalChars, current)) {
+        await writeJsonAtomic(castJsonPath(a.bookDir), { characters: finalChars });
+      }
+      await keepDamagedVoicesAside(a.bookDir, finalChars);
       if (!a.driftRefused) {
-        if (!sameJson(finalChars, current)) {
-          await writeJsonAtomic(castJsonPath(a.bookDir), { characters: finalChars });
-        }
         const live = new Set([...current.map((r) => r.id), ...finalChars.map((r) => r.id)]);
         const seen = new Set<string>();
         const candidates: Retirement[] = [];

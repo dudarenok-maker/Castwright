@@ -46,7 +46,7 @@ Issue [#4948](https://github.com/dudarenok-maker/Castwright/issues/4948). Before
 | Chapters already generated | Not touched. The Drift Report flags them. The dialog says that they keep the old voice until they are generated again |
 | The books change between the question and an "All books" answer | Nothing is written. The dialog says so, shows the new list and asks again |
 | The picked character's voice changes between the question and any answer | Nothing is written. The dialog says so, names the voice it holds now and asks again |
-| A series book has a cast that cannot be read | Refused at the first question, naming the book: re-parse it or restore its cast from a backup |
+| A series book has a cast that cannot be read | Refused at the first question, naming the book: re-parse it, or delete it if a full backup of it was imported |
 | While the server is being asked | The dialog stays open: Back, Cancel, Close, Escape and the backdrop do nothing, as in the other dialogs that write |
 | A damaged `state.json` with no usable backup, in a folder the series uses | Refused, naming the folder relative to the library |
 
@@ -89,7 +89,7 @@ One helper, `series-voice-group.ts`, taken out of `voice-override-linked.ts` (`i
 - "Don't reuse" in either direction, or a separated uuid (`declineApart`): `apart`.
 - The same person by `samePerson` (`same-person.ts`, #6597), as for the rebaseline: a shared name or alias; joined through `matchedFrom`, directly or through a chain, in either direction, with retired ids resolved as `chainFollowers` does; or an equal `voiceLinkId(row, rows)` together with the same character id, a share made on purpose by both, or an own-voice mark left by a share with the picked row (plan 317, part 4): `in`. An equal link id alone: `no`.
 
-`scanSeriesBooksStrict` finds the rows, in one walk over confirmed and unconfirmed books. A folder that cannot be listed or a cast that cannot be read gives a `scan_blind` 409, never an empty list. For an unreadable cast the refusal names the book, at the first question too, and says to re-parse it or restore its cast from a backup: a damaged file does not heal by itself. A `state.json` that does not parse, with no usable backup, says nothing about its series, so its folder decides: in an author and series folder that the series uses (the picked book's, the one its names give, or any matched member's) the request is refused (409, the folder relative to the library); anywhere else it is passed over. Only Assign uses this walk. A row is `apart` only once it matches as the same person. The answer is decided again on the fresh rows inside the locks.
+`scanSeriesBooksStrict` finds the rows, in one walk over confirmed and unconfirmed books. A folder that cannot be listed or a cast that cannot be read gives a `scan_blind` 409, never an empty list. For an unreadable cast the refusal names the book, at the first question too, and says to re-parse it, or to delete it if a full backup of it was imported: a damaged file does not heal by itself. A `state.json` that does not parse, with no usable backup, says nothing about its series, so its folder decides: in an author and series folder that the series uses (the picked book's, the one its names give, or any matched member's) the request is refused (409, the folder relative to the library); anywhere else it is passed over. Only Assign uses this walk. A row is `apart` only once it matches as the same person. The answer is decided again on the fresh rows inside the locks.
 
 ## Only this book (`series: 'book'`)
 

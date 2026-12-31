@@ -27,6 +27,7 @@ const pruneStaleReuseLinks = async (
   characters: LinkableCharacter[],
   options: LinkSeriesReuseOptions = {},
 ): Promise<number> => applyStaleLinkPrune(characters, await staleReuseLinkKeys(bookId, characters, options));
+import { characterSchema } from '../handoff/schemas.js';
 import type { LibraryCharacterRecord } from './library-cast-scan.js';
 
 const AUTHOR = 'A';
@@ -744,5 +745,32 @@ describe('staleReuseLinkKeys / applyStaleLinkPrune', () => {
     expect(reread[0].matchedFrom).toBeFalsy();
     expect(reread[0].voiceState).toBe('generated');
     expect(reread[1].matchedFrom?.bookId).toBe('some__other__book');
+  });
+});
+
+/* #6853 — the dedup merges rows with one link or none without asking. It may: an analyzer row
+   carries no voice of its own, so only this pass can give it one, from the linked entry. */
+describe('#6853: rows with the same or no link cannot hold different voices', () => {
+  it.each([
+    ['voiceId', 'v'],
+    ['voiceUuid', 'u'],
+    ['overrideTtsVoices', { qwen: { name: 'q' } }],
+  ])('an analyzer row cannot carry %s', (key, value) => {
+    const row = { id: 'wren', name: 'Wren', role: 'r', color: 'slate' };
+    expect(characterSchema.safeParse(row).success).toBe(true);
+    expect(characterSchema.safeParse({ ...row, [key]: value }).success).toBe(false);
+  });
+
+  it('two rows linked to one earlier entry get one voice, an unlinked row gets none', async () => {
+    const characters: LinkableCharacter[] = [
+      { id: 'w1', name: 'Wren', gender: 'neutral', voiceStyle: 'a persona' },
+      { id: 'w2', name: 'Wren', gender: 'female', ageRange: 'adult' },
+      { id: 'newbie', name: 'Pell', gender: 'male' },
+    ];
+    await linkSeriesReuseAtAnalysis(BOOK2, characters, baseOptions());
+    const voices = characters.map((c) => [c.voiceId, c.voiceUuid, c.overrideTtsVoices]);
+    expect(voices[0]).toEqual(['wren', undefined, { qwen: { name: 'voice_wren' } }]);
+    expect(voices[1]).toEqual(voices[0]);
+    expect(voices[2]).toEqual([undefined, undefined, undefined]);
   });
 });

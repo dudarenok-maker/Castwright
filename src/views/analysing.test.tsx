@@ -1,6 +1,6 @@
 // Pairs with docs/features/archive/04-analysing-view-progress.md
 
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, act, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
@@ -2692,6 +2692,31 @@ describe('AnalysingView — failed-chapter retry', () => {
       expect(store.getState().analysis.activeStream).toMatchObject({ state: 'halted', haltCode: 'stage1_shrink_refused' });
     });
 
+    /* #6868 - the Retry sets no `error`, so the button comes from the halted snapshot. */
+    it('a Retry stopped by damaged saved voices keeps its row, and the button runs that Retry again', async () => {
+      const { AnalysisError } = await vi.importActual<typeof import('../lib/api')>('../lib/api');
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const { store } = await idleRetry();
+      expect(capturedSubsetCall!.opts!.analyseWithoutSavedVoices).toBeUndefined();
+      await act(async () => {
+        rejectSubset?.(new AnalysisError('The saved voices are damaged.', 'saved-voices-damaged'));
+      });
+      const button = await screen.findByRole('button', { name: 'Analyse without the saved voices' });
+      expect(store.getState().analysis.activeStream).toMatchObject({ state: 'halted', haltCode: 'saved-voices-damaged' });
+      expect(screen.getByText('Chapter Forty-Two')).toBeInTheDocument();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(capturedOpts).toBeUndefined(); // no main run started behind it
+      capturedSubsetCall = undefined;
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(capturedSubsetCall).toMatchObject({ chapterIds: [44], opts: { analyseWithoutSavedVoices: true } });
+      expect(screen.queryByRole('button', { name: 'Analyse without the saved voices' })).toBeNull();
+      vi.restoreAllMocks();
+    });
+
     /* #4031 (A22) - a Retry on a book whose saved analysis predates the current cache
        version stops before writing anything; the user must read why and what to do. */
     it('the analysing view shows the analysis_cache_legacy message', async () => {
@@ -4314,6 +4339,157 @@ describe('AnalysingView — stage1 shrink-refused banner', () => {
        The most recent captured opts are still the original (no override)
        call — the dismiss is purely a UI state change. */
     expect((capturedOpts as AnalyseOpts | undefined)?.allowStage1Shrink).toBeUndefined();
+  });
+});
+
+describe('AnalysingView — damaged saved voices (#6868)', () => {
+  const NAME = 'Analyse without the saved voices';
+  const button = () => screen.queryByRole('button', { name: NAME });
+  const sent = () => (capturedOpts as AnalyseOpts | undefined)?.analyseWithoutSavedVoices;
+  const rejectWith = async (code: string, message = 'The run stopped.') => {
+    const { AnalysisError } = await vi.importActual<typeof import('../lib/api')>('../lib/api');
+    analyseManuscriptRejection = new AnalysisError(message, code, undefined, undefined, undefined, 'Restore the book.');
+  };
+  const click = async (el: HTMLElement) => {
+    await act(async () => {
+      fireEvent.click(el);
+    });
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the message, what happens without them, and the button', async () => {
+    await rejectWith('saved-voices-damaged', 'The saved voices are damaged.');
+    await renderViewWaitingForAnalysis();
+    expect(await screen.findByRole('button', { name: NAME })).toHaveClass('min-h-[44px]', 'fine-pointer:min-h-0');
+    expect(screen.getAllByText('The saved voices are damaged.')).toHaveLength(1);
+    expect(screen.getByText(/characters get new ones\. The damaged file is kept/)).toBeInTheDocument();
+    expect(sent()).toBeUndefined();
+  });
+
+  it.each(['cast-unreadable', 'unknown', 'lock-contention'])('offers no button for %s', async (code) => {
+    await rejectWith(code);
+    await renderViewWaitingForAnalysis();
+    await screen.findByText('Analysis failed');
+    expect(button()).toBeNull();
+  });
+
+  it('asks first, sends the choice once, and no later run of this view repeats it', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await rejectWith('saved-voices-damaged');
+    const { store, rerender } = await renderViewWaitingForAnalysis();
+    await click(await screen.findByRole('button', { name: NAME }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(analyseManuscriptCalls).toHaveLength(1);
+
+    confirm.mockReturnValue(true);
+    await click(button()!);
+    await waitFor(() => expect(analyseManuscriptCalls).toHaveLength(2));
+    expect(sent()).toBe(true);
+
+    /* Stopped again: "Try again" is another run, and asks again. */
+    await click(await screen.findByRole('button', { name: /Try again/ }));
+    await waitFor(() => expect(analyseManuscriptCalls).toHaveLength(3));
+    expect(sent()).toBeUndefined();
+
+    /* The effect runs again for the same click (as when the analyzer drops out and comes back). */
+    await click(await screen.findByRole('button', { name: NAME }));
+    await waitFor(() => expect(analyseManuscriptCalls).toHaveLength(4));
+    expect(sent()).toBe(true);
+    const show = async (manuscriptId: string) => {
+      await act(async () => {
+        rerender(
+          <Provider store={store}>
+            <AnalysingView manuscriptId={manuscriptId} title="t" wordCount={2440} onComplete={() => {}} />
+          </Provider>,
+        );
+      });
+      return sent();
+    };
+    expect(await show('m2')).toBeUndefined();
+    expect(await show('m1')).toBeUndefined();
+    expect(analyseManuscriptCalls).toHaveLength(6);
+  });
+
+  it('keeps a Start fresh a Start fresh', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await rejectWith('unknown');
+    await renderViewWaitingForAnalysis();
+    await rejectWith('saved-voices-damaged');
+    await click(await screen.findByRole('button', { name: 'Start fresh' }));
+    await click(await screen.findByRole('button', { name: NAME }));
+    await waitFor(() => expect(sent()).toBe(true));
+    expect((capturedOpts as AnalyseOpts | undefined)?.fresh).toBe(true);
+  });
+
+  /* The view was left and opened again: only the halted snapshot is left of the stop. */
+  const renderHalted = (over: Partial<AnalysisStreamSnapshot> = {}) => {
+    const view = renderView('b1');
+    act(() => {
+      view.store.dispatch(
+        analysisActions.setActiveStream({
+          bookId: 'b1',
+          manuscriptId: 'm1',
+          engine: 'gemini',
+          phaseId: 0,
+          phaseLabel: '',
+          phaseProgress: 0,
+          remainingMs: null,
+          lastTickAt: Date.now(),
+          state: 'halted',
+          haltCode: 'saved-voices-damaged',
+          haltReason: 'The saved voices are damaged.',
+          ...over,
+        } as AnalysisStreamSnapshot),
+      );
+    });
+    return view;
+  };
+
+  it('offers the button from the halted snapshot, and starts the main run with it', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderHalted();
+    expect(screen.getByText('The saved voices are damaged.')).toBeInTheDocument();
+    await click(screen.getByRole('button', { name: NAME }));
+    await waitFor(() => expect(sent()).toBe(true));
+  });
+
+  /* The click waits for the analyzer; the run that starts then is another manuscript's. */
+  it('the choice is not sent for another manuscript', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    getOllamaHealthSpy.mockResolvedValue({ status: 'unreachable', url: '(test)', error: 'down' });
+    const { store, rerender } = renderHalted();
+    await click(screen.getByRole('button', { name: NAME }));
+    expect(capturedOpts).toBeUndefined();
+    await act(async () => {
+      rerender(
+        <Provider store={store}>
+          <AnalysingView manuscriptId="m2" title="t" wordCount={2440} onComplete={() => {}} />
+        </Provider>,
+      );
+    });
+    getOllamaHealthSpy.mockResolvedValue({
+      status: 'reachable',
+      url: '(test)',
+      models: ['qwen3.5:4b'],
+      expectedModel: 'qwen3.5:4b',
+      modelPulled: true,
+      resident: ['qwen3.5:4b'],
+      modelResident: true,
+    });
+    await click(screen.getByText('Retry'));
+    await waitFor(() => expect(capturedOpts).toBeDefined());
+    expect(sent()).toBeUndefined();
+  });
+
+  it.each([
+    ['another book', { manuscriptId: 'm9' }],
+    ['busy voices', { haltCode: 'cast-unreadable' }],
+    ['a running run', { state: 'running' as const }],
+    ['an Include', { kind: 'subset' as const, subsetChapterIds: [3], subsetOrigin: 'include' as const }],
+    ['several chapters', { kind: 'subset' as const, subsetChapterIds: [3, 4] }],
+  ])('offers none for %s', (_name, over) => {
+    renderHalted(over);
+    expect(button()).toBeNull();
   });
 });
 

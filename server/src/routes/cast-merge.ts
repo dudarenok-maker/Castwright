@@ -35,6 +35,7 @@ import { retireCharacterId, CastIdHistoryUnreadableError } from '../store/cast-i
 import { removeSuggestionPairsLocked } from '../store/cast-merge-suggestions.js';
 import { clearNotLinkedEdgesForDroppedRejectionsLocked } from '../store/not-linked-edges.js';
 import { retargetPlanForMerge } from '../store/plan-overlay.js';
+import { sliceRevision, type SliceRevision } from '../workspace/slice-revision.js';
 import { unionKeepingUserMarks } from '../store/cast-name-match.js';
 import type { NotSamePersonRecord } from '../store/reanalysis-types.js';
 import { normaliseForMatch } from './analysis.js';
@@ -71,6 +72,12 @@ export interface CastMergeResult {
       must record one (this is what `retireCharacterId` is called with,
       alongside `targetId`). */
   sourceId: string;
+  /** #6911 — the `GET /state` revisions of the two files this merge rewrites,
+      from before and after its writes: a page that knew `before` knows `after`. */
+  mergeRevisions: {
+    before: { cast: SliceRevision; manuscript: SliceRevision };
+    after: { cast: SliceRevision; manuscript: SliceRevision };
+  };
 }
 
 /* #2260 FINAL ROUND (B1) — the marker that tells the two origins of a
@@ -150,6 +157,9 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
     if (!cast?.characters?.length) {
       throw { status: 409, error: 'Book has no cast on disk yet. Run analysis before merging characters.' };
     }
+    const salt = { manuscriptId: state.manuscriptId, editEpoch: state.editEpoch };
+    /* Taken now: the roster below is changed in place. */
+    const castBefore = sliceRevision('cast', { ...cast }, salt);
 
     const source = cast.characters.find((c) => c.id === sourceId);
     let target = cast.characters.find((c) => c.id === targetId);
@@ -173,8 +183,9 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
     }
     if (!target) throw { status: 404, error: `Character "${targetId}" not found.` };
 
-    /* Build the merged target. Field rules mirror mergeRosterChapter, with
-       two twists for the manual-merge case:
+    /* Build the merged target. The field rules are close to mergeRosterChapter's but
+       not the same: gender and ageRange only fill an empty value, so a `neutral`
+       target keeps it. Also, for the manual-merge case:
          - aliases: target's existing + source's name + source's existing,
            deduped on lower-case. Captures the human's intent ("these are the
            same person") so the matcher can use it later.
@@ -248,6 +259,8 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
          keep the chapterId alongside each id. */
       const rewritten: Array<{ chapterId: number; sentenceId: number }> = [];
       const edits = await readJson<EditsFile>(manuscriptEditsJsonPath(bookDir));
+      const before = sliceRevision('manuscript', edits as Record<string, unknown> | null, salt);
+      let revision = before;
       if (edits?.sentences?.length) {
         let changed = 0;
         after = edits.sentences.map((s) => {
@@ -261,14 +274,16 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
         if (changed > 0) {
           touched = true;
           const carried = carryEmptiedChapterIds(emptiedChapterIds(edits), after); // #5319
-          await writeJsonAtomic(manuscriptEditsJsonPath(bookDir), {
+          const next = {
             sentences: after,
             ...(edits.mergedAwayKeys ? { mergedAwayKeys: edits.mergedAwayKeys } : {}),
             ...(carried ? { emptiedChapterIds: carried } : {}),
-          });
+          };
+          await writeJsonAtomic(manuscriptEditsJsonPath(bookDir), next);
+          revision = sliceRevision('manuscript', next, salt);
         }
       }
-      return { touched, after, rewritten };
+      return { touched, after, rewritten, before, revision };
     });
     const editsTouched = remapped.touched;
     const editsAfter = remapped.after;
@@ -521,7 +536,17 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
       throw parked;
     }
 
-    return { characters: nextCharacters, sourceId };
+    return {
+      characters: nextCharacters,
+      sourceId,
+      mergeRevisions: {
+        before: { cast: castBefore, manuscript: remapped.before },
+        after: {
+          cast: sliceRevision('cast', { ...cast, characters: nextCharacters }, salt),
+          manuscript: remapped.revision,
+        },
+      },
+    };
   });
 }
 

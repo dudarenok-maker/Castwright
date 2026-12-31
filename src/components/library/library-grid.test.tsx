@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useKeyBinding } from '../../lib/keybindings';
 import { librarySlice } from '../../store/library-slice';
 import { accountSlice } from '../../store/account-slice';
 import { LibraryGrid } from './library-grid';
@@ -15,7 +17,7 @@ vi.mock('../../modals/cover-picker', () => ({
       <button onClick={() => props.onPicked({ coverImageUrl: '/cover?v=2' })}>stub pick</button>
     ) : null,
 }));
-import type { LibraryAuthor, LibraryBook } from '../../lib/types';
+import type { ActiveAnalysisSummary, LibraryAuthor, LibraryBook } from '../../lib/types';
 import type { EditBookMetaPatch } from '../../modals/edit-book-meta';
 
 const makeBook = (bookId: string, title: string): LibraryBook => ({
@@ -26,7 +28,10 @@ const makeBook = (bookId: string, title: string): LibraryBook => ({
 
 function renderGrid(
   authors: LibraryAuthor[],
-  over: { onEditBook?: (b: LibraryBook, p: EditBookMetaPatch) => Promise<void> } = {},
+  over: {
+    onEditBook?: (b: LibraryBook, p: EditBookMetaPatch) => Promise<void>;
+    onOpenBook?: (b: LibraryBook) => void;
+  } = {},
 ) {
   const store = configureStore({
     reducer: { account: accountSlice.reducer, library: librarySlice.reducer },
@@ -47,7 +52,7 @@ function renderGrid(
         isLibraryEmpty={false}
         authors={authors}
         activeBookId={null}
-        onOpenBook={vi.fn()}
+        onOpenBook={over.onOpenBook ?? vi.fn()}
         onDeleteBook={vi.fn()}
         onReparseBook={vi.fn()}
         onReplaceManuscript={vi.fn()}
@@ -58,6 +63,40 @@ function renderGrid(
     </Provider>,
   );
 }
+
+/* #7017 — a damaged row and a healthy one can have the same bookId. */
+it('an open Delete dialog does not move to the other book with the same id when its own row goes', () => {
+  const damaged: LibraryBook = { ...makeBook('b1', 'Book'), status: 'unreadable', idFromFolder: true };
+  const healthy: LibraryBook = { ...makeBook('b1', 'Renamed'), idFromFolder: false };
+  const authors = (books: LibraryBook[]): LibraryAuthor[] => [
+    { name: 'A. Kell', series: [{ name: 'The Ninth House', books }] },
+  ];
+  const store = configureStore({ reducer: { account: accountSlice.reducer, library: librarySlice.reducer } });
+  const grid = (books: LibraryBook[]) => (
+    <Provider store={store}>
+      <LibraryGrid
+        loaded
+        isLibraryEmpty={false}
+        authors={authors(books)}
+        activeBookId={null}
+        onOpenBook={vi.fn()}
+        onDeleteBook={vi.fn()}
+        onReparseBook={vi.fn()}
+        onReplaceManuscript={vi.fn()}
+        onEditBook={vi.fn()}
+        onStartNew={vi.fn()}
+        onOpenSeriesMemory={vi.fn()}
+      />
+    </Provider>
+  );
+  const view = render(grid([damaged, healthy]));
+  fireEvent.click(screen.getAllByLabelText('Book options')[0]);
+  fireEvent.click(screen.getByRole('button', { name: /Delete book/i }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  view.rerender(grid([healthy]));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getAllByText('Renamed').length).toBeGreaterThan(0);
+});
 
 const sm = {
   carriedCount: 5, bespokeCount: 4, designedCount: 4, confirmedBookCount: 3, spanBooks: 3,
@@ -220,4 +259,135 @@ describe('LibraryGrid — unusable cover URL (#5968)', () => {
       expect(screen.getByRole('heading', { name: 'One' })).toBeInTheDocument();
     },
   );
+});
+
+describe('LibraryGrid — the title is a button (#6860)', () => {
+  it('opens the book exactly once from a click on the title', () => {
+    const onOpenBook = vi.fn();
+    renderGrid(authorsWith(undefined), { onOpenBook });
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('still opens the book from a click elsewhere on the card', () => {
+    const onOpenBook = vi.fn();
+    renderGrid(authorsWith(undefined), { onOpenBook });
+    fireEvent.click(screen.getByText('Chapters'));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Space from the global play/pause shortcut', async () => {
+    const playPause = vi.fn();
+    const onOpenBook = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    renderGrid(authorsWith(undefined), { onOpenBook });
+    screen.getByRole('button', { name: 'One' }).focus();
+    await userEvent.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* #7017 — no route finds a book by an id that came from its folder name: everything
+   but Delete fails, or reaches a healthy book with the same id. */
+describe('a row whose id came from its folder', () => {
+  const healthy: LibraryBook = { ...makeBook('b1', 'Renamed'), idFromFolder: false };
+  const rowOf = (over: Partial<LibraryBook>): LibraryBook => ({ ...makeBook('b1', 'Book'), idFromFolder: true, ...over });
+  function renderRows(books: LibraryBook[], activeBookId: string | null = null) {
+    const authors: LibraryAuthor[] = [{ name: 'A. Kell', series: [{ name: 'The Ninth House', books }] }];
+    const store = configureStore({
+      reducer: { account: accountSlice.reducer, library: librarySlice.reducer },
+      preloadedState: {
+        library: {
+          loaded: true, error: null, authors, books,
+          pausedSnapshots: { b1: { bookId: 'b1', state: 'paused' } as ActiveAnalysisSummary },
+        },
+      },
+    });
+    const on = { onOpenBook: vi.fn(), onDeleteBook: vi.fn(), onReparseBook: vi.fn(), onReplaceManuscript: vi.fn(), onEditBook: vi.fn() };
+    render(
+      <Provider store={store}>
+        <LibraryGrid loaded isLibraryEmpty={false} authors={authors} activeBookId={activeBookId} onStartNew={vi.fn()} {...on} />
+      </Provider>,
+    );
+    return on;
+  }
+  const cardOf = (title: string) => screen.getAllByText(title)[0].closest('article')!;
+
+  it.each(['unreadable', 'complete', 'not_analysed'] as const)(
+    '%s: the title is plain text, so neither a click nor a key on it opens anything',
+    async (status) => {
+      const user = userEvent.setup();
+      const on = renderRows([rowOf({ status }), healthy]);
+      const rowNow = () => cardOf('Book');
+      const title = within(rowNow()).getByText('Book', { selector: 'p, button' });
+      expect(within(rowNow()).queryByRole('button', { name: 'Book' })).toBeNull();
+      await user.click(title);
+      await user.keyboard('{Enter}');
+      await user.keyboard(' ');
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+      expect(title).not.toHaveFocus();
+      expect(title).not.toHaveClass('cursor-pointer');
+      /* The menu and its Delete stay reachable by keyboard. */
+      within(rowNow()).getByLabelText('Book options').focus();
+      await user.keyboard('{Enter}');
+      within(rowNow()).getByRole('button', { name: /Delete book/ }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+    },
+  );
+
+  it('an ordinary row beside a locked one still opens from its title, by click and by Enter', async () => {
+    const user = userEvent.setup();
+    const on = renderRows([rowOf({ status: 'unreadable' }), healthy]);
+    const title = screen.getByRole('button', { name: 'Renamed' });
+    await user.click(title);
+    await user.keyboard('{Enter}');
+    expect(on.onOpenBook).toHaveBeenCalledTimes(2);
+    expect(on.onOpenBook).toHaveBeenLastCalledWith(healthy);
+  });
+
+  it.each([
+    ['unreadable', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
+    ['complete', /^Part of this book's details is missing.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
+    ['not_analysed', /no book details.*Add the manuscript as a new book/, /manuscript and anything else in this folder.*only copy/],
+  ] as const)('%s: a click opens nothing, the menu has only Delete, and the card says what to do', (status, note, loses) => {
+    const on = renderRows([rowOf({ status }), healthy]);
+    const card = cardOf('Book');
+    fireEvent.click(card);
+    expect(on.onOpenBook).not.toHaveBeenCalled();
+    expect(card).not.toHaveClass('cursor-pointer');
+    expect(within(card).getByText(note)).toBeInTheDocument();
+    expect(within(card).queryByText(/Open to begin|ready to listen/)).toBeNull();
+    expect(within(card).queryByRole('button', { name: /Language unset/ })).toBeNull();
+    fireEvent.click(within(card).getByLabelText('Book options'));
+    expect(within(card).getAllByRole('button').map((b) => b.textContent!.trim())).toEqual(['', 'Delete book']);
+    fireEvent.click(within(card).getByRole('button', { name: /Delete book/ }));
+    expect(within(screen.getByRole('dialog')).getByText(loses)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Delete book/ }));
+    expect(on.onDeleteBook).toHaveBeenCalledWith(expect.objectContaining({ title: 'Book', idFromFolder: true }));
+  });
+
+  it('the healthy book with the same id keeps every action and its own badge', () => {
+    const on = renderRows([rowOf({ status: 'unreadable' }), healthy]);
+    const card = cardOf('Renamed');
+    fireEvent.click(within(card).getByLabelText('Book options'));
+    for (const name of [/Edit details/, /Find cover image/, /Re-parse manuscript/, /Replace manuscript/, /Delete book/]) {
+      expect(within(card).getByRole('button', { name })).toBeInTheDocument();
+    }
+    fireEvent.click(within(card).getByRole('button', { name: /Delete book/ }));
+    expect(within(screen.getByRole('dialog')).queryByText(/in this folder/)).toBeNull();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Cancel/ }));
+    fireEvent.click(card);
+    expect(on.onOpenBook).toHaveBeenCalledWith(healthy);
+    expect(screen.getAllByTestId('paused-badge-b1')).toHaveLength(1);
+    expect(within(card).getByTestId('paused-badge-b1')).toBeInTheDocument();
+  });
+
+  it('only the healthy card is marked as the open book', () => {
+    renderRows([rowOf({ status: 'unreadable' }), healthy], 'b1');
+    expect(within(cardOf('Renamed')).getByText('Open')).toBeInTheDocument();
+    expect(within(cardOf('Book')).queryByText('Open')).toBeNull();
+  });
 });
