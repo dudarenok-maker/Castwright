@@ -49,7 +49,7 @@ import {
 } from './index';
 import { chaptersActions } from '../store/chapters-slice';
 import type { LayoutContext } from '../components/layout';
-import type { Chapter, Character, LibraryBook, ChangeLogEvent } from '../lib/types';
+import type { Chapter, Character, LibraryBook, LibraryResponse, ChangeLogEvent } from '../lib/types';
 
 const analyseMock = vi.fn();
 const workspaceChangelogMock = vi.fn();
@@ -77,10 +77,12 @@ vi.mock('../views/setup', () => ({
     readiness,
     onRefetch,
     onFinish,
+    onTryDemoBook,
   }: {
     readiness: { blockers: { sidecar: { cause: string }; tts: { cause: string } } } | null;
     onRefetch: () => void;
     onFinish: () => void;
+    onTryDemoBook: () => void;
   }) => (
     <>
       <div data-testid="setup-causes">
@@ -91,6 +93,9 @@ vi.mock('../views/setup', () => ({
       </button>
       <button type="button" onClick={onFinish}>
         Finish setup
+      </button>
+      <button type="button" onClick={onTryDemoBook}>
+        Try the demo book
       </button>
     </>
   ),
@@ -122,7 +127,8 @@ vi.mock('../lib/api', () => ({
     getWorkspaceChangelog: () => workspaceChangelogMock(),
     reparseBook: (bookId: string) => reparseBookMock(bookId),
     getLibrary: () => getLibraryMock(),
-    deleteBook: (bookId: string) => deleteBookMock(bookId),
+    deleteBook: (...args: unknown[]) => deleteBookMock(...args.filter((a) => a !== undefined)),
+    loadSample: () => Promise.resolve({ bookId: 'b1' }),
     replaceManuscript: (bookId: string, file: File) => replaceManuscriptMock(bookId, file),
     putBookState: (bookId: string, req: unknown) => putBookStateMock(bookId, req),
     getWorkspaceInfo: () => getWorkspaceInfoMock(),
@@ -1656,6 +1662,163 @@ describe('BooksRoute — re-parse wipes stale redux state', () => {
     });
   });
 
+  /* #7017 — a damaged row's id is made from its folder name, and a healthy book
+     that was renamed can have the same one. */
+  describe('two rows with one id: a damaged book and a healthy one', () => {
+    const healthy = makeBook({ title: 'Renamed', status: 'complete', idFromFolder: false });
+    const damaged = makeBook({ title: 'Book', status: 'unreadable', idFromFolder: true });
+    const library = (books: LibraryBook[]): LibraryResponse => ({
+      authors: [{ name: 'Della Renwick', series: [{ name: 'Standalones', books }] }],
+    });
+    const previewOfB1 = { bookId: 'b1', characterId: 'c', previewChapterId: 1, remainingChapterIds: [2], reason: '', note: '',
+      stub: { id: 'revision:1:c', chapterId: 1, characterId: 'c', segments: [] }, completed: { reviewOutcome: 'none' as const, stubFallback: true } };
+
+    async function deleteRow(title: string, before: LibraryBook[], after: LibraryBook[]) {
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate(library(before)));
+      store.dispatch(uiActions.setPreviewRegen(previewOfB1));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue(library(after));
+      deleteBookMock.mockResolvedValue(undefined);
+      renderBooks(store);
+      const at = before.findIndex((b) => b.title === title);
+      fireEvent.click(screen.getAllByLabelText('Book options')[at]);
+      fireEvent.click(screen.getByRole('button', { name: /Delete book/i }));
+      const confirm = screen.getAllByRole('button', { name: /Delete book/i });
+      fireEvent.click(confirm[confirm.length - 1]);
+      await waitFor(() => expect(store.getState().library.books.map((b: LibraryBook) => b.title)).toEqual(after.map((b) => b.title)));
+      return store;
+    }
+
+    it('deleting the damaged row says so, and everything held for the healthy book stays', async () => {
+      const store = await deleteRow('Book', [damaged, healthy], [healthy]);
+      expect(deleteBookMock.mock.calls).toEqual([['b1', true]]);
+      expect(screen.getAllByText('Renamed').length).toBeGreaterThan(0);
+      expect(screen.queryAllByText('Book')).toHaveLength(0);
+      expect(store.getState().ui.previewRegen).toMatchObject({ bookId: 'b1' });
+      expect(store.getState().manuscript.manuscriptId).not.toBeNull();
+      expect(store.getState().cast.characters).not.toHaveLength(0);
+      expect(store.getState().bookMeta.libraryAhead?.b1).toBeUndefined();
+    });
+
+    it('a healthy book open under the id stays open when the damaged row is deleted', async () => {
+      let resolveDelete!: (v?: unknown) => void;
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate(library([damaged, healthy])));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue(library([healthy]));
+      deleteBookMock.mockReturnValue(new Promise((r) => (resolveDelete = r)));
+      renderBooks(store);
+      fireEvent.click(screen.getAllByLabelText('Book options')[0]);
+      fireEvent.click(screen.getByRole('button', { name: /Delete book/i }));
+      const confirm = screen.getAllByRole('button', { name: /Delete book/i });
+      fireEvent.click(confirm[confirm.length - 1]);
+      await waitFor(() => expect(deleteBookMock).toHaveBeenCalled());
+      store.dispatch(uiActions.openBook({ id: 'b1', status: 'complete' }));
+      resolveDelete();
+      await waitFor(() => expect(store.getState().library.books).toHaveLength(1));
+      expect(store.getState().ui.stage).toMatchObject({ kind: 'ready', bookId: 'b1' });
+    });
+
+    it('deleting the healthy row says so, and clears what the page held for it', async () => {
+      const store = await deleteRow('Renamed', [damaged, healthy], [damaged]);
+      expect(deleteBookMock.mock.calls).toEqual([['b1', false]]);
+      expect(store.getState().ui.previewRegen).toBeNull();
+      expect(store.getState().cast.characters).toHaveLength(0);
+    });
+
+    it('the folder name of the row goes with the delete: two damaged rows can have one id', async () => {
+      const first = { ...damaged, folder: 'Della Renwick/Standalones/Book' };
+      const second = { ...damaged, title: 'Book!', folder: 'Della Renwick/Standalones/Book!' };
+      await deleteRow('Book!', [first, second], [first]);
+      expect(deleteBookMock.mock.calls).toEqual([['b1', true, 'Della Renwick/Standalones/Book!']]);
+    });
+
+    it('the demo book of an empty library opens the healthy book, not the damaged row with its id', async () => {
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate({ authors: [] }));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue({ authors: [] });
+      renderBooks(store);
+      const button = await screen.findByRole('button', { name: /sample/i });
+      getLibraryMock.mockResolvedValue(library([damaged, healthy]));
+      fireEvent.click(button);
+      await waitFor(() => expect(store.getState().ui.stage).toMatchObject({ kind: 'ready', bookId: 'b1', view: 'listen' }));
+    });
+
+    it('the demo book of the setup page opens the healthy book, not the damaged row with its id', async () => {
+      getLibraryMock.mockResolvedValue(library([damaged, healthy]));
+      const store = makeStore();
+      render(
+        <Provider store={store}>
+          <MemoryRouter initialEntries={['/setup']}>
+            <Routes>
+              <Route path="/setup" element={<SetupRoute />} />
+            </Routes>
+          </MemoryRouter>
+        </Provider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Try the demo book' }));
+      await waitFor(() => expect(store.getState().ui.stage).toMatchObject({ kind: 'ready', bookId: 'b1', view: 'listen' }));
+    });
+
+    it.each([
+      ['a damaged row that is already gone', [damaged, healthy], 'Book', [healthy]],
+      ['a healthy row', [healthy], 'Renamed', []],
+    ])('a refused delete says why and reads the library again: %s', async (_name, before, title, after) => {
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate(library(before)));
+      store.dispatch(uiActions.setPreviewRegen(previewOfB1));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue(library(after));
+      deleteBookMock.mockRejectedValue(new Error('Nothing was deleted.'));
+      const { showError } = renderBooks(store);
+      fireEvent.click(screen.getAllByLabelText('Book options')[0]);
+      fireEvent.click(screen.getByRole('button', { name: /Delete book/i }));
+      fireEvent.click(screen.getAllByRole('button', { name: /Delete book/i }).at(-1)!);
+      await waitFor(() => expect(store.getState().library.authors).toEqual(library(after).authors));
+      expect(showError.mock.calls).toEqual([[`Couldn't delete "${title}"`, 'Nothing was deleted.', 'Delete']]);
+      /* The refusal proves nothing about the book: what the page holds under the id stays. */
+      expect(store.getState().ui.previewRegen).toMatchObject({ bookId: 'b1' });
+      expect(store.getState().cast.characters).not.toHaveLength(0);
+    });
+
+    /* The result dialog opens the book by id, with the manuscript of the row it finds. */
+    it.each([
+      ['re-parse', /Re-parse manuscript/i, 'Manuscript re-parsed'],
+      ['replace', /Replace manuscript/i, 'Manuscript replaced'],
+    ] as const)('after a %s the result dialog opens the healthy book', async (kind, button, title) => {
+      const own = { ...healthy, manuscriptId: 'mns-healthy' };
+      const twin = { ...damaged, manuscriptId: 'mns-other' };
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate(library([twin, own])));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue(library([twin, own]));
+      reparseBookMock.mockResolvedValue({ state: { chapters: [] }, chapterCount: 0, chapterTitles: [], chapters: [] });
+      replaceManuscriptMock.mockResolvedValue({ chapterCount: 1 });
+      const { showInfo } = renderBooks(store);
+      if (kind === 'replace') {
+        fireEvent.change(screen.getAllByTestId('replace-manuscript-input').at(-1)!, {
+          target: { files: [new File(['# One'], 'new.md', { type: 'text/markdown' })] },
+        });
+      } else {
+        fireEvent.click(screen.getAllByLabelText('Book options')[1]);
+        fireEvent.click(screen.getByRole('button', { name: button }));
+      }
+      fireEvent.click(screen.getAllByRole('button', { name: button }).at(-1)!);
+      await waitFor(() => expect(showInfo).toHaveBeenCalledWith(expect.objectContaining({ title })));
+      await showInfo.mock.calls[0][0].onPrimary();
+      expect(store.getState().ui.stage).toMatchObject({ kind: 'analysing', bookId: 'b1', manuscriptId: 'mns-healthy' });
+    });
+
+    it('a damaged book on its own still clears what the page held under its id', async () => {
+      const store = await deleteRow('Book', [damaged], []);
+      expect(deleteBookMock.mock.calls).toEqual([['b1', true]]);
+      expect(store.getState().ui.previewRegen).toBeNull();
+      expect(store.getState().cast.characters).toHaveLength(0);
+    });
+  });
+
   describe("forgets a wiped book's revisions cache and clears its preview (plan 286, OD31)", () => {
     beforeEach(() => {
       getLibraryMock.mockResolvedValue({ authors: [] });
@@ -2697,7 +2860,7 @@ describe('SetupRoute — re-reads readiness while the voice engine is starting (
 });
 
 describe('BooksRoute — the message after a portable import (#6396)', () => {
-  async function importAndReadToast(restored: string | undefined, listed = true) {
+  async function importAndReadToast(restored: string | undefined, listed = true, before: LibraryBook[] = []) {
     importPortableMock.mockReset();
     importPortableMock.mockResolvedValue({
       bookId: 'b1',
@@ -2708,7 +2871,7 @@ describe('BooksRoute — the message after a portable import (#6396)', () => {
     const book = makeBook({ title: 'Solway Bay' });
     getLibraryMock.mockResolvedValue({
       authors: listed
-        ? [{ name: 'Della Renwick', series: [{ name: 'Standalones', books: [book] }] }]
+        ? [{ name: 'Della Renwick', series: [{ name: 'Standalones', books: [...before, book] }] }]
         : [],
     });
     getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
@@ -2745,6 +2908,11 @@ describe('BooksRoute — the message after a portable import (#6396)', () => {
     ],
   ])('restored %s', async (restored, message) => {
     expect(await importAndReadToast(restored)).toBe(message);
+  });
+
+  it('names the imported book, not a damaged row with the same id (#7017)', async () => {
+    const damaged = makeBook({ title: 'Book', status: 'unreadable', idFromFolder: true });
+    expect(await importAndReadToast('complete', true, [damaged])).toBe('Imported: Solway Bay');
   });
 
   it('still says what is missing when the refreshed library does not list the book', async () => {

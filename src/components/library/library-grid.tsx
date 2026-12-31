@@ -39,7 +39,7 @@ import { selectPausedSnapshotForBook } from '../../store/library-slice';
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
 import { SAMPLE } from '../../lib/tour-steps';
 import { isNotAFailureHaltCode } from '../../lib/analysis-phase-state';
-import { STATUS_UI } from './library-status-ui';
+import { STATUS_UI, cannotOpenNote, deleteAlsoLoses, libraryRowKey } from './library-status-ui';
 import { EmptyLibrary, LibrarySkeleton } from './library-empty-states';
 import { SeriesMemoryChip } from '../series-memory/series-memory-chip';
 import { SeriesSparkline } from '../series-memory/series-sparkline';
@@ -125,9 +125,9 @@ export function LibraryGrid({
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                   {series.books.map((b) => (
                     <BookCard
-                      key={b.bookId}
+                      key={libraryRowKey(b)}
                       book={b}
-                      active={b.bookId === activeBookId}
+                      active={b.bookId === activeBookId && !b.idFromFolder}
                       onOpen={() => onOpenBook(b)}
                       onDelete={() => onDeleteBook(b)}
                       onReparse={() => onReparseBook(b)}
@@ -169,6 +169,7 @@ function BookCard({
   const [from, to] = book.coverGradient;
   const grad = `linear-gradient(135deg, ${from}, ${to})`;
   const meta = STATUS_UI[book.status];
+  const lockedNote = cannotOpenNote(book);
   /* Paused/halted/needs-input snapshot from the cold-boot active-analyses scan.
      Drives the "Paused — resume?" / "Halted — review?" / "Needs input — review?"
      badge. Only
@@ -176,7 +177,9 @@ function BookCard({
      IS the open card the top-bar AnalysisPill already conveys the
      same information, and the cover badge would collide with the
      "Open" badge. */
-  const pausedSnapshot = useAppSelector((s) => selectPausedSnapshotForBook(s, book.bookId));
+  const pausedSnapshot = useAppSelector((s) =>
+    lockedNote ? null : selectPausedSnapshotForBook(s, book.bookId),
+  );
   const seriesLine = book.isStandalone
     ? 'Standalone'
     : book.seriesPosition != null
@@ -216,8 +219,8 @@ function BookCard({
   }, [menuOpen]);
   return (
     <article
-      onClick={onOpen}
-      className={`group relative bg-white rounded-3xl border shadow-card hover:shadow-float transition-all cursor-pointer overflow-hidden ${active ? 'border-peach ring-1 ring-peach/30' : 'border-ink/10 hover:border-ink/20'}`}
+      onClick={lockedNote ? undefined : onOpen}
+      className={`group relative bg-white rounded-3xl border shadow-card transition-all overflow-hidden ${lockedNote ? '' : 'hover:shadow-float cursor-pointer'} ${active ? 'border-peach ring-1 ring-peach/30' : 'border-ink/10 hover:border-ink/20'}`}
       {...(book.bookId === SAMPLE.bookId ? { 'data-tour-id': 'book-card' } : {})}
     >
       <div className="aspect-16/10 relative overflow-hidden" style={{ background: grad }}>
@@ -287,42 +290,46 @@ function BookCard({
               className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white border border-ink/10 shadow-float overflow-hidden z-10"
               onClick={(e) => e.stopPropagation()}
             >
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  setEditOpen(true);
-                }}
-                className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
-              >
-                <IconPencil className="w-4 h-4" /> Edit details
-              </button>
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  setCoverPickerOpen(true);
-                }}
-                className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
-              >
-                <IconImage className="w-4 h-4" /> Find cover image
-              </button>
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  setConfirmReparse(true);
-                }}
-                className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
-              >
-                <IconRefresh className="w-4 h-4" /> Re-parse manuscript
-              </button>
-              <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  replaceInputRef.current?.click();
-                }}
-                className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
-              >
-                <IconUpload className="w-4 h-4" /> Replace manuscript…
-              </button>
+              {!lockedNote && (
+                <>
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setEditOpen(true);
+                    }}
+                    className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
+                  >
+                    <IconPencil className="w-4 h-4" /> Edit details
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setCoverPickerOpen(true);
+                    }}
+                    className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
+                  >
+                    <IconImage className="w-4 h-4" /> Find cover image
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setConfirmReparse(true);
+                    }}
+                    className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
+                  >
+                    <IconRefresh className="w-4 h-4" /> Re-parse manuscript
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      replaceInputRef.current?.click();
+                    }}
+                    className="w-full px-3 py-2.5 text-left text-sm font-medium text-ink hover:bg-ink/4 inline-flex items-center gap-2 border-b border-ink/5"
+                  >
+                    <IconUpload className="w-4 h-4" /> Replace manuscript…
+                  </button>
+                </>
+              )}
               <button
                 onClick={() => {
                   setMenuOpen(false);
@@ -363,13 +370,15 @@ function BookCard({
               The affordance opens the settings modal in guard mode so the risk
               this book's unset language represents is fixable from the card. */}
           <div className="mt-2 flex">
-            <LibraryLanguageAffordance
-              book={book}
-              onSetLanguage={() => {
-                setEditLangGuard('409');
-                setEditOpen(true);
-              }}
-            />
+            {!lockedNote && (
+              <LibraryLanguageAffordance
+                book={book}
+                onSetLanguage={() => {
+                  setEditLangGuard('409');
+                  setEditOpen(true);
+                }}
+              />
+            )}
           </div>
         </div>
         <div className="flex items-center justify-between gap-2 mb-3">
@@ -426,22 +435,15 @@ function BookCard({
             characters matched from your library — review and confirm.
           </p>
         )}
-        {book.status === 'complete' && (
+        {book.status === 'complete' && !lockedNote && (
           <p className="mb-3 text-xs text-emerald-700 leading-relaxed">
             <span className="font-semibold">{book.runtime ?? '—'}</span> · ready to listen and
             share.
           </p>
         )}
-        {book.status === 'not_analysed' && (
-          <p className="mb-3 text-xs text-ink/60 leading-relaxed">
-            Manuscript on disk, analysis not started yet. Open to begin.
-          </p>
-        )}
-        {(book.status === 'unreadable' || book.status === 'orphaned') && (
+        {(lockedNote || book.status === 'orphaned') && (
           <p className="mb-3 text-xs text-red-700 leading-relaxed">
-            {book.status === 'unreadable'
-              ? 'state.json could not be parsed.'
-              : 'manuscript file missing from disk.'}
+            {lockedNote ?? 'manuscript file missing from disk.'}
           </p>
         )}
 
@@ -568,6 +570,7 @@ function BookCard({
           body={
             <div className="space-y-2">
               <p>This removes the book directory from disk and discards any cached analysis.</p>
+              {deleteAlsoLoses(book) && <p>{deleteAlsoLoses(book)}</p>}
               <p>This also permanently removes this book's listening history and stats.</p>
               <p className="text-red-700/80 font-medium">Can't be undone.</p>
             </div>

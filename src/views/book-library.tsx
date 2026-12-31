@@ -297,7 +297,10 @@ export function BookLibraryView({
      covers (it gets only ids from the listen-progress aggregate). Missing entry
      ⇒ the rail falls back to its gradient placeholder. */
   const coversByBookId = useMemo(
-    () => Object.fromEntries(allBooks.map((b) => [b.bookId, b.coverImageUrl] as const)),
+    () =>
+      Object.fromEntries(
+        allBooks.filter((b) => !b.idFromFolder).map((b) => [b.bookId, b.coverImageUrl] as const),
+      ),
     [allBooks],
   );
   const totals = {
