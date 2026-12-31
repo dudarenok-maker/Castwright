@@ -454,6 +454,10 @@ export function requireBookStateLanguage(state: BookStateJson): string {
 
 export interface LibraryBook {
   bookId: string;
+  /** #7017 — true when no state.json names this book's id, so `bookId` is made
+      from the folder path. A healthy book that was renamed can have the same id;
+      `DELETE /api/books/:bookId` asks which of the two is meant. */
+  idFromFolder: boolean;
   title: string;
   author: string;
   series: string;
@@ -760,6 +764,7 @@ async function scanBook(
   }
 
   const bookId = state?.bookId ?? makeBookId(author, series, title);
+  const idFromFolder = state?.bookId == null;
   const coverGradient = state?.coverGradient ?? deterministicGradient(bookId);
   /* Only surface coverImageUrl when both the state.json metadata AND
      the bytes are present. State without the file (or vice versa) means
@@ -943,6 +948,7 @@ async function scanBook(
 
   return {
     bookId,
+    idFromFolder,
     title: state?.title ?? title,
     author: state?.author ?? author,
     series: state?.series ?? series,
@@ -1045,14 +1051,16 @@ export async function findBookByBookId(bookId: string): Promise<{
   return findBookBy((state) => state.bookId === bookId);
 }
 
-/** Locate the folder of a book with no PARSEABLE state - `unreadable` (state files
-    exist, none parse) or `not_analysed` (a manuscript, no state) - by its bookId.
-    Such a row's id is derived from its folder path, not from state, so
-    `findBookByBookId` (which matches parseable state) can never find it. Walks
+/** #7017 — every folder whose library row has `bookId` because the id was made from
+    the folder path (`LibraryBook.idFromFolder`): an unreadable state, no state, or
+    (`readable`) a state that names no bookId. Read-only. Walks
     the SAME real directory listing the scan does and only compares the derived id
     with the caller's, so the caller's string never becomes a path segment. */
-export async function findStatelessBookDirByBookId(bookId: string): Promise<string | null> {
+export async function findDirsByFolderId(
+  bookId: string,
+): Promise<Array<{ dir: string; readable: boolean }>> {
   ensureWorkspace();
+  const out: Array<{ dir: string; readable: boolean }> = [];
   for (const authorName of listDirs(BOOKS_ROOT)) {
     for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
@@ -1060,14 +1068,26 @@ export async function findStatelessBookDirByBookId(bookId: string): Promise<stri
         /* scanBook inspects the SANITISED folder (bookDirByDisplay); judge and
            remove the same one, so skip a listed name that sanitises to another
            folder (`Vol..1` -> `Vol_1`, #3625 delta review 3). */
-        const listed = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        if (bookDirByDisplay(authorName, seriesName, titleName) !== listed) continue;
-        const book = await scanBook(authorName, seriesName, titleName);
-        if (book?.status === 'unreadable' || book?.status === 'not_analysed') return listed;
+        const dir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+        if (bookDirByDisplay(authorName, seriesName, titleName) !== dir) continue;
+        const stateJson = stateJsonPath(dir);
+        /* Same "is it a book, and does its state parse" as scanBook. */
+        const hasState = existsSync(stateJson) || existsSync(`${stateJson}.bak.1`);
+        if (!hasState && !findManuscriptFile(dir)) continue;
+        const state = hasState ? await readStateJsonWithRecovery(stateJson).catch(() => null) : null;
+        if (state?.bookId == null) out.push({ dir, readable: state !== null });
       }
     }
   }
-  return null;
+  return out;
+}
+
+/** Locate the folder of a book with no PARSEABLE state - `unreadable` (state files
+    exist, none parse) or `not_analysed` (a manuscript, no state) - by its bookId.
+    Such a row's id is derived from its folder path, not from state, so
+    `findBookByBookId` (which matches parseable state) can never find it. */
+export async function findStatelessBookDirByBookId(bookId: string): Promise<string | null> {
+  return (await findDirsByFolderId(bookId)).find((d) => !d.readable)?.dir ?? null;
 }
 
 /** Locate a book by its manuscriptId — used to re-hydrate the in-memory

@@ -59,6 +59,40 @@ function renderGrid(
   );
 }
 
+/* #7017 — a damaged row and a healthy one can have the same bookId. */
+it('an open Delete dialog does not move to the other book with the same id when its own row goes', () => {
+  const damaged: LibraryBook = { ...makeBook('b1', 'Book'), status: 'unreadable', idFromFolder: true };
+  const healthy: LibraryBook = { ...makeBook('b1', 'Renamed'), idFromFolder: false };
+  const authors = (books: LibraryBook[]): LibraryAuthor[] => [
+    { name: 'A. Kell', series: [{ name: 'The Ninth House', books }] },
+  ];
+  const store = configureStore({ reducer: { account: accountSlice.reducer, library: librarySlice.reducer } });
+  const grid = (books: LibraryBook[]) => (
+    <Provider store={store}>
+      <LibraryGrid
+        loaded
+        isLibraryEmpty={false}
+        authors={authors(books)}
+        activeBookId={null}
+        onOpenBook={vi.fn()}
+        onDeleteBook={vi.fn()}
+        onReparseBook={vi.fn()}
+        onReplaceManuscript={vi.fn()}
+        onEditBook={vi.fn()}
+        onStartNew={vi.fn()}
+        onOpenSeriesMemory={vi.fn()}
+      />
+    </Provider>
+  );
+  const view = render(grid([damaged, healthy]));
+  fireEvent.click(screen.getAllByLabelText('Book options')[0]);
+  fireEvent.click(screen.getByRole('button', { name: /Delete book/i }));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  view.rerender(grid([healthy]));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getAllByText('Renamed').length).toBeGreaterThan(0);
+});
+
 const sm = {
   carriedCount: 5, bespokeCount: 4, designedCount: 4, confirmedBookCount: 3, spanBooks: 3,
   perBook: [

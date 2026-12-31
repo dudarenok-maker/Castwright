@@ -13,7 +13,13 @@ import {
   IconSpinner,
   IconWarning,
 } from '../../lib/icons';
-import type { LibraryBookStatus } from '../../lib/types';
+import type { LibraryBook, LibraryBookStatus } from '../../lib/types';
+
+/** React key of a library row. Two rows can have one `bookId` (#7017): with it alone as
+ *  the key, one row's open Delete dialog could move to the other book. */
+export function libraryRowKey(book: LibraryBook): string {
+  return book.idFromFolder ? `folder:${book.author}/${book.series}/${book.title}` : book.bookId;
+}
 
 export type StatusMeta = {
   color: 'library' | 'warning' | 'peach' | 'success' | 'danger';

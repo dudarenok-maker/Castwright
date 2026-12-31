@@ -38,7 +38,7 @@ import { LibraryLanguageAffordance } from './library-language-affordance';
 import { computeCoverStyle } from '../../lib/cover-framing';
 import { safeImageSrc } from '../../lib/safe-url';
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
-import { STATUS_UI } from './library-status-ui';
+import { STATUS_UI, libraryRowKey } from './library-status-ui';
 import { EmptyLibrary, LibrarySkeleton, NoFilterMatch } from './library-empty-states';
 import { SeriesMemoryChip } from '../series-memory/series-memory-chip';
 
@@ -221,7 +221,7 @@ export function LibraryTable({
                   <tbody>
                     {group.books.map((book) => (
                       <BookRow
-                        key={book.bookId}
+                        key={libraryRowKey(book)}
                         book={book}
                         showAuthor={group.authorOverride === 'show'}
                         active={book.bookId === activeBookId}

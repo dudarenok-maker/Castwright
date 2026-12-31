@@ -164,36 +164,44 @@ export function BooksRoute() {
       }
       onDeleteBook={async (b) => {
         try {
-          await api.deleteBook(b.bookId);
+          await api.deleteBook(b.bookId, b.idFromFolder);
         } catch (err) {
           showError(`Couldn't delete "${b.title}"`, (err as Error).message, 'Delete');
           return;
         }
-        /* The book is gone: forget its revisions cache so a later re-import
-           under the same id reads as a different book (OD31: and drop its
-           preview — the new take stays live, nothing is restored). Its kept
-           saves go too, for hygiene: a re-import's new edit epoch already
-           makes the server refuse them (plan 289, D8b). Dropping them also
-           forgets the book's details draft and commit snapshot (#3784 P12-1):
-           a re-import from the book's own bundle keeps both of its ids. */
-        dispatch(revisionsActions.forgetBook(b.bookId));
-        dispatch(dropRetainedSaves(b.bookId));
-        dispatch(uiActions.clearPreviewForBook(b.bookId));
-        /* #3784 P12-3 — the other slices may still hold the deleted book under
-           its id, and a bundle import touches none of them, so a re-import's
-           next open would read only its revisions and show (and write back)
-           the deleted book. Mark it so that open reads it in full. */
-        dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId, libraryReread: true }));
-        /* #3841 — the slices may still hold the deleted book. A bundle re-import
-           keeps both its ids, so its reopen would read only revisions and show
-           (and write back) the deleted roster. Resetting them makes that reopen
-           a full read. Read live; non-persisted actions only. */
-        if (selectHeldBookId(reduxStore.getState()) === b.bookId) {
-          resetBookSlices(dispatch, b.bookId);
+        /* #7017 — a row whose id was made from its folder name can share it with a
+           healthy book. The healthy one is still there, and everything this page
+           holds under the id is its, so only the library list is read again. */
+        const idStillInUse =
+          b.idFromFolder === true &&
+          reduxStore.getState().library.books.some((o) => o.bookId === b.bookId && !o.idFromFolder);
+        if (!idStillInUse) {
+          /* The book is gone: forget its revisions cache so a later re-import
+             under the same id reads as a different book (OD31: and drop its
+             preview — the new take stays live, nothing is restored). Its kept
+             saves go too, for hygiene: a re-import's new edit epoch already
+             makes the server refuse them (plan 289, D8b). Dropping them also
+             forgets the book's details draft and commit snapshot (#3784 P12-1):
+             a re-import from the book's own bundle keeps both of its ids. */
+          dispatch(revisionsActions.forgetBook(b.bookId));
+          dispatch(dropRetainedSaves(b.bookId));
+          dispatch(uiActions.clearPreviewForBook(b.bookId));
+          /* #3784 P12-3 — the other slices may still hold the deleted book under
+             its id, and a bundle import touches none of them, so a re-import's
+             next open would read only its revisions and show (and write back)
+             the deleted book. Mark it so that open reads it in full. */
+          dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId, libraryReread: true }));
+          /* #3841 — the slices may still hold the deleted book. A bundle re-import
+             keeps both its ids, so its reopen would read only revisions and show
+             (and write back) the deleted roster. Resetting them makes that reopen
+             a full read. Read live; non-persisted actions only. */
+          if (selectHeldBookId(reduxStore.getState()) === b.bookId) {
+            resetBookSlices(dispatch, b.bookId);
+          }
         }
         const res = await api.getLibrary().catch(() => null);
         if (res) dispatch(libraryActions.hydrate(res));
-        if (openBookId() === b.bookId) dispatch(uiActions.goHome());
+        if (!idStillInUse && openBookId() === b.bookId) dispatch(uiActions.goHome());
       }}
       onEditBook={async (b, patch) => {
         try {

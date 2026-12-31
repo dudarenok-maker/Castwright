@@ -49,7 +49,7 @@ import {
 } from './index';
 import { chaptersActions } from '../store/chapters-slice';
 import type { LayoutContext } from '../components/layout';
-import type { Chapter, Character, LibraryBook, ChangeLogEvent } from '../lib/types';
+import type { Chapter, Character, LibraryBook, LibraryResponse, ChangeLogEvent } from '../lib/types';
 
 const analyseMock = vi.fn();
 const workspaceChangelogMock = vi.fn();
@@ -122,7 +122,8 @@ vi.mock('../lib/api', () => ({
     getWorkspaceChangelog: () => workspaceChangelogMock(),
     reparseBook: (bookId: string) => reparseBookMock(bookId),
     getLibrary: () => getLibraryMock(),
-    deleteBook: (bookId: string) => deleteBookMock(bookId),
+    deleteBook: (bookId: string, idFromFolder?: boolean) =>
+      idFromFolder === undefined ? deleteBookMock(bookId) : deleteBookMock(bookId, idFromFolder),
     replaceManuscript: (bookId: string, file: File) => replaceManuscriptMock(bookId, file),
     putBookState: (bookId: string, req: unknown) => putBookStateMock(bookId, req),
     getWorkspaceInfo: () => getWorkspaceInfoMock(),
@@ -1653,6 +1654,79 @@ describe('BooksRoute — re-parse wipes stale redux state', () => {
       resolveDelete();
 
       await waitFor(() => expect(store.getState().ui.stage.kind).toBe('books'));
+    });
+  });
+
+  /* #7017 — a damaged row's id is made from its folder name, and a healthy book
+     that was renamed can have the same one. */
+  describe('two rows with one id: a damaged book and a healthy one', () => {
+    const healthy = makeBook({ title: 'Renamed', status: 'complete', idFromFolder: false });
+    const damaged = makeBook({ title: 'Book', status: 'unreadable', idFromFolder: true });
+    const library = (books: LibraryBook[]): LibraryResponse => ({
+      authors: [{ name: 'Della Renwick', series: [{ name: 'Standalones', books }] }],
+    });
+    const previewOfB1 = { bookId: 'b1', characterId: 'c', previewChapterId: 1, remainingChapterIds: [2], reason: '', note: '',
+      stub: { id: 'revision:1:c', chapterId: 1, characterId: 'c', segments: [] }, completed: { reviewOutcome: 'none' as const, stubFallback: true } };
+
+    async function deleteRow(title: string, before: LibraryBook[], after: LibraryBook[]) {
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate(library(before)));
+      store.dispatch(uiActions.setPreviewRegen(previewOfB1));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue(library(after));
+      deleteBookMock.mockResolvedValue(undefined);
+      renderBooks(store);
+      const at = before.findIndex((b) => b.title === title);
+      fireEvent.click(screen.getAllByLabelText('Book options')[at]);
+      fireEvent.click(screen.getByRole('button', { name: /Delete book/i }));
+      const confirm = screen.getAllByRole('button', { name: /Delete book/i });
+      fireEvent.click(confirm[confirm.length - 1]);
+      await waitFor(() => expect(store.getState().library.books.map((b: LibraryBook) => b.title)).toEqual(after.map((b) => b.title)));
+      return store;
+    }
+
+    it('deleting the damaged row says so, and everything held for the healthy book stays', async () => {
+      const store = await deleteRow('Book', [damaged, healthy], [healthy]);
+      expect(deleteBookMock.mock.calls).toEqual([['b1', true]]);
+      expect(screen.getAllByText('Renamed').length).toBeGreaterThan(0);
+      expect(screen.queryAllByText('Book')).toHaveLength(0);
+      expect(store.getState().ui.previewRegen).toMatchObject({ bookId: 'b1' });
+      expect(store.getState().manuscript.manuscriptId).not.toBeNull();
+      expect(store.getState().cast.characters).not.toHaveLength(0);
+      expect(store.getState().bookMeta.libraryAhead?.b1).toBeUndefined();
+    });
+
+    it('a healthy book open under the id stays open when the damaged row is deleted', async () => {
+      let resolveDelete!: (v?: unknown) => void;
+      const store = makePopulatedStore();
+      store.dispatch(libraryActions.hydrate(library([damaged, healthy])));
+      getWorkspaceInfoMock.mockResolvedValue({ root: '/tmp/audiobooks', source: 'env' });
+      getLibraryMock.mockResolvedValue(library([healthy]));
+      deleteBookMock.mockReturnValue(new Promise((r) => (resolveDelete = r)));
+      renderBooks(store);
+      fireEvent.click(screen.getAllByLabelText('Book options')[0]);
+      fireEvent.click(screen.getByRole('button', { name: /Delete book/i }));
+      const confirm = screen.getAllByRole('button', { name: /Delete book/i });
+      fireEvent.click(confirm[confirm.length - 1]);
+      await waitFor(() => expect(deleteBookMock).toHaveBeenCalled());
+      store.dispatch(uiActions.openBook({ id: 'b1', status: 'complete' }));
+      resolveDelete();
+      await waitFor(() => expect(store.getState().library.books).toHaveLength(1));
+      expect(store.getState().ui.stage).toMatchObject({ kind: 'ready', bookId: 'b1' });
+    });
+
+    it('deleting the healthy row says so, and clears what the page held for it', async () => {
+      const store = await deleteRow('Renamed', [damaged, healthy], [damaged]);
+      expect(deleteBookMock.mock.calls).toEqual([['b1', false]]);
+      expect(store.getState().ui.previewRegen).toBeNull();
+      expect(store.getState().cast.characters).toHaveLength(0);
+    });
+
+    it('a damaged book on its own still clears what the page held under its id', async () => {
+      const store = await deleteRow('Book', [damaged], []);
+      expect(deleteBookMock.mock.calls).toEqual([['b1', true]]);
+      expect(store.getState().ui.previewRegen).toBeNull();
+      expect(store.getState().cast.characters).toHaveLength(0);
     });
   });
 

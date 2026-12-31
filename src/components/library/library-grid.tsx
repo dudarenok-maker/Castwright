@@ -38,7 +38,7 @@ import { selectPausedSnapshotForBook } from '../../store/library-slice';
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
 import { SAMPLE } from '../../lib/tour-steps';
 import { isNotAFailureHaltCode } from '../../lib/analysis-phase-state';
-import { STATUS_UI } from './library-status-ui';
+import { STATUS_UI, libraryRowKey } from './library-status-ui';
 import { EmptyLibrary, LibrarySkeleton } from './library-empty-states';
 import { SeriesMemoryChip } from '../series-memory/series-memory-chip';
 import { SeriesSparkline } from '../series-memory/series-sparkline';
@@ -124,7 +124,7 @@ export function LibraryGrid({
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                   {series.books.map((b) => (
                     <BookCard
-                      key={b.bookId}
+                      key={libraryRowKey(b)}
                       book={b}
                       active={b.bookId === activeBookId}
                       onOpen={() => onOpenBook(b)}

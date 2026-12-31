@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Deleting a damaged book no longer deletes a healthy one instead.** It could happen when you had renamed a book and then added another under its old name. If Castwright cannot tell which book you mean, it now deletes nothing and says so. (#7017)
 - **A change made just after merging two characters is no longer lost if the first try to save it fails.** Castwright tried again, then said the book had been changed elsewhere, though nothing else had changed it. (#6911)
 - **Designing a voice for the same new character in two books of a series at once now gives both books one voice.** Before, each book could end up with its own, or the second design could stop with an error. (#6897)
 - **You can now delete a voice from My voices.** If any character uses it, Castwright lists them with their books before anything is deleted. (#6857)

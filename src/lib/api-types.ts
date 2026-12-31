@@ -3290,6 +3290,11 @@ export interface paths {
          *     (404) instead of recreating the folder. Idempotent: a book that is
          *     already gone answers `204`. Refused with `409` (nothing deleted, except
          *     `book_partly_deleted`) while a long job holds the book.
+         *
+         *     Two library rows can have the same `bookId` (see
+         *     `LibraryBook.idFromFolder`). Send the row's `idFromFolder` so only that
+         *     row's folder is deleted; without it, a delete that could mean two books
+         *     is refused with `book_ambiguous`.
          */
         delete: operations["deleteBook"];
         options?: never;
@@ -5392,6 +5397,15 @@ export interface components {
         LibraryBook: {
             /** @description slug(author)__slug(series)__slug(title) */
             bookId: string;
+            /**
+             * @description #7017 — true when no `state.json` names this book's id (the file is
+             *     damaged or missing, or carries no id), so `bookId` was made from the
+             *     folder path. A healthy book that was renamed keeps the id of its old
+             *     path, so another row can have the same `bookId`. Pass it to
+             *     `DELETE /api/books/{bookId}`. Always sent by the server; optional here
+             *     only so existing fixtures need no change.
+             */
+            idFromFolder?: boolean;
             title: string;
             author: string;
             series: string;
@@ -15133,7 +15147,15 @@ export interface operations {
     };
     deleteBook: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description #7017 — the row's `LibraryBook.idFromFolder`: `1` deletes only the
+                 *     folder the id was made from, and leaves alone a healthy book with the
+                 *     same id and everything kept under that id; `0` deletes only the book
+                 *     whose `state.json` names the id.
+                 */
+                idFromFolder?: "0" | "1";
+            };
             header?: never;
             path: {
                 bookId: string;
@@ -15149,13 +15171,28 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description `idFromFolder` is neither `0` nor `1`; nothing was deleted */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
             /**
              * @description `code` is one of: `book_busy` (a long job holds the book; stop it or
              *     wait), `book_folder_in_use` (the folder is open in another program;
              *     close it and retry), `book_partly_deleted` (the book left the
              *     library but some files were left behind; delete the leftover folder
-             *     by hand), or `book_changed` (a book with no readable state gained one
-             *     while the delete waited; reload and retry).
+             *     by hand), `book_changed` (a book with no readable state gained one
+             *     while the delete waited, or the row asked for is gone and only the
+             *     other book with its id is left; reload and retry), or
+             *     `book_ambiguous` (more than one book answers to the id, and the
+             *     request does not say which, or cannot; `error` is a fixed, path-free
+             *     sentence).
              */
             409: {
                 headers: {
@@ -15165,7 +15202,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code: "book_busy" | "book_folder_in_use" | "book_partly_deleted" | "book_changed";
+                        code: "book_busy" | "book_folder_in_use" | "book_partly_deleted" | "book_changed" | "book_ambiguous";
                     };
                 };
             };
