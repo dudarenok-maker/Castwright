@@ -53,9 +53,9 @@ import {
 } from '../workspace/chapter-take.js';
 import { isGenerationActive } from './generation.js';
 import { TakeEntryRefusal, reconcileBookForEntry, reconcileSlugForEntry } from './take-entry-refusal.js';
-import { isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../workspace/file-lock.js';
+import { isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { hasPendingForChapter } from '../workspace/revisions-store.js';
-import { isClientAbort } from './send-file-abort.js';
+import { clearFileHeaders, isClientAbort } from './send-file-abort.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
 
 /** Disk shape mirror of `ChapterPeaksFile` in `server/src/tts/mp3.ts`.
@@ -376,7 +376,10 @@ function makeFileHandler(variant: AudioVariant = 'current', onlyExt?: string) {
           }: ${err.message}`,
           { status },
         );
-        if (!res.headersSent) res.status(status).end();
+        if (!res.headersSent) {
+          clearFileHeaders(res, status);
+          res.status(status).json({ message: requestFailureMessageFs(err, 'Could not send the audio file.') });
+        }
       },
     );
   };

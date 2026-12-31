@@ -26,3 +26,21 @@ export function isClientAbort(err: unknown, req: Request, res: Response): boolea
     req.socket?.destroyed === true
   );
 }
+
+/* `send` sets the file's headers before it opens the file, so a failed open
+   reaches the callback with them still on the response: ending it then promises
+   a Content-Length that never comes, and the client waits (#6918). Call before
+   answering. A 416 keeps Content-Range, which tells the player the file's size. */
+export function clearFileHeaders(res: Response, status: number): void {
+  for (const name of [
+    'Accept-Ranges',
+    'Cache-Control',
+    'Content-Disposition',
+    'Content-Length',
+    'Content-Type',
+    'ETag',
+    'Last-Modified',
+  ])
+    res.removeHeader(name);
+  if (status !== 416) res.removeHeader('Content-Range');
+}

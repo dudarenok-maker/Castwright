@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { companionRouter } from './companion.js';
+import { failOpen } from '../test-utils/fail-open.js';
 
 let app: Express;
 let tmpDir: string;
@@ -86,6 +87,25 @@ describe('GET /api/companion/apk sendFile callback (#5669)', () => {
       expect(res.status).toBe(500);
       expect(errSpy).toHaveBeenCalledTimes(1);
       expect(String(errSpy.mock.calls[0][0])).toContain('[companion] sendFile failed for');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe('GET /api/companion/apk when the APK cannot be opened (#6918)', () => {
+  it('answers a complete 500 without the path', async () => {
+    const apkPath = join(tmpDir, 'castwright-companion.apk');
+    writeFileSync(apkPath, Buffer.from('PK fake apk payload'));
+    process.env.COMPANION_APK_PATH = apkPath;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failOpen(apkPath);
+    try {
+      const res = await request(app).get('/api/companion/apk');
+      expect(res.status).toBe(500);
+      expect(res.headers['content-type']).toContain('application/json');
+      expect(res.headers['content-disposition']).toBeUndefined();
+      expect(res.body).toEqual({ error: 'Files could not be read or written right now. Try again.' });
     } finally {
       vi.restoreAllMocks();
     }

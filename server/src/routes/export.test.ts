@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { failOpen } from '../test-utils/fail-open.js';
 import { encodePcmToAudio } from '../tts/mp3.js';
 
 const ffmpegPresent = (() => {
@@ -976,6 +977,30 @@ describeIfFfmpeg('export download sendFile callback: client abort vs real failur
     expect(errSpy).toHaveBeenCalledTimes(1);
     expect(String(errSpy.mock.calls[0][0])).toContain('[export] sendFile failed for');
     expect(errSpy.mock.calls[0][1]).toEqual({ status: 404 });
+  }, 60_000);
+
+  it('a file that cannot be opened answers a complete 500 without the path (#6918)', async () => {
+    const exportId = await makeDoneExport();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const url = `/api/books/${bookId}/exports/${exportId}/download`;
+    let artifact = '';
+    const sendFile = express.response.sendFile;
+    vi.spyOn(express.response, 'sendFile').mockImplementation(function (
+      this: express.Response,
+      p: string,
+      o: object,
+      cb: (e?: Error) => void,
+    ) {
+      artifact = p;
+      failOpen(p);
+      return sendFile.call(this, p, o, cb);
+    } as never);
+    const dl = await request(app).get(url);
+    expect(artifact).not.toBe('');
+    expect(dl.status).toBe(500);
+    expect(dl.headers['content-type']).toContain('application/json');
+    expect(dl.headers['content-disposition']).toBeUndefined();
+    expect(dl.body).toEqual({ error: 'Files could not be read or written right now. Try again.' });
   }, 60_000);
 });
 

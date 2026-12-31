@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { failOpen } from '../test-utils/fail-open.js';
 
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
@@ -271,6 +272,33 @@ describe('GET /share/:slug sendFile callback (#5669)', () => {
       expect(res.status).toBe(500);
       expect(errSpy).toHaveBeenCalledTimes(1);
       expect(String(errSpy.mock.calls[0][0])).toContain('[share] sendFile failed for');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe('GET /share/:slug when the M4B cannot be opened (#6918)', () => {
+  it('answers a complete 500 without the path', async () => {
+    seedM4bExport();
+    const { slug } = (await request(app).post(`/api/books/${bookId}/share`)).body;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sendFile = express.response.sendFile;
+    vi.spyOn(express.response, 'sendFile').mockImplementation(function (
+      this: express.Response,
+      p: string,
+      o: object,
+      cb: (e?: Error) => void,
+    ) {
+      failOpen(p);
+      return sendFile.call(this, p, o, cb);
+    } as never);
+    try {
+      const res = await request(app).get(`/share/${slug}`);
+      expect(res.status).toBe(500);
+      expect(res.headers['content-type']).toContain('application/json');
+      expect(res.headers['content-disposition']).toBeUndefined();
+      expect(res.body).toEqual({ error: 'Files could not be read or written right now. Try again.' });
     } finally {
       vi.restoreAllMocks();
     }

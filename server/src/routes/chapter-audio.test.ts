@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { failOpen } from '../test-utils/fail-open.js';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -1141,6 +1142,25 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
     expect(res.status).toBe(500);
     expect(String(errSpy.mock.calls[0][0])).toContain('sendFile failed');
     expect(errSpy.mock.calls[0][1]).toEqual({ status: 500 });
+  });
+
+  it('a file that cannot be opened answers a complete 500 without the path (#6918)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failOpen(join(audioRoot, `${SLUG}.mp3`));
+    const res = await request(app).get(`/api/books/${bookId}/chapters/1/audio.mp3`);
+    expect(res.status).toBe(500);
+    expect(res.headers['content-type']).toContain('application/json');
+    expect(res.headers['accept-ranges']).toBeUndefined();
+    expect(res.body).toEqual({ message: 'Files could not be read or written right now. Try again.' });
+  });
+
+  it('an unsatisfiable Range still answers 416 with the file size', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await request(app)
+      .get(`/api/books/${bookId}/chapters/1/audio.mp3`)
+      .set('Range', 'bytes=99999999-');
+    expect(res.status).toBe(416);
+    expect(res.headers['content-range']).toMatch(/^bytes \*\/\d+$/);
   });
 
   it('a real mid-stream socket error (EPIPE) is not logged at error level (#5669)', async () => {
