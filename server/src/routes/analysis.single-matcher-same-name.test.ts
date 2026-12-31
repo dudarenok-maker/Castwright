@@ -643,24 +643,36 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       expect(entries(b).map((e) => e[1])).toEqual(['male', second]);
     });
 
+    it.each(['pell-a', 'pell-b'])('after a complete analysis, one name: a `neutral` the user set on %s stays when the two are joined', async (id) => {
+      const b = await analysed(rows('male', 'female'));
+      await edit(b, id, { gender: 'neutral' });
+      await runSubsetRetry(b, rows('male', 'male'));
+      expect(entries(b)).toEqual([[id, 'neutral', 9]]);
+    });
+
+    /* "Pell" and "Pell Arden" can be two people, whom one analysis joins by mistake. */
     it.each([
-      ['first', 'pell-a', 'male'],
-      ['second', 'pell-b', 'male'],
-    ])('after a complete analysis, the gender the user set on the %s entry stays', async (_label, id, gender) => {
-      const b = await analysed(rows('neutral', 'female', true));
+      ['pell-b', 'female', 'male', 'neutral', ['male', 'female']],
+      ['pell-a', 'male', 'neutral', 'female', ['male', 'female']],
+      ['pell-b', 'male', 'neutral', 'female', ['neutral', 'male']],
+    ])('a short and a full name: a gender the user set on %s (%s) stays on that entry', async (id, gender, first, second, expected) => {
+      const b = await analysed(rows(first, second, true));
       await edit(b, id, { gender });
       await runSubsetRetry(b, rows('male', 'male', true));
-      expect(entries(b)[0]).toEqual(['pell-a', 'male', 9]);
-      expect(entries(b)[1][1]).toBe('male');
+      expect(entries(b)).toEqual([['pell-a', expected[0], 9], ['pell-b', expected[1], 0]]);
+      for (let i = 0; i < 2; i++) {
+        await runSubsetRetry(b, rows(first, second, true));
+        expect(entries(b)).toEqual([['pell-a', expected[0], 5], ['pell-b', expected[1], 4]]);
+      }
     });
 
     it.each([
       ['a new colour', { color: 'magenta' }, 'male'],
       ['another gender', { gender: 'female' }, 'female'],
     ])('a failed chapter, the second entry gets %s, and the Retry calls it male', async (_label, change, gender) => {
-      const b = await analysed(rows('male', 'neutral', true), true);
+      const b = await analysed(rows('male', 'neutral'), true);
       await edit(b, 'pell-b', change);
-      await runSubsetRetry(b, rows('male', 'male', true));
+      await runSubsetRetry(b, rows('male', 'male'));
       expect(entries(b)[0]).toEqual(['pell-a', gender, 9]);
     });
 
@@ -675,15 +687,17 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       expect(entries(b).map((e) => e.slice(0, 2))).toEqual([['pell-b', 'neutral']]);
     });
 
-    it('a gender the app filled in itself, by a merge or the clean-up, is not a correction', async () => {
-      const b = await analysed(rows('neutral', 'female', true));
-      const cast = readCast(b.bookDir).map((c) => c);
-      expect((await putCast(mkApp(), b.bookId, [...cast, { ...cast[1], id: 'pell-c', name: 'Other', gender: 'male' }])).status).toBe(200);
+    it('a gender the app filled in itself, by a merge, is not a correction', async () => {
+      const b = await analysed(rows('male', 'male'), true);
+      await edit(b, 'pell-a', { gender: 'neutral' });
+      await edit(b, 'pell-b', { color: 'magenta' });
+      const cast = readCast(b.bookDir);
+      expect((await putCast(mkApp(), b.bookId, [...cast, { ...cast[1], id: 'pell-c', name: 'Other', gender: 'female' }])).status).toBe(200);
       const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge`).send({ sourceId: 'pell-c', targetId: 'pell-a' });
       expect(res.status).toBe(200);
-      expect(entries(b).map((e) => e.slice(0, 2))).toEqual([['pell-a', 'male'], ['pell-b', 'female']]);
-      await runSubsetRetry(b, rows('male', 'male', true));
-      expect(entries(b).map((e) => e.slice(0, 2))).toEqual([['pell-a', 'male'], ['pell-b', 'female']]);
+      expect(entries(b).map((e) => e.slice(0, 2))).toEqual([['pell-a', 'female'], ['pell-b', 'male']]);
+      await runSubsetRetry(b, rows('male', 'male'));
+      expect(entries(b).map((e) => e.slice(0, 2))).toEqual([['pell-a', 'female'], ['pell-b', 'male']]);
     });
   });
 

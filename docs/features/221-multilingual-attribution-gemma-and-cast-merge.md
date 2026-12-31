@@ -254,7 +254,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   same `giveSeriesVoice` rule. A refusal on any unlinked row of the group stops it.
 > - A gender the user corrected on either row goes to the row that has the lines, and to the other
 >   one if that stays on disk, so the next clean-up can join the two. Two different corrections leave
->   both rows as they are. Corrected means: the gender on disk is not the one the app last wrote,
+>   both rows as they are. Only between rows of one name (`normaliseNameKey`): a short and a full name
+>   that an analysis joined may be two people, and no clean-up joins those rows. Corrected means: the gender on disk is not the one the app last wrote,
 >   which the row's ledger entry records (`LedgerEntry.gender`, `genderCorrected`). What the analyzer
 >   says now does not count, because it can change by itself. A row without that record (no run added
 >   it, or an older version did) is not corrected.
@@ -264,8 +265,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > This includes a link to an id that an earlier book has since merged away. The heal reads the links
 > too (#6889): rows linked to different earlier entries stay apart, and the heal adds the suggestion
 > when none is open and the pair is not answered. If the suggestions cannot be read, nothing is
-> merged and nothing is written to them. The question points at the row with a link or a voice, then
-> at the better voice, then at the one with more lines.
+> merged and nothing is written to them. The question points at the row with a designed voice, then at
+> one with a link or a `voiceId`, then at the better voice, then at the one with more lines.
 > Known limit: while that question is open, an analysis that finds both again under new ids adds two
 > more entries with questions (2, 4, 6 entries with 1, 6, 15 questions). Merging the pair stops it.
 > Dismissing the question does not.

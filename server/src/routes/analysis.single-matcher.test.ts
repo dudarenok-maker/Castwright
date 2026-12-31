@@ -607,7 +607,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
         expect(row(b, 'the-jogger')).toMatchObject({ name: 'Jim the Jogger' });
         expect(editLines(b)).toEqual({ anna: 5, 'the-jogger': 4 });
         expect(linesById(b.bookDir)).toMatchObject({ anna: 5, 'the-jogger': 4, narrator: 0 });
-        expect(readCache(b.manuscriptId)?.addedRows?.['the-jogger']).toEqual({ state: 'added-once' });
+        expect(readCache(b.manuscriptId)?.addedRows?.['the-jogger']).toEqual({ state: 'added-once', gender: 'male' });
         expect(history(b).supersededBy).toEqual({});
       });
     }
@@ -900,7 +900,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     for (const s of rerouted) expect(s.priorCharacterId).toBe('boris');
     expect(linesById(b.bookDir)).toMatchObject({ anna: 5, narrator: 4 });
     /* A user delete sticks: the row is known as added-once, never re-added. */
-    expect(readCache(b.manuscriptId)!.addedRows?.boris).toEqual({ state: 'added-once' });
+    expect(readCache(b.manuscriptId)!.addedRows?.boris).toEqual({ state: 'added-once', gender: 'male' });
     expect(history(b).supersededBy).toEqual({});
     expect(readSuggestions(b.bookDir)).toEqual([]);
   });
@@ -1568,7 +1568,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       await reattribute(b);
       expect(done(await go(b, FRESH, { seedCache: false }))).toBe(true);
       expect(editLines(b)).toEqual({ anna: 5, 'unknown-male': 4 });
-      expect(readCache(b.manuscriptId)?.addedRows?.['unknown-male']).toEqual({ state: 'added-once' });
+      expect(readCache(b.manuscriptId)?.addedRows?.['unknown-male']).toEqual({ state: 'added-once', gender: 'male' });
       await deleteRow(b, 'unknown-male');
       await reattribute(b);
       const events = await go(b, FRESH, { seedCache: false });
@@ -1746,7 +1746,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
         expect(ids(readCast(b.bookDir)).sort(), label).toEqual(['anna', 'lord-vane', 'narrator', 'unknown-male']);
         expect(editLines(b), label).toEqual(edits);
         expect(linesById(b.bookDir), label).toMatchObject({ ...edits, narrator: 0 });
-        expect(entryOf(b, 'unknown-male'), label).toEqual({ state: 'added-once' });
+        expect(entryOf(b, 'unknown-male'), label).toEqual({ state: 'added-once', gender: 'male' });
         expectTargetUntouched(b, afterMerge, label);
         expectBucketRecord(b, label, true);
       };
@@ -1813,7 +1813,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       const first = phase1Script((ch) => (ch === 1 ? ['anna', 'boris', 'greta'] : ['anna']));
       expect(done(await run(b.manuscriptId, b.bookDir, 'main', FRESH, { phase1: first }))).toBe(true);
       expect(editLines(b)).toMatchObject({ 'unknown-male': 1, 'unknown-female': 1 });
-      expect(entryOf(b, 'unknown-male')).toEqual({ state: 'added-once' });
+      expect(entryOf(b, 'unknown-male')).toEqual({ state: 'added-once', gender: 'male' });
 
       /* This run hears Anna and Greta only (Greta, one line in the first chapter, is the guard's
          candidate): Boris has no line and is dropped, so nothing re-adds the male bucket after
@@ -1851,7 +1851,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     const jogger = fr('the-jogger', 'The Jogger', { role: 'minor', gender: 'male', evidence: [{ quote: 'The Jogger waved' }] });
     const FRESH = { roster: [NARR, fr('anna', 'Anna'), jogger], speakerId: two('anna', 'the-jogger') };
     expect(done(await run(b.manuscriptId, b.bookDir, 'main', FRESH))).toBe(true);
-    expect(entryOf(b, 'unknown-male')).toEqual({ state: 'added-once' });
+    expect(entryOf(b, 'unknown-male')).toEqual({ state: 'added-once', gender: 'male' });
     castIoSpy.mapOutcome = async (o) => {
       const out = o as { characters: Row[]; ledger: Record<string, unknown> };
       const bucket = out.characters.find((c) => c.id === 'unknown-male')!;
@@ -1915,7 +1915,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     expect(errCode(events)).toBeUndefined();
     expect(done(events)).toBe(true);
     expect(editLines(b)).toEqual({ anna: 5, 'unknown-male': 4 });
-    expect(entryOf(b, 'unknown-male')).toEqual({ state: 'added-once' });
+    expect(entryOf(b, 'unknown-male')).toEqual({ state: 'added-once', gender: 'male' });
     /* Run 3: the bucket is still the run's own row, so its lines stay on it. */
     expect(done(await go(b, FRESH, { seedCache: false }))).toBe(true);
     expect(ids(readCast(b.bookDir))).toContain('unknown-male');
@@ -1931,14 +1931,14 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     const boris = fr('boris', 'Boris Vane', { role: 'minor', gender: 'male' });
     const BORIS_TOO = { roster: [NARR, fr('anna', 'Anna'), boris], speakerId: two('anna', 'boris') };
     expect(done(await run(b.manuscriptId, b.bookDir, 'main', BORIS_TOO))).toBe(true);
-    expect(entryOf(b, 'boris')).toEqual({ state: 'added-once' });
+    expect(entryOf(b, 'boris')).toEqual({ state: 'added-once', gender: 'male' });
     /* The next run, on the cache the main run left (a subset Retry; the main job's re-run of a
        finished cache replays it). */
     const events = await go(b, BORIS_TOO, { seedCache: false });
     expect(errCode(events)).toBeUndefined();
     expect(done(events)).toBe(true);
     expect(ids(readCast(b.bookDir)).sort()).toEqual(['anna', 'boris', 'narrator']);
-    expect(entryOf(b, 'boris')).toEqual({ state: 'added-once' });
+    expect(entryOf(b, 'boris')).toEqual({ state: 'added-once', gender: 'male' });
     expect(editLines(b)).toEqual({ anna: 5, boris: 4 });
     expect(linesById(b.bookDir)).toMatchObject({ anna: 5, boris: 4, narrator: 0 });
     /* M6: a further run whose roster still names boris but gives him no line - fold-drop
@@ -1953,7 +1953,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     expect(done(silent)).toBe(true);
     expect(editLines(b)).toEqual({ anna: 3 });
     expect(ids(readCast(b.bookDir)).sort()).toEqual(['anna', 'boris', 'narrator']);
-    expect(entryOf(b, 'boris')).toEqual({ state: 'added-once' });
+    expect(entryOf(b, 'boris')).toEqual({ state: 'added-once', gender: 'male' });
     expect(history(b).supersededBy).toEqual({});
     expect(readSuggestions(b.bookDir)).toEqual([]);
   });
@@ -2085,7 +2085,7 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       expect(gone).toMatch(/^boris-r/);
       /* The delete sticks: the row is gone and known as added-once, never re-added. */
       expect(ids(readCast(b.bookDir))).not.toContain(gone);
-      expect(readCache(b.manuscriptId)!.addedRows?.[gone]).toEqual({ state: 'added-once' });
+      expect(readCache(b.manuscriptId)!.addedRows?.[gone]).toEqual({ state: 'added-once', gender: 'male' });
       /* Rule 9: the degraded history cannot tell the delete from a merge, so its lines stay on its
          id (unresolved, not rerouted); the narrator speaks none. */
       expect(editLines(b)).toEqual({ [gone]: 3, [PRIOR_ID]: 6 });

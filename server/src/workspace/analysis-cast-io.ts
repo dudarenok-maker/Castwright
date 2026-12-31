@@ -674,7 +674,7 @@ export async function persistPlannedCast(a: {
   driftRefused: boolean;
   mainLedger?: RunAddedLedger;
   /** #6889 - the analyzer rows before the dedup (see `overlayPlanOntoCast`). */
-  analysed?: ReadonlyArray<{ id: string; gender?: unknown; into: string }>;
+  analysed?: ReadonlyArray<{ id: string; into: string }>;
 }): Promise<PersistOutcome> {
   const fence = currentRunEpochFence(); // #3437: captured synchronously, before the lock
   return withCastLock(a.bookDir, async () => {

@@ -5,6 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
+import { normaliseNameKey } from '../util/safe-id.js';
 import { isDefaultNarratorName } from '../tts/language-registry.js';
 import {
   SERIES_VOICE_FIELDS,
@@ -485,8 +486,12 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     }
     /* #6889 - the user corrected the gender of one of the merged rows: the entry that has the lines
        takes it, and so does every other of these rows that stays on disk, so the next run start can
-       join them. Two different corrections are two people: nothing changes. */
-    const onDisk = members.flatMap((x) => currentById.get(x.id) ?? []);
+       join them. Only rows of one name: a short and a full name may be two people. Two different
+       corrections are two people as well: nothing changes. */
+    const nameKey = normaliseNameKey(cur.name as string);
+    const onDisk = members
+      .flatMap((x) => currentById.get(x.id) ?? [])
+      .filter((r) => normaliseNameKey(r.name as string) === nameKey);
     const corrected = new Set(onDisk.filter((r) => genderCorrected(input.ledger[r.id] ?? input.otherLedger?.[r.id], r)).map((r) => r.gender));
     if (corrected.size === 1 && !isNarratorId(target) && !ids.some(input.hasAudio)) {
       const [gender] = corrected;

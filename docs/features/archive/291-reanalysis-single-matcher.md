@@ -614,7 +614,7 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
     have been edited, when a run added it and it holds no picked voice and no "Don't reuse" or
     "not the same person" mark for that entry (an engine, a lock or a persona the user set stays,
     #6889); the namesake row must be untouched or still hold the same link and voice on disk. A
-    gender the user corrected (it differs from the ledger's `gender`) on one of the merged rows also reaches the row with the lines, while
+    gender the user corrected (it differs from the ledger's `gender`) on one of the merged rows of one name also reaches the row with the lines, while
     there is no audio (#6889). No voice field is filled from a link the row does not end up with. Two rows
     that collapse into one keep the known gender too. Never the narrator.
   - At persist, `lines` / `scenes` are then recounted from the final sentences for every row,

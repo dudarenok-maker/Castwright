@@ -262,7 +262,8 @@ export function dedupePriorCastByName<T extends CastRecord>(
     const byVoice = priorVoiceRank(a) - priorVoiceRank(b);
     return byVoice > 0 || (byVoice === 0 && linesOf(a) > linesOf(b));
   };
-  const hasVoice = (c: CastRecord): boolean => Boolean(c.matchedFrom || c.voiceId || hasBespokeVoice(c));
+  /* A designed voice, then only a link or a voiceId, then nothing. */
+  const voiceOf = (c: CastRecord): number => (hasBespokeVoice(c) ? 2 : c.matchedFrom || c.voiceId ? 1 : 0);
   const collapsible: T[][] = [];
   for (const named of groups.values()) {
     if (named.length < 2 || groupHoldsBothGenders(named)) continue;
@@ -276,9 +277,9 @@ export function dedupePriorCastByName<T extends CastRecord>(
           groupHasDismissal(pair, dismissed)
         )
           continue;
-        /* An accepted merge keeps the target's voice, so the one without a voice is the source,
+        /* An accepted merge keeps the target's voice, so the one with less of a voice is the source,
            also when a profile save made it `tuned`. */
-        const later = hasVoice(x) === hasVoice(y) ? outranks(y, x) : hasVoice(y);
+        const later = voiceOf(x) === voiceOf(y) ? outranks(y, x) : voiceOf(y) > voiceOf(x);
         const [source, target] = later ? [x, y] : [y, x];
         questions.push({
           sourceId: source.id,

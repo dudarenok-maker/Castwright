@@ -902,7 +902,7 @@ describe('#4031 main job: resume', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
     const WITH_BORIS = { roster: [...FRESH.roster, boris], speakerId: ['boris', PRIOR_ID] };
     const straight = seed(PRIORS(), undefined, BODY18);
     expect(done(await run(straight.manuscriptId, straight.bookDir, 'subset', WITH_BORIS))).toBe(true);
-    expect(readCache(straight.manuscriptId)?.addedRows?.boris).toEqual({ state: 'added-once' });
+    expect(readCache(straight.manuscriptId)?.addedRows?.boris).toEqual({ state: 'added-once', gender: 'male' });
     const b = seed(PRIORS(), undefined, BODY18);
     expect(done(await stoppedThenResumedSubset(b, WITH_BORIS))).toBe(true);
     expect(readCache(b.manuscriptId)?.addedRows?.boris).toEqual(readCache(straight.manuscriptId)?.addedRows?.boris);
@@ -943,7 +943,7 @@ describe('#4031 main job: resume', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
     expect(done(await run(b.manuscriptId, b.bookDir, 'main', FRESH))).toBe(true);
     /* Rule 11's fingerprint compare: the user's edit makes the row theirs. */
     expect(readCast(b.bookDir).find((c) => c.id === 'the-jogger')).toMatchObject({ name: 'The Morning Jogger' });
-    expect(readCache(b.manuscriptId)?.addedRows?.['the-jogger']).toEqual({ state: 'added-once' });
+    expect(readCache(b.manuscriptId)?.addedRows?.['the-jogger']).toEqual({ state: 'added-once', gender: 'male' });
     expect(linesById(b.bookDir)).toMatchObject(endState(b).edits);
     expect((readHistory(b.bookDir) as { supersededBy: Record<string, string> }).supersededBy).toEqual({ [FRESH_ID]: PRIOR_ID });
     expect(readSuggestions(b.bookDir)).toEqual([]);
@@ -963,7 +963,7 @@ describe('#4031 main job: resume', { timeout: LOADED_BOX_TIMEOUT_MS }, () => {
     /* The resumed snapshot knew the row was the run's own: no re-mint, no duplicate. The
        completed persist then dropped it (un-edited, fold-dropped: rule 11), so its ledger entry
        is gone, and the one row it added and wrote (the fold's bucket) is kept as added-once (R4). */
-    expect(readCache(b.manuscriptId)?.addedRows).toEqual({ 'unknown-male': { state: 'added-once' } });
+    expect(readCache(b.manuscriptId)?.addedRows).toEqual({ 'unknown-male': { state: 'added-once', gender: 'male' } });
     expect(JSON.stringify(readCast(b.bookDir))).not.toContain('the-jogger-n');
     expect(shape(b)).toEqual(shape(straight));
     expect(ids(readCast(b.bookDir))).not.toContain('the-jogger');
@@ -1667,7 +1667,7 @@ describe('#4031 main job: the planned persist (Task 20)', { timeout: LOADED_BOX_
     const cache = readCache(b.manuscriptId)!;
     expect(cache.runAddedPairs).toBeUndefined();
     expect(Object.values(cache.addedRows ?? {}).filter((e) => e.state === 'run-owned')).toEqual([]);
-    expect(cache.addedRows?.[FRESH_ID]).toEqual({ state: 'added-once' });
+    expect(cache.addedRows?.[FRESH_ID]).toEqual({ state: 'added-once', gender: 'female' });
     /* A non-fresh re-run over the completed cache knows the row as the run's own: no -n1. */
     const second = await run(b.manuscriptId, b.bookDir, 'main', two);
     expect(second.some((e) => e.kind === 'result')).toBe(true);
