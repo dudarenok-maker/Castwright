@@ -46,6 +46,9 @@ export interface TagGrammar {
   /** The particle between a first name and a surname belongs to the name where the two
       are a cast name without it (`Karl von Weber` for `Karl Weber`). */
   particleInSurname?: boolean;
+  /** Forms of address that make the particle behind the next name part of that name
+      (`don Ramiro de Quiroga`). */
+  addressForms?: readonly string[];
 }
 
 // Curated, inclusion-biased (a missing verb silently drops a real speaker; an
@@ -119,7 +122,9 @@ const ES_DESCRIBING_WORDS = [
   'bribona', 'ingenuo', 'ingenua', 'infeliz', 'necio', 'necia',
   'idiota', 'imbécil', 'bruto', 'bruta', 'loco', 'loca', 'listo', 'lista', 'pobrecito', 'pobrecita',
   'señor', 'señora', 'señorita', 'don', 'doña', 'sr', 'sra',
+  'granuja', 'marqués', 'marquesa', 'conde', 'condesa', 'duque', 'duquesa',
 ] as const;
+const ES_ADDRESS_FORMS = ['don', 'doña', 'señor', 'señora', 'señorita', 'sr', 'sra'] as const;
 // `al` and `del` carry the article; they are also words for "to" and are read as such next.
 const ES_ARTICLES = ['el', 'la', 'los', 'las', 'un', 'una', 'al', 'del'] as const;
 const DE_ADDRESSEE_WORDS = [
@@ -132,7 +137,7 @@ const DE_BETWEEN_WORDS = [
   'alten', 'alte', 'jungen', 'junge', 'kleinen', 'kleine', 'armen', 'arme', 'guten', 'gute',
   'lieben', 'liebe',
 ] as const;
-const DE_DESCRIBING_WORDS = ['Schelm', 'Schurke', 'Lump', 'Narr'] as const;
+const DE_DESCRIBING_WORDS = ['Schelm', 'Schurke', 'Lump', 'Narr', 'Kerl'] as const;
 const DE_ARTICLES = [
   'der', 'die', 'das', 'den', 'dem', 'des', 'dieser', 'diese', 'dieses', 'diesen', 'diesem',
   'ein', 'eine', 'einen', 'einem', 'einer', 'eines',
@@ -159,7 +164,7 @@ const UNI_NAME = "\\p{Lu}(?:[\\p{L}’']|-(?=\\p{L}))+";
    scanning for CJK languages. */
 const TAG_GRAMMARS: Record<string, TagGrammar> = {
   en: { verbs: DIALOGUE_VERBS, orders: ['name-verb'], nameCapture: EN_NAME, flipStrategy: 'preceding' },
-  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS, addresseeWords: ES_ADDRESSEE_WORDS, betweenWords: ES_BETWEEN_WORDS, nameParticle: 'de', particleWithArticle: 'del', describingWords: ES_DESCRIBING_WORDS, articles: ES_ARTICLES },
+  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS, addresseeWords: ES_ADDRESSEE_WORDS, betweenWords: ES_BETWEEN_WORDS, nameParticle: 'de', particleWithArticle: 'del', particleInSurname: true, addressForms: ES_ADDRESS_FORMS, describingWords: ES_DESCRIBING_WORDS, articles: ES_ARTICLES },
   ru: { verbs: RU_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: RU_STOPWORDS },
   fr: { verbs: FR_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: FR_STOPWORDS, addresseeWords: FR_ADDRESSEE_WORDS, betweenWords: FR_BETWEEN_WORDS },
   de: { verbs: DE_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: DE_STOPWORDS, titles: [...DE_TITLES, 'Herrn'], addresseeWords: DE_ADDRESSEE_WORDS, betweenWords: DE_BETWEEN_WORDS, nameParticle: 'von', particleAfterTitleOrVerb: true, particleInSurname: true, describingWords: DE_DESCRIBING_WORDS, articles: DE_ARTICLES },
@@ -228,9 +233,10 @@ export interface SpeakerTag {
       that person's name. `name` is the speaker only if it is another character;
       otherwise it is the second word of the same name. */
   behind?: string;
-  /** Set with `behind`, for name then verb, where the word for "to" stands inside a phrase
-      (`Al llegar a Madrid Diego dijo`): if that person is nobody in the cast, `name` is the speaker. */
-  inPhrase?: boolean;
+  /** Set with `behind`, for name then verb, where `name` is the speaker if `behind` is nobody
+      in the cast: the word for "to" stands inside a phrase (`Al llegar a Madrid Diego dijo`), or
+      it opens the clause before a place and `name` starts a cast name (`A Toledo Lope dijo`). */
+  overStranger?: boolean;
 }
 
 /* If the name at `index` stands behind a word for "to": `head` is the first name behind that
@@ -286,6 +292,14 @@ function addresseeAt(
         before = rest.slice(0, priorMatch.index);
         continue;
       }
+      // `don Ramiro de Quiroga`: the particle is in the name, whatever the cast holds.
+      if (priorMatch && !priorMatch[2] && /^\p{Lu}/u.test(priorMatch[1])) {
+        const form = lastWord.exec(rest.slice(0, priorMatch.index));
+        if (form && has(g.addressForms, form[1])) {
+          before = rest.slice(0, form.index);
+          continue;
+        }
+      }
       const inName = !!prior && (has(g.titles, prior) || has(g.verbs, prior));
       return g.particleAfterTitleOrVerb && inName ? null : spokenTo(m.index);
     }
@@ -308,6 +322,9 @@ export function* speakerTags(
   castNames: readonly string[] = [],
 ): Generator<SpeakerTag> {
   const all = new RegExp(orderRe.source, orderRe.flags.includes('g') ? orderRe.flags : `${orderRe.flags}g`);
+  // A whole cast name or alias, or its first word.
+  const startsCastName = (name: string) =>
+    castNames.some((c) => `${c.toLowerCase()} `.startsWith(`${name.toLowerCase()} `));
   for (const m of text.matchAll(all)) {
     const name = m[1];
     const start = m.index;
@@ -321,7 +338,8 @@ export function* speakerTags(
     const { head } = spoken;
     const nameThenVerb = at + name.length !== end;
     if (head !== name) {
-      yield { name, start, end, behind: head, inPhrase: nameThenVerb && spoken.inPhrase };
+      const overStranger = nameThenVerb && (spoken.inPhrase || startsCastName(name));
+      yield { name, start, end, behind: head, overStranger };
     }
     if (!nameThenVerb) {
       // verb, then name: further capitalised words

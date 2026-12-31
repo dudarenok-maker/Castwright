@@ -253,3 +253,75 @@ describe('a describing word added to the lists', () => {
     expect(lineAfter('de', tag, phrased)).toBe('narrator');
   });
 });
+
+describe('Spanish: de inside a surname is not a word for "to"', () => {
+  const full = [
+    { id: 'quiroga', name: 'Ramiro Quiroga' },
+    { id: 'salvat', name: 'Inés Salvat' },
+    { id: 'beltran', name: 'Nora Beltrán' },
+  ];
+  const surnameOnly = [{ id: 'quiroga', name: 'Quiroga' }];
+
+  it.each([
+    ['Don Ramiro de Quiroga dijo:', 'quiroga'],
+    ['Inés de Salvat preguntó:', 'salvat'],
+    ['Doña Nora de Beltrán respondió:', 'beltran'],
+  ])('%s', (tag, id) => {
+    expect(lineAfter('es', tag, full)).toBe(id);
+  });
+
+  it('steps over a form of address when the cast holds only the surname', () => {
+    expect(lineAfter('es', 'Don Ramiro de Quiroga dijo:', surnameOnly)).toBe('quiroga');
+  });
+
+  it.each(['dijo a Ramiro de Quiroga:', 'El padre de Quiroga dijo:', 'dijo a don Ramiro de Quiroga:'])('%s', (tag) => {
+    expect(lineAfter('es', tag, full)).toBe('narrator');
+    expect(lineAfter('es', tag, surnameOnly)).toBe('narrator');
+  });
+});
+
+describe('a place behind the word for "to" that opens the clause does not hide the speaker', () => {
+  const roster = [
+    { id: 'lope', name: 'Lope' },
+    { id: 'iker', name: 'Iker Zubiri' },
+    { id: 'remy', name: 'Rémy' },
+    { id: 'salas', name: 'Bruno Salas' },
+    { id: 'vera', name: 'Vera Holm' },
+    { id: 'anton', name: 'Anton' },
+  ];
+
+  it.each([
+    ['es', 'A Toledo Lope dijo:', 'lope'],
+    ['es', 'De Madrid Iker contestó:', 'iker'],
+    ['fr', 'À Paris Rémy dit:', 'remy'],
+    ['es', 'A Elena Salas dijo:', 'narrator'],
+    ['es', 'A Vera Holm dijo:', 'narrator'],
+    ['de', 'Zu Vera sagte Anton:', 'anton'],
+  ])('%s: %s', (language, tag, id) => {
+    expect(lineAfter(language, tag, roster)).toBe(id);
+  });
+
+  it('reaches the fold and the attribution check, and adds no unknown name', () => {
+    const body = '—No. A Toledo Lope dijo:';
+    const sentences = [{ id: 1, chapterId: 1, characterId: 'narrator', text: body }];
+    expect([...taggedSpeakerIds(sentences, roster, 'es')]).toEqual(['lope']);
+    expect(validateAttributionCoverage(body, roster, [], undefined, 'es').halfStateSpeakers.map((s) => s.id)).toEqual(['lope']);
+    expect(validateRosterCoverage(body, [], undefined, 'es').missingSpeakers).toEqual([]);
+  });
+});
+
+describe('titles and describing words added to the lists', () => {
+  const roster = [
+    { id: 'julio', name: 'Julio' },
+    { id: 'quiroga', name: 'Quiroga' },
+    { id: 'ottmar', name: 'Ottmar' },
+  ];
+
+  it.each([
+    ['es', 'El granuja de Julio dijo:', 'julio'],
+    ['es', 'El marqués de Quiroga exclamó:', 'quiroga'],
+    ['de', 'Dieser Kerl von Ottmar rief:', 'ottmar'],
+  ])('%s: %s', (language, tag, id) => {
+    expect(lineAfter(language, tag, roster)).toBe(id);
+  });
+});

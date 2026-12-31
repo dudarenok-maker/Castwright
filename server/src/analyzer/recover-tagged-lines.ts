@@ -114,7 +114,7 @@ function firstSpeakerTag(
     if (tag.behind === undefined) return tag;
     const spokenTo = idOf(tag.behind);
     const id = idOf(tag.name);
-    if (id && id !== spokenTo && (spokenTo || tag.inPhrase)) return tag;
+    if (id && id !== spokenTo && (spokenTo || tag.overStranger)) return tag;
   }
   return null;
 }

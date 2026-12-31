@@ -425,7 +425,7 @@ export function validateAttributionCoverage(
       if (tag.behind !== undefined) {
         const spokenTo = tokenToId.get(tag.behind.toLowerCase());
         const id = tokenToId.get(tag.name.toLowerCase());
-        if (!id || id === spokenTo || (!spokenTo && !tag.inPhrase)) continue;
+        if (!id || id === spokenTo || (!spokenTo && !tag.overStranger)) continue;
       }
       const nameIdx = body.lastIndexOf(tag.name, tag.end - tag.name.length);
       if (seenSpans.has(nameIdx)) continue;
