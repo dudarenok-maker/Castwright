@@ -277,7 +277,7 @@ describe('assignPresetFlow (#6259)', () => {
   it('raises the stale notice for rendered chapters, and not when nothing changes', async () => {
     const store = makeStore(bob);
     await run(store);
-    expect(stale(store)).toEqual({ characterId: 'bob', characterName: 'Bob', chapterIds: [1] });
+    expect(stale(store)).toEqual({ characterId: 'bob', characterName: 'Bob', chapterIds: [1], bookId: 'b1' });
 
     store.dispatch(uiSlice.actions.clearStaleAudio());
     await run(store);

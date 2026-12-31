@@ -118,6 +118,21 @@ describe('"Don\'t reuse" then a later cast save (#4067)', () => {
     expect(sent.overrideTtsVoices?.qwen?.name).toBe('qwen-u_fresh');
   });
 
+  it('the emotions that moved with the row stay, and are saved (#6867)', async () => {
+    const store = makeStore([
+      row({
+        voiceUuid: 'u_shared',
+        overrideTtsVoices: { qwen: { name: 'qwen-u_shared', variants: { angry: { name: 'qwen-u_shared__angry' } } } },
+      }),
+    ]);
+    const qwen = { name: 'qwen-u_fresh', variants: { angry: { name: 'qwen-u_fresh__angry' } } };
+    const sent = await declineThenEdit(store, 'u_fresh', true, [
+      { id: 'wren', ttsEngine: null, voiceUuid: 'u_fresh', overrideTtsVoices: { qwen } },
+    ]);
+    expect(sent.voiceUuid).toBe('u_fresh');
+    expect(sent.overrideTtsVoices?.qwen).toEqual(qwen);
+  });
+
   it('a decline that did NOT move the row keeps its name and its emotion variants', async () => {
     const store = makeStore([
       row({
