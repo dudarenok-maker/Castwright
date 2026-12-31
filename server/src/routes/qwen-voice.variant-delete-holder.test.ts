@@ -405,11 +405,11 @@ describe('#4026 — the startup sweep of variant files no cast row names', () =>
     expect(onDisk()).toEqual([...family('qwen-u_solo'), ...family('qwen-u_shared__angry')].sort());
   });
 
-  it('fails closed when the carryover exists but cannot be read: nothing is deleted', async () => {
+  it.each(['{"characters":[', '{"characters":{}}'])('fails closed on a damaged carryover (%s): nothing is deleted', async (bytes) => {
     reset();
     writeBook('Book One', [{ ...legacy, voiceUuid: 'u_one' }]);
     rmSync(castPath('Book One'));
-    writeFileSync(join(bookDir('Book One'), '.audiobook', 'cast-reuse-carryover.json'), '{"characters":[');
+    writeFileSync(join(bookDir('Book One'), '.audiobook', 'cast-reuse-carryover.json'), bytes);
     plant(family('qwen-u_gone__angry'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {

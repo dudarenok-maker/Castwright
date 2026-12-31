@@ -48,7 +48,20 @@ export function ShareCardModal({
     try {
       const { toPng } = await import('html-to-image');
       await document.fonts?.ready;
-      const url = await toPng(node, { pixelRatio: 2, cacheBust: true });
+      const url = await toPng(node, {
+        pixelRatio: 2,
+        cacheBust: true,
+        // Copying every property to every element is slow, above all in WebKit. The
+        // inherited --* variables are already resolved in the computed values, and
+        // corner-* makes WebKit re-read each element's styles.
+        includeStyleProperties: Array.from(getComputedStyle(node)).filter(
+          (p) => !/^(--|corner-)/.test(p),
+        ),
+        // No pauses while cloning: WebKit takes long to come back from each one.
+        cloneTimeSliceMs: 0,
+        // A large cast on a slow device can pass the library's 30 s default.
+        timeout: 120_000,
+      });
       const a = document.createElement('a');
       a.href = url;
       a.download = `${slugifyFilename(seriesName)}-series-cast.png`;
@@ -108,7 +121,7 @@ export function ShareCardModal({
         </div>
         {error && (
           <p role="alert" className="mt-2 text-center text-xs text-peach">
-            Couldn't render the image — try again.
+            Couldn't render the image — try again, or reload the page.
           </p>
         )}
       </div>

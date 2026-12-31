@@ -1697,7 +1697,7 @@ describe('a book whose files are hidden together (#6795)', () => {
       rmSync(join(bookDir('Book Two'), '.audiobook', 'manuscript-edits.json'));
       const [folder, file] = PROOFS[proof];
       mkdirSync(join(bookDir('Book Two'), folder), { recursive: true });
-      writeFileSync(join(bookDir('Book Two'), folder, file), '{}');
+      writeFileSync(join(bookDir('Book Two'), folder, file), '{"characters":[]}');
       const before = readRows('Book Two');
       const res = await write(route, /Book Two[\\/]\.audiobook[\\/](state|cast)\.json$/);
       expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
@@ -1730,7 +1730,7 @@ describe('a book whose files are hidden together (#6795)', () => {
         `a deleted book of which only ${what} is left`,
         (dir: string) => {
           mkdirSync(join(dir, folder), { recursive: true });
-          writeFileSync(join(dir, folder, file), '{}');
+          writeFileSync(join(dir, folder, file), '{"characters":[]}');
         },
       ]),
     ),

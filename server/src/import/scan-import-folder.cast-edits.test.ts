@@ -147,6 +147,21 @@ describeForms('portable import: cast and text corrections (#6396)', () => {
     expect(readFileSync(local(targetOf(state), 'cast.json'))).toEqual(Buffer.from(CAST));
   });
 
+  /* #6868 -- the voices are still in it, so the imported book must ask, as the book did. */
+  it.each([
+    ['Broken Voices', '{ broken'],
+    ['Shapeless Voices', '{"characters":{}}'],
+    ['Unusable Voices', '{"characters":[{"id":"ann","voiceId":7}]}'],
+  ])('places a damaged carryover byte for byte (%s)', async (title, damaged) => {
+    const state = stateOf(title);
+    const bundle = await bundleOf(state, { 'cast-reuse-carryover.json': damaged });
+    await importPortableBundle(bundle);
+    expect(readFileSync(local(targetOf(state), 'cast-reuse-carryover.json'), 'utf8')).toBe(damaged);
+    /* And into a copy, which gets voices of its own for the rows of a good one. */
+    const copy = await importPortableBundle(bundle);
+    expect(readFileSync(local(copy.targetPath, 'cast-reuse-carryover.json'), 'utf8')).toBe(damaged);
+  });
+
   it.each([
     ['Confirmed With Cast', true, { 'cast.json': CAST }, 'complete'],
     ['Confirmed Without Cast', true, {}, 'no-cast'],

@@ -2912,9 +2912,15 @@ export interface paths {
          *                     Other files not in the bundle are left in place (the
          *                     user's listen-progress.json survives), with these
          *                     exceptions. A local manuscript-hints.json the bundle
-         *                     does not carry is deleted. A bundle with cast.json or
-         *                     cast-reuse-carryover.json replaces the cast files as a
-         *                     set, removing the ones it does not carry. A bundle
+         *                     does not carry is deleted. A bundle whose cast.json or
+         *                     cast-reuse-carryover.json has characters replaces the
+         *                     cast files as a set, removing the ones it does not
+         *                     carry; without characters in either, the local cast
+         *                     files stay. A damaged cast-reuse-carryover.json
+         *                     without such a cast.json is placed only in a book with
+         *                     no voices of its own, and the next analysis asks what
+         *                     to do. A damaged local one is kept under another name
+         *                     when the import replaces it. A bundle
          *                     with a cast or text corrections removes the local
          *                     pending script review, clears the analysis cache, and
          *                     removes local text corrections it does not carry.
@@ -7352,7 +7358,7 @@ export interface components {
          *     catch-all for an unmapped error (the raw message is surfaced verbatim).
          * @enum {string}
          */
-        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "voice-load-failed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "saved-edits-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
+        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "voice-load-failed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "saved-voices-damaged" | "saved-edits-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
         /**
          * @description srv-27 — advisory post-synthesis audio QA verdict for a rendered
          *     chapter. ADVISORY only: a `suspect` status drives a badge but never
@@ -8037,6 +8043,25 @@ export interface components {
         /** @description Plan 289 — field name -> opaque revision token. Clients echo it back unchanged. */
         SliceRevision: {
             [key: string]: string;
+        };
+        /**
+         * @description #6911 — answered by `POST /cast/merge` and by the suggestion accept: the revisions of the
+         *     two slices a merge rewrites, from before and after its writes. A client whose token for a
+         *     field equals `before` may take `after` without reading the book, but only if it also
+         *     applies the merge to its own copy (the answered cast, and the new speaker on the
+         *     merged-away character's lines): with the old lines, its next save would write that
+         *     character back. Any other client keeps its own token, so its next conditional save is
+         *     still refused over a change it never read.
+         */
+        MergeRevisions: {
+            before: {
+                cast: components["schemas"]["SliceRevision"];
+                manuscript: components["schemas"]["SliceRevision"];
+            };
+            after: {
+                cast: components["schemas"]["SliceRevision"];
+                manuscript: components["schemas"]["SliceRevision"];
+            };
         };
         /**
          * @description Book-open hydrate composite. Canonical per-field shape is hand-modeled
@@ -9891,6 +9916,13 @@ export interface operations {
                     phase0Model?: string;
                     /** @description Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings. */
                     phase1Model?: string;
+                    /**
+                     * @description #6868 — the user's "Analyse without the saved voices" after a run ended in
+                     *     `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                     *     starts: a request that joins a live run changes nothing about it. The damaged
+                     *     file is kept under another name once the run has written the cast.
+                     */
+                    analyseWithoutSavedVoices?: boolean;
                 };
             };
         };
@@ -10013,6 +10045,13 @@ export interface operations {
                     phase0Model?: string;
                     /** @description Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings. */
                     phase1Model?: string;
+                    /**
+                     * @description #6868 — the user's "Analyse without the saved voices" after a run ended in
+                     *     `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                     *     starts: a request that joins a live run changes nothing about it. The damaged
+                     *     file is kept under another name once the run has written the cast.
+                     */
+                    analyseWithoutSavedVoices?: boolean;
                     /**
                      * @description #3774 — what is starting the run: `include` (the Generate view's Include in
                      *     book) or `reanalyse` (Retry / Re-analyse; the default when absent or
@@ -11355,6 +11394,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         characters: components["schemas"]["Character"][];
+                        mergeRevisions: components["schemas"]["MergeRevisions"];
                     };
                 };
             };
@@ -14479,7 +14519,7 @@ export interface operations {
                             renamedTo?: string;
                         };
                         /**
-                         * @description How complete the restore is. `no-cast`: the book's cast was confirmed but the bundle has no cast.json. `not-confirmed`: the cast was not confirmed, so the book is analysed again.
+                         * @description How complete the restore is. `no-cast`: the book's cast was confirmed but the bundle has no cast.json, or one without characters. `not-confirmed`: the cast was not confirmed, so the book is analysed again.
                          * @enum {string}
                          */
                         restored: "complete" | "no-cast" | "not-confirmed";

@@ -95,6 +95,7 @@ import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
 import { castIdentityBusyRefusal } from './book-state.js';
 import { normaliseCastCharacter } from './voices.js';
 import { findSeriesBooks, heldVoices, type SeriesBooks } from './assign-series-books.js';
+import { OR_DELETE_IF_IMPORTED, REPLACE_DAMAGED_BOOK } from './failure-remediations.js';
 import { DamagedStateError } from '../workspace/series-full-cast-scan.js';
 import {
   hashOf,
@@ -2474,7 +2475,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
     if (e instanceof ScanBlindError && e.bookTitle) {
       console.error('[voice-library] series assign refused', e);
       return res.status(409).json({
-        error: `The cast of "${e.bookTitle}" could not be read, so the voice was not assigned in any book. Re-parse that book or restore its cast from a backup, then try again.`,
+        error: `The cast of "${e.bookTitle}" could not be read, so the voice was not assigned in any book. Re-parse that book, ${OR_DELETE_IF_IMPORTED}, then try again.`,
         code: 'scan_blind',
       });
     }
@@ -2482,7 +2483,7 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
     if (e instanceof DamagedStateError) {
       console.error('[voice-library] assign refused', e);
       return res.status(409).json({
-        error: `The state file of the book in the folder "${e.folder}" is damaged, so the voice was not assigned. Repair or re-import that book, then try again.`,
+        error: `The state file of the book in the folder "${e.folder}" is damaged, so the voice was not assigned. ${REPLACE_DAMAGED_BOOK}`,
       });
     }
     console.error('[voice-library] assign failed', e);

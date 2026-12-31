@@ -101,6 +101,7 @@ import {
 import { castAsRendered, normaliseCastCharacter } from '../tts/cast-as-rendered.js';
 import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
+import { OR_DELETE_IF_IMPORTED } from './failure-remediations.js';
 import { scanSeriesFullCharactersForBookId } from '../workspace/series-full-cast-scan.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import {
@@ -285,7 +286,7 @@ voiceOverrideLinkedRouter.post(
         if (!(err instanceof SyntaxError)) throw err;
         console.warn(`[voice-override-linked] unreadable source cast: ${sourceLocated.bookDir}`, err);
         return res.status(409).json({
-          error: `The cast of "${sourceLocated.state.title}" could not be read, so nothing was changed. Restore that book from a backup or parse it again, then try once more.`,
+          error: `The cast of "${sourceLocated.state.title}" could not be read, so nothing was changed. Re-parse that book, ${OR_DELETE_IF_IMPORTED}, then try again.`,
         });
       }
       if (!sourceCast?.characters?.length) {

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, onTestFinished } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ShareCardModal, slugifyFilename } from './share-card-modal';
 import type { SeriesMemoryDetail } from '../../lib/types';
@@ -54,12 +54,39 @@ describe('ShareCardModal', () => {
     await waitFor(() => expect(click).toHaveBeenCalled());
   });
 
+  it('passes the speed options and a longer time limit to the capture', async () => {
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<ShareCardModal detail={detail} seriesName="X" onClose={() => {}} />);
+    const card = screen.getByTestId('series-share-card').parentElement!;
+    // jsdom lists no inherited or corner-* properties, so hand the card a list that has both.
+    const real = window.getComputedStyle.bind(window);
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) =>
+      el === card
+        ? (['color', '--peach', 'corner-shape', 'border-radius'] as unknown as CSSStyleDeclaration)
+        : real(el, pseudo),
+    );
+    onTestFinished(() => spy.mockRestore());
+    const { toPng } = await import('html-to-image');
+    vi.mocked(toPng).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /download image \(\.png\)/i }));
+    await waitFor(() => expect(toPng).toHaveBeenCalled());
+    expect(toPng).toHaveBeenCalledWith(card, {
+      pixelRatio: 2,
+      cacheBust: true,
+      includeStyleProperties: ['color', 'border-radius'],
+      cloneTimeSliceMs: 0,
+      timeout: 120_000,
+    });
+  });
+
   it('surfaces an alert when capture fails', async () => {
     const { toPng } = await import('html-to-image');
     (toPng as unknown as { mockRejectedValueOnce: (e: Error) => void }).mockRejectedValueOnce(new Error('boom'));
     render(<ShareCardModal detail={detail} seriesName="X" onClose={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: /download image \(\.png\)/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't render/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Couldn't render the image — try again, or reload the page.",
+    );
   });
 
   it('is a dialog with aria-modal', () => {

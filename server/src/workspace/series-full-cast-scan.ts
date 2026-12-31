@@ -25,10 +25,10 @@ import {
   BOOKS_ROOT,
   bookDirByDisplay,
   castJsonPath,
-  castReuseCarryoverJsonPath,
   ensureWorkspace,
   stateJsonPath,
 } from './paths.js';
+import { readSavedVoices } from './saved-voices.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
 import type { BookStateJson } from './scan.js';
 import { readJson } from './state-io.js';
@@ -92,7 +92,7 @@ async function readHeldFiles(bookDir: string, carry: boolean): Promise<HeldFiles
     cast = await readJson<CastJson>(castJsonPath(bookDir));
     const carried =
       carry && !cast?.characters?.length
-        ? await readJson<CastJson>(castReuseCarryoverJsonPath(bookDir))
+        ? await readSavedVoices<CastJson>(bookDir, false)
         : null;
     return { cast, carried };
   } catch (error) {
@@ -215,7 +215,7 @@ export async function scanSeriesFullCharacters(
     if (!exact && !(named && seriesFolderOf(bookDirByDisplay(state.author, state.series, 'book')) === namedFolder)) continue;
     if (exact) seriesFolders.add(seriesFolderOf(bookDir));
     if (excluded) continue;
-    /* #6597 -- waiting to be analysed again: the carryover must parse too. */
+    /* #6597 -- waiting to be analysed again: the carryover must be a good one too (#6868). */
     wanted.push({ bookDir, state, exact, carry: !state.castConfirmed });
   }
   /* #6597 -- a damaged state.json's book has its rows in cast.json, else in the carryover. All
