@@ -690,6 +690,7 @@ export type StateSlice = 'cast' | 'manuscript' | 'state' | 'changeLog';
 
 /** Plan 289 — field name -> opaque token. Clients echo it back unchanged. */
 export type SliceRevision = components['schemas']['SliceRevision'];
+export type MergeRevisions = components['schemas']['MergeRevisions'];
 
 export interface PutStateRequest {
   slice: StateSlice;

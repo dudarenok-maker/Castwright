@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A change made just after merging two characters is no longer lost if the first try to save it fails.** Castwright tried again, then said the book had been changed elsewhere, though nothing else had changed it. (#6911)
 - **Designing a voice for the same new character in two books of a series at once now gives both books one voice.** Before, each book could end up with its own, or the second design could stop with an error. (#6897)
 - **You can now delete a voice from My voices.** If any character uses it, Castwright lists them with their books before anything is deleted. (#6857)
 - **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back, and clicking a suggested merge twice no longer says it failed. (#5609)
@@ -29,6 +30,7 @@
 - **A memory limit set to 0 is automatic, as Settings says.** The voice engine restarts itself when it uses too much memory, but it read a limit of 0 as off. If you installed any version from 1.7.0 to 1.14.0, your settings file may still hold these zeros, so part of this protection may have been off. All of it is on after the update, with nothing for you to do. To turn a limit off on purpose, use -1. The automatic RAM limit is now 70% of your RAM and at least 32 GB, so a computer with less than about 46 GB gets a higher limit than before, even if you installed 1.15.0 or later. With 32 GB of RAM or less, set a lower value if you want the restart earlier. To go higher, or remove the limit, set "Hard restart threshold" in Advanced configuration (-1 for no limit); if it is greyed out, change or remove the SIDECAR_RESTART_MB line in server/.env and restart Castwright. (#6775)
 - **If another program, such as a virus scanner or OneDrive, is holding a file, Castwright now says so at once.** A player or download no longer sits waiting, and once the other program lets go of the file, pressing Play again works, from where you were. (#6918)
 - **A half-analysed book now carries on after an update.** Analysis progress is now kept in your library folder, and an in-app update brings your current progress with it. (#6599)
+- **The series picture you download now looks more like the card on screen.** (#6565)
 - **When a voice model needs room on your graphics card, Castwright now frees Kokoro if it is sitting idle.** (#6417)
 - **A Qwen chapter now checks there is room on the graphics card, and frees idle voice models, before it loads Qwen.** (#6417)
 - **The two Qwen voice sizes now stay loaded together and never push each other out, on the same card if you have two.** When a load really does not fit, Castwright frees other models first. (#6417)

@@ -35,6 +35,7 @@ import type {
   PutStateRequest,
   PutStateResponse,
   SliceRevision,
+  MergeRevisions,
   StateSlice,
   WorkspaceChangeLogResponse,
   UserSettings,
@@ -359,6 +360,8 @@ export interface MergeCharactersArgs {
 }
 export interface MergeCharactersResponse {
   characters: Character[];
+  /** #6911 — absent from the mock, which keeps no revisions. */
+  mergeRevisions?: MergeRevisions;
 }
 /* Tier-2b diminutive merge-suggestions (Task 12). Sourced from api-types.ts. */
 export type MergeSuggestion = ApiComponents['schemas']['MergeSuggestion'];
@@ -5013,6 +5016,7 @@ async function mockListMergeSuggestions(_bookId: string): Promise<MergeSuggestio
    here only because the mock has no cast to return. */
 export interface AcceptMergeSuggestionResponse {
   characters?: Character[];
+  mergeRevisions?: MergeRevisions;
 }
 
 async function realAcceptMergeSuggestion(
