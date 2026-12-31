@@ -4,7 +4,7 @@
    `workspace/file-lock.ts`).
 
    WHAT IT CHECKS: walks every non-test `.ts` file under `server/src` and, for
-   each `writeStateJsonAtomic(` call (or `writeJsonAtomic(stateJsonPath(` /
+   each `writeStateJsonAtomic(` or `saveMatchingStateCopy(` call (or `writeJsonAtomic(stateJsonPath(` /
    `writeJsonAtomicOrdered(stateJsonPath(`), asserts it sits inside a
    `withStateJsonLock(...)` call. `updateStateJsonLocked` (state-migrate.ts)
    is the shared locked read-modify-write helper; its OWN write sits inside a
@@ -92,7 +92,7 @@ function isLocked(ranges: LockRange[], index: number): boolean {
 // `(?<!function\s)` skips the declaration itself; whitespace-tolerant between
 // the parens so a Prettier-wrapped call is still seen.
 const WRITE_RE =
-  /(?<!function\s)\bwriteStateJsonAtomic\(|\bwriteJsonAtomic(?:Ordered)?\(\s*stateJsonPath\(/g;
+  /(?<!function\s)\b(?:writeStateJsonAtomic|saveMatchingStateCopy)\(|\bwriteJsonAtomic(?:Ordered)?\(\s*stateJsonPath\(/g;
 
 interface ScanResult {
   writes: number;
@@ -100,7 +100,8 @@ interface ScanResult {
 }
 
 function scanFile(content: string): ScanResult | null {
-  if (!content.includes('writeStateJsonAtomic') && !content.includes('stateJsonPath')) return null;
+  const names = ['writeStateJsonAtomic', 'saveMatchingStateCopy', 'stateJsonPath'];
+  if (!names.some((n) => content.includes(n))) return null;
   const opaque = computeAstOpaqueRanges(content);
   const ranges = collectLockRanges(content, opaque);
   const details: string[] = [];
@@ -204,6 +205,21 @@ describe('state.json write lock — static guard (#3700)', () => {
   it('a bare writeJsonAtomic(stateJsonPath(...)) is reported like writeStateJsonAtomic', () => {
     const result = scanFile('await writeJsonAtomic(\n  stateJsonPath(dir), s);');
     expect(result?.writes, JSON.stringify(result)).toBe(1);
+  });
+
+  /* #6929 -- the matching copy writes `.bak.1`, so it needs the same lock. */
+  it('an unlocked saveMatchingStateCopy is reported', () => {
+    expect(scanFile('await saveMatchingStateCopy(p, s);')?.writes).toBe(1);
+  });
+
+  it('a locked saveMatchingStateCopy is not reported, nor is its declaration', () => {
+    const src = [
+      'export async function saveMatchingStateCopy(path: string) {}',
+      'await withStateJsonLock(p, async () => {',
+      '  await saveMatchingStateCopy(p, s);',
+      '});',
+    ].join('\n');
+    expect(scanFile(src)).toBeNull();
   });
 
   it('withCastLock does not count as the state-json lock', () => {
