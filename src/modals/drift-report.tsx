@@ -171,7 +171,11 @@ export function DriftReportModal({
                 {bookCount > 1 && ` across ${bookCount} books`}
               </h3>
             </div>
-            <button onClick={onClose} className="p-2 rounded-full hover:bg-ink/5 text-ink/60">
+            <button
+              onClick={onClose}
+              aria-label="Close"
+              className="p-2 rounded-full hover:bg-ink/5 text-ink/60 min-h-[44px] min-w-[44px] fine-pointer:min-h-0 fine-pointer:min-w-0 grid place-items-center"
+            >
               <IconClose className="w-4 h-4" />
             </button>
           </div>

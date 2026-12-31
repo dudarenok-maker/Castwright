@@ -131,6 +131,9 @@ describe("a separated voice's designed override leaves the declined book's libra
   });
 
   it('NOT separated: a library slot is written as before (marker cleared, no-uuid or other-uuid row)', async () => {
+    /* The designed voice the name stands for (#6891). */
+    mkdirSync(join(workspaceRoot, 'voices', 'qwen'), { recursive: true });
+    writeFileSync(join(workspaceRoot, 'voices', 'qwen', `qwen-${U}.pt`), 'PT');
     writeBook('Book One', 1, bookOneId, wren({ ttsEngine: 'qwen', overrideTtsVoices: librarySlot }));
     writeBook('Book Two', 2, bookTwoId, bookTwoRow());
     expect((await putSeries()).status).toBe(204);

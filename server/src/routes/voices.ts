@@ -43,6 +43,7 @@ import {
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import { withCastLock } from '../workspace/cast-lock.js';
+import { voiceIsGone } from '../workspace/preserve-cast-voices.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
 import { BOOK_GONE, bookMoveState, peekBook, withBookOp } from '../workspace/book-op-lock.js';
@@ -1032,7 +1033,13 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
           },
         };
       }
-      const { updated, skipped, leftOrigin } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin);
+      /* #6891 -- a drawer opened before a My voice was deleted still sends its name. */
+      const uuid = parsed?.engine === 'qwen' ? /^qwen-(.+)$/.exec(parsed.name)?.[1] : undefined;
+      const nameGone = !!uuid && (await voiceIsGone(uuid));
+      const { updated, skipped, leftOrigin, voiceDeleted } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin, nameGone);
+      if (voiceDeleted) {
+        return { status: 404, body: { error: 'That voice was deleted, so it was not saved.', code: 'voice_deleted' } };
+      }
       /* #4948 -- an out-of-date drawer: its Save did not change the row it was made on, so say so. */
       if (leftOrigin) {
         return { status: 404, body: { error: `"${voiceId}" now has another voice in this book, so it was not changed.` } };
@@ -1413,15 +1420,21 @@ export async function applyOverrideToCastFiles(
      it, or a row on another voice when it is linked and had one. Omit: every match, as
      before. */
   origin?: WriteOrigin,
+  /* #6891 -- no My voices entry and no voice file answer to the name: only a row it already
+     belongs to takes it. */
+  nameGone?: boolean,
 ): Promise<{
   updated: number;
   skipped: Array<{ bookDir: string; characterId: string; reason: string }>;
   keptOwnSlot?: true;
   /** #4948 — the origin row itself was left on its other voice, not on the My voice named. */
   leftOrigin?: true;
+  /** #6891 — nothing was written: the voice named is gone. */
+  voiceDeleted?: true;
 }> {
   let keptOwnSlot = false;
   let leftOrigin = false;
+  let refusedGone = false;
   const otherThanEngine = override === null ? undefined : override.engine;
   /* Which sentinel a caller gets right: forEachMatchingCastCharacter's own
      branch at voices.ts:809 only honours `onlyBookDir` when `seriesFilter`
@@ -1490,6 +1503,15 @@ export async function applyOverrideToCastFiles(
         if (saved && libraryName) leftOrigin = true;
         return original;
       };
+      /* #6891 — the row's own voice: the key it renders from, or the name it has. */
+      if (
+        nameGone &&
+        override!.name !== qwenStorageKey(original, original.id) &&
+        override!.name !== normaliseCastCharacter(original).overrideTtsVoices?.qwen?.name
+      ) {
+        refusedGone = true;
+        return original;
+      }
       /* #6243 — a borrowing row takes a designed voice only under a name it renders from or
          already has. */
       if (borrowed && override?.engine === 'qwen' && !savedBare) {
@@ -1646,7 +1668,8 @@ export async function applyOverrideToCastFiles(
      sidecar was bounced in between. Cheap and side-effect free. */
   if (updated > 0) invalidateBaseVoiceCache();
   return { updated, skipped, ...(keptOwnSlot ? { keptOwnSlot: true as const } : {}),
-    ...(leftOrigin ? { leftOrigin: true as const } : {}) };
+    ...(leftOrigin ? { leftOrigin: true as const } : {}),
+    ...(refusedGone && updated === 0 ? { voiceDeleted: true as const } : {}) };
 }
 
 /* Set or clear the per-character Qwen quality tier (ttsModelKey) across every

@@ -60,6 +60,9 @@ beforeAll(async () => {
   app.use('/api', libraryCastOverrideRouter);
   app.use('/api/voices', voicesRouter);
   app.use('/api/voice-library', voiceLibraryRouter);
+  /* The designed voice the walker's saves name (#6891). */
+  mkdirSync(join(workspaceRoot, 'voices', 'qwen'), { recursive: true });
+  writeFileSync(join(workspaceRoot, 'voices', 'qwen', 'qwen-walk.pt'), 'PT');
   /* The voice-library erase best-effort evicts against the sidecar; nothing listens. */
   vi.stubGlobal('fetch', async () => {
     throw new Error('ECONNREFUSED');
