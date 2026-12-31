@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { failOpen, failRead } from '../test-utils/fail-open.js';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -1143,6 +1144,47 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
     expect(errSpy.mock.calls[0][1]).toEqual({ status: 500 });
   });
 
+  it('a file that cannot be opened answers a complete 500 without the path (#6918)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const url = `/api/books/${bookId}/chapters/1/audio.mp3`;
+    const good = await request(app).get(url);
+    failOpen(join(audioRoot, `${SLUG}.mp3`));
+    const res = await request(app).get(url).set('Range', 'bytes=0-99');
+    expect(res.status).toBe(500);
+    /* None of the file's own headers survive. Express tags the JSON body itself. */
+    expect(res.headers['content-range']).toBeUndefined();
+    expect(res.headers['last-modified']).toBeUndefined();
+    expect(res.headers.etag).not.toBe(good.headers.etag);
+    expect(res.headers['content-type']).toContain('application/json');
+    expect(res.headers['accept-ranges']).toBeUndefined();
+    expect(res.body).toEqual({ message: 'Files could not be read or written right now. Try again.' });
+  });
+
+  it('a file deleted just before the send answers 404 "not found" (#6918)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failOpen(join(audioRoot, `${SLUG}.mp3`), 'ENOENT');
+    const res = await request(app).get(`/api/books/${bookId}/chapters/1/audio.mp3`);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ message: 'Chapter audio not found.' });
+  });
+
+  it('a read that fails part-way closes the connection (#6918)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    failRead(join(audioRoot, `${SLUG}.mp3`));
+    await expect(
+      request(app).get(`/api/books/${bookId}/chapters/1/audio.mp3`).timeout(5000),
+    ).rejects.toThrow(/aborted/);
+  });
+
+  it('an unsatisfiable Range still answers 416 with the file size', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await request(app)
+      .get(`/api/books/${bookId}/chapters/1/audio.mp3`)
+      .set('Range', 'bytes=99999999-');
+    expect(res.status).toBe(416);
+    expect(res.headers['content-range']).toMatch(/^bytes \*\/\d+$/);
+  });
+
   it('a real mid-stream socket error (EPIPE) is not logged at error level (#5669)', async () => {
     /* No stub: a real sendFile streams a large file, and the server socket is
        destroyed with EPIPE after the first chunk. Express only maps ECONNRESET
@@ -1151,7 +1193,8 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
     writeMp3(64 * 1024 * 1024);
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'debug').mockImplementation(() => {});
-    let serverSocket: import('node:net').Socket | undefined;
+    let gotSocket!: (s: import('node:net').Socket) => void;
+    const serverSocket = new Promise<import('node:net').Socket>((r) => (gotSocket = r));
     let cbDone!: () => void;
     const callbackRan = new Promise<void>((r) => (cbDone = r));
     const orig = express.response.sendFile;
@@ -1161,7 +1204,7 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
       o: object,
       cb: (e?: Error) => void,
     ) {
-      serverSocket = this.req.socket;
+      gotSocket(this.req.socket);
       return orig.call(this, p, o, (e?: Error) => {
         cb(e);
         cbDone();
@@ -1171,15 +1214,31 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     try {
       const { port } = server.address() as AddressInfo;
-      await new Promise<void>((resolve) => {
+      await new Promise<void>((resolve, reject) => {
         const clientReq = http.get(
           { host: '127.0.0.1', port, path: `/api/books/${bookId}/chapters/1/audio.mp3` },
           (r) => {
-            r.once('data', () => {
-              serverSocket!.destroy(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
-              resolve();
-            });
             r.on('error', () => {});
+            /* Anything but a 200 has no stream to break: the route answered
+               early, or sendFile could not open the file. Fail with that answer,
+               and warn it too, because retry:1 drops the first attempt's error
+               when the retry passes (#6913). */
+            if (r.statusCode !== 200) {
+              let body = '';
+              r.on('data', (c) => (body += c));
+              r.on('close', () => {
+                const answer = `expected 200, got ${r.statusCode}: ${body}`;
+                console.warn(answer);
+                reject(new Error(answer));
+              });
+              return;
+            }
+            r.once('data', () => {
+              void serverSocket.then((s) => {
+                s.destroy(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+                resolve();
+              });
+            });
           },
         );
         clientReq.on('error', () => resolve());

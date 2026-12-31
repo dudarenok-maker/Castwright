@@ -399,7 +399,10 @@ const ALLOW_G3A = allow([]);
 /* G3b: file -> findBookByBookId( inside a loop body. */
 const ALLOW_G3B = allow([]);
 /* G4a: file -> withCastLocks( outside withBookOps(. */
-const ALLOW_G4A = allow([]);
+const ALLOW_G4A = allow([
+  /* A vi.mock passthrough shared by qwen-voice.revoice-window*.test.ts; it locks nothing itself. */
+  ['routes/__test-helpers__/qwen-voice-revoice-window.ts', 1, 'no-book-write'],
+]);
 /* G4b: file -> withCastLock( outside withBookOp(, on top of PERMANENT_G4B. */
 const ALLOW_G4B = allow([
   ['routes/voices.ts', 1, 'cross-book-walker'], // the bookId-less book: cast lock only, no book-op

@@ -1506,3 +1506,112 @@ describe('MiniPlayer - publishes its height (#5804)', () => {
     expect(root.style.getPropertyValue('--mini-player-h')).toBe('');
   });
 });
+
+/* #6918 — after a media error the element stays errored until load(), so
+   play() alone does nothing once the other program has let go of the file. */
+describe('MiniPlayer — Play after a media error (#6918)', () => {
+  const set = (el: HTMLAudioElement, name: string, value: unknown) =>
+    Object.defineProperty(el, name, { configurable: true, writable: true, value });
+  const fire = (el: HTMLAudioElement, name: string) =>
+    act(async () => {
+      el.dispatchEvent(new Event(name));
+    });
+
+  /* As the browser does: load() clears the error and rewinds the element. */
+  beforeEach(() => {
+    HTMLMediaElement.prototype.load = vi.fn(function (this: HTMLAudioElement) {
+      set(this, 'error', null);
+      set(this, 'currentTime', 0);
+    });
+  });
+
+  const player = (chapter: Chapter, extra: Record<string, unknown> = {}) => (
+    <MiniPlayer
+      chapter={chapter}
+      bookId="book-1"
+      onClose={noop}
+      onPrev={noop}
+      onNext={noop}
+      prevAvailable={true}
+      nextAvailable={true}
+      {...extra}
+    />
+  );
+
+  async function playTo(sec: number, extra: Record<string, unknown> = {}) {
+    const store = makeStore();
+    const view = render(<Provider store={store}>{player(chapter1, extra)}</Provider>);
+    const el = view.container.querySelector('audio') as HTMLAudioElement;
+    await resolveChapter(1, '/a.mp3', [
+      { start: 10, end: 12, characterId: 'n', sentenceId: 1, suspect: true, reasons: ['x'] },
+    ] as never);
+    set(el, 'duration', 600);
+    await fire(el, 'loadedmetadata');
+    set(el, 'currentTime', sec);
+    await fire(el, 'timeupdate');
+    const next = (chapter: Chapter) =>
+      view.rerender(<Provider store={store}>{player(chapter, extra)}</Provider>);
+    return { el, next };
+  }
+
+  async function breakAudio(el: HTMLAudioElement) {
+    set(el, 'error', { code: 2 });
+    await fire(el, 'error');
+  }
+
+  async function pressPlay() {
+    vi.mocked(HTMLMediaElement.prototype.load).mockClear();
+    vi.mocked(HTMLMediaElement.prototype.play).mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    });
+  }
+
+  it('shows Play again, and pressing it reloads, plays and resumes at the old position', async () => {
+    const { el } = await playTo(42);
+    await breakAudio(el);
+    expect(screen.getByText('Audio failed to load.')).toBeInTheDocument();
+
+    await pressPlay();
+    const load = vi.mocked(HTMLMediaElement.prototype.load);
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalled();
+    expect(load.mock.invocationCallOrder[0]).toBeLessThan(play.mock.invocationCallOrder[0]);
+    expect(screen.queryByText('Audio failed to load.')).not.toBeInTheDocument();
+
+    await fire(el, 'loadedmetadata');
+    expect(el.currentTime).toBe(42);
+  });
+
+  it('keeps the position when the first retry fails too', async () => {
+    const { el } = await playTo(42);
+    await breakAudio(el);
+    await pressPlay();
+    await fire(el, 'timeupdate'); // the rewound element reports 0
+    await breakAudio(el);
+    await pressPlay();
+    await fire(el, 'loadedmetadata');
+    expect(el.currentTime).toBe(42);
+  });
+
+  it('keeps the position, not the first issue, in the generate view', async () => {
+    const { el } = await playTo(42, { autoSeekToIssues: true });
+    await breakAudio(el);
+    await pressPlay();
+    await fire(el, 'loadedmetadata');
+    expect(el.currentTime).toBe(42);
+  });
+
+  it('still starts the next chapter by itself', async () => {
+    const { el, next } = await playTo(42);
+    await breakAudio(el);
+    vi.mocked(HTMLMediaElement.prototype.play).mockClear();
+    await act(async () => next(chapter2));
+    await resolveChapter(2, '/b.mp3');
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+    set(el, 'duration', 600);
+    await fire(el, 'loadedmetadata');
+    expect(el.currentTime).toBe(0);
+  });
+});
