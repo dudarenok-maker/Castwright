@@ -13101,12 +13101,18 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No character with that voiceId exists in any confirmed cast */
+            /** @description No character with that voiceId exists in any confirmed cast, or the open book's row now has another voice. Or (#6891) `{ error, code: voice_deleted }`: a `qwen-<id>` name with no My voices entry and no voice file, on a row it does not already belong to. Nothing was written. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        error: string;
+                        /** @enum {string} */
+                        code?: "voice_deleted";
+                    };
+                };
             };
             /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not see every book and refused the write. `error` is a fixed sentence that carries no path. The failure is transient and the request is safe to repeat: there is nothing to do but retry. For a fan-out the write may have been partly applied only if the failure came mid-walk, and repeating it finishes it. */
             409: {

@@ -39,6 +39,8 @@ afterAll(() => {
 /* #6665 -- the recheck of a voice file found absent waits 50 ms in production; the suite makes
    thousands of them, so here it is 1 ms. Read by workspace/rename-optional.ts. */
 (globalThis as { castwrightAbsentRecheckMs?: number }).castwrightAbsentRecheckMs = 1;
+/* #6891 -- the same for the cast save's longer wait, read by workspace/preserve-cast-voices.ts. */
+(globalThis as { castwrightDeletedVoiceRecheckMs?: number }).castwrightDeletedVoiceRecheckMs = 1;
 
 process.env.USER_SETTINGS_FILE ??= join(tempDir('audiobook-settings-'), 'user-settings.json');
 

@@ -44,7 +44,12 @@ import {
   castEraClearedSince,
 } from '../store/persistence-middleware';
 import { selectHoldsBook, selectIsOpenBook, stageNamesBook } from '../store/open-book';
-import { selectEditsGated, selectHeldBookId, selectLoadedBook } from '../store/loaded-book-slice';
+import {
+  selectCastHeld,
+  selectEditsGated,
+  selectHeldBookId,
+  selectLoadedBook,
+} from '../store/loaded-book-slice';
 import {
   handleCastIdentityBusy,
   rehydrateCastAfterAnalysis,
@@ -214,6 +219,8 @@ export interface LayoutContext {
    Voices foreign-cast read and the analysis-stream middleware's read. The
    helpers live in lib/book-read.ts. */
 const REVISIONS_HYDRATE_FAILED_KEY = 'revisions-hydrate-failed';
+/* #6891 — a read that is not retried, while the cast is held after a voice delete. */
+const HELD_BOOK_UNREADABLE = "Couldn't load this book. Go back to the library and open it again.";
 
 /* Plan 286, OD2 — the unreadable-revisions.json toast fires at most once per
    book per session. Module-level so it survives across every book-open
@@ -942,6 +949,9 @@ export function Layout() {
       selectEditsGated(s) &&
       !(selectLoadedBook(s).loadedBookId === null && emptyReadBookId === bookId),
   );
+  /* #6891 — only a delete from My voices holds the cast, so the cover can say so. */
+  const castHeld = useAppSelector((s) => !!bookId && selectCastHeld(s, bookId));
+  const [unreadableBookId, setUnreadableBookId] = useState<string | null>(null);
 
   /* Per-book hydration. When the user opens a book whose redux state isn't
      populated (page refresh, library click on a previously analysed book, or
@@ -1006,6 +1016,21 @@ export function Layout() {
     /* The notice belongs to this book's read: dismissed on cleanup, so it
        never carries over onto the next book (#3395 pass 5, minor c). */
     let failureNoticeShown = false;
+    /* #6891 — set when a held book's full read ends without its rows. */
+    let heldUnreadable = false;
+    const giveUpIfHeld = (): void => {
+      if (revisionsOnly || !selectCastHeld(store.getState(), bookId)) return;
+      heldUnreadable = true;
+      failureNoticeShown = true;
+      setUnreadableBookId(bookId);
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'warn',
+          message: HELD_BOOK_UNREADABLE,
+          dedupeKey: REVISIONS_HYDRATE_FAILED_KEY,
+        }),
+      );
+    };
     const load = (attempt: number): void => {
       const requestSeq = store.getState().revisions.adoptSeq;
       const marks = marksFor(bookId);
@@ -1081,6 +1106,7 @@ export function Layout() {
                 );
               }
               setEmptyReadBookId(bookId);
+              giveUpIfHeld();
             }
             return;
           }
@@ -1341,6 +1367,7 @@ export function Layout() {
         })
         .catch((err) => {
           console.warn('[book-state] hydrate skipped:', err.message);
+          if (!cancelled) giveUpIfHeld();
         });
     };
     /* #3395 pass 4, S3 — don't read disk while a write for this book is
@@ -1384,6 +1411,9 @@ export function Layout() {
       fullReadInFlight.current = null;
       /* The next run reads again, so an earlier empty read no longer counts. */
       setEmptyReadBookId(null);
+      setUnreadableBookId(null);
+      /* #6891 — the hold outlives this run: without a mark the next visit would not read. */
+      if (heldUnreadable) dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
       readCtrl?.abort();
       if (retryTimer) clearTimeout(retryTimer);
       for (const t of boundTimers) clearTimeout(t);
@@ -2548,7 +2578,13 @@ export function Layout() {
         {editsGated && (
           <div data-testid="book-loading" className="absolute inset-0 z-10 bg-canvas/70">
             <div className="sticky top-16">
-              <DelayedSpinner label="Loading this book…" />
+              {castHeld && unreadableBookId === bookId ? (
+                <p className="py-12 text-center text-sm text-ink/70">{HELD_BOOK_UNREADABLE}</p>
+              ) : (
+                <DelayedSpinner
+                  label={castHeld ? 'Updating the cast after a voice was deleted…' : 'Loading this book…'}
+                />
+              )}
             </div>
           </div>
         )}

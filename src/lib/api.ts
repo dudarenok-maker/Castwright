@@ -2557,10 +2557,15 @@ async function realSetVoiceOverride(
     const refused = (await res.json()) as VoiceOverrideRefusedError;
     throw new VoiceOverrideRefused(refused);
   }
-  if (!res.ok)
-    throw new Error(
-      `Voice override update failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+  if (!res.ok) {
+    const text = (await res.text()) || res.statusText;
+    /* #6891 — the caller tells this one apart: nothing was written, for this book either. */
+    if (res.status === 404 && text.includes('"voice_deleted"'))
+      throw Object.assign(new Error((JSON.parse(text) as { error: string }).error), {
+        code: 'voice_deleted',
+      });
+    throw new Error(`Voice override update failed (${res.status}): ${text}`);
+  }
   return res.status === 204 ? {} : ((await res.json()) as SetVoiceOverrideResponse);
 }
 

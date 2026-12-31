@@ -410,6 +410,8 @@ describe("the drawer's Save of a designed My voice slot", () => {
 
   it('drops them under another name', async () => {
     writeBook('Book One', 1, one, myVoiceRow());
+    mkdirSync(qwenDir(), { recursive: true });
+    writeFileSync(join(qwenDir(), 'qwen-u_new.pt'), 'PT'); // the designed voice (#6891)
     expect((await put({ engine: 'qwen', name: 'qwen-u_new' }, { bookId: one })).status).toBeLessThan(300);
     const row = readRow('Book One');
     expect(row.overrideTtsVoices.qwen).toEqual({ name: 'qwen-u_new' });
