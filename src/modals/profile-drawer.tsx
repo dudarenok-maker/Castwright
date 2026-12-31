@@ -1215,7 +1215,7 @@ export function ProfileDrawer({
     const slot = row()?.overrideTtsVoices?.qwen;
     if (!slot?.name || (!clone && slot.name === voiceId && !slot.libraryUuid)) return;
     if (ownClone(row())) {
-      if (slot.libraryUuid !== clone) return;
+      if (!clone || slot.libraryUuid !== clone) return;
       /* The answer had no voices for the row: change it as the server did. */
       const { ttsEngine: engine, overrideTtsVoices: slots } = row()!;
       dispatch(
@@ -1232,6 +1232,9 @@ export function ProfileDrawer({
     dispatch(castActions.setQwenOverrideName({ characterId: character.id, voiceId }));
     const kept = row()!;
     dispatch(castActions.updateCharacter({ ...kept, voiceUuid: voiceUuid ?? kept.voiceUuid }));
+    /* Save sends the engine shown here. After a design that ran with the drawer closed that is
+       the one the clone played on, where she now has no voice. */
+    if (clone && kept.ttsEngine === 'qwen') setEngineChoice('qwen');
   }
 
   function onSelectEngine(next: EngineChoice) {

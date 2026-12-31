@@ -5405,6 +5405,36 @@ describe('ProfileDrawer - Save names the character and her earlier voice (#6609)
         expect(setVoiceOverride.mock.calls).toEqual([series('halloran', 'qwen-u-new', onLib)]);
       });
 
+      /* She was closed while the design ran: the drawer opens on her saved engine. */
+      it.each(
+        (['coqui', undefined, 'kokoro', 'qwen'] as const).flatMap((engine) =>
+          (['coqui', 'kokoro', 'qwen'] as const).flatMap((project) =>
+            [undefined, [answered]].map((castVoices) => [engine ?? 'Default', project, castVoices ? 'with' : 'without', engine, castVoices] as const),
+          ),
+        ),
+      )('Save after it keeps her on the engine that Keep left her on: %s in a %s project, %s the rows', async (_e, project, _w, engine, rows) => {
+        const drawer = open({ ...cloned, ttsEngine: engine }, undefined, [clone]);
+        const key = { coqui: 'coqui-xtts-v2', kokoro: 'kokoro-v1', qwen: 'qwen3-tts-0.6b' } as const;
+        act(() => void drawer.store.dispatch(uiSlice.actions.setTtsModelKey(key[project])));
+        /* As the server leaves her. */
+        const after = engine === 'kokoro' ? 'kokoro' : 'qwen';
+        await keep(drawer, 'qwen-u-new', 'u-new', rows?.map((r) => ({ ...r, ttsEngine: after })));
+        expect(inStore(drawer)).toMatchObject({ ttsEngine: after, overrideTtsVoices: { qwen: kept } });
+        expect(screen.getByLabelText('Voice engine for this character')).toHaveValue(after);
+        const next = drawer.save();
+        expect(next).toMatchObject({ ttsEngine: after, voiceUuid: 'u-new' });
+        expect(next.overrideTtsVoices).toEqual({ qwen: kept });
+        expect(setVoiceOverride.mock.calls).toEqual(after === 'qwen' ? [series('halloran', 'qwen-u-new', onLib)] : []);
+      });
+
+      it('a slot without a library id is left as it is', async () => {
+        const coqui = { name: 'Gracie Wise' };
+        const overrideTtsVoices = { qwen: { name: 'qwen-lib1', provenance: 'cloned' as const }, coqui };
+        const drawer = open({ ...cloned, overrideTtsVoices }, undefined, [clone]);
+        await keep(drawer, 'qwen-u-new', 'u-new');
+        expect(inStore(drawer).overrideTtsVoices).toEqual(overrideTtsVoices);
+      });
+
       it('the clone stays when the Keep is refused', async () => {
         const drawer = open(cloned, undefined, [clone]);
         promoteQwenVoice.mockClear();

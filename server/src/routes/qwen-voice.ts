@@ -2387,12 +2387,13 @@ export async function notePreviewRowMoved(from: string, to: string, bookId: stri
   }
 }
 
-/* Best-effort: the carried preview's manifest names the id it was asked for under. */
+/* Best-effort: the carried preview's manifest names the id it was asked for under. One is made
+   for a preview without any (#6886): the page asks by the old id again when the Keep fails later. */
 async function notePreviewCarried(id: string, from: string): Promise<void> {
   const path = qwenVoiceSidecarPath(id);
   try {
     const manifest = await onRecheck(() => readJson<Record<string, unknown>>(path)); // #6665
-    if (manifest) await writeJsonAtomic(path, { ...manifest, carriedFrom: from });
+    await writeJsonAtomic(path, { ...manifest, carriedFrom: from });
   } catch (e) {
     console.error('[qwen-voice] could not record the carry in a waiting preview', e);
   }

@@ -140,6 +140,7 @@ export function VoiceCompareModal({
     useAbAudition({ sides, playback });
 
   function handleClose() {
+    if (approveBusy) return; // #6886 — a Keep on its way cannot be cancelled.
     stopAndCancel();
     /* Cancel → drop the staged preview design (best-effort; never blocks the
        close). The live voice was never touched, so nothing else to undo. */
@@ -237,6 +238,7 @@ export function VoiceCompareModal({
       footerError={footerError}
       onRunAuto={runAuto}
       onClose={handleClose}
+      closeDisabled={approveBusy}
       sideA={
         <SideCard side="a" title="Current voice" character={character}>
           {/* Descriptor line for the CURRENT voice — provider · name · description,
@@ -358,8 +360,9 @@ export function VoiceCompareModal({
         <>
           <button
             onClick={handleClose}
+            disabled={approveBusy}
             data-testid="voice-compare-cancel"
-            className="px-4 py-2 rounded-full border border-ink/10 bg-white text-sm font-medium text-ink/70 hover:text-ink min-h-[44px] fine-pointer:min-h-0"
+            className="px-4 py-2 rounded-full border border-ink/10 bg-white text-sm font-medium text-ink/70 hover:text-ink disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] fine-pointer:min-h-0"
           >
             Cancel
           </button>

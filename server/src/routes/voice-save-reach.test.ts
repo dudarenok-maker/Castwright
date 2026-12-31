@@ -9,7 +9,7 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 
 /* Faults a test sets: a folder that cannot be listed, a cast.json that cannot be written. */
-const failing = vi.hoisted(() => ({ list: '', write: '' }));
+const failing = vi.hoisted(() => ({ list: '', write: '', keep: '' }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const readdirSync = (path: string, ...rest: unknown[]) => {
@@ -24,6 +24,8 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
     ...actual,
     writeJsonAtomic: async (...args: Parameters<typeof actual.writeJsonAtomic>) => {
       if (failing.write && args[0] === failing.write) throw new Error('disk full');
+      /* Only the write that takes the clone off. */
+      if (failing.keep && args[0] === failing.keep && !JSON.stringify(args[1]).includes('"cloned"')) throw new Error('disk full');
       return actual.writeJsonAtomic(...args);
     },
   };
@@ -817,6 +819,33 @@ describe('Keep over a My voice', () => {
       expect(played(TWO, 'wren')).toBe('LIBRARY-VOICE');
       expect((await promote(TWO, 'wren', staged, 'lib-1')).status).toBe(200);
       expect(played(TWO, 'wren')).toBe(NEW);
+    });
+
+    /* The Keep gives her a voice id of her own first, so the page holds the preview's old id. */
+    describe.each([
+      ['with the json of the design', true],
+      ['without it', false],
+    ])('the next Keep works after a failed write that moved the preview, %s', (_json, json) => {
+      it.each([
+        ['an unconfirmed book', { castConfirmed: false }, () => ({ voiceUuid: 'u-old' })],
+        ["Don't reuse", {}, () => ({ voiceUuid: 'u-old', declinedVoiceFrom: [bookId(ONE)] })],
+        ['an old borrowed link', {}, () => ({ voiceId: 'bob', voiceUuid: 'u-old', matchedFrom: { bookTitle: ONE } })],
+      ])('%s', async (_label, state, extra) => {
+        await start('cloned', {});
+        writeBook(ONE, [bob(on('u-old'))]);
+        writeBook(TWO, [wren(clone('qwen', extra()))], state);
+        writePt('qwen-u-old', 'OLD-DESIGN');
+        const staged = await preview(TWO, 'wren');
+        if (json) writeFileSync(ptPath(staged).replace(/\.pt$/, '.json'), JSON.stringify({ voiceId: staged, instruct: 'a dark voice' }));
+        failing.keep = file(TWO);
+        const kept = await promote(TWO, 'wren', staged, 'lib-1');
+        failing.keep = '';
+        expect(kept.status, JSON.stringify(kept.body)).toBe(500);
+        expect(played(TWO, 'wren')).toBe('LIBRARY-VOICE');
+        const again = await promote(TWO, 'wren', staged, 'lib-1');
+        expect(again.status, JSON.stringify(again.body)).toBe(200);
+        expect(played(TWO, 'wren')).toBe(NEW);
+      });
     });
 
     it("a row that carries the clone's id as its own uuid: the file of the clone is not written", async () => {

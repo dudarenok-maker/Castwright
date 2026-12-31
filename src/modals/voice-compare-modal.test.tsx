@@ -174,6 +174,30 @@ describe('VoiceCompareModal', () => {
     expect(onApprove).not.toHaveBeenCalled();
   });
 
+  it('cannot be closed while Keep runs, and can again when it failed', async () => {
+    let fail!: () => void;
+    api.promoteQwenVoice.mockImplementationOnce(() => new Promise((_, no) => (fail = () => no(new Error('down')))));
+    const { onClose } = renderModal();
+    const close = [
+      () => fireEvent.click(screen.getByTestId('voice-compare-cancel')),
+      () => fireEvent.click(screen.getByRole('button', { name: 'Close' })),
+      () => fireEvent.click(screen.getByTestId('voice-compare-overlay')),
+      () => fireEvent.keyDown(window, { key: 'Escape' }),
+    ];
+    fireEvent.click(screen.getByTestId('voice-compare-approve'));
+    await waitFor(() => expect(api.promoteQwenVoice).toHaveBeenCalledTimes(1));
+    close.forEach((way) => way());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(api.discardQwenPreview).not.toHaveBeenCalled();
+    expect(screen.getByTestId('voice-compare-cancel')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+
+    fail();
+    expect(await screen.findByTestId('voice-compare-error')).toHaveTextContent('down');
+    close.forEach((way) => way());
+    expect(onClose).toHaveBeenCalledTimes(4);
+  });
+
   it('Re-design designs a fresh preview from the edited persona', async () => {
     renderModal();
     fireEvent.change(screen.getByTestId('voice-compare-persona'), {
