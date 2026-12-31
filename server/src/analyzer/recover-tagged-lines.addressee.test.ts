@@ -180,3 +180,76 @@ describe('German: von inside a cast name is not a word for "to"', () => {
     expect(lineAfter('de', 'Leise, sagte er zu Karl von Weber:', described)).toBe('narrator');
   });
 });
+
+const phrased = [
+  { id: 'diego', name: 'Diego' },
+  { id: 'rosa', name: 'Rosa' },
+  { id: 'mateo', name: 'Mateo' },
+  { id: 'luc', name: 'Luc' },
+  { id: 'salas', name: 'Bruno Salas' },
+  { id: 'vera', name: 'Vera Holm' },
+  { id: 'otto', name: 'Otto' },
+  { id: 'anton', name: 'Anton' },
+];
+
+describe('a word for "to" inside an opening phrase does not hide the speaker', () => {
+  it.each([
+    ['es', 'Al llegar a Madrid Diego dijo:', 'diego'],
+    ['es', 'De vuelta a Sevilla Rosa preguntó:', 'rosa'],
+    ['es', 'Desde la plaza de Oriente Mateo gritó:', 'mateo'],
+    ['fr', 'Arrivé à Paris Luc dit:', 'luc'],
+  ])('%s: %s', (language, tag, id) => {
+    expect(lineAfter(language, tag, phrased)).toBe(id);
+  });
+
+  it.each([
+    ['es', 'A Vera Holm dijo:', 'narrator'],
+    ['es', 'Entonces, a Elena Salas dijo:', 'narrator'],
+    ['de', 'Zu Vera sagte Anton:', 'anton'],
+  ])('%s: %s', (language, tag, id) => {
+    expect(lineAfter(language, tag, phrased)).toBe(id);
+  });
+
+  it('reaches the fold and the attribution check, and adds no unknown name', () => {
+    const body = '—No. Al llegar a Madrid Diego dijo:';
+    const sentences = [{ id: 1, chapterId: 1, characterId: 'narrator', text: body }];
+    expect([...taggedSpeakerIds(sentences, phrased, 'es')]).toEqual(['diego']);
+    expect(validateAttributionCoverage(body, phrased, [], undefined, 'es').halfStateSpeakers.map((s) => s.id)).toEqual(['diego']);
+    expect(validateRosterCoverage(body, [], undefined, 'es').missingSpeakers).toEqual([]);
+  });
+});
+
+describe('Spanish: a description built with del', () => {
+  it.each([
+    ['El bueno del señor Salas dijo:', 'salas'],
+    ['El pobre del viejo Mateo murmuró:', 'mateo'],
+    ['El bueno del tío Mateo añadió:', 'mateo'],
+  ])('%s', (tag, id) => {
+    expect(lineAfter('es', tag, phrased)).toBe(id);
+  });
+
+  it.each([
+    'dijo a la buena del señor Salas:',
+    'Dijo al bueno del señor Salas:',
+    'El padre del señor Salas dijo:',
+  ])('%s', (tag) => {
+    expect(lineAfter('es', tag, phrased)).toBe('narrator');
+  });
+});
+
+describe('a describing word added to the lists', () => {
+  it.each([
+    ['es', 'El idiota de Diego gritó:', 'diego'],
+    ['es', 'El pobrecito de Mateo susurró:', 'mateo'],
+    ['es', 'La lista de Rosa replicó:', 'rosa'],
+    ['es', 'El loco de Diego exclamó:', 'diego'],
+    ['de', 'Dieser Schelm von Otto sagte:', 'otto'],
+    ['de', 'Zu dem Narr von Otto sagte Anton:', 'anton'],
+  ])('%s: %s', (language, tag, id) => {
+    expect(lineAfter(language, tag, phrased)).toBe(id);
+  });
+
+  it.each(['sagte er zu diesem Schelm von Otto:', 'Der Bruder von Otto sagte:'])('%s', (tag) => {
+    expect(lineAfter('de', tag, phrased)).toBe('narrator');
+  });
+});

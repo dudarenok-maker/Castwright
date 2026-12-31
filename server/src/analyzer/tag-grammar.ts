@@ -33,6 +33,8 @@ export interface TagGrammar {
   betweenWords?: readonly string[];
   /** The addressee word that is also part of surnames (`de la Cruz`, `von Berg`). */
   nameParticle?: string;
+  /** The particle fused with the article (`del`): it too can sit inside a description. */
+  particleWithArticle?: string;
   /** A title or the verb right before the particle makes it part of the name. */
   particleAfterTitleOrVerb?: boolean;
   /** Words and forms of address that, behind an article and before the particle,
@@ -115,6 +117,7 @@ const ES_BETWEEN_WORDS = [
 const ES_DESCRIBING_WORDS = [
   'bueno', 'buena', 'pobre', 'tonto', 'tonta', 'bobo', 'boba', 'pícaro', 'pícara', 'bribón',
   'bribona', 'ingenuo', 'ingenua', 'infeliz', 'necio', 'necia',
+  'idiota', 'imbécil', 'bruto', 'bruta', 'loco', 'loca', 'listo', 'lista', 'pobrecito', 'pobrecita',
   'señor', 'señora', 'señorita', 'don', 'doña', 'sr', 'sra',
 ] as const;
 // `al` and `del` carry the article; they are also words for "to" and are read as such next.
@@ -128,6 +131,11 @@ const DE_BETWEEN_WORDS = [
   'seinen', 'seinem', 'seiner', 'ihren', 'ihrem', 'ihrer', 'unseren', 'unserem', 'unserer',
   'alten', 'alte', 'jungen', 'junge', 'kleinen', 'kleine', 'armen', 'arme', 'guten', 'gute',
   'lieben', 'liebe',
+] as const;
+const DE_DESCRIBING_WORDS = ['Schelm', 'Schurke', 'Lump', 'Narr'] as const;
+const DE_ARTICLES = [
+  'der', 'die', 'das', 'den', 'dem', 'des', 'dieser', 'diese', 'dieses', 'diesen', 'diesem',
+  'ein', 'eine', 'einen', 'einem', 'einer', 'eines',
 ] as const;
 const FR_ADDRESSEE_WORDS = ['à', 'au', 'aux'] as const;
 const FR_BETWEEN_WORDS = [
@@ -151,10 +159,10 @@ const UNI_NAME = "\\p{Lu}(?:[\\p{L}’']|-(?=\\p{L}))+";
    scanning for CJK languages. */
 const TAG_GRAMMARS: Record<string, TagGrammar> = {
   en: { verbs: DIALOGUE_VERBS, orders: ['name-verb'], nameCapture: EN_NAME, flipStrategy: 'preceding' },
-  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS, addresseeWords: ES_ADDRESSEE_WORDS, betweenWords: ES_BETWEEN_WORDS, nameParticle: 'de', describingWords: ES_DESCRIBING_WORDS, articles: ES_ARTICLES },
+  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS, addresseeWords: ES_ADDRESSEE_WORDS, betweenWords: ES_BETWEEN_WORDS, nameParticle: 'de', particleWithArticle: 'del', describingWords: ES_DESCRIBING_WORDS, articles: ES_ARTICLES },
   ru: { verbs: RU_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: RU_STOPWORDS },
   fr: { verbs: FR_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: FR_STOPWORDS, addresseeWords: FR_ADDRESSEE_WORDS, betweenWords: FR_BETWEEN_WORDS },
-  de: { verbs: DE_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: DE_STOPWORDS, titles: [...DE_TITLES, 'Herrn'], addresseeWords: DE_ADDRESSEE_WORDS, betweenWords: DE_BETWEEN_WORDS, nameParticle: 'von', particleAfterTitleOrVerb: true, particleInSurname: true },
+  de: { verbs: DE_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: DE_STOPWORDS, titles: [...DE_TITLES, 'Herrn'], addresseeWords: DE_ADDRESSEE_WORDS, betweenWords: DE_BETWEEN_WORDS, nameParticle: 'von', particleAfterTitleOrVerb: true, particleInSurname: true, describingWords: DE_DESCRIBING_WORDS, articles: DE_ARTICLES },
 };
 
 /** Grammar row for a book language, or null when unmapped (caller stays gated). */
@@ -220,52 +228,66 @@ export interface SpeakerTag {
       that person's name. `name` is the speaker only if it is another character;
       otherwise it is the second word of the same name. */
   behind?: string;
+  /** Set with `behind`, for name then verb, where the word for "to" stands inside a phrase
+      (`Al llegar a Madrid Diego dijo`): if that person is nobody in the cast, `name` is the speaker. */
+  inPhrase?: boolean;
 }
 
-/* If the name at `index` stands behind a word for "to": the first name behind that word
-   (the person spoken to; `name` itself when nothing stands between). Otherwise null. */
+/* If the name at `index` stands behind a word for "to": `head` is the first name behind that
+   word (the person spoken to; `name` itself when nothing stands between), and `inPhrase` says
+   that another word stands directly before the word for "to". Otherwise null. */
 function addresseeAt(
   g: TagGrammar,
   text: string,
   index: number,
   name: string,
   castNames: readonly string[],
-): string | null {
+): { head: string; inPhrase: boolean } | null {
   if (!g.addresseeWords) return null;
   const has = (list: readonly string[] | undefined, word: string) =>
     !!list?.some((w) => w.toLowerCase() === word.toLowerCase());
   const lastWord = /(?<![\p{L}’'-])(\p{L}[\p{L}’'-]*)(\.?)\s+$/u;
   const inCast = (phrase: string) =>
     castNames.some((c) => ` ${c.toLowerCase()} `.includes(` ${phrase.toLowerCase()} `));
-  let before = text.slice(Math.max(0, index - 120), index);
+  const from = Math.max(0, index - 120);
+  let before = text.slice(from, index);
   let head = name;
+  const spokenTo = (wordAt: number) => ({ head, inPhrase: /\p{L}\s+$/u.test(text.slice(0, from + wordAt)) });
   for (let m = lastWord.exec(before); m; m = lastWord.exec(before)) {
     const [, word, dot] = m;
     const between = has(g.betweenWords, word);
     if (dot && !between) return null; // a sentence ends here
     if (has(g.addresseeWords, word)) {
-      if (word.toLowerCase() !== g.nameParticle) return head;
+      const particle = word.toLowerCase();
+      const rest = before.slice(0, m.index);
+      const priorMatch = lastWord.exec(rest);
+      // Go on in front of a description: a word for "to" may stand there.
+      if (
+        (particle === g.nameParticle || particle === g.particleWithArticle) &&
+        priorMatch &&
+        has(g.describingWords, priorMatch[1])
+      ) {
+        const upToArticle = rest.slice(0, priorMatch.index);
+        const article = lastWord.exec(upToArticle);
+        if (article && has(g.articles, article[1])) {
+          // `al` is the article and the word for "to" at once, so it is read next.
+          before = has(g.addresseeWords, article[1]) ? upToArticle : upToArticle.slice(0, article.index);
+          continue;
+        }
+      }
+      if (particle !== g.nameParticle) return spokenTo(m.index);
       const phrase = text
         .slice(index - (before.length - m.index), index + name.length)
         .replace(/\s+/g, ' ');
       if (inCast(phrase)) return null;
-      const rest = before.slice(0, m.index);
-      const priorMatch = lastWord.exec(rest);
       const prior = priorMatch?.[1];
-      // Go on in front of a description or a first name: a word for "to" may stand there.
-      if (priorMatch && has(g.describingWords, priorMatch[1])) {
-        const upToArticle = rest.slice(0, priorMatch.index);
-        if (has(g.articles, lastWord.exec(upToArticle)?.[1] ?? '')) {
-          before = upToArticle;
-          continue;
-        }
-      }
+      // A first name in front of the particle: go on in front of the whole name.
       if (g.particleInSurname && priorMatch && inCast(`${priorMatch[1]} ${head}`)) {
         before = rest.slice(0, priorMatch.index);
         continue;
       }
       const inName = !!prior && (has(g.titles, prior) || has(g.verbs, prior));
-      return g.particleAfterTitleOrVerb && inName ? null : head;
+      return g.particleAfterTitleOrVerb && inName ? null : spokenTo(m.index);
     }
     if (!between) {
       if (!/^\p{Lu}/u.test(word) || has(g.verbs, word)) return null;
@@ -291,13 +313,17 @@ export function* speakerTags(
     const start = m.index;
     const end = start + m[0].length;
     const at = start + m[0].indexOf(name);
-    const head = addresseeAt(g, text, at, name, castNames);
-    if (head === null) {
+    const spoken = addresseeAt(g, text, at, name, castNames);
+    if (spoken === null) {
       yield { name, start, end };
       continue;
     }
-    if (head !== name) yield { name, start, end, behind: head };
-    if (at + name.length === end) {
+    const { head } = spoken;
+    const nameThenVerb = at + name.length !== end;
+    if (head !== name) {
+      yield { name, start, end, behind: head, inPhrase: nameThenVerb && spoken.inPhrase };
+    }
+    if (!nameThenVerb) {
       // verb, then name: further capitalised words
       let spokenTo = g.betweenWords?.some((w) => w.toLowerCase() === head.toLowerCase()) ? '' : head;
       const more = new RegExp(`\\s+(${g.nameCapture})`, 'uy');
