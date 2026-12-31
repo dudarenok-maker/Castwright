@@ -357,12 +357,14 @@ describe('#4040 — a linked voice’s base redesign makes the old emotion varia
     for (const t of LINKED) await expectCurrent(t, 'u_shared');
   });
 
-  it('a first-ever design (no file at the key yet) makes nothing stale', async () => {
+  /* #6867 -- an emotion is made from a base, so one that is there was made from a voice that is gone. */
+  it('a base design while only the file of the old base is missing makes the old emotions stale too', async () => {
     rmSync(pt('qwen-u_shared'), { force: true });
     rmSync(json('qwen-u_shared'), { force: true });
     const res = await design('Book A');
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    for (const t of LINKED) await expectCurrent(t, 'u_shared');
+    for (const t of LINKED) await expectStale(t, 'u_shared');
+    await expectCurrent('Book D', 'u_sep');
   });
 
   it('a preview design that is not promoted makes nothing stale', async () => {

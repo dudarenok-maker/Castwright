@@ -7369,6 +7369,7 @@ export interface CastDesignCallbacks {
     characterId?: string;
     voiceUuid?: string;
     separated?: boolean;
+    castVoices?: CastVoice[];
   }) => void;
   /** Single-design sub-phase tick (honest progress). */
   onPhase?: (e: { characterId: string; phase: DesignPhase }) => void;
@@ -7383,8 +7384,10 @@ export interface CastDesignCallbacks {
         resolve the uuid-keyed cache entry before the next cast refetch. */
     voiceUuid?: string;
     /** #4067 — the design first separated a declined row onto a voice of its own
-        (new uuid, qwen slot renamed, variants dropped); see SingleDesignEvent. */
+        (new uuid, qwen slot renamed); see SingleDesignEvent. `castVoices` then bring
+        the emotion variants that moved with it (#6867). */
     separated?: boolean;
+    castVoices?: CastVoice[];
   }) => void;
   /** Single-design (re)subscribe seed — replayed once on reload re-attach so the
       slice can open a single snapshot at the right character + phase. */
@@ -7517,6 +7520,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             persona: e.persona ?? '',
             voiceUuid: e.voiceUuid,
             separated: e.separated,
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
           });
         break;
       case 'progress':
@@ -7581,6 +7585,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
           characterId: e.characterId,
           voiceUuid: e.voiceUuid,
           separated: e.separated,
+          ...(e.castVoices ? { castVoices: e.castVoices } : {}),
         });
         break;
       default:

@@ -139,4 +139,20 @@ describe('readCastDesignStream', () => {
       },
     ]);
   });
+
+  it('forwards castVoices on preview_ready and error (#6867)', async () => {
+    const got: unknown[] = [];
+    const take = (e: { castVoices?: unknown }) => got.push(e.castVoices);
+    const castVoices = [{ id: 'a' }];
+    const preview = { characterId: 'a', previewVoiceId: 'p', previewUrl: '/x.mp3' };
+    const { readCastDesignStream } = await import('./api');
+    await readCastDesignStream(
+      sseResponse([
+        JSON.stringify({ type: 'preview_ready', ...preview, castVoices }),
+        JSON.stringify({ type: 'error', code: 'clone_protected', message: 'x', castVoices }),
+      ]),
+      { onPreviewReady: take, onError: take },
+    );
+    expect(got).toEqual([castVoices, castVoices]);
+  });
 });

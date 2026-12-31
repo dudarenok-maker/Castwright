@@ -1250,7 +1250,7 @@ describe('a repaired book and the next re-voice (#6712)', () => {
         const { voiceUuid } = readRow(ONE);
         await panel(ONE, { emotion: 'whisper' });
         expect(readRow(ONE).voiceUuid).not.toBe(voiceUuid);
-        expect([heard(ONE), moods()]).toEqual(['DESIGN-1', { whisper: 'MOOD-3' }]);
+        expect([heard(ONE), moods()]).toEqual(['DESIGN-1', { angry: 'MOOD-1', sad: 'MOOD-2', whisper: 'MOOD-3' }]);
         isolated[what].then?.();
         parsedAgain(true);
         expect((await revoiced(TWO)).updated).toEqual([TWO]);
