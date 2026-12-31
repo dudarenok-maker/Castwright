@@ -81,6 +81,7 @@ import {
 } from '../workspace/manuscript-fingerprint.js';
 import {
   audioDir,
+  castJsonPath,
   manuscriptEditsJsonPath,
   manuscriptHintsJsonPath,
   stateJsonPath,
@@ -95,7 +96,7 @@ import {
   writeRestructureEditsJournal,
 } from '../workspace/restructure-edits-journal.js';
 import { judgeParsePairing as judgeHintsPairing } from '../workspace/hints-mismatch.js';
-import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
+import { readEditsForHintsCheck, sentencesOf, type EditsForCheck } from '../workspace/hints-proof-io.js';
 import {
   buildHintsEntry,
   composeHintsFile,
@@ -114,6 +115,8 @@ import { requestFailureMessageFs, withStateJsonLock } from '../workspace/file-lo
 import { ensureChapterUuids } from '../workspace/chapter-uuid.js';
 import { getOrHydrateManuscript, putManuscript, type ManuscriptRecord } from '../store/manuscripts.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
+import { loadAnalysisCache } from '../store/analysis-cache.js';
+import { existsOnRecheck, onRecheck } from '../workspace/rename-optional.js';
 import { deleteSubsetAnalysisState } from '../store/analysis-state.js';
 import { parseManuscript } from '../parsers/index.js';
 import { extractorVersionOf } from '../parsers/version.js';
@@ -280,7 +283,8 @@ async function prepareRestructure(
     today's rule (count/id plus the positional title check). `checked`: the
     sentence check ran, and the leaf re-checks that its inputs are unchanged. */
 type ParsePairing =
-  | { mode: 'main' }
+  /* `editsUnread`: the edits file was held or unreadable when the check read it (#6912). */
+  | { mode: 'main'; editsUnread?: true }
   | {
       mode: 'checked';
       paired: boolean;
@@ -298,6 +302,51 @@ function mispairedError(pairing: ParsePairing | null): HintsOutOfSyncError | Cha
   return pairing?.mode === 'checked' && pairing.mismatch
     ? new ChapterAnalysisMismatchError(pairing.mismatch.chapterId, pairing.mismatch.chapterTitle)
     : new HintsOutOfSyncError();
+}
+
+/** #6912 -- the edits, looked for twice: one miss is not proof there are none. */
+async function readEditsOnRecheck(bookDir: string): Promise<EditsForCheck> {
+  const found = await onRecheck(async () => {
+    const read = await readEditsForHintsCheck(bookDir);
+    return read.kind === 'absent' ? null : read;
+  });
+  return found ?? { kind: 'absent' };
+}
+
+/** #6912 -- the check judged the book without its edits file. */
+const judgedWithoutEdits = (pairing: ParsePairing | null): boolean =>
+  pairing?.mode === 'main' ? pairing.editsUnread === true : pairing?.editsKind === 'absent';
+
+/** #6912 -- the edits file is not there, yet the book has sentences. Fixed and path-free. */
+class SentencesHiddenError extends Error {
+  constructor() {
+    super(
+      "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If it keeps happening, open the manuscript view. If it shows the lines, change who speaks one of them to save them all again, then check your latest changes. If it shows none, reload the page. If there are still none, use Re-analyse (or Retry) on every chapter in the Generate view, twice.",
+    );
+    this.name = 'SentencesHiddenError';
+  }
+}
+
+/** #6912 -- two looks cannot outlast a long hide, so a sign decides whether an absent edits file
+    is a book without sentences: a confirmed cast whose cast.json is there, or an analysis cache
+    that holds some (or that reached Confirm). A cast.json or a cache that cannot be read counts.
+    `castConfirmed` alone is no sign: a 1.18.0 backup restores it with no cast and no sentences. */
+async function hasSentencesToLose(
+  bookDir: string,
+  state: Pick<BookStateJson, 'manuscriptId' | 'castConfirmed'>,
+): Promise<boolean> {
+  return (
+    (state.castConfirmed === true && (await existsOnRecheck(castJsonPath(bookDir)))) ||
+    (await onRecheck(async () => {
+      try {
+        const cache = await loadAnalysisCache(state.manuscriptId);
+        return cache.confirmReached === true || Object.values(cache.chapters).some((list) => list.length > 0);
+      } catch (err) {
+        console.warn('[chapters-restructure] the analysis cache could not be read:', err);
+        return true;
+      }
+    }))
+  );
 }
 
 /** Runs under the `book` lock, BEFORE `withStateJsonLock` (A6): the check takes
@@ -330,8 +379,8 @@ async function judgeParsePairing(bookDir: string, record: ManuscriptRecord): Pro
   const positional =
     state.chapters.every((c, i) => c.id === i + 1) && chapterHints.every((h, i) => h.id === i + 1);
   if (!pure || !positional || state.sentencesPredateChapters === true) return { mode: 'main' };
-  const edits = await readEditsForHintsCheck(bookDir);
-  if (edits.kind !== 'ok' && edits.kind !== 'absent') return { mode: 'main' };
+  const edits = await readEditsOnRecheck(bookDir);
+  if (edits.kind !== 'ok' && edits.kind !== 'absent') return { mode: 'main', editsUnread: true };
   const verdict = judgeHintsPairing({
     stateChapters: state.chapters,
     sentences: edits.kind === 'ok' ? sentencesOf(edits.value) : [],
@@ -429,11 +478,15 @@ interface Step0 {
 }
 
 /** What `settleRestructureSlugs` hands the closure: the pairing it judged (the closure reuses it, so
-    the check still runs once per request; `undefined` when it never got that far), and the settled
-    plan (`null` when the plan could not be built). */
+    the check runs once per request, twice when the edits file was missed the first time;
+    `undefined` when it never got that far), and the settled plan (`null` when the plan could not be
+    built). */
 interface Step0Outcome {
   pairing: ParsePairing | null | undefined;
   settled: Step0 | null;
+  /* #6912 -- the edits of a book with sentences were not there: nothing was settled, and the
+     closure refuses (after its own journal replay, which has the first word). */
+  editsHidden?: true;
 }
 
 async function readTakeIdOf(path: string): Promise<string | null> {
@@ -530,8 +583,9 @@ async function settleRestructureSlugs(
   regroupedIds: readonly number[],
 ): Promise<Step0Outcome> {
   const { bookDir } = book;
-  /* `judged`: the pairing the first build judged. The second build reuses it, so the hints proof
-     runs once per request and the closure's leaf re-checks the inputs that one check judged (M16). */
+  /* `judged`: the pairing an earlier build judged. A later build reuses it, so the hints proof
+     runs once per request and the closure's leaf re-checks the inputs that check judged (M16) --
+     except a verdict judged without the edits file, which is judged again once the file is there. */
   const buildPlan = (judged?: ParsePairing | null) => withBookLock(book.bookId, async (): Promise<Step0Outcome & { plan?: SlugPlan }> => {
     const none: Step0Outcome = { pairing: undefined, settled: null };
     /* The pairing check below reads the edits file an interrupted restructure's journal rewrites
@@ -546,10 +600,17 @@ async function settleRestructureSlugs(
     if (!freshState) return none;
     const advisoryValid = sameFingerprint(prep.fingerprint, await manuscriptFingerprint(bookDir, freshState.manuscriptFile));
     const legacyParse = advisoryValid ? prep.legacyParse : null;
-    const pairing = judged !== undefined ? judged : await judgeParsePairing(bookDir, record);
+    let pairing = judged !== undefined ? judged : await judgeParsePairing(bookDir, record);
+    const editsRead = await readEditsOnRecheck(bookDir);
+    if (judgedWithoutEdits(pairing) && editsRead.kind !== 'absent') {
+      pairing = await judgeParsePairing(bookDir, record);
+    }
     const unplanned: Step0Outcome = { pairing, settled: null };
-    const editsRead = await readEditsForHintsCheck(bookDir);
     if (editsRead.kind === 'corrupt' || editsRead.kind === 'unreadable') return unplanned;
+    /* #6912 -- no plan, so step 0 settles no take and mints no id over a hidden file. */
+    if (editsRead.kind === 'absent' && (await hasSentencesToLose(bookDir, freshState))) {
+      return { ...unplanned, editsHidden: true };
+    }
     const edits =
       editsRead.kind === 'ok' ? (editsRead.value as { sentences?: RestructureSentence[] } | null) : null;
     const state = legacyParse
@@ -592,8 +653,10 @@ async function settleRestructureSlugs(
       return unplanned;
     }
   });
-  const first = await buildPlan();
-  if (!first.plan) return { pairing: first.pairing, settled: null };
+  let first = await buildPlan();
+  /* #6912 -- one more build before step 0 gives up on hidden sentences: a short hide may be over. */
+  if (first.editsHidden) first = await buildPlan(first.pairing);
+  if (!first.plan) return { pairing: first.pairing, settled: null, editsHidden: first.editsHidden };
   try {
     await reconcileBook(book, await listTakeJournals(book), { touches: 'book-wide' });
   } catch (err) {
@@ -618,7 +681,7 @@ async function settleRestructureSlugs(
      closure plans against the settled disk: plan again, or one request trips the plan-changed 500. */
   const planned = await buildPlan(first.pairing);
   const { plan } = planned;
-  if (!plan) return { pairing: planned.pairing, settled: null };
+  if (!plan) return { pairing: planned.pairing, settled: null, editsHidden: planned.editsHidden };
   const planSlugs = [...new Set([...plan.from, ...plan.to, ...plan.drop, ...plan.clearStalePrevious])].sort();
   const dropSlugs = new Set(plan.drop);
   for (const slug of planSlugs) {
@@ -755,6 +818,9 @@ async function applyRestructure(
     if (err instanceof StateFileHiddenError) {
       return { status: 409, body: { error: err.message, code: 'state_unreadable' } };
     }
+    if (err instanceof SentencesHiddenError) {
+      return { status: 409, body: { error: err.message, code: 'sentences_unreadable' } };
+    }
     throw err;
   } finally {
     endRestructure(manuscriptId);
@@ -824,10 +890,27 @@ async function applyRestructureClaimed(
     if (!freshState) return { early: { status: 404, body: { error: 'Book not found.' } } };
 
     // Read current sentences from manuscript-edits.json (may be empty/missing
-    // for a fresh book -- that's fine, transform handles it). Each transform
+    // for a fresh book -- that's fine, transform handles it; a book that has
+    // sentences is refused below). Each transform
     // requires sentences for split when it needs to locate the body offset.
     const editsPath = manuscriptEditsJsonPath(bookDir);
-    const editsRead = await readEditsForHintsCheck(bookDir);
+    const editsRead = await readEditsOnRecheck(bookDir);
+    /* #6912 -- before the pairing backstop, so a hidden file is named as what it is. */
+    if (step0.editsHidden || (editsRead.kind === 'absent' && (await hasSentencesToLose(bookDir, freshState)))) {
+      throw new SentencesHiddenError();
+    }
+    /* The same outcomes `readJson` gave here before: absent is null, and a
+       corrupt or unreadable file throws its own error. Ahead of the backstop, so a held file
+       is not answered "re-parse" (#6912). */
+    if (editsRead.kind === 'corrupt' || editsRead.kind === 'unreadable') throw editsRead.error;
+    /* #6912 -- a file that came or went since the check was hidden: the backstop below would call
+       that an out-of-date chapter list and tell the user to re-parse. */
+    if (
+      (pairing?.mode === 'main' && pairing.editsUnread) ||
+      (pairing?.mode === 'checked' && judgedWithoutEdits(pairing) !== (editsRead.kind === 'absent'))
+    ) {
+      throw new SentencesHiddenError();
+    }
 
     /* #3837 -- the check judged the state and edits it read before this leaf.
        Every writer of either takes `book` or runs only under `book-op`, both held
@@ -848,9 +931,6 @@ async function applyRestructureClaimed(
       const e = new HintsOutOfSyncError();
       return { early: { status: 409, body: { error: e.message, code: e.code } } };
     }
-    /* The same outcomes `readJson` gave here before: absent is null, and a
-       corrupt or unreadable file throws its own error. */
-    if (editsRead.kind === 'corrupt' || editsRead.kind === 'unreadable') throw editsRead.error;
     const edits =
       editsRead.kind === 'ok'
         ? (editsRead.value as {
@@ -1147,14 +1227,18 @@ async function applyRestructureClaimed(
        writes. */
     let editsParked: { error: unknown } | null = null;
     try {
-      const carriedEmptied = carryEmptiedChapterIds(emptied, result.sentences, carryNoText); // #5319
-      await writeJsonAtomic(editsPath, {
-        sentences: result.sentences,
-        ...(edits?.mergedAwayKeys
-          ? { mergedAwayKeys: carryMergedAwayKeys(edits.mergedAwayKeys, result.remap) }
-          : {}),
-        ...(carriedEmptied ? { emptiedChapterIds: carriedEmptied } : {}),
-      });
+      /* #6912 -- a book without an edits file stays without one, so a sign that missed can never
+         put an empty list over sentences that were only hidden. */
+      if (editsRead.kind === 'ok') {
+        const carriedEmptied = carryEmptiedChapterIds(emptied, result.sentences, carryNoText); // #5319
+        await writeJsonAtomic(editsPath, {
+          sentences: result.sentences,
+          ...(edits?.mergedAwayKeys
+            ? { mergedAwayKeys: carryMergedAwayKeys(edits.mergedAwayKeys, result.remap) }
+            : {}),
+          ...(carriedEmptied ? { emptiedChapterIds: carriedEmptied } : {}),
+        });
+      }
       await clearRestructureEditsJournal(bookDir);
     } catch (e) {
       console.error('[chapters-restructure] the edits write failed after state landed; the edits journal stays', e);
@@ -1269,8 +1353,8 @@ async function applyRestructureClaimed(
     console.error('[chapters-restructure] could not reconcile A/B review entries', e);
   }
 
-  // Plan 70c — re-derive the analysis cache from the freshly-written
-  // manuscript-edits.json so subsequent generation runs still find
+  // Plan 70c — re-derive the analysis cache from the sentences just written to
+  // manuscript-edits.json (#6912: not re-read, a hidden file would empty it) so subsequent generation runs still find
   // sentences keyed by the new chapter ids. Earlier code wiped the
   // cache outright, which made every post-restructure Generate halt
   // with "No analysed sentences cached for this book."
@@ -1288,11 +1372,12 @@ async function applyRestructureClaimed(
   // Plan 290 — called with the result state, which carries the stale-evidence
   // marker forward: while it is set the cache is cleared instead of rebuilt.
   // #3507 — `carryNoText` (computed with the journal) keeps a no-text chapter's `[]` take under its new id.
-  /* A parked edits write skips the rebuild: the cache is left as it is, since the edits file it
-     would read still holds the old sentences (the edits journal's replay rebuilds it). */
+  /* A parked edits write skips the rebuild: the cache is left as it is, matching the edits file,
+     which still holds the old sentences (the edits journal's replay rebuilds both). */
   if (!editsParked) {
     await refreshCacheFromEdits(result.state, editsPath, {
       mode: 'replace',
+      edits: { sentences: result.sentences },
       carryNoText,
       remap: { idMap, resetNewIds, nonce: remapNonce },
     }).catch((e) => {

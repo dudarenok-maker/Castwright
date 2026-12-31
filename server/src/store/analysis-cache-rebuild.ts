@@ -65,6 +65,9 @@ interface EditsFile {
 export interface RebuildCacheOptions {
   /** Default `'overlay'`. */
   mode?: 'overlay' | 'replace';
+  /** #6912 -- replace only: the edits the caller has just written, used instead of reading
+      `editsPath`: a file hidden at that moment would read as no sentences and clear the takes. */
+  edits?: { sentences?: unknown };
   /** Overlay only: the chapters excluded in state.json, whose prior take is
       kept although the edits do not carry it. */
   excludedChapterIds?: readonly number[];
@@ -133,7 +136,7 @@ export async function rebuildCacheFromEdits(
   opts: RebuildCacheOptions = {},
 ): Promise<void> {
   const mode = opts.mode ?? 'overlay';
-  const edits = await readJson<EditsFile>(editsPath);
+  const edits = opts.edits ?? (await readJson<EditsFile>(editsPath));
   const sentences = chapterSentencesOf(edits);
   if (sentences.length === 0 && mode === 'replace') {
     if (opts.remap) {
