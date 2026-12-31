@@ -730,6 +730,26 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
     }
   });
 
+  it.each(['before the request', 'after the registration'])(
+    'answers 409 with the sentence when state.json is locked %s (#6928)',
+    async (when) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const lock = (): void => {
+        fsMock.locked = 'state.json';
+      };
+      if (when === 'before the request') lock();
+      else jobMock.afterRegistration = lock;
+      const res = await request(app).get(`/api/books/${encodeURIComponent(bookId)}/export/portable`);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: 'state_unreadable',
+        message:
+          "The book's state file could not be read right now (it may be open in another program). Retry in a moment.",
+      });
+    },
+  );
+
   it('answers 404 when the book is removed after the job registered', async () => {
     const away = join(workspaceRoot, 'removed-book');
     jobMock.afterRegistration = () => renameSync(bookDir, away);

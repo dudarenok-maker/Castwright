@@ -46,7 +46,12 @@ export const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   'EIO',
 ]);
 
-export async function renameWithRetry(src: string, dest: string): Promise<void> {
+/** `retry: false` makes one attempt and throws its error at once. */
+export async function renameWithRetry(
+  src: string,
+  dest: string,
+  opts?: { retry?: boolean },
+): Promise<void> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt++) {
     try {
@@ -54,7 +59,7 @@ export async function renameWithRetry(src: string, dest: string): Promise<void> 
       return;
     } catch (e) {
       const code = (e as { code?: string }).code;
-      if (!code || !RETRYABLE_CODES.has(code)) throw e;
+      if (!code || !RETRYABLE_CODES.has(code) || opts?.retry === false) throw e;
       lastErr = e;
       if (attempt === RENAME_RETRY_DELAYS_MS.length) break;
       await new Promise((r) => setTimeout(r, jitteredDelayMs(RENAME_RETRY_DELAYS_MS[attempt])));
