@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Designing a voice for the same new character in two books of a series at once now gives both books one voice.** Before, each book could end up with its own, or the second design could stop with an error. (#6897)
 - **You can now delete a voice from My voices.** If any character uses it, Castwright lists them with their books before anything is deleted. (#6857)
 - **Fix audio and Regenerate now offer a chapter to the right characters as soon as it is generated.** After you moved lines to another character, or merged two, you had to reload the page first. Opening another screen while one is still loading no longer jumps back, and clicking a suggested merge twice no longer says it failed. (#5609)
 - **Buttons, icons, labels and warnings are easier to read, above all in the dark theme.** (#6806, #6801)
@@ -125,6 +126,7 @@
 - **The Qwen 1.7B model no longer unloads a few seconds after you load it.** It now stays for its usual idle time, two minutes by default. (#6727)
 - **Captions now export for chapters that have voice tags such as [sighs], and the tags no longer appear in them.** Chapters with a double space or a line break inside a sentence export too. (#6722)
 - **On a graphics card with little memory, a long chapter that uses both Qwen voice sizes no longer stops for about three minutes to restart the voice engine.** It restarts it between two lines, which takes a minute or two, and keeps what it already made. (#6728)
+- **Designing or saving a character's Qwen voice no longer changes another character, just because one of them once borrowed the other's voice.** The same character in your other books still changes along. (#6609)
 - **Copying a voice, including saving it to My voices, no longer leaves out some of its files when another program hides one for a moment.** (#6677)
 - **On a busy computer, the launcher no longer takes a running Castwright for a stopped one, and a second voice engine is no longer started over one already running.** (#6509)
 

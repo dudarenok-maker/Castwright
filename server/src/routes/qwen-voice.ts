@@ -586,8 +586,9 @@ export { CharacterGoneError };
    another book's voice. `separated` (#4067) is set when a separation moved the
    watcher, so the landing reports a separation some other writer performed
    mid-render, not only the design's own uuid step. `movedTo`: the copy a group's move put the row
-   on (#6429), a variant's row too, or the key a separation did. `mintedTo` (#4072): the key a
-   series mint of another book's design gave this row, which the design follows. */
+   on (#6429), a variant's row too, or the key a separation did. `mintedTo` (#4072): the key
+   another book's series mint, or first design's share (a design's landing or a Keep, #6897),
+   gave this row, which the design follows. */
 type DesignWatcher = {
   key: string;
   linkId: string;
@@ -600,8 +601,9 @@ type DesignWatcher = {
 const designWatchers = new Map<string, DesignWatcher>();
 const watchTag = (bookId: string, characterId: string): string => `${bookId}|${characterId}`;
 
-/* #4072 -- a series mint is about to stamp this row from `from` to `to`: a base design of it in
-   flight follows (a variant is left to be discarded, as when a row moves). */
+/* #4072 -- a series mint or a first design's share is about to stamp this row from `from` to `to`:
+   a base design of it in flight follows (a variant is left to be discarded, as when a row
+   moves). */
 function noteMintedKey(dir: string, characterId: string, from: string, to: string): void {
   for (const [tag, w] of designWatchers) {
     if (tag.endsWith(`|${characterId}`) && w.dir === resolve(dir) && !w.variant && w.key === from) w.mintedTo = to;
@@ -947,18 +949,21 @@ const cloneNotCopied = (): RetryableForkError =>
     it (#6392).
     A row whose `voiceUuid` is a My voices entry's (#6456) moves the same way, its link kept: the
     file under it is the entry's. A clone's is never copied, so that design is refused.
-   `key`: the voice the design was rendered for. A row on another one was given it meanwhile. */
+   `key`: the voice the design was rendered for. A row on another one was given it meanwhile,
+   unless it is on `minted()` (#6897, DesignWatcher.mintedTo), asked once the row is read. */
 export async function readRowForDesign(
   bookDir: string,
   characterId: string,
   variant = false,
   deferShared = false,
   key?: string,
+  minted?: () => string | undefined,
 ): Promise<CastCharacter | undefined> {
   const read = async () => {
     const cast = await readCast(bookDir);
     const row = cast?.characters?.find((c) => c.id === characterId);
-    if (row && key && qwenStorageKey(row, row.id) !== key) throw new DesignVoiceChangedError();
+    const on = row && key ? qwenStorageKey(row, row.id) : key;
+    if (on !== key && on !== minted?.()) throw new DesignVoiceChangedError();
     const damagedClone = !!row && isDamagedClone(row);
     const linkedVoice =
       variant &&
@@ -2560,16 +2565,22 @@ async function ensureCharacterVoiceUuidStep(
   seriesFilter?: { author: string; series: string },
   /** Review pass 3 (C) — a mint in an unconfirmed book is recorded as separated. */
   unconfirmed?: boolean,
+  /** #6897 — as in readOrMintVoiceUuid. */
+  holds?: Array<() => void>,
 ): Promise<UuidStep> {
   const cast = await readJson<CastFile>(castJsonPath(bookDir));
   const character = cast?.characters?.find((c) => c.id === characterId);
   if (!cast || !character) return { uuid: undefined, separated: false };
   if (await needsDesignSeparation(bookDir, character)) return separateDeclinedVoiceForDesign(bookDir, characterId);
-  return { uuid: await readOrMintVoiceUuid(bookDir, characterId, character, seriesFilter, unconfirmed), separated: false };
+  const uuid = await readOrMintVoiceUuid(bookDir, characterId, character, seriesFilter, unconfirmed, holds);
+  return { uuid, separated: false };
 }
 
 /* #4072 (owner decision: the second mint adopts the first one's uuid) — the series
    mints in flight, by series and link id, each to the uuid it stamps on its row.
+   #6897 — a design's mint stays here until that design has ended (`holds`): a
+   mint of a never-designed key stamps only its own row, and the others learn the
+   uuid when the design lands.
    The design lock is per book, so two books of one series can mint the same
    uuid-less link at once ("Design full cast" on two books); each minting its own
    uuid let their walks race and split the link across two voices. #6604: not for a
@@ -2584,6 +2595,8 @@ async function readOrMintVoiceUuid(
   character: CastCharacter,
   seriesFilter?: { author: string; series: string },
   unconfirmed?: boolean,
+  /** #6897 — given by a design: it keeps the mint findable and pushes the release here. */
+  holds?: Array<() => void>,
 ): Promise<string | undefined> {
   if (character.voiceUuid) return character.voiceUuid;
 
@@ -2595,7 +2608,8 @@ async function readOrMintVoiceUuid(
        answers that uuid and writes nothing). Never a mint of its own, unless the
        one in flight failed or left no uuid. Checked and registered with no await in
        between, so two mints can never both miss each other. */
-    for (let inFlight = seriesMints.get(key); inFlight; inFlight = seriesMints.get(key)) {
+    for (let inFlight = seriesMints.get(key), seen; inFlight && inFlight !== seen; inFlight = seriesMints.get(key)) {
+      seen = inFlight; // #6897 — a settled mint may still be held
       /* #4072 (review pass 1) — a mint that stamped some books and then failed
          still names its uuid (withStampedUuid): adopt that one, never a new one. */
       const adopted = await inFlight.minting.catch((e: unknown) => (e as { stampedVoiceUuid?: string } | undefined)?.stampedVoiceUuid);
@@ -2611,10 +2625,14 @@ async function readOrMintVoiceUuid(
     }
     const minting = mintSeriesVoiceUuid(bookDir, characterId, linkId, seriesFilter);
     seriesMints.set(key, { origin: { bookDir, characterId }, minting });
+    const release = (): void => {
+      if (seriesMints.get(key)?.minting === minting) seriesMints.delete(key);
+    };
+    holds?.push(release);
     try {
       return await minting;
     } finally {
-      if (seriesMints.get(key)?.minting === minting) seriesMints.delete(key);
+      if (!holds) release();
     }
   }
   return mintBookVoiceUuid(bookDir, characterId, unconfirmed);
@@ -3328,13 +3346,16 @@ async function shareFirstDesign(
     if (slot?.libraryUuid || (slot?.name && slot.name !== legacyKey)) return false;
     return !otherBook || !(c.declinedVoiceFrom ?? []).includes(p.bookId);
   };
-  const stamp = (c: MarkedCharacter): MarkedCharacter => ({
-    ...c,
-    voiceUuid: share.uuid,
-    ...(p.persistSlot
-      ? { overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { ...c.overrideTtsVoices?.qwen, name: voiceId } } }
-      : {}),
-  });
+  const stamp = (c: MarkedCharacter, dir: string): MarkedCharacter => {
+    noteMintedKey(dir, c.id, legacyKey, `qwen-${share.uuid}`); // #6897, as the mint's walk does
+    return {
+      ...c,
+      voiceUuid: share.uuid,
+      ...(p.persistSlot
+        ? { overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { ...c.overrideTtsVoices?.qwen, name: voiceId } } }
+        : {}),
+    };
+  };
   const books = [
     { dir: p.bookDir, otherBook: false },
     ...others
@@ -3356,7 +3377,7 @@ async function shareFirstDesign(
         if (!takes(c as MarkedCharacter, otherBook) || borrowsVoiceLink(c, cast.characters)) return c;
         if (apart(c, dir) || stranger(c, dir)) return c;
         changed = true;
-        return stamp(c as MarkedCharacter);
+        return stamp(c as MarkedCharacter, dir);
       });
       if (changed) await writeCast(dir, { ...cast, characters });
     } catch (e) {
@@ -3606,6 +3627,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
   const tag = watchTag(p.bookId, p.characterId);
   /* F8 — the series this design shares with (none in an unconfirmed book). */
   let shareSeries: { author: string; series: string } | undefined;
+  const mintHolds: Array<() => void> = []; // #6897
   return withDesignLock(p.bookDir, async () => {
     try {
       /* P11-5 — the key this design may land on, read with the anchor under the
@@ -3709,7 +3731,8 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       }
       const onEntry = await isLibraryVoiceUuidOnRecheck(current.voiceUuid);
       if (!p.preview && (current.voiceId || onEntry)) {
-        const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion, false, watcher.key);
+        const minted = () => watcher.mintedTo;
+        const moved = await readRowForDesign(p.bookDir, p.characterId, !!p.emotion, false, watcher.key, minted);
         if (!moved) throw new CharacterGoneError(); // #6665
         if ((onEntry ? moved.voiceUuid !== current.voiceUuid : !moved.voiceId)) {
           const from = watcher.key;
@@ -3739,7 +3762,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
         ? { uuid: now.voiceUuid ?? undefined, separated: false }
         : p.emotion
           ? await forkDeclinedVoiceUuidIfShared(p.bookDir, p.characterId)
-          : await ensureCharacterVoiceUuidStep(p.bookDir, p.characterId, shareSeries, !confirmed);
+          : await ensureCharacterVoiceUuidStep(p.bookDir, p.characterId, shareSeries, !confirmed, mintHolds);
       const uuid = stagedOnly ? step.uuid : requireDesignVoiceUuid(current, !!p.emotion, step.uuid);
       /* The uuid step's own move: a separation already moved the watcher, and a
          first mint gives a row that had no uuid its new key. A row that had one and
@@ -3774,6 +3797,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       if (e instanceof SidecarDesignError && e.status === 0) scheduleLateStagingSweep(voiceId, stagedAudition);
       throw e;
     } finally {
+      for (const release of mintHolds) release();
       designWatchers.delete(tag);
       clearRowDesigning(p.bookId, p.characterId);
     }
