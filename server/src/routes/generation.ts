@@ -107,7 +107,7 @@ import {
 import { hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
-import { loadCastIdHistory } from '../store/cast-id-history.js';
+import { loadCastIdHistoryRechecked } from '../store/cast-id-history.js';
 import { computeRunQwenNeeds, type RunQwenNeedsInput } from '../tts/qwen-run-needs.js';
 import { loadRunNeedsCastIdHistory } from '../tts/qwen-run-needs-history.js';
 import { buildChapterTitleNarration } from '../tts/chapter-title-narration.js';
@@ -2346,7 +2346,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
          WHOLE (fix round 1), not just `.supersededBy` — this is the real
          render path, so it's the one call site where a dropped `rejected`
          mattered most. */
-      const castIdHistory = await loadCastIdHistory(bookDir);
+      const { history: castIdHistory } = await loadCastIdHistoryRechecked(bookDir);
       /* Waits out a sidecar respawn on the readiness gate. Shared by the
          mid-synth recovery and the planned between-batches recycle below.
 

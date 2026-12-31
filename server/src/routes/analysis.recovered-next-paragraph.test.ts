@@ -1,6 +1,6 @@
-/* #6888 — a tag gives the line after it to its speaker only inside its own paragraph: a new
-   paragraph is a new turn, unless a tag that ends in a colon introduces it. All the lines are
-   invented. */
+/* #6888, #6898 — a tag gives a line beside it to its speaker only inside its own paragraph: a
+   new paragraph is a new turn, unless a tag that ends in a colon introduces it. A tag in a later
+   paragraph also says nothing about that colon's line. All the lines are invented. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_DEDUP_CONSTRAINTS } from '../analyzer/roster-dedup.js';
@@ -36,6 +36,8 @@ const LANGUAGES = {
     earlier: 'Когда Антон спросил об этом, ответила Вера:',
     next: '— Я остался дома.',
     on: '— Скорее!',
+    rival: 'Антон',
+    reply: '— Я не пойду, — ответил Антон.',
   },
   es: {
     language: 'es',
@@ -50,6 +52,8 @@ const LANGUAGES = {
     earlier: 'Cuando Tom preguntó por eso, respondió Vera:',
     next: '—Yo me quedé en casa.',
     on: '—¡Deprisa!',
+    rival: 'Tom',
+    reply: '—Yo no voy —contestó Tom.',
   },
   'fr, dashes': {
     language: 'fr',
@@ -64,6 +68,8 @@ const LANGUAGES = {
     earlier: 'Quand Tom demanda pourquoi, répondit Vera :',
     next: '— Je suis resté chez moi.',
     on: '— Vite !',
+    rival: 'Tom',
+    reply: '— Je ne viens pas, répondit Tom.',
   },
   'fr, guillemets': {
     language: 'fr',
@@ -78,6 +84,8 @@ const LANGUAGES = {
     earlier: 'Quand Tom demanda pourquoi, répondit Vera :',
     next: '« Je suis resté chez moi. »',
     on: '« Vite ! »',
+    rival: 'Tom',
+    reply: '« Je ne viens pas », répondit Tom.',
   },
   de: {
     language: 'de',
@@ -92,13 +100,21 @@ const LANGUAGES = {
     earlier: 'Als Tom das fragte, antwortete Vera:',
     next: '„Ich blieb zu Hause.“',
     on: '„Schnell!“',
+    rival: 'Tom',
+    reply: '„Ich komme nicht“, antwortete Tom.',
   },
 };
 
-const speakers = (language: string, name: string, texts: string[], body: string) =>
+const speakers = (
+  language: string,
+  name: string,
+  texts: string[],
+  body: string,
+  others: CharacterOutput[] = [],
+) =>
   recoverNarratorLines({
     sentences: sentences(texts),
-    characters: cast(name),
+    characters: [...cast(name), ...others],
     chapters: [{ id: 1, body }],
     language,
     constraints: EMPTY_DEDUP_CONSTRAINTS,
@@ -108,7 +124,12 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe.each(Object.entries(LANGUAGES))('%s', (_, row) => {
   const { language, name, tag, next, on, colon, mid, later, after, reversed, same, earlier } = row;
+  const { rival, reply } = row;
   const taken = (texts: string[], body: string) => speakers(language, name, texts, body)[1];
+  const two = (texts: string[], body: string) =>
+    speakers(language, name, texts, body, [
+      { id: 'other', name: rival, role: 'character', color: 'unset', gender: 'male' },
+    ] as CharacterOutput[]);
 
   it.each([
     ['a blank line', '\n\n'],
@@ -205,8 +226,72 @@ describe.each(Object.entries(LANGUAGES))('%s', (_, row) => {
     expect(taken([tag, '«Zzz qqq xxx www».'], `${tag}\n\n${next}`)).toBe('vera');
   });
 
-  it('keeps the line before the tag, as before', () => {
-    expect(speakers(language, name, [next, tag], `${next}\n\n${tag}`)[0]).toBe('vera');
+  it.each([
+    ['a blank line', '\n\n'],
+    ['a line break', '\n'],
+  ])('does not take the line before a tag across %s', (_, gap) => {
+    const before = () => speakers(language, name, [next, tag], `${next}${gap}${tag}`)[0];
+    expect(before()).toBe('narrator');
+    vi.stubEnv('STRUCTURE_ENGINE', 'false');
+    expect(before()).toBe('narrator');
+  });
+
+  it('takes the line before a tag in its own paragraph', () => {
+    expect(speakers(language, name, [next, tag], `${next} ${tag}`)[0]).toBe('vera');
+  });
+
+  it('takes the line before a tag when its place is not found', () => {
+    const unfound = '«Zzz qqq xxx www».';
+    expect(speakers(language, name, [unfound, tag], `${next}\n\n${tag}`)[0]).toBe('vera');
+  });
+
+  it('does not take the last line of the chapter before', () => {
+    const found = recoverNarratorLines({
+      sentences: [...sentences([next], 1), ...sentences([tag], 2)],
+      characters: cast(name),
+      chapters: [
+        { id: 1, body: next },
+        { id: 2, body: tag },
+      ],
+      language,
+      constraints: EMPTY_DEDUP_CONSTRAINTS,
+    }).sentences.map((s) => s.characterId);
+    expect(found).toEqual(['narrator', 'narrator']);
+  });
+
+  it('gives a line behind a colon to the colon, not to the tag of the next paragraph', () => {
+    const lines = [colon, on, reply];
+    expect(two(lines, lines.join('\n\n'))).toEqual(['narrator', 'vera', 'narrator']);
+    expect(two(lines, lines.join('\n'))).toEqual(['narrator', 'vera', 'narrator']);
+  });
+
+  it('gives a line to the tag that follows it in its own paragraph, colon or not', () => {
+    expect(two([colon, on, reply], `${colon}\n\n${on} ${reply}`)).toEqual([
+      'narrator',
+      'other',
+      'narrator',
+    ]);
+  });
+
+  it('takes the interrupted speech when the next paragraph has another tag', () => {
+    expect(two([tag, on, reply], `${tag} ${on}\n\n${reply}`)).toEqual([
+      'narrator',
+      'vera',
+      'narrator',
+    ]);
+    expect(two([tag, on, reply], `${tag} ${on} ${reply}`)).toEqual([
+      'narrator',
+      'other',
+      'narrator',
+    ]);
+  });
+
+  it('reads the tag behind a line as before when its place is not found', () => {
+    expect(two([colon, on, reply], `${colon}\n\n${on}`)).toEqual([
+      'narrator',
+      'other',
+      'narrator',
+    ]);
   });
 });
 
@@ -236,6 +321,17 @@ describe('a chapter whose lines break inside its paragraphs', () => {
     speakers('ru', name, [...plain, tag, following], `${plain.join('\n')}\n${tag}${gap}${following}`).at(
       -1,
     );
+
+  const before = (gap: string) =>
+    speakers('ru', name, [...plain, next, tag], `${plain.join('\n')}\n${next}${gap}${tag}`).at(-2);
+
+  it('takes the line before a tag over a line break, which may be a wrap', () => {
+    expect(before('\n')).toBe('vera');
+  });
+
+  it('does not take the line before a tag over a blank line', () => {
+    expect(before('\n\n')).toBe('narrator');
+  });
 
   it('takes speech over a line break, which may be a wrap', () => {
     expect(taken(on, '\n')).toBe('vera');

@@ -26,7 +26,7 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { safeId } from '../util/safe-id.js';
-import { loadCastIdHistory } from '../store/cast-id-history.js';
+import { loadCastIdHistoryRechecked } from '../store/cast-id-history.js';
 import { normaliseIdKey } from '../util/character-id.js';
 import { castIdentityBusyRefusal } from './book-state.js';
 
@@ -126,7 +126,7 @@ castCreateRouter.post('/:bookId/cast/create', async (req: Request, res: Response
        killing tier 3 resolution for both. The normalised taken-check below
        covers this case too, since it also normalises `existingIds`, not
        only `historyKeys`. */
-    const history = await loadCastIdHistory(located.bookDir);
+    const { history } = await loadCastIdHistoryRechecked(located.bookDir);
     const historyKeys = new Set(Object.keys(history.supersededBy));
     /* C1 (fix round, #2163) — `displaced` keys are just as taken as
        `supersededBy` keys. `dropSupersededTargetsNoLongerLive` deletes an

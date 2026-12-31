@@ -362,6 +362,33 @@ describe('POST /api/books/:bookId/cast/create — history-protected ids (srv-86 
     expect(historyAfterCreate.supersededBy).toEqual({ anton: 'антон' });
   });
 
+  it.each(['ENOENT', 'EBUSY'])('#6862: does not re-mint a retired id when the history fails one look (%s)', async (code) => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, BOOK_WITH_CAST, bookId, [
+      { id: 'антон', name: 'Антон', role: 'character', color: 'unset' },
+    ]);
+    writeFileSync(historyPath(), JSON.stringify({ schema: 1, supersededBy: { anton: 'антон' } }));
+    const stateIo = await import('../workspace/state-io.js');
+    const actual = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
+    let looks = 0;
+    vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
+      if (String(path).endsWith('cast-id-history.json') && (looks += 1) === 1) {
+        if (code === 'ENOENT') return null; // what the real read answers
+        throw Object.assign(new Error(`${code}: injected`), { code });
+      }
+      return actual.readJson(path);
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await callCreate(bookId, { name: 'Anton' });
+      expect(res.status).toBe(200);
+      expect(looks).toBeGreaterThan(0);
+      expect(res.body.character.id).not.toBe('anton');
+    } finally {
+      vi.mocked(stateIo.readJson).mockImplementation(actual.readJson);
+      vi.mocked(console.warn).mockRestore();
+    }
+  });
+
   it('is reported, not silent, when a history-protected id is avoided', async () => {
     writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, BOOK_WITH_CAST, bookId, [
       { id: 'антон', name: 'Антон', role: 'character', color: 'unset' },

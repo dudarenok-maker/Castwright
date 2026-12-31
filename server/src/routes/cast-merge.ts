@@ -380,8 +380,9 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
       if (historyErr instanceof CastIdHistoryUnreadableError) {
         /* A degraded / unreadable history is not a merge failure: the
            retirement is skipped and logged server-side (spec "Retirements are
-           skipped and logged"; the dismiss route does the same) and the merge
-           answers success. Only a real write error is parked. */
+           skipped and logged"; the dismiss route does the same for a damaged
+           history but refuses a busy one, #6862) and the merge answers success.
+           Only a real write error is parked. */
         console.warn('[cast-merge] cast-id-history is unreadable; retirement skipped', historyErr);
       } else {
         park(historyErr);

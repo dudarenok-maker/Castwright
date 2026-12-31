@@ -34,10 +34,10 @@ import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { FEMALE_BUCKET_ID, MALE_BUCKET_ID } from '../analyzer/fold-minor-cast.js';
 import type { CharacterOutput, SentenceOutput } from '../handoff/schemas.js';
 import { StaleRunEpochError } from '../analyzer/errors.js';
-import { currentRunEpochFence, staleRunWriteDropped } from '../store/analysis-run-epoch.js';
+import { currentRunEpochFence, staleRunWriteDropped, type RunEpochFence } from '../store/analysis-run-epoch.js';
 import { readJson, writeJsonAtomic } from './state-io.js';
-import { writeJsonAtomicOrdered } from './ordered-write.js';
 import { onRecheck } from './rename-optional.js';
+import { writeJsonAtomicOrdered } from './ordered-write.js';
 import { isSeparatedVoice, markDeclineSeparatedVoice } from './separated-voices.js';
 import { withCastLock } from './cast-lock.js';
 import { withBookLock } from './book-lock.js';
@@ -50,7 +50,7 @@ import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } fro
 import { dropStaleVariants } from './variant-base-rev.js';
 import {
   followableHistory,
-  loadCastIdHistoryWithStatus,
+  loadCastIdHistoryRechecked,
   toMatchHistory,
   type CastIdHistoryReadResult,
 } from '../store/cast-id-history.js';
@@ -90,16 +90,47 @@ export interface PriorCastSnapshot {
 
 export { PriorCastUnreadableError };
 
+/* #6862 -- absent only when absent at two looks (`onRecheck`): a sync program can hide a file
+   for a moment, and here "absent" means the book has no voices. */
+const readRecheckingAbsence = async (path: string) =>
+  (await onRecheck(async () => {
+    const read = await readJsonWithStatus<{ characters?: Rows }>(path);
+    return read.status === ABSENT ? null : read;
+  })) ?? { value: null, status: ABSENT };
+
+/* #6862 -- the file each analysis run last read this book's rows from, or wrote them to. Nothing
+   deletes either file while an analysis is registered (a re-parse, a replaced manuscript, a bundle
+   overwrite and a book delete all answer 409), so once the run has seen rows there, "absent" means
+   hidden, however long: the run stops instead of writing a cast without those voices. Keyed by the
+   run's fence, so a first analysis, and a caller outside a run, claim nothing. */
+const rowsSeenIn = new WeakMap<RunEpochFence, 'cast' | 'carryover'>();
+function noteRows(source: 'cast' | 'carryover', rows: Rows): void {
+  const run = currentRunEpochFence();
+  if (run && rows.length > 0) rowsSeenIn.set(run, source);
+}
+function refuseHidden(source: 'cast' | 'carryover'): void {
+  const run = currentRunEpochFence();
+  if (run && rowsSeenIn.get(run) === source) {
+    throw new PriorCastUnreadableError('unreadable', { savedVoices: source === 'carryover' });
+  }
+}
+
 /** The prior cast: cast.json, otherwise the reuse-carryover a Re-parse left - but
     the carryover is used ONLY when cast.json is absent or has `characters: []`;
     an unreadable, unparseable or wrong-shape cast.json throws
-    `PriorCastUnreadableError` (reason `unreadable` | `corrupt`).
+    `PriorCastUnreadableError` (reason `unreadable` | `corrupt`), and so does a
+    carryover that cannot be read (#6862, `unreadable`): "none" would write a cast
+    without the voices that wait in it. Each absent file costs one recheck wait
+    (50 ms) under the lock; a cast.json with rows costs none. A file this run has
+    already seen rows in is never absent (`refuseHidden`).
     CALLER HOLDS THE CAST LOCK - this is the lock-free inner read (it moved here
     from `readPriorCastForMerge`, which wraps it in the lock). */
 export async function readPriorCastLockFree(bookDir: string): Promise<PriorCastSnapshot> {
-  const cast = await readJsonWithStatus<{ characters?: Rows }>(castJsonPath(bookDir));
+  const cast = await readRecheckingAbsence(castJsonPath(bookDir));
   if (cast.status === UNREADABLE) throw new PriorCastUnreadableError('unreadable');
-  if (cast.status !== ABSENT) {
+  if (cast.status === ABSENT) {
+    refuseHidden('cast');
+  } else {
     // Read, but not a cast: truncated, not JSON, or no `characters` array.
     if (cast.value === null || typeof cast.value !== 'object' || !Array.isArray(cast.value.characters)) {
       throw new PriorCastUnreadableError('corrupt');
@@ -107,13 +138,21 @@ export async function readPriorCastLockFree(bookDir: string): Promise<PriorCastS
   }
   const fromCast = cast.value?.characters;
   if (fromCast?.length) {
+    noteRows('cast', fromCast);
     return { rows: fromCast, source: 'cast' };
   }
-  const carry = await readJsonWithStatus<{ characters?: Rows }>(castReuseCarryoverJsonPath(bookDir));
+  const carry = await readRecheckingAbsence(castReuseCarryoverJsonPath(bookDir));
+  if (carry.status === UNREADABLE) throw new PriorCastUnreadableError('unreadable', { savedVoices: true });
+  if (carry.status === ABSENT) refuseHidden('carryover');
+  /* A DAMAGED carryover (not JSON, or no `characters`) still counts as none here:
+     stopping to ask first needs a screen change, and is a ticket of its own. */
   const fromCarryover = carry.value?.characters;
   /* #4040 — a reparse carries no emotion variant whose base was redesigned
      since: the merge would write it back into the fresh cast.json. */
-  if (fromCarryover) return { rows: await dropStaleVariants(fromCarryover), source: 'carryover' };
+  if (fromCarryover) {
+    noteRows('carryover', fromCarryover);
+    return { rows: await dropStaleVariants(fromCarryover), source: 'carryover' };
+  }
   return { rows: [], source: 'none' };
 }
 
@@ -121,8 +160,9 @@ export async function readPriorCastLockFree(bookDir: string): Promise<PriorCastS
    book's open merge suggestions and its "not the same person" dismissals. An
    unreadable suggestions file switches the heal OFF for the run (logged
    server-side only - the error text can carry the workspace path): a heal must
-   never merge across a decision it cannot read. A degraded history read yields
-   no dismissals ("undetermined", not evidence) rather than refusing every heal.
+   never merge across a decision it cannot read. So does a history that is busy at
+   both looks (#6862). A damaged one yields no dismissals ("undetermined", not
+   evidence) rather than refusing every heal.
    Called INSIDE the cast lock by `materialisePriorAtRunStart`, the run start of
    both analysis jobs. */
 export async function readHealOpts(
@@ -139,8 +179,13 @@ export async function readHealOpts(
     );
     return { openSuggestions: [], notSamePerson: [], skipIds, healDisabled: true };
   }
-  const history = await loadCastIdHistoryWithStatus(bookDir);
-  return { openSuggestions, notSamePerson: toMatchHistory(history).notSamePerson, skipIds };
+  const history = await loadCastIdHistoryRechecked(bookDir);
+  return {
+    openSuggestions,
+    notSamePerson: toMatchHistory(history).notSamePerson,
+    skipIds,
+    healDisabled: history.busy,
+  };
 }
 
 /* #4031 - "has the user declined this pair?" for the dedup suggestions, read off
@@ -165,7 +210,9 @@ export function sameBookDeclinePredicate(
 
 const isNarratorId = (id: string): boolean => NARRATOR_CHARACTER_IDS.includes(id);
 
-/* The mid-run re-read (snapshot and persist). Absent is an empty cast; a file
+/* The mid-run re-read (snapshot and persist). Absent (at two looks, #6862: a hidden
+   cast.json would lose every row the plan does not add) is an empty cast only for a
+   run that has seen no rows in it (`refuseHidden`); a file
    that parses but has no `characters` array is shape-corrupt and throws, the same
    refusal as the run start's (`readPriorCastLockFree`) - overlaying onto `[]`
    would overwrite every user row (#4031 final review I1). Bytes that do not
@@ -174,15 +221,19 @@ const isNarratorId = (id: string): boolean => NARRATOR_CHARACTER_IDS.includes(id
 async function readCurrentCast(bookDir: string): Promise<Rows> {
   let cast: { characters?: Rows } | null;
   try {
-    cast = await readJson<{ characters?: Rows }>(castJsonPath(bookDir));
+    cast = await onRecheck(() => readJson<{ characters?: Rows }>(castJsonPath(bookDir)));
   } catch (err) {
     if (err instanceof SyntaxError) throw new PriorCastUnreadableError('corrupt', { midRun: true });
     throw err;
   }
-  if (cast === null) return [];
+  if (cast === null) {
+    refuseHidden('cast');
+    return [];
+  }
   if (typeof cast !== 'object' || !Array.isArray(cast.characters)) {
     throw new PriorCastUnreadableError('corrupt', { midRun: true });
   }
+  noteRows('cast', cast.characters);
   return cast.characters;
 }
 
@@ -370,7 +421,10 @@ export async function materialisePriorAtRunStart(a: {
     const undo: Array<() => Promise<void>> = [];
     try {
       await flagCarriedDeclines(before, rows, undo);
-      if (changed) await writeJsonAtomic(castJsonPath(a.bookDir), { characters: rows });
+      if (changed) {
+        await writeJsonAtomic(castJsonPath(a.bookDir), { characters: rows });
+        noteRows('cast', rows);
+      }
     } catch (e) {
       for (const u of undo) await u();
       throw e;
@@ -393,7 +447,7 @@ export async function materialisePriorAtRunStart(a: {
     line). The `degraded` check is defensive: a degraded read already carries an empty `supersededBy`. */
 function mergedAwayBuckets(
   current: ReadonlyArray<{ id: string } & Record<string, unknown>>,
-  historyRead: Awaited<ReturnType<typeof loadCastIdHistoryWithStatus>>,
+  historyRead: Awaited<ReturnType<typeof loadCastIdHistoryRechecked>>,
   ledger: RunAddedLedger,
 ): Set<string> {
   const ownPlaceholder = (row: (typeof current)[number]): boolean => {
@@ -438,7 +492,7 @@ export async function writePlanSnapshot<C extends { id: string }>(a: {
   return withCastLock(a.bookDir, async () => {
     if (staleRunWriteDropped(fence, 'plan snapshot cast.json')) throw new StaleRunEpochError();
     const current = await readCurrentCast(a.bookDir);
-    const historyRead = await loadCastIdHistoryWithStatus(a.bookDir);
+    const historyRead = await loadCastIdHistoryRechecked(a.bookDir);
     const history = toMatchHistory(historyRead);
     /* #5232: no placeholder of a bucket the user merged away (see `mergedAwayBuckets`). */
     const mergedBuckets = mergedAwayBuckets(current, historyRead, a.ledger);
@@ -462,7 +516,10 @@ export async function writePlanSnapshot<C extends { id: string }>(a: {
       mode: 'snapshot',
     });
     const characters = ov.characters as Rows;
-    if (!sameJson(characters, current)) await writeJsonAtomic(castJsonPath(a.bookDir), { characters });
+    if (!sameJson(characters, current)) {
+      await writeJsonAtomic(castJsonPath(a.bookDir), { characters });
+      noteRows('cast', characters);
+    }
 
     /* Advisory, like the persist's: cast.json has already landed, so a suggestions
        fault must not throw away the ledger/plan/idMap the caller patches into the
@@ -561,7 +618,7 @@ export async function persistPlannedCast(a: {
        cast-lock read would void this: the edits write would then need its own check. */
     if (staleRunWriteDropped(fence, 'persist cast.json')) throw new StaleRunEpochError();
     const current = await readCurrentCast(a.bookDir);
-    const historyRead = await loadCastIdHistoryWithStatus(a.bookDir);
+    const historyRead = await loadCastIdHistoryRechecked(a.bookDir);
     const history = toMatchHistory(historyRead);
     const resolve = makeResolve(current, historyRead);
 
