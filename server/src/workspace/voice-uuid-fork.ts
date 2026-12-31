@@ -310,6 +310,9 @@ const rowKey = (dir: string, id: string): string => `${resolve(dir)}|${id}`;
 /** A book's id history, by its folder. */
 export type Histories = (dir: string) => Promise<CastIdHistory>;
 
+/* The histories of `readHistories` that are no evidence of anything: no readable file. */
+const unread = new WeakSet<CastIdHistory>();
+
 /* #6735 -- cast-id-history.json can be hidden briefly, so an absent one is looked at again. Most
    books have none: all are read together, and the absent ones share one wait. */
 export async function readHistories(dirs: string[]): Promise<Map<string, CastIdHistory>> {
@@ -319,7 +322,10 @@ export async function readHistories(dirs: string[]): Promise<Map<string, CastIdH
     const reads = await Promise.all(
       list.map(async (dir) => ({ dir, ...(await loadCastIdHistoryWithStatus(dir)) })),
     );
-    for (const r of reads) out.set(resolve(r.dir), r.history);
+    for (const r of reads) {
+      out.set(resolve(r.dir), r.history);
+      if (r.status !== 'ok') unread.add(r.history);
+    }
     return reads.filter((r) => r.status === 'absent').map((r) => r.dir);
   };
   const absent = await look(dirs);
@@ -674,6 +680,9 @@ interface Library {
   books: OtherBook[];
   /** The row `at.row` is linked to, through that book's id history. */
   linked(at: At): Promise<At | undefined>;
+  /** #6735 -- its link names an id that book does not have, and the book shows no history: the
+      character may have retired the id (the file is hidden) or be gone, and nothing says which. */
+  lost(at: At): Promise<boolean>;
 }
 
 function libraryOf(books: OtherBook[], histories: Histories): Library {
@@ -699,6 +708,12 @@ function libraryOf(books: OtherBook[], histories: Histories): Library {
         found = resolver.resolve(id)?.character;
       }
       return found && { book: there.book, row: found };
+    },
+    async lost({ row }) {
+      const mf = row.matchedFrom as MatchedFrom;
+      const there = mf?.bookId ? byId.get(mf.bookId) : undefined;
+      if (!there || row.declinedVoiceFrom?.includes(mf!.bookId!)) return false;
+      return !there.rows.has(mf!.characterId ?? row.id) && unread.has(await histories(there.book.dir));
     },
   };
 }
@@ -747,11 +762,12 @@ const windowMovedTo = (row: CastRow, key: string): boolean => {
    - `moved`: at a character on another file now. `leftHere`: she is linked in turn to a row still
      on the file, so she left that one, and her followers with her;
    - `gone`: the book, cast or row is not there, on a loop, or the last row has no slot and no link.
+     `lost` (#6735): the row may be there under a retired id (Library.lost);
    `holder`: the topmost row passed that has a slot on the file. `depth`: how far away the end is. */
 type Ending = { holder: At; depth: number } & (
   | { kind: 'here' | 'apart' }
   | { kind: 'moved'; departed: string; leftHere: boolean }
-  | { kind: 'gone'; departed: string }
+  | { kind: 'gone'; departed: string; lost?: boolean }
 );
 
 interface LeftMember extends At {
@@ -766,6 +782,9 @@ interface LeftMember extends At {
    changes with that one. A row of the same name, in one series, is in the group too, with no link of
    her own as well: she and the left-behind row stay one voice. Not across a character who
    left the file's own row (`leftHere`), as that one's followers went with her.
+
+   A row whose link is lost (#6735) may follow a character who is moving off this file, so it
+   never counts as changing with a namesake that stays: the lost rows are groups of their own.
 
    `copyGroup`: the group a half-finished move made the file at a key for, when it was copied from
    `key`; a row on such a copy counts as on `key`, for that group alone. */
@@ -850,7 +869,7 @@ async function leftGroupsOn(
       const next = await library.linked(at);
       if (!next) {
         if (unreadable.has(mf.bookId)) return { kind: 'here', holder, depth };
-        return { kind: 'gone', holder, depth, departed: named };
+        return { kind: 'gone', holder, depth, departed: named, lost: await library.lost(at) };
       }
       const loopAt = path.findIndex((p) => atKey(p) === atKey(next));
       if (loopAt >= 0) {
@@ -914,6 +933,7 @@ async function leftGroupsOn(
     const host = at.get(sharers.get(atKey(rows[i])) ?? '');
     return host === undefined || sameByName(sides[i], sides[host]);
   };
+  const lost = (end: Ending): boolean => end.kind === 'gone' && !!end.lost;
   rows.forEach((x, i) => {
     join(atKey(x), atKey(x.end.holder));
     if (x.end.kind === 'moved') join(atKey(x), `moved ${x.end.departed}`);
@@ -923,6 +943,7 @@ async function leftGroupsOn(
     if (strays(i) || atKey(x) !== atKey(x.end.holder)) return;
     rows.forEach((y, j) => {
       if (i === j || strays(j) || find(atKey(x)) === find(atKey(y)) || !inSeries(x.book, y.book)) return;
+      if (lost(x.end) !== lost(y.end)) return;
       /* Beside a row that was left by somebody who still exists, an equal id proves nothing. */
       const same = x.end.kind === 'moved' || y.end.kind === 'moved' ? sameByName : sameByNameOrRow;
       if (same(sides[i], sides[j])) join(atKey(x), atKey(y));

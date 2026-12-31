@@ -445,6 +445,51 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     else expect(readPt(`qwen-${wren.voiceUuid}`)).toBe('WREN-VOICE');
   });
 
+  /* #6735 -- the same world with no history file at all, which is how a history hidden for the
+     whole request reads. Nothing then says who `old-sparrow` is, so a row naming it leaves the file
+     before it is written. The writer alone gets the new voice, with those who follow it. */
+  const NEW_VOICE = 'STAGED-BY-SIDECAR';
+  const voices = () =>
+    Object.fromEntries(
+      (['Wren', 'Two', 'Three', 'Four'] as const).map((who) => {
+        const [book, id] = at(who, false);
+        return [who, ptOf(readRow(book, id))];
+      }),
+    );
+  it.each(
+    (['the JSON design', 'Keep'] as const).flatMap((route) =>
+      (
+        [
+          ['Wren', ['Wren']],
+          ['Two', ['Two']],
+          ['Three', ['Three', 'Four']],
+          ['Four', ['Three', 'Four']],
+        ] as const
+      ).map(([by, changed]) => [route, by, changed] as const),
+    ),
+  )('%s by %s: a retired id with no history to read costs nobody a voice (#6735)', async (route, by, changed) => {
+    const [t, id] = await retiredLink(by);
+    await routes[route](t, id);
+    expect(voices()).toEqual(
+      Object.fromEntries(
+        ['Wren', 'Two', 'Three', 'Four'].map((who) => [
+          who,
+          (changed as readonly string[]).includes(who) ? NEW_VOICE : 'WREN-VOICE',
+        ]),
+      ),
+    );
+  });
+
+  it.each(['the JSON design', 'Keep'] as const)(
+    '%s: rows that name the same lost id stay one voice (#6735)',
+    async (route) => {
+      const [t, id] = await retiredLink('Three');
+      patch('Book Four', SPARROW, { matchedFrom: readRow('Book Three', SPARROW).matchedFrom });
+      await routes[route](t, id);
+      expect(voices()).toEqual({ Wren: 'WREN-VOICE', Two: 'WREN-VOICE', Three: NEW_VOICE, Four: NEW_VOICE });
+    },
+  );
+
   /* #6735 -- a pass is one look at each history asked for. Read together, a scan that reads makes
      two (the look and the shared recheck) however many books there are; read one book after
      another, it makes one per book. */
