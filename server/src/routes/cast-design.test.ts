@@ -906,10 +906,11 @@ describe('scope + variantTasks (fs-25)', () => {
      had since GATE 2 fix-lane-1b, and reports through the same `clonedSkips`
      channel the UI already renders ("already cloned: …"). */
   it('#1954: scope:variants skips a CLONED character instead of minting a mis-anchored variant', async () => {
-    const spy = vi.spyOn(qwenVoiceMod, 'designQwenVoiceForCharacter').mockResolvedValue({
-      voiceId: 'qwen-v_lyra__angry',
-      url: '/voice-samples/qwen-v_lyra__angry.mp3',
-    });
+    /* Each design answers its own character's mood: another's would be put on nobody (#6715). */
+    const spy = vi.spyOn(qwenVoiceMod, 'designQwenVoiceForCharacter').mockImplementation(async (p) => ({
+      voiceId: `qwen-v_${p.characterId}__angry`,
+      url: `/voice-samples/qwen-v_${p.characterId}__angry.mp3`,
+    }));
 
     const res = await request(app)
       .post(`/api/books/${bookId}/cast/design`)
@@ -2016,7 +2017,9 @@ describe('cast-design persona pre-pass', () => {
     const genSpy = vi.spyOn(vs, 'generateVoiceStylePersona').mockResolvedValue('A persona.');
 
     const qwen = await import('./qwen-voice.js');
-    const designSpy = vi.spyOn(qwen, 'designQwenVoiceForCharacter').mockResolvedValue({ voiceId: 'qwen-v_marlow__angry', url: '/v/m.mp3' });
+    const designSpy = vi
+      .spyOn(qwen, 'designQwenVoiceForCharacter')
+      .mockImplementation(async (p) => ({ voiceId: `qwen-v_${p.characterId}__angry`, url: '/v/m.mp3' }));
 
     /* quill: base voice designed, voiceStyle empty. scope:variants gives the pre-pass no base task,
        so nothing else would ever record it. marlow: designed base + persona, designs normally. */

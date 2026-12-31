@@ -387,14 +387,26 @@ function remapSuggestions(list: ReadonlyArray<StoredSuggestion>, idMap: Readonly
    stamp without the decline flag. Flag it, so the voice still reads as a "Don't reuse" one when
    this book cannot be read. A voice with no record is an ordinary shared one and gets none.
    `undo` takes back each flag it set, for a later flag or the cast write that fails. */
-async function flagCarriedDeclines(before: Rows, after: Rows, undo: Array<() => Promise<void>>): Promise<void> {
+export async function flagCarriedDeclines(before: Rows, after: Rows, undo: Array<() => Promise<void>>): Promise<void> {
   const marks = (row: object | undefined): string[] =>
     (row as { declinedVoiceFrom?: string[] } | undefined)?.declinedVoiceFrom ?? [];
+  const carried = new Set<string>();
   for (const row of after) {
     const { voiceUuid } = row as { voiceUuid?: string };
     const had = marks(before.find((c) => c.id === row.id));
-    if (!voiceUuid || marks(row).every((id) => had.includes(id))) continue;
-    if (!(await isSeparatedVoice(voiceUuid))) continue;
+    if (voiceUuid && !marks(row).every((id) => had.includes(id))) carried.add(voiceUuid);
+  }
+  /* #6715 -- a record hidden for a moment must not skip the flag: all, then the missing once more. */
+  const found = new Set<string>();
+  await onRecheck(async () => {
+    await Promise.all(
+      [...carried].map(async (u) => {
+        if (!found.has(u) && (await isSeparatedVoice(u))) found.add(u);
+      }),
+    );
+    return found.size === carried.size;
+  });
+  for (const voiceUuid of found) {
     const u = await markDeclineSeparatedVoice(voiceUuid);
     if (u) undo.push(u);
   }
