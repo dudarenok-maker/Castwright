@@ -217,6 +217,7 @@ import {
   hintsRefusalBody as hintsErrorBody,
 } from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
+import { PendingRestructureJournalError } from '../workspace/restructure-edits-journal.js';
 import { markAnalysisBusy, clearAnalysisBusy, markAnalysisClaim, clearAnalysisClaim, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import { scanSeriesCharactersForBookId } from '../workspace/series-cast-scan.js';
 import { dedupSeriesPrior } from '../workspace/series-prior-dedup.js';
@@ -6211,6 +6212,11 @@ function withAnalysisStartClaim(
   };
 }
 
+/** What a failed job registration tells the user: a kept chapter-change journal's
+ *  own sentence, which is fixed and path-free (#6856), else the generic one. */
+const startFailureSentence = (e: unknown): string =>
+  e instanceof PendingRestructureJournalError ? e.message : 'Could not start the analysis.';
+
 analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, claim) => {
   const manuscriptId = req.params.id;
   /* D2 (#3169) — `requestedModel` / `requestedFresh` used to be parsed much
@@ -6673,7 +6679,7 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
     registered = await runBookJob(record.bookId, 'analysis', startMain, { refuseIfLive: 'render' });
   } catch (e) {
     console.error('[analysis] job registration failed', e);
-    send({ kind: 'error', code: 'lock-contention', message: requestFailureMessage(e, 'Could not start the analysis.') });
+    send({ kind: 'error', code: 'lock-contention', message: requestFailureMessage(e, startFailureSentence(e)) });
     clearInterval(keepAlive);
     return res.end();
   }
@@ -10757,7 +10763,7 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
     registered = await runBookJob(record.bookId, 'analysis', startSubset, { refuseIfLive: 'render' });
   } catch (e) {
     console.error('[analysis-subset] job registration failed', e);
-    send({ kind: 'error', code: 'lock-contention', message: requestFailureMessage(e, 'Could not start the analysis.') });
+    send({ kind: 'error', code: 'lock-contention', message: requestFailureMessage(e, startFailureSentence(e)) });
     clearInterval(keepAlive);
     return res.end();
   }
