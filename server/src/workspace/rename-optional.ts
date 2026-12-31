@@ -34,11 +34,14 @@ const isAbsent = (path: string): Promise<boolean> =>
     (e: { code?: string }) => e.code === 'ENOENT',
   );
 
+export const recheckWait = (waitMs = ABSENT_RECHECK_MS): Promise<void> =>
+  new Promise((r) => setTimeout(r, waitMs));
+
 /** `look()`, and once more after a short wait when it answers nothing. */
 export async function onRecheck<T>(look: () => Promise<T>, waitMs = ABSENT_RECHECK_MS): Promise<T> {
   const first = await look();
   if (first) return first;
-  await new Promise((r) => setTimeout(r, waitMs));
+  await recheckWait(waitMs);
   return look();
 }
 

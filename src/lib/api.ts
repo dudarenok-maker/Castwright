@@ -6162,8 +6162,12 @@ export interface ReparseBookResponse {
     excluded: boolean;
   }>;
 }
+/* `idFromFolder=0` on a re-parse and a replace: the library offers them only on a row whose
+   id is its own, and without it the server refuses when a damaged row has the same id (#7017). */
 async function realReparseBook(bookId: string): Promise<ReparseBookResponse> {
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/reparse`, { method: 'POST' });
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/reparse?idFromFolder=0`, {
+    method: 'POST',
+  });
   if (!res.ok) {
     let detail = '';
     try {
@@ -6179,7 +6183,7 @@ async function realReparseBook(bookId: string): Promise<ReparseBookResponse> {
 async function realReplaceManuscript(bookId: string, file: File): Promise<ReparseBookResponse> {
   const form = new FormData();
   form.append('file', file);
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/replace-manuscript`, {
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/replace-manuscript?idFromFolder=0`, {
     method: 'POST',
     body: form,
   });
@@ -6195,8 +6199,13 @@ async function realReplaceManuscript(bookId: string, file: File): Promise<Repars
   return res.json();
 }
 
-async function realDeleteBook(bookId: string): Promise<void> {
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}`, { method: 'DELETE' });
+/** `idFromFolder` is the library row's own value: two rows can share a `bookId`,
+ *  and the server deletes only the kind named here (#7017). A row that does not
+ *  carry it sends nothing, and the server refuses if two books answer to the id. */
+async function realDeleteBook(bookId: string, idFromFolder?: boolean, folder?: string): Promise<void> {
+  let which = idFromFolder === undefined ? '' : `?idFromFolder=${idFromFolder ? '1' : '0'}`;
+  if (idFromFolder && folder !== undefined) which += `&folder=${encodeURIComponent(folder)}`;
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}${which}`, { method: 'DELETE' });
   if (!res.ok) {
     let detail = '';
     try {
@@ -6208,7 +6217,7 @@ async function realDeleteBook(bookId: string): Promise<void> {
   }
 }
 
-async function mockDeleteBook(_bookId: string): Promise<void> {
+async function mockDeleteBook(_bookId: string, _idFromFolder?: boolean, _folder?: string): Promise<void> {
   await wait(80);
 }
 
