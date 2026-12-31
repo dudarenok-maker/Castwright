@@ -31,7 +31,8 @@
 
 import { dirname, join, relative, resolve } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
-import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
+import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
+import { readSavedVoices } from './saved-voices.js';
 import { onRecheck } from './rename-optional.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
@@ -161,7 +162,8 @@ interface OtherBook {
 
 /* #6597 -- the rows of a book, from the file they are in now: cast.json, or, when it is
    absent or has no characters (the book waits to be analysed again), the reuse carryover
-   (`waiting`). Throws when the file that decides cannot be read. `recheck`: false for the link
+   (`waiting`). Throws when the file that decides cannot be read, or is a damaged carryover
+   (#6868, `readSavedVoices`). `recheck`: false for the link
    walk, which reads the books one after another and would wait once or twice for each with no
    cast. */
 export async function readHeldCast<T extends { characters?: unknown[] }>(
@@ -169,10 +171,10 @@ export async function readHeldCast<T extends { characters?: unknown[] }>(
   recheck = true,
 ): Promise<{ cast: T | null; waiting: boolean }> {
   /* #6665 -- a file is missing only when it is missing at two looks. */
-  const look = (path: string) => (recheck ? onRecheck(() => readJson<T>(path)) : readJson<T>(path));
-  const cast = await look(castJsonPath(dir));
+  const look = () => readJson<T>(castJsonPath(dir));
+  const cast = await (recheck ? onRecheck(look) : look());
   if (cast?.characters?.length) return { cast, waiting: false };
-  const carried = await look(castReuseCarryoverJsonPath(dir));
+  const carried = await readSavedVoices<T>(dir, recheck);
   return carried?.characters?.length ? { cast: carried, waiting: true } : { cast, waiting: false };
 }
 
@@ -1193,14 +1195,14 @@ function listDirsOrNull(path: string): string[] | null {
    same either-or as readPriorCastForMerge (routes/analysis.ts), the only reader
    that restores a cast-shaped file into cast.json. No other file under
    .audiobook/ holds voice slots (PR #4038 pass 4). UNREADABLE when either file
-   that decides cannot be read. */
+   that decides cannot be read, or the carryover is damaged (#6868). */
 async function readCastRowsForVariants(dir: string): Promise<NonNullable<VariantCastFile['characters']> | typeof UNREADABLE> {
   const cast = await readOtherBookCast<VariantCastFile>(dir);
   if (cast === UNREADABLE) return UNREADABLE;
   if (cast?.characters?.length) return cast.characters;
   try {
     /* #6862 -- absent only at two looks: the sweep deletes the files of the moods it does not see. */
-    const carried = await onRecheck(() => readJson<VariantCastFile>(castReuseCarryoverJsonPath(dir)));
+    const carried = await readSavedVoices<VariantCastFile>(dir);
     return carried?.characters ?? [];
   } catch (e) {
     console.warn(`[voice-uuid-fork] skipping unreadable cast-reuse-carryover.json in ${dir}: ${(e as Error).message}`);

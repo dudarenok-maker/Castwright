@@ -1030,6 +1030,13 @@ paths:
                     type: string,
                     description: 'Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings.',
                   }
+                analyseWithoutSavedVoices:
+                  type: boolean
+                  description: |
+                    #6868 — the user's "Analyse without the saved voices" after a run ended in
+                    `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                    starts: a request that joins a live run changes nothing about it. The damaged
+                    file is kept under another name once the run has written the cast.
       responses:
         '200':
           description: Final analysis payload (also delivered as the terminal SSE event)
@@ -1160,6 +1167,13 @@ paths:
                     type: string,
                     description: 'Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings.',
                   }
+                analyseWithoutSavedVoices:
+                  type: boolean
+                  description: |
+                    #6868 — the user's "Analyse without the saved voices" after a run ended in
+                    `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                    starts: a request that joins a live run changes nothing about it. The damaged
+                    file is kept under another name once the run has written the cast.
                 origin:
                   type: string
                   enum: [include, reanalyse]
@@ -4933,9 +4947,15 @@ paths:
                         Other files not in the bundle are left in place (the
                         user's listen-progress.json survives), with these
                         exceptions. A local manuscript-hints.json the bundle
-                        does not carry is deleted. A bundle with cast.json or
-                        cast-reuse-carryover.json replaces the cast files as a
-                        set, removing the ones it does not carry. A bundle
+                        does not carry is deleted. A bundle whose cast.json or
+                        cast-reuse-carryover.json has characters replaces the
+                        cast files as a set, removing the ones it does not
+                        carry; without characters in either, the local cast
+                        files stay. A damaged cast-reuse-carryover.json
+                        without such a cast.json is placed only in a book with
+                        no voices of its own, and the next analysis asks what
+                        to do. A damaged local one is kept under another name
+                        when the import replaces it. A bundle
                         with a cast or text corrections removes the local
                         pending script review, clears the analysis cache, and
                         removes local text corrections it does not carry.
@@ -4990,7 +5010,8 @@ paths:
                     enum: [complete, no-cast, not-confirmed]
                     description: >-
                       How complete the restore is. `no-cast`: the book's cast was
-                      confirmed but the bundle has no cast.json. `not-confirmed`:
+                      confirmed but the bundle has no cast.json, or one without
+                      characters. `not-confirmed`:
                       the cast was not confirmed, so the book is analysed again.
         '400':
           description: Bundle is malformed or missing required entries
@@ -10964,6 +10985,7 @@ components:
         - cloned-voice-broken
         - lock-contention
         - cast-unreadable
+        - saved-voices-damaged
         - saved-edits-unreadable
         - language-unset
         - analyzer-request-rejected
