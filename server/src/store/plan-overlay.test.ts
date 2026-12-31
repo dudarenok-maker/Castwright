@@ -298,31 +298,46 @@ describe('overlayPlanOntoCast', () => {
     expect(collapsed('neutral', 'male', 'narrator')).toBe('neutral');
   });
 
-  it('#6853: two voiced rows that merged: the other voice is not filled into the one on disk', () => {
-    const row: PriorRow = { id: 'newt', name: 'Newt', voiceId: 'mine', overrideTtsVoices: { qwen: { name: 'mine' } } };
-    const out = overlay({
-      current: [row], ledger: { newt: { state: 'run-owned', fp: fp(row) } }, plan: planOf(nw('n1', 'newt')),
-      roster: [{ id: 'n1', name: 'Newt', voiceId: 'theirs', voiceUuid: 'u', voiceStyle: 's', overrideTtsVoices: { qwen: { name: 'theirs' } } }],
-    }).characters[0];
-    expect(out).toMatchObject(row);
-    expect(out).not.toHaveProperty('voiceUuid');
-    expect(out).not.toHaveProperty('voiceStyle');
+  /* #6853 — `newt` was snapshotted unlinked, `newt-2` with the link; the dedup merged them. */
+  const voice = { matchedFrom: { bookId: 'b1', characterId: 'x' }, voiceId: 'vx', overrideTtsVoices: { qwen: { name: 'q' } } };
+  const merged = (target: PriorRow, donor: PriorRow | null, ledger?: RunAddedLedger): Record<string, unknown> => {
+    const current = donor ? [target, donor] : [target];
+    return overlay({
+      current,
+      ledger: ledger ?? Object.fromEntries(current.map((r) => [r.id, { state: 'run-owned' as const, fp: fp(r) }])),
+      plan: planOf(nw('n1', 'newt')),
+      roster: [{ id: 'n1', name: 'Newt', ...voice }],
+    }).characters[0] as Record<string, unknown>;
+  };
+  const plain: PriorRow = { id: 'newt', name: 'Newt' };
+  const donor: PriorRow = { id: 'newt-2', name: 'Newt', ...voice };
+
+  it('#6853: an unlinked run row takes the link and voice its namesake still holds', () => {
+    expect(merged(plain, donor)).toMatchObject(voice);
   });
 
-  it('#6853: an unlinked run row takes the link and voice; a narrator and an edited row do not', () => {
-    const voice = { matchedFrom: { bookId: 'b1', characterId: 'x' }, voiceId: 'vx', overrideTtsVoices: { qwen: { name: 'q' } } };
-    const after = (id: string, fpOf: (r: PriorRow) => string): unknown => {
-      const row: PriorRow = { id, name: 'Newt' };
-      return (
-        overlay({
-          current: [row], ledger: { [id]: { state: 'run-owned', fp: fpOf(row) } }, plan: planOf(nw('n1', id)),
-          roster: [{ id: 'n1', name: 'Newt', ...voice }],
-        }).characters[0] as Record<string, unknown>
-      ).matchedFrom;
-    };
-    expect(after('newt', fp)).toEqual(voice.matchedFrom);
-    expect(after('newt', () => 'stale')).toBeUndefined();
-    expect(after('narrator', fp)).toBeUndefined();
+  it.each([
+    ['the edited row is the unlinked one', plain, donor, { newt: { state: 'run-owned', fp: 'stale' }, 'newt-2': { state: 'run-owned', fp: fp(donor) } }],
+    ['the linked row was edited since', plain, donor, { newt: { state: 'run-owned', fp: fp(plain) }, 'newt-2': { state: 'run-owned', fp: 'stale' } }],
+    ['the user declined the voice on the linked row', plain, { id: 'newt-2', name: 'Newt', declinedVoiceFrom: ['b1'] }, undefined],
+    ['no row on disk holds the link', plain, null, undefined],
+    ['the row holds another link', { ...plain, matchedFrom: { bookId: 'b0', characterId: 'x' } }, donor, undefined],
+  ] as const)('#6853: no voice field comes across when %s', (_label, target, from, ledger) => {
+    const out = merged(target, from, ledger as RunAddedLedger | undefined);
+    expect(out).not.toHaveProperty('voiceId');
+    expect(out).not.toHaveProperty('overrideTtsVoices');
+    expect(out.matchedFrom).toEqual((target as Record<string, unknown>).matchedFrom);
+  });
+
+  it('#6853: the narrator takes nothing', () => {
+    const narrator: PriorRow = { id: 'narrator', name: 'Newt' };
+    const out = overlay({
+      current: [narrator, donor],
+      ledger: Object.fromEntries([narrator, donor].map((r) => [r.id, { state: 'run-owned' as const, fp: fp(r) }])),
+      plan: planOf(nw('n1', 'narrator')),
+      roster: [{ id: 'n1', name: 'Newt', ...voice }],
+    }).characters[0] as Record<string, unknown>;
+    expect(out.matchedFrom).toBeUndefined();
   });
 
   it('a new row is added with its final id and a run-owned ledger entry', () => {
@@ -703,13 +718,11 @@ describe('planConstraintsFor', () => {
     expect(c.currentBookId).toBe(BOOK);
   });
 
-  it('#6853: a new row carries its candidates\' declined voices, and the series people as given', () => {
+  it('#6853: a new row carries its candidates\' declined voices', () => {
     const pri: PriorRow[] = [{ id: 'p1', name: 'P1', declinedVoiceFrom: ['b9'], declinedVoiceUuids: ['u9'] }];
     const plan = planOf(nw('a', 'a', { suggest: ['p1'] }));
     const c = constraintsOf([{ id: 'a', name: 'A' }], plan, pri);
     expect(c.planned.get('a')).toMatchObject({ declinedVoiceFrom: ['b9'], declinedVoiceUuids: ['u9'] });
-    const seriesPeople = new Map();
-    expect(planConstraintsFor({ roster: [], plan, prior: pri, history: history(), seriesPeople }).seriesPeople).toBe(seriesPeople);
   });
 
   it('R29: constraints are keyed by the output id - a name join, a history join and a minted row', () => {

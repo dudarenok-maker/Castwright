@@ -88,6 +88,4 @@ export type PlannedRowInfo =
 export interface DedupConstraints {
   planned: ReadonlyMap<string, PlannedRowInfo>;
   currentBookId?: string;
-  /** #6853 — per series link, the earlier rows it stands for (`SeriesPeople`, cast-name-match.ts). */
-  seriesPeople?: ReadonlyMap<string, { rows: readonly string[]; declined: readonly string[] }>;
 }

@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **One character no longer turns up twice in your cast under the same name.** It happened when Castwright could tell that a character was a man or a woman in one part of the book, but not in another. Analyse a new book and you get one entry with one voice, unless earlier books in the series list them as two different characters. If a book you analysed before shows one as neutral, you can set it on the character’s profile. (#6853)
+- **One character no longer turns up twice in your cast under the same name.** It happened when Castwright could tell that a character was a man or a woman in one part of the book, but not in another. Analyse a new book and you get one entry with one voice. One case is different: if the two are linked to two different characters from earlier books in the series, both stay, each with its own voice, and Castwright asks you whether to merge them. Before, the next analysis merged them without asking and one voice was lost. If a book you analysed before shows one as neutral, you can set it on the character’s profile. (#6853)
 - **Analysing a book again no longer folds a man and a woman with the same name into one character.** One of them used to lose their voice, and their lines could go to the other person. (#6853)
 - **Designing a voice for the same new character in two books of a series at once now gives both books one voice.** Before, each book could end up with its own, or the second design could stop with an error. (#6897)
 - **You can now delete a voice from My voices.** If any character uses it, Castwright lists them with their books before anything is deleted. (#6857)

@@ -327,8 +327,7 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
             roster: [NARR, ...rows],
             speakerId: ['pell-a', 'pell-b'],
           });
-          /* 85: the higher of the two rows' confidences (name and gender both agree). */
-          expect(castOf(b)).toEqual([['pell-a', merged, 'old-pell', 85]]);
+          expect(castOf(b).map((c) => c.slice(0, 3))).toEqual([['pell-a', merged, 'old-pell']]);
           expect(readSuggestions(b.bookDir)).toEqual([]);
         }
       },
@@ -348,9 +347,9 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
     });
   });
 
-  /* #6853 — the same person has a row in each earlier book, so two new rows can be linked to
-     different books; and the linker, unlike the merge, does not ignore accents or joined words. */
-  describe.each(['main', 'subset'] as const)('#6853 (%s): one name across several earlier books', (kind) => {
+  /* #6853 — rows linked to different earlier entries stay apart; with at most one link, or one
+     shared entry, they merge. The linker, unlike the merge, does not ignore accents. */
+  describe.each(['main', 'subset'] as const)('#6853 (%s): series links and voices', (kind) => {
     const BODY_PELL = 'The hall was quiet.\n\nNothing moved.';
     const siblings: string[] = [];
     afterEach(() => {
@@ -358,13 +357,13 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
     });
     const found = (id: string, gender: string, name = 'Pell Arden'): typeof WREN_FRESH =>
       ({ ...WREN_FRESH, id, name, gender, evidence: [{ quote: 'The hall was quiet' }] }) as typeof WREN_FRESH;
-    const voiced = (id: string, gender: string, over: Row = {}): Row => ({
+    const voiced = (id: string, gender: string, voice: string, over: Row = {}): Row => ({
       id,
       name: 'Pell Arden',
       gender,
       voiceState: 'tuned',
-      voiceId: 'pell-voice',
-      overrideTtsVoices: { qwen: { name: 'v' } },
+      voiceId: id,
+      overrideTtsVoices: { qwen: { name: voice } },
       ...over,
     });
     const link = (bookId: string, characterId: string) => ({ bookId, characterId, bookTitle: 'B', confidence: 1 });
@@ -385,68 +384,75 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
         .filter((c) => c.id !== 'narrator')
         .map((c) => {
           const voices = c.overrideTtsVoices as { qwen?: { name: string } } | undefined;
-          return [c.id, c.gender, !!c.matchedFrom, voices?.qwen?.name ?? null];
+          const link = c.matchedFrom as { characterId: string } | undefined;
+          return [c.id, c.gender, link?.characterId ?? null, voices?.qwen?.name ?? null, c.voiceUuid ?? null];
         });
-    const thrice = async (
-      b: ReturnType<typeof seed>,
-      rows: Array<typeof WREN_FRESH>,
-      expected: unknown[],
-      questions = 0,
-    ) => {
+    const analyse = (b: ReturnType<typeof seed>, rows: Array<typeof WREN_FRESH>) =>
+      run(b.manuscriptId, b.bookDir, kind, { roster: [NARR, ...rows], speakerId: rows.map((r) => r.id) });
+    const thrice = async (b: ReturnType<typeof seed>, rows: Array<typeof WREN_FRESH>, expected: unknown[], questions = 0) => {
       for (let i = 0; i < 3; i++) {
-        await run(b.manuscriptId, b.bookDir, kind, { roster: [NARR, ...rows], speakerId: rows.map((r) => r.id) });
+        await analyse(b, rows);
         expect(castOf(b)).toEqual(expected);
         expect(readSuggestions(b.bookDir)).toHaveLength(questions);
       }
     };
 
+    it('rows linked to two different earlier entries stay apart, each with its voice, and one question', async () => {
+      const b = library(
+        () => [voiced('pell-a', 'neutral', 'v')],
+        ([a]) => [voiced('pell-b', 'male', 'w', { matchedFrom: link(a, 'pell-a') })],
+      );
+      await thrice(
+        b,
+        [found('pell-a', 'neutral'), found('pell-b', 'male')],
+        [
+          ['pell-a', 'neutral', 'pell-a', 'v', null],
+          ['pell-b', 'male', 'pell-b', 'w', null],
+        ],
+        1,
+      );
+    });
+
+    /* Book A's voice has no uuid, Book B has its own design: nothing of one reaches the other. */
+    it.each([['pell-a'], ['pell-b']])(
+      'two designs of one person, %s found first: every entry keeps one complete voice',
+      async (first) => {
+        const b = library(
+          () => [voiced('pell-a', 'neutral', 'v', { voiceId: 'shared' })],
+          ([a]) => [voiced('pell-b', 'male', 'w', { voiceId: 'shared', voiceUuid: 'uuid-b', matchedFrom: link(a, 'pell-a') })],
+        );
+        const rows = [found('pell-a', 'neutral'), found('pell-b', 'male')];
+        const expected = [
+          ['pell-a', 'neutral', 'pell-a', 'v', null],
+          ['pell-b', 'male', 'pell-b', 'w', 'uuid-b'],
+        ];
+        await thrice(b, first === 'pell-a' ? rows : [...rows].reverse(), first === 'pell-a' ? expected : [...expected].reverse(), 1);
+      },
+    );
+
     it.each([
-      ['the earlier rows agree on the gender', 'male'],
-      ['the first book left the gender open', 'neutral'],
-    ])('two books, the second linked to the first, %s: one male entry with the voice', async (_l, first) => {
+      [['pell-a', 'pell-b', 'pell-c']],
+      [['pell-c', 'pell-b', 'pell-a']],
+      [['pell-b', 'pell-c', 'pell-a']],
+    ])('three entries with a "not the same person" mark, found %j: all voices kept', async (order) => {
       const b = library(
-        () => [voiced('pell-arden', first)],
-        ([a]) => [voiced('pell-arden', 'male', { voiceState: 'reused', matchedFrom: link(a, 'pell-arden') })],
-      );
-      await thrice(b, [found('pell-arden', 'neutral'), found('pell-arden-2', 'male')], [['pell-arden', 'male', true, 'v']]);
-    });
-
-    it('three books in a chain: one entry', async () => {
-      const back = (id: string, book: string) => ({ voiceState: 'reused', matchedFrom: link(book, id) });
-      const b = library(
-        () => [voiced('pell-a', 'neutral')],
-        ([a]) => [voiced('pell-mid', 'male', back('pell-a', a))],
-        ([, mid]) => [voiced('pell-b', 'male', back('pell-mid', mid))],
-      );
-      await thrice(b, [found('pell-a', 'neutral'), found('pell-b', 'male')], [['pell-a', 'male', true, 'v']]);
-    });
-
-    const apart = [
-      ['pell-a', 'neutral', true, 'v'],
-      ['pell-b', 'male', true, 'w'],
-    ];
-    const other = { voiceId: 'other-voice', overrideTtsVoices: { qwen: { name: 'w' } } };
-
-    it('earlier characters that are not linked to each other: two entries and one question', async () => {
-      const b = library(
-        () => [voiced('pell-a', 'neutral')],
-        () => [voiced('pell-b', 'male', other)],
-      );
-      await thrice(b, [found('pell-a', 'neutral'), found('pell-b', 'male')], apart, 1);
-    });
-
-    it('the user marked the two earlier characters as different people: that wins over the link', async () => {
-      const b = library(
-        () => [voiced('pell-a', 'neutral')],
-        ([a]) => [
-          voiced('pell-b', 'male', {
-            ...other,
+        () => [voiced('pell-a', 'male', 'va')],
+        ([a]) => [voiced('pell-b', 'male', 'vb', { matchedFrom: link(a, 'pell-a') })],
+        ([a, mid]) => [
+          voiced('pell-c', 'male', 'vc', {
             matchedFrom: link(a, 'pell-a'),
-            notLinkedTo: [{ bookId: a, characterId: 'pell-a' }],
+            notLinkedTo: [{ bookId: mid, characterId: 'pell-b' }],
           }),
         ],
       );
-      await thrice(b, [found('pell-a', 'neutral'), found('pell-b', 'male')], apart, 1);
+      for (let i = 0; i < 3; i++) {
+        await analyse(b, order.map((id) => found(id, 'male')));
+        expect(castOf(b).map((c) => [c[0], c[3]]).sort()).toEqual([
+          ['pell-a', 'va'],
+          ['pell-b', 'vb'],
+          ['pell-c', 'vc'],
+        ]);
+      }
     });
 
     it.each([
@@ -454,11 +460,79 @@ describe('#4031 analysis-job harness', { timeout: LOADED_BOX_TIMEOUT_MS }, () =>
       ['joined words', 'Mac Pell', 'MacPell'],
     ])('only one row is linked (%s): the entry has its link and voice, in either order', async (_l, plain, linked) => {
       for (const names of [[plain, linked], [linked, plain]]) {
-        const b = library(() => [voiced('old', 'male', { name: linked })]);
+        const b = library(() => [voiced('old', 'male', 'v', { name: linked })]);
         const rows = [found('pell-a', 'neutral', names[0]), found('pell-b', 'male', names[1])];
-        await thrice(b, rows, [['pell-a', 'male', true, 'v']]);
+        await thrice(b, rows, [['pell-a', 'male', 'old', 'v', null]]);
         for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
+    });
+
+    /* Owner decision: a neutral and a male entry linked to different earlier entries are not
+       merged silently. Here Book B's entry links an id Book A has since merged away. */
+    it.each([['pell-b'], ['pell-a']])(
+      'a link to an id merged away (Book B entry %s): two entries and a question until accepted',
+      async (entry) => {
+        const b = library(
+          () => [voiced('pell-a', 'male', 'va')],
+          ([a]) => [voiced(entry, 'male', 'vb', { matchedFrom: link(a, 'pell-b') })],
+        );
+        const rows = [found('pell-a', 'neutral'), found('pell-b', 'male')];
+        const entries = () =>
+          readCast(b.bookDir)
+            .filter((c) => c.id !== 'narrator')
+            .map((c) => {
+              const l = c.matchedFrom as { bookId: string; characterId: string };
+              const voices = c.overrideTtsVoices as { qwen: { name: string } };
+              return [c.id, l.bookId.endsWith('book-a') ? 'A' : 'B', l.characterId, c.voiceId, voices.qwen.name];
+            });
+        /* Each new row links to the earlier entry of its own id, else to the first of its name. */
+        const expected =
+          entry === 'pell-b'
+            ? [['pell-a', 'A', 'pell-a', 'pell-a', 'va'], ['pell-b', 'B', 'pell-b', 'pell-b', 'vb']]
+            : [['pell-a', 'B', 'pell-a', 'pell-a', 'vb'], ['pell-b', 'A', 'pell-a', 'pell-a', 'va']];
+        for (let i = 0; i < 3; i++) {
+          await analyse(b, rows);
+          expect(entries()).toEqual(expected);
+          expect(readSuggestions(b.bookDir)).toHaveLength(1);
+        }
+        const [{ sourceId, targetId }] = readSuggestions(b.bookDir) as Array<{ sourceId: string; targetId: string }>;
+        const res = await request(mkApp())
+          .post(`/api/books/${b.bookId}/cast/merge-suggestions/accept`)
+          .send({ sourceId, targetId });
+        expect(res.status).toBe(200);
+        expect(entries().map((e) => e[0])).toEqual([targetId]);
+        expect(readSuggestions(b.bookDir)).toEqual([]);
+        await analyse(b, rows);
+        expect(entries().map((e) => e[0])).toEqual([targetId]);
+        expect(readSuggestions(b.bookDir)).toEqual([]);
+      },
+    );
+
+    describe('only the second row is linked, and the user acts during the run', () => {
+      const during = async (id: string, change: Row) => {
+        const b = library(() => [voiced('old', 'male', 'v', { name: 'Renée Vall' })]);
+        let done = false;
+        setPhase1Hook(async () => {
+          if (done) return;
+          done = true;
+          const rows = readCast(b.bookDir).map((c) => (c.id === id ? { ...c, ...change } : c));
+          writeFileSync(join(b.bookDir, '.audiobook', 'cast.json'), JSON.stringify({ characters: rows }));
+        });
+        await analyse(b, [found('pell-a', 'neutral', 'Renee Vall'), found('pell-b', 'male', 'Renée Vall')]);
+        setPhase1Hook(undefined as never);
+        return readCast(b.bookDir);
+      };
+
+      it('an edit on the first row never gives it a voice without the link', async () => {
+        const first = (await during('pell-a', { color: '#000000' })).find((c) => c.id === 'pell-a')!;
+        expect([first.color, !!first.matchedFrom, !!first.overrideTtsVoices]).toEqual(['#000000', false, false]);
+      });
+
+      it('"Don\'t reuse" on the second row is respected', async () => {
+        const cast = await during('pell-b', { matchedFrom: undefined, overrideTtsVoices: undefined, declinedVoiceFrom: ['x'] });
+        const first = cast.find((c) => c.id === 'pell-a')!;
+        expect([!!first.matchedFrom, !!first.overrideTtsVoices]).toEqual([false, false]);
+      });
     });
   });
 

@@ -82,57 +82,15 @@ export function unionKeepingUserMarks(a: unknown[] | undefined, b: unknown[]): u
   return unionNotLinkedTo(a, b).map((e) => best.get(declineKeyOf(e)));
 }
 
-type SeriesLink = { bookId?: unknown; characterId?: unknown; confidence?: unknown };
+type SeriesLink = { bookId?: unknown; characterId?: unknown };
 
-/** #6853 — two `matchedFrom` links that carry the earlier character's ids, and the same ones. */
-export function sameSeriesLink(a: unknown, b: unknown): boolean {
+/** #6853 — two `matchedFrom` links to the same earlier entry. A link with no `bookId` names no
+    entry, so only an identical one matches it. */
+export function sameSeriesEntry(a: unknown, b: unknown): boolean {
   const x = a as SeriesLink | null | undefined;
   const y = b as SeriesLink | null | undefined;
-  return (
-    typeof x?.bookId === 'string' &&
-    typeof x.characterId === 'string' &&
-    x.bookId === y?.bookId &&
-    x.characterId === y.characterId
-  );
-}
-
-/** The other link is to the same earlier character, with a higher confidence. */
-export function surerSeriesLink(mine: unknown, other: unknown): boolean {
-  return sameSeriesLink(mine, other) && Number((other as SeriesLink).confidence) > Number((mine as SeriesLink).confidence);
-}
-
-/** #6853 — the earlier-book rows one series link stands for, keyed by `seriesLinkKey`:
-    `rows` is the linked row and the rows its own `matchedFrom` leads to; `declined` is
-    every row those rows are marked "not the same person" as. */
-export interface SeriesPerson {
-  rows: readonly string[];
-  declined: readonly string[];
-}
-export type SeriesPeople = ReadonlyMap<string, SeriesPerson>;
-
-export const seriesLinkKey = (bookId: string, characterId: string): string => `${bookId}\u0000${characterId}`;
-
-/** The rows a link stands for (`people` follows the earlier casts' own links); the linked row
-    alone when `people` does not know it. Null for a link without both ids. */
-export function seriesPersonOf(link: unknown, people?: SeriesPeople): SeriesPerson | null {
-  const l = link as SeriesLink | null | undefined;
-  if (typeof l?.bookId !== 'string' || typeof l.characterId !== 'string') return null;
-  const key = seriesLinkKey(l.bookId, l.characterId);
-  return people?.get(key) ?? { rows: [key], declined: [] };
-}
-
-/** #6853 — two links lead to the same earlier person: they share a row, and neither side holds
-    a "not the same person" mark against a row of the other. */
-export function linksToOnePerson(a: unknown, b: unknown, people?: SeriesPeople): boolean {
-  if (sameSeriesLink(a, b)) return true;
-  const x = seriesPersonOf(a, people);
-  const y = seriesPersonOf(b, people);
-  if (!x || !y) return false;
-  return (
-    x.rows.some((r) => y.rows.includes(r)) &&
-    !x.declined.some((r) => y.rows.includes(r)) &&
-    !y.declined.some((r) => x.rows.includes(r))
-  );
+  if (typeof x?.bookId !== 'string') return JSON.stringify(a) === JSON.stringify(b);
+  return x.bookId === y?.bookId && x.characterId === y.characterId;
 }
 
 /** A row's series link and voice, which only move together. */
@@ -144,30 +102,14 @@ export const SERIES_VOICE_FIELDS = [
   'ttsEngine',
   'voiceStyle',
   'overrideTtsVoices',
-  'overrideTtsVoice',
 ] as const;
 
-export function hasVoiceSlot(row: object): boolean {
-  const r = row as { overrideTtsVoices?: object | null; overrideTtsVoice?: unknown };
-  return !!r.overrideTtsVoice || Object.keys(r.overrideTtsVoices ?? {}).length > 0;
-}
-
-/** #6853 — `target` takes `from`'s link and voice, whole, when it has no voice of its own and
-    `from` has one, or has neither and `from` has a link. Never a voice the user declined. */
-export function takeSeriesVoice(
-  target: object,
-  from: object,
-  declined: { from?: readonly string[]; uuids?: readonly string[] } = {},
-): boolean {
+/** #6853 — `target` takes `from`'s series link and voice, whole. */
+export function takeSeriesVoice(target: object, from: object): void {
   const t = target as Record<string, unknown>;
-  const f = from as Record<string, unknown> & { matchedFrom?: SeriesLink | null; voiceUuid?: string };
-  if (hasVoiceSlot(t)) return false;
-  if (!hasVoiceSlot(f) && !(t.matchedFrom == null && f.matchedFrom != null)) return false;
-  if (declined.from?.includes(String(f.matchedFrom?.bookId))) return false;
-  if (f.voiceUuid && declined.uuids?.includes(f.voiceUuid)) return false;
+  const f = from as Record<string, unknown>;
   for (const k of SERIES_VOICE_FIELDS) {
     if (f[k] === undefined) delete t[k];
     else t[k] = f[k];
   }
-  return true;
 }

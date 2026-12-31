@@ -234,11 +234,18 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > `male` and `female`. `neutral` means the text did not say: the group merges and the known gender
 > wins (`mergeCharacterFields`, so also across chapters for one id; the narrator keeps `neutral`).
 > Tier-2a, Tier-3 and the suggestions still treat `neutral` against `male`/`female` as a conflict.
-> A series link refuses a merge only when the two rows are linked to different earlier people: the
-> linker follows each earlier row's own `matchedFrom` (`SeriesPeople`), and two links are one person
-> when their chains meet and no "not the same person" mark crosses them. Voice ids do not count
-> (#6243). Confidence does not count, `null` is no link. The merged row takes the other's link and
-> voice as one set when it has no voice of its own (`takeSeriesVoice`), never a declined one.
+> A series link refuses a merge only when both rows are linked and the links name different earlier
+> entries (`sameSeriesEntry`: `bookId` and `characterId`; a link with no `characterId` means the
+> row's own id). Confidence does not count, `null` is no link, voice ids do not count (#6243), and
+> no other earlier book is followed. With one link or one shared entry the rows merge, and an
+> unlinked survivor takes the other's link and voice as one set (`takeSeriesVoice`), never a
+> declined one.
+> A `neutral` and a known-gender row linked to different earlier entries were merged silently by the
+> run-start heal at the second analysis before #6853, dropping one voice. They now stay two entries,
+> both voices kept, with one merge suggestion until the user answers (owner decision, 2026-12-31).
+> This includes a link to an id that an earlier book has since merged away. It holds for a pair the
+> dedup raises the question for; the heal itself does not read links, so a pair already on disk
+> without a suggestion is still merged by it.
 > The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
 > holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
 > A `neutral` and a known-gender row are still merged there, and the survivor keeps the gender it

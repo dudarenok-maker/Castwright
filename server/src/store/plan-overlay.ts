@@ -8,11 +8,9 @@ import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { isDefaultNarratorName } from '../tts/language-registry.js';
 import {
   SERIES_VOICE_FIELDS,
-  hasVoiceSlot,
-  surerSeriesLink,
+  sameSeriesEntry,
   takeSeriesVoice,
   unionNotLinkedTo,
-  type SeriesPeople,
 } from './cast-name-match.js';
 import type {
   DedupConstraints,
@@ -207,10 +205,8 @@ export function planConstraintsFor(a: {
   prior: ReadonlyArray<PriorRow>;
   history: MatchHistory;
   currentBookId?: string;
-  /** #6853 — from the series linker, handed to the dedup as it is. */
-  seriesPeople?: SeriesPeople;
 }): DedupConstraints {
-  const { roster, plan, prior, history, currentBookId, seriesPeople } = a;
+  const { roster, plan, prior, history, currentBookId } = a;
   const priorById = new Map(prior.map((p) => [p.id, p as Rec]));
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
   const adj = new Map<string, Set<string>>();
@@ -263,7 +259,7 @@ export function planConstraintsFor(a: {
       declinedVoiceUuids: [...new Set(candidates.flatMap((c) => strings(priorById.get(c)?.declinedVoiceUuids)))],
     });
   }
-  return { planned, currentBookId, seriesPeople };
+  return { planned, currentBookId };
 }
 
 /** Overlay the plan-applied roster onto the cast as re-read under the lock. Every
@@ -299,6 +295,11 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
   const { current, roster, plan, resolve, historyStatus, currentBookId, mode } = input;
   const isRunRow = (id: string): boolean => !!input.ledger[id] || !!input.otherLedger?.[id];
   const ledger: RunAddedLedger = { ...input.ledger };
+  /* #6853 - a row a run wrote and nobody has edited since: this job's, or another job's. */
+  const untouchedRow = (r: PriorRow): boolean => {
+    const entry = input.ledger[r.id] ?? input.otherLedger?.[r.id];
+    return entry?.state === 'run-owned' && userOwnedFingerprint(r as Rec) === entry.fp;
+  };
   const currentById = new Map(current.map((r) => [r.id, r]));
   const deletedTargets: string[] = [];
   const unresolved: string[] = [];
@@ -404,37 +405,32 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     if (entry?.state === 'run-owned' && userOwnedFingerprint(cur) !== entry.fp) {
       ledger[target] = { state: 'added-once' };
     }
-    /* A row a run wrote and nobody has edited since: this job's, or another job's. */
-    const other = input.otherLedger?.[target];
-    const untouched =
-      ledger[target]?.state === 'run-owned' ||
-      (other?.state === 'run-owned' && userOwnedFingerprint(cur) === other.fp);
+    const untouched = untouchedRow(cur as PriorRow) && !NARRATOR_CHARACTER_IDS.includes(target);
     const out: Rec = { ...cur };
     for (const k of ANALYSIS_OWNED) if (k in row) out[k] = row[k];
     /* #6610 - the run's Qwen slot is not filled in over a map without one (a My voice
        deleted meanwhile), and the uuid that went with the slot stays off with it. */
     const qwenOf = (r: Rec) => (r.overrideTtsVoices as { qwen?: unknown } | null | undefined)?.qwen;
     const slotOff = !!qwenOf(row) && !!cur.overrideTtsVoices && !qwenOf(cur);
-    /* #6853 - two rows merged into one, each with its own voice: nothing of the other's is
-       filled into the one this row holds. */
-    const otherVoice = untouched && hasVoiceSlot(cur) && hasVoiceSlot(row) && cur.voiceId !== row.voiceId;
-    /* The row the snapshot wrote unlinked takes the link and voice its namesake had - before
-       the loop below, which would fill the voice and leave the link behind. */
-    if (untouched && !NARRATOR_CHARACTER_IDS.includes(target)) takeSeriesVoice(out, row);
+    /* #6853 - a series link and its voice move together. A row the snapshot wrote unlinked takes
+       them from the namesake merged into it, only while that row still holds the link untouched on
+       disk ("Don't reuse" and edits there are respected). No voice field is filled from a link this
+       row does not end up with. */
+    const linked = typeof (row.matchedFrom as { bookId?: unknown } | null | undefined)?.bookId === 'string';
+    const donor = (r: PriorRow) => r.id !== target && sameSeriesEntry(r.matchedFrom, row.matchedFrom) && untouchedRow(r);
+    if (linked && out.matchedFrom == null && untouched && current.some(donor)) takeSeriesVoice(out, row);
+    const otherLink = linked && !sameSeriesEntry(out.matchedFrom, row.matchedFrom);
     for (const [k, v] of Object.entries(row)) {
-      if (otherVoice && (SERIES_VOICE_FIELDS as readonly string[]).includes(k)) continue;
+      if (otherLink && (SERIES_VOICE_FIELDS as readonly string[]).includes(k)) continue;
       if (k === 'id' || k === 'name' || k === 'aliases' || k === 'notLinkedTo' || k === 'matchedFrom') continue;
       if (k === 'voiceUuid' && slotOff) continue;
       if ((ANALYSIS_OWNED as readonly string[]).includes(k)) continue;
       if (isAbsent(out[k]) && !isAbsent(v)) out[k] = v;
     }
-    /* #6853 - on an untouched run row, the merged entry's known gender and surer series link
-       replace what the snapshot wrote before the dedup merged the namesake into it. Never the
-       narrator, never an established row. */
-    if (untouched && !NARRATOR_CHARACTER_IDS.includes(target)) {
-      if (knownOver(out.gender, row.gender)) out.gender = row.gender;
-      if (surerSeriesLink(out.matchedFrom, row.matchedFrom)) out.matchedFrom = row.matchedFrom;
-    }
+    /* #6853 - on an untouched run row, the merged entry's known gender replaces the `neutral` the
+       snapshot wrote before the dedup merged the namesake into it. Never the narrator, never an
+       established row. */
+    if (untouched && knownOver(out.gender, row.gender)) out.gender = row.gender;
     /* R47: a code-seeded default narrator name ("Narrator", or any language's
        default) is analysis-owned, so the fresh, re-localised name wins; a name
        the user chose stays. */

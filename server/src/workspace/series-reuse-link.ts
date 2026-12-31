@@ -46,7 +46,6 @@ import { createWorkspaceCastLoader, voiceFileThere } from '../tts/hydrate-reused
 import type { TtsEngine } from '../tts/index.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
-import { seriesLinkKey, type SeriesPerson } from '../store/cast-name-match.js';
 
 /* Memoize a per-bookId async lookup within one linkSeriesReuseAtAnalysis /
    staleReuseLinkKeys call. Each of resolveAuthorSeries/isStandaloneBookId/
@@ -181,8 +180,6 @@ function unionAliases(
 }
 
 export interface LinkSeriesReuseOptions {
-  /** #6853 — filled with the earlier rows each row's link stands for. */
-  people?: Map<string, SeriesPerson>;
   /** Injected for testability — defaults to the real workspace scanners. */
   scanLibrary?: () => Promise<LibraryCharacterRecord[]>;
   resolveAuthorSeries?: (
@@ -348,30 +345,6 @@ export async function applyStaleLinkPrune(
   return dropped;
 }
 
-/* #6853 — the rows one link stands for: the linked row and the rows its own `matchedFrom`
-   leads to, any number of books back. A step that either end is marked "not the same person"
-   for, or whose book the row declined the voice of, is not followed. A missing row ends the
-   walk and keeps its key, so two links to it still meet. */
-function seriesPerson(
-  bookId: string,
-  characterId: string,
-  byKey: ReadonlyMap<string, LinkableCharacter>,
-): SeriesPerson {
-  let key = seriesLinkKey(bookId, characterId);
-  const rows = [key];
-  const declined: string[] = [];
-  for (let row = byKey.get(key); row; row = byKey.get(key)) {
-    declined.push(...(row.notLinkedTo ?? []).map((e) => seriesLinkKey(e.bookId, e.characterId)));
-    const link = row.matchedFrom;
-    if (!link?.bookId || row.declinedVoiceFrom?.includes(link.bookId)) break;
-    key = seriesLinkKey(link.bookId, link.characterId ?? row.id);
-    const back = (byKey.get(key)?.notLinkedTo ?? []).map((e) => seriesLinkKey(e.bookId, e.characterId));
-    if (rows.includes(key) || declined.includes(key) || back.some((k) => rows.includes(k))) break;
-    rows.push(key);
-  }
-  return { rows, declined };
-}
-
 /* Mutate `characters` in place, stamping reuse links against prior same-series
    confirmed cast. Returns the count of newly-linked characters (0 when the book
    is standalone / earliest / has no prior matches). Safe to call on every
@@ -523,18 +496,5 @@ export async function linkSeriesReuseAtAnalysis(
     linked += 1;
   }
 
-  if (options.people) {
-    const byKey = new Map(
-      all.map((r) => [seriesLinkKey(r.bookId, r.character.id), r.character as LinkableCharacter]),
-    );
-    for (const c of characters) {
-      const link = c.matchedFrom;
-      if (!link?.bookId || !link.characterId) continue;
-      options.people.set(
-        seriesLinkKey(link.bookId, link.characterId),
-        seriesPerson(link.bookId, link.characterId, byKey),
-      );
-    }
-  }
   return linked;
 }

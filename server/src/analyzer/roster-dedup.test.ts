@@ -678,58 +678,26 @@ describe('dedupeRosterByName — merge refusals (#4031)', () => {
   });
 
   it.each([
-    ['the first row', 0.75, 0.6],
-    ['the second row', 0.6, 0.75],
-  ])('#6853: the merged row keeps the stronger link when %s holds it', (_label, first, second) => {
-    const chars = [
-      c({ id: 'a1', name: 'Pell', gender: 'neutral', matchedFrom: link('x', first) }),
-      c({ id: 'a2', name: 'Pell', gender: 'male', matchedFrom: link('x', second) }),
-    ];
-    const r = dedupeRosterByName(chars as any, [], {
-      constraints: planned({
-        a1: newRow({ matchedFrom: link('x', first) }),
-        a2: newRow({ matchedFrom: link('x', second) }),
-      }),
-    });
-    expect(r.characters.map((x) => (x as any).matchedFrom)).toEqual([link('x', 0.75)]);
+    ['names the other row through its own id', 'a1', 1],
+    ['names another entry', 'zz', 2],
+  ])('#6853: a link with no character id means the row\'s own id, and the other link %s', (_label, id, rows) => {
+    expect(pellPair({ bookId: 'b1', confidence: 1 }, link(id, 1)).characters).toHaveLength(rows);
   });
 
-  it('#6853: links to two rows of one earlier person merge, unless a row declined one of them', () => {
-    const people = new Map([['b2\u0000x', { rows: ['b2\u0000x', 'b1\u0000x'], declined: [] }]]);
-    const merge = (over: Partial<Extract<PlannedRowInfo, { kind: 'new' }>> = {}) =>
-      dedupeRosterByName(
-        [c({ id: 'a1', name: 'Pell', gender: 'neutral' }), c({ id: 'a2', name: 'Pell', gender: 'male' })] as any,
-        [],
-        {
-          constraints: {
-            ...planned(
-              { a1: newRow({ matchedFrom: link('x', 0.6), ...over }), a2: newRow({ matchedFrom: link('x', 0.6, 'b2') }) },
-              'cur',
-            ),
-            seriesPeople: people,
-          },
-        },
-      );
-    expect(merge().characters).toHaveLength(1);
-    // The row declines the OTHER's link, or a row further back in its chain.
-    for (const bookId of ['b2', 'b1']) {
-      const r = merge({ inheritedDeclines: [{ bookId, characterId: 'x' }] });
-      expect(r.characters).toHaveLength(2);
-      expect(r.refused[0].why).toBe('declined');
-    }
-  });
-
-  it('#6853: a voice the candidates declined does not come across with the merge', () => {
-    const second = { id: 'a2', name: 'Pell', gender: 'male', matchedFrom: link('x', 1), voiceUuid: 'u', overrideTtsVoices: { qwen: { name: 'q' } } };
-    const voiceOf = (over: Partial<Extract<PlannedRowInfo, { kind: 'new' }>>) =>
-      (
-        dedupeRosterByName([c({ id: 'a1', name: 'Pell', gender: 'male' }), c({ ...second })] as any, [], {
-          constraints: planned({ a1: newRow(over), a2: newRow({ matchedFrom: link('x', 1) }) }),
-        }).characters[0] as any
-      ).overrideTtsVoices;
-    expect(voiceOf({})).toEqual(second.overrideTtsVoices);
-    expect(voiceOf({ declinedVoiceFrom: ['b1'] })).toBeUndefined();
-    expect(voiceOf({ declinedVoiceUuids: ['u'] })).toBeUndefined();
+  const set = { matchedFrom: link('x', 1), voiceId: 'vx', voiceUuid: 'u1', overrideTtsVoices: { qwen: { name: 'q' } } };
+  it.each([
+    ['nothing declined', {}, true],
+    ['the book declined', { declinedVoiceFrom: ['b1'] }, false],
+    ['the voice declined', { declinedVoiceUuids: ['u1'] }, false],
+  ])('#6853: an unlinked survivor and a linked, voiced row, %s', (_label, declined, taken) => {
+    const r = dedupeRosterByName(
+      [c({ id: 'a1', name: 'Pell', gender: 'neutral' }), { ...c({ id: 'a2', name: 'Pell', gender: 'male' }), ...set }] as any,
+      [],
+      { constraints: planned({ a1: newRow(declined), a2: newRow({ matchedFrom: set.matchedFrom }) }) },
+    );
+    expect(r.characters).toHaveLength(1);
+    const { matchedFrom, voiceId, voiceUuid, overrideTtsVoices } = r.characters[0] as any;
+    expect({ matchedFrom, voiceId, voiceUuid, overrideTtsVoices }).toEqual(taken ? set : {});
   });
 
   it('item 1: two new rows whose candidates hold a notSamePerson record stay separate', () => {
