@@ -197,6 +197,7 @@ export interface BackupSnapshot {
   file: string;
   sizeBytes: number;
   createdAt: string;
+  otherImport?: boolean;
 }
 
 export interface Book {
