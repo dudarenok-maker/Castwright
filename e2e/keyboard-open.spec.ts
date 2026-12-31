@@ -123,7 +123,8 @@ test('Tab and Enter assign a voice to a character and keep the focus', async ({ 
   await assignEliza(page);
   await expect(page.getByTestId('tap-assign-banner')).toBeHidden();
   await expect(row).toContainText('Kore');
-  await expect(page.getByRole('button', { name: 'Marcus the Cook', exact: true })).toBeFocused();
+  /* Scoped to the row: his voice card's name is a button with the same name. */
+  await expect(row.getByRole('button', { name: 'Marcus the Cook', exact: true })).toBeFocused();
   await expect(page.getByText(/Model voice/i)).toHaveCount(0);
 });
 
@@ -147,4 +148,13 @@ test('closing the replace-voice question puts the focus back on the name', async
   await pressOn(page, keep);
   await expect(keep).toBeHidden();
   await expect(page.getByRole('button', { name: 'Marcus the Cook', exact: true })).toBeFocused();
+});
+
+test('Tab and Enter open a voice on the Voices page', async ({ page }) => {
+  test.slow(); // many Tab presses
+  await page.goto('/#/voices');
+  await waitForRouteReady(page);
+  const name = page.getByRole('button', { name: 'Eliza Gray', exact: true }).first();
+  await pressOn(page, name);
+  await expect(page).toHaveURL(/#\/books\/[^/]+\//, { timeout: 5_000 });
 });

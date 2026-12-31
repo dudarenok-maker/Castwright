@@ -495,20 +495,6 @@ export function VoiceCard({
       }}
       onDragEnd={() => setDraggingVoiceId(null)}
       onClick={activate}
-      role={interactive ? 'button' : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      onKeyDown={
-        activate
-          ? (e) => {
-              /* #6840 — a key pressed on a button inside the card is that button's. */
-              if (e.target !== e.currentTarget) return;
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                activate();
-              }
-            }
-          : undefined
-      }
       className={`group flex items-start gap-3 p-3 rounded-2xl border bg-canvas hover:bg-white border-ink/10 ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''} transition-all ${isDragging ? 'opacity-40 scale-[0.98]' : ''} ${selectable && selected ? 'bg-peach/4' : ''}`}
     >
       {selectable && (
@@ -540,7 +526,21 @@ export function VoiceCard({
       </span>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <p className="text-sm font-bold text-ink truncate">{voice.character}</p>
+          {interactive ? (
+            /* No 44px touch size: the whole card is the touch target. */
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                activate!();
+              }}
+              className="text-sm font-bold text-ink truncate text-left cursor-[inherit] rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
+            >
+              {voice.character}
+            </button>
+          ) : (
+            <p className="text-sm font-bold text-ink truncate">{voice.character}</p>
+          )}
           {badge}
           {voice.source === 'library' && voice.usedIn > 1 && (
             <Pill color="library">

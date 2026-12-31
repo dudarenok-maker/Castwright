@@ -347,9 +347,9 @@ describe('LibraryView character-card click', () => {
     const onOpenCharacter = vi.fn<(v: Voice) => void>();
     renderView(library, onOpenCharacter);
     /* Both `Marlow` and the bookTitle `Book Two` render the same text node
-       in different contexts; the character card carries role="button" so
+       in different contexts; the character card is the draggable group, so
        scope the lookup that way. */
-    const card = screen.getByText('Marlow').closest('[role="button"]')!;
+    const card = screen.getByText('Marlow').closest('div.group')!;
     expect(card).not.toBeNull();
     fireEvent.click(card);
     expect(onOpenCharacter).toHaveBeenCalledTimes(1);
@@ -359,7 +359,7 @@ describe('LibraryView character-card click', () => {
 
   it('leaves cards drag-only when onOpenCharacter is unset (no false-interactive a11y signal)', () => {
     renderView();
-    /* Without the handler the card must not advertise role="button" — the
+    /* Without the handler the card must not offer a button — the
      legacy LibraryView behavior pre-bug-fix. */
     expect(screen.queryByRole('button', { name: 'Marlow' })).toBeNull();
   });

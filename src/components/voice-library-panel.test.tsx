@@ -117,7 +117,7 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
         onPlaySample={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByText('Marlow').closest('[role="button"]')!);
+    fireEvent.click(screen.getByText('Marlow').closest('div.group')!);
     expect(onOpenProfile).toHaveBeenCalledWith('marlow');
   });
 
@@ -134,7 +134,7 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
         onPlaySample={onPlaySample}
       />,
     );
-    const card = screen.getByText('Marlow').closest('[role="button"]')!;
+    const card = screen.getByText('Marlow').closest('div.group')!;
     fireEvent.click(within(card as HTMLElement).getAllByRole('button')[0]);
     expect(onPlaySample).toHaveBeenCalledTimes(1);
     expect(onPlaySample.mock.calls[0][0].id).toBe('marlow');
@@ -193,7 +193,7 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
         onPlaySample={onPlaySample}
       />,
     );
-    const card = screen.getByText('Marlow').closest('[role="button"]')!;
+    const card = screen.getByText('Marlow').closest('div.group')!;
     fireEvent.click(card);
     expect(onOpenProfile).toHaveBeenCalledWith('marlow');
     fireEvent.click(within(card as HTMLElement).getAllByRole('button')[0]);
@@ -222,7 +222,7 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
         onPlaySample={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByText('Shared voice').closest('[role="button"]')!);
+    fireEvent.click(screen.getByText('Shared voice').closest('div.group')!);
     expect(onOpenProfile).toHaveBeenCalledWith('different-char');
   });
 
@@ -242,11 +242,11 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
     expect(card.getAttribute('role')).toBeNull();
   });
 
-  it('fires onSelect(voice) when the card is clicked even without a matching character (Voices view path)', () => {
+  it('fires onSelect(voice) when the card is clicked even without a matching character (Voices view path)', async () => {
     /* The global Voices page renders VoiceCards without the
        character/onOpenProfile pair — the click handler instead navigates
        to the voice's source book. The `onSelect` prop unlocks that path:
-       any voice card becomes interactive (role="button" + Enter/Space)
+       any voice card becomes interactive (its name is a button)
        and fires the callback with the clicked voice. */
     const onSelect = vi.fn();
     const voice = makeVoice('v_marlow', 'Marlow');
@@ -258,16 +258,17 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
         onSelect={onSelect}
       />,
     );
-    const card = screen.getByText('Marlow').closest('[role="button"]')!;
+    const card = screen.getByText('Marlow').closest('div.group')!;
     expect(card).not.toBeNull();
     fireEvent.click(card);
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect.mock.calls[0][0].id).toBe('v_marlow');
-    /* Keyboard activation must also work — the card advertises role="button"
-       so screen-reader users expect Enter/Space to fire the same action. */
-    fireEvent.keyDown(card, { key: 'Enter' });
+    /* Keyboard activation must also work — Enter/Space on the name button
+       fire the same action. */
+    screen.getByRole('button', { name: 'Marlow' }).focus();
+    await userEvent.keyboard('{Enter}');
     expect(onSelect).toHaveBeenCalledTimes(2);
-    fireEvent.keyDown(card, { key: ' ' });
+    await userEvent.keyboard(' ');
     expect(onSelect).toHaveBeenCalledTimes(3);
   });
 
@@ -1127,7 +1128,7 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
   });
 });
 
-/* #6840 — the card's key handler also took keys pressed on its buttons. */
+/* #6840 — a key pressed on one of the card's buttons is that button's alone. */
 describe.each([
   ['Enter', '{Enter}'],
   ['Space', ' '],
@@ -1153,22 +1154,15 @@ describe.each([
     ['Play sample', /^Play sample for Marlow$/, 'play'],
   ] as const)('works the %s button, not the card', async (_, name, spy) => {
     const spies = setup();
-    /* The card's own name starts with its swatch's, so take real buttons. */
-    screen
-      .getAllByRole('button', { name })
-      .find((el) => el.tagName === 'BUTTON')!
-      .focus();
+    screen.getByRole('button', { name }).focus();
     await userEvent.keyboard(key);
     expect(spies[spy]).toHaveBeenCalledTimes(1);
     expect(spies.open).not.toHaveBeenCalled();
   });
 
-  it('opens the profile from the card itself', async () => {
+  it('opens the profile from the name button', async () => {
     const spies = setup();
-    screen
-      .getAllByRole('button')
-      .find((el) => el.tagName === 'DIV')!
-      .focus();
+    screen.getByRole('button', { name: 'Marlow' }).focus();
     await userEvent.keyboard(key);
     expect(spies.open).toHaveBeenCalledWith('marlow');
   });
@@ -1193,8 +1187,6 @@ describe('VoiceCard — the compare box from the keyboard (#6840)', () => {
       />,
     );
     const box = screen.getByLabelText('Select voice for compare');
-    /* Past the card itself, which comes first. */
-    await userEvent.tab();
     await userEvent.tab();
     expect(box).toHaveFocus();
     expect(box).toHaveAttribute('aria-pressed', 'false');
@@ -1219,5 +1211,65 @@ describe('VoiceCard — the compare box on touch (#6840)', () => {
     const box = screen.getByLabelText('Select voice for compare');
     expect(box.className).toContain('coarse-pointer:w-11');
     expect(box.className).toContain('coarse-pointer:h-11');
+  });
+});
+
+/* #6860 — the card is not a button; the voice's name is. */
+describe('VoiceCard — the name is the button (#6860)', () => {
+  function setup(props: Partial<React.ComponentProps<typeof VoiceCard>> = {}) {
+    const onSelect = vi.fn();
+    const view = render(
+      <VoiceCard
+        voice={makeVoice('v_marlow', 'Marlow')}
+        draggingVoiceId={null}
+        setDraggingVoiceId={vi.fn()}
+        onSelect={onSelect}
+        {...props}
+      />,
+    );
+    return { onSelect, ...view };
+  }
+
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('is reached with Tab and opens the voice once with %s', async (_, key) => {
+    const { onSelect } = setup();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Marlow' })).toHaveFocus();
+    await userEvent.keyboard(key);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the voice once when the name is clicked', () => {
+    const { onSelect } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Marlow' }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds no button inside a button', () => {
+    const { container } = setup({ onTogglePin: vi.fn(), onTapAssign: vi.fn() });
+    const card = screen.getByText('Marlow').closest('div.group')!;
+    expect(card).not.toHaveAttribute('role');
+    expect(card).not.toHaveAttribute('tabindex');
+    expect(container.querySelector('button button, [role="button"] button')).toBeNull();
+  });
+
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('%s on the pin only pins', async (_, key) => {
+    const onTogglePin = vi.fn();
+    const { onSelect } = setup({ onTogglePin });
+    screen.getByRole('button', { name: 'Pin voice' }).focus();
+    await userEvent.keyboard(key);
+    expect(onTogglePin).toHaveBeenCalledTimes(1);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('has no name button when the card cannot be opened', () => {
+    setup({ onSelect: undefined });
+    expect(screen.getByText('Marlow')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Marlow' })).toBeNull();
   });
 });
