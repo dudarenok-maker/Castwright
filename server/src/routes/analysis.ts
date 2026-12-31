@@ -224,8 +224,10 @@ import { dedupSeriesPrior } from '../workspace/series-prior-dedup.js';
 import {
   linkSeriesReuseAtAnalysis,
   staleReuseLinkKeys,
+  discardUnusedVoiceCopies,
   type LinkSeriesReuseOptions,
 } from '../workspace/series-reuse-link.js';
+import { mintVoiceCopy } from './qwen-voice.js';
 import {
   normaliseForMatch as normaliseForMatchShared,
   matchQuoteInSource,
@@ -426,6 +428,17 @@ async function bookHasPriorOrHistory(bookDir: string | undefined, priorRows: num
 export const ANALYSIS_CACHE_LEGACY_MESSAGE =
   "This book's saved analysis is from an older version of Castwright, so its chapters can't be re-analysed one at a time. Run the full analysis again to rebuild it.";
 
+/** The slow half of the run start's stale-link prune, with the voice copy it may need
+    (`workspace/` imports no route). Its copies go to `materialisePriorAtRunStart`. */
+export async function judgeStaleLinks(
+  bookId: string,
+  prior: Parameters<typeof staleReuseLinkKeys>[1],
+): ReturnType<typeof staleReuseLinkKeys> {
+  return staleReuseLinkKeys(bookId, prior, {
+    copyVoice: (key, withVariants) => mintVoiceCopy(key, withVariants, true),
+  });
+}
+
 /* ── Run start (plan 291, #4031), shared by the main and the subset job. Under the
    cast lock, materialise the prior: prune the stale reuse links, heal identical
    names, and write a Re-parse carryover into cast.json - so every later re-read
@@ -452,27 +465,32 @@ async function materialiseRunStartPrior(a: {
       .map(([id]) => id),
   );
   const staleLinkKeys = record.bookId
-    ? await staleReuseLinkKeys(record.bookId, a.prior as unknown as Parameters<typeof staleReuseLinkKeys>[1])
-    : new Set<string>();
+    ? await judgeStaleLinks(record.bookId, a.prior as unknown as Parameters<typeof staleReuseLinkKeys>[1])
+    : new Map<never, never>();
   const out: { m?: Awaited<ReturnType<typeof materialisePriorAtRunStart>> } = {};
   /* #2196 - through the identity-verified LIVE book dir, mode 'throw': a stale
      path (moved book, or one now holding another book) is never written, and
      the run ends here in the curated STALE_BOOK_DIR terminal. Skipping instead
      would run on the unhealed first read with the carryover never in cast.json,
      and every later cast.json-only reader would see a Re-parse's rows as deleted. */
-  await withVerifiedBookDir(
-    { manuscriptId: job.manuscriptId, candidateBookDir: liveBookDir(job) },
-    async (bookDir) => {
-      if (a.verifiedDir) a.verifiedDir.value = bookDir;
-      out.m = await materialisePriorAtRunStart({
-        bookDir,
-        bookId: record.bookId ?? undefined,
-        staleLinkKeys,
-        runOwnedIds,
-        ledger: ledgerIn,
-      });
-    },
-  );
+  try {
+    await withVerifiedBookDir(
+      { manuscriptId: job.manuscriptId, candidateBookDir: liveBookDir(job) },
+      async (bookDir) => {
+        if (a.verifiedDir) a.verifiedDir.value = bookDir;
+        out.m = await materialisePriorAtRunStart({
+          bookDir,
+          bookId: record.bookId ?? undefined,
+          staleLinkKeys,
+          runOwnedIds,
+          ledger: ledgerIn,
+        });
+      },
+    );
+  } finally {
+    /* A run that never reached the write (no verified book dir) leaves no copied voice. */
+    await discardUnusedVoiceCopies(staleLinkKeys, []);
+  }
   if (!out.m) return a.prior;
   const m = out.m;
   /* R1 - the refreshed rule-11 ledger: in memory (so the job's copy matches the

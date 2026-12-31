@@ -1673,7 +1673,7 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     await materialisePriorAtRunStart({
       bookDir,
       bookId: 'book-three',
-      staleLinkKeys: new Set(),
+      staleLinkKeys: new Map(),
       runOwnedIds: new Set(),
       ledger: {},
     });

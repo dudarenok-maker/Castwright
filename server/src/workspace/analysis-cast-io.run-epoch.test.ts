@@ -44,7 +44,7 @@ const heal = () =>
   materialisePriorAtRunStart({
     bookDir,
     bookId: BOOK_ID,
-    staleLinkKeys: new Set<string>(),
+    staleLinkKeys: new Map<string, never>(),
     runOwnedIds: new Set<string>(),
     ledger: {} as RunAddedLedger,
   });

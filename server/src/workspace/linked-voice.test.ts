@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   carryLent,
   dropLink,
+  hasOwnVoiceMark,
   lentOf,
   oldLent,
   ownValue,
@@ -207,7 +208,7 @@ describe('takeFromLink', () => {
     });
 
   it('drops the own-voice mark when it fills an empty Qwen slot', () => {
-    expect(unlinked().ownVoiceId).toBe('bob');
+    expect(unlinked().ownVoiceId).toBe('x');
     const next = link(unlinked(), bob());
     expect(next.overrideTtsVoices).toEqual({ qwen: B, kokoro: { name: 'af_mine' } });
     expect(lentOf(next).slots).toEqual(['qwen']);
@@ -476,13 +477,13 @@ describe('oldLent', () => {
 
 describe('dropLink', () => {
   it.each([
-    ['with a voiceId', 'bob', 'bob'],
-    ['without a voiceId', undefined, 'x'],
-  ])('%s: the voice stays and is her own', (_name, voiceId, expected) => {
+    ['with the other character\'s voiceId', 'bob'],
+    ['without a voiceId', undefined],
+  ])('%s: the voice stays and is her own, under her own id', (_name, voiceId) => {
     const row = lentA({ voiceId, sharedVoiceId: 'bob' });
     const next = dropLink(row);
-    expect(next.voiceId).toBe(expected);
-    expect(next.ownVoiceId).toBe(expected);
+    expect(next.voiceId).toBe(row.id);
+    expect(next.ownVoiceId).toBe(row.id);
     expect(next).not.toHaveProperty('linkedVoice');
     expect(next.overrideTtsVoices).toEqual(row.overrideTtsVoices);
     expect(next.voiceUuid).toBe('a');
@@ -490,6 +491,23 @@ describe('dropLink', () => {
     expect(next.voiceStyle).toBe('old persona');
     expect(next.sharedVoiceId).toBe('bob');
     expect(next.matchedFrom).toEqual(WREN);
+  });
+});
+
+describe('hasOwnVoiceMark', () => {
+  const marked = (extra: Partial<Row>): Row => ({ id: 'x', voiceId: 'x', ownVoiceId: 'x', ...extra });
+
+  it.each([
+    ['a ready-made voice', { overrideTtsVoices: { kokoro: { name: 'af_mine' } } }],
+    ['a voice designed and not saved yet', { voiceUuid: 't' }],
+  ])('counts %s', (_name, voice) => {
+    expect(hasOwnVoiceMark(marked(voice))).toBe(true);
+  });
+
+  it('does not count a row with no voice, or a mark on another id', () => {
+    expect(hasOwnVoiceMark(marked({}))).toBe(false);
+    expect(hasOwnVoiceMark(marked({ voiceId: 'bob', voiceUuid: 't' }))).toBe(false);
+    expect(hasOwnVoiceMark(marked({ ownVoiceId: undefined, voiceUuid: 't' }))).toBe(false);
   });
 });
 

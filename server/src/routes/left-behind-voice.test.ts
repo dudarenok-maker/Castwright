@@ -173,7 +173,7 @@ const analyse = (t: string) =>
   materialise({
     bookDir: bookDir(t),
     bookId: bookId(t),
-    staleLinkKeys: new Set(),
+    staleLinkKeys: new Map(),
     runOwnedIds: new Set(),
     ledger: {},
   });
@@ -868,6 +868,8 @@ describe('a linked row whose source has another voice (#6597)', () => {
     linkId?: string;
     before?: () => Promise<unknown>;
     lose: () => Promise<unknown>;
+    /** X stays on K, so Y still follows her and a design of Y changes both (decision 5). */
+    xStays?: true;
   }
   const LOSSES: Record<string, Loss> = {
     'row 32: X is deleted with her book': {
@@ -885,17 +887,21 @@ describe('a linked row whose source has another voice (#6597)', () => {
       },
     },
     'row 34: an analysis clears the stale link of X': {
+      xStays: true,
       x: () => wrenOn('k', undefined, { ...linkTo('Book Before', 'old'), voiceState: 'reused' }),
       lose: async () => {
+        const { staleReuseLinkKeys } = await import('../workspace/series-reuse-link.js');
         await materialise({
           bookDir: bookDir('Book One'),
           bookId: bookId('Book One'),
-          staleLinkKeys: new Set([`wren\u0000${bookId('Book Before')}`]),
+          staleLinkKeys: await staleReuseLinkKeys(bookId('Book One'), [wren('Book One') as never]),
           runOwnedIds: new Set(),
           ledger: {},
         });
         expect(wren('Book One').matchedFrom).toBeUndefined();
-        expect(wren('Book One').overrideTtsVoices).toBeUndefined();
+        /* Plan 317: a removed link takes no voice; she keeps K as her own. */
+        expect(wren('Book One').overrideTtsVoices.qwen.name).toBe('qwen-k');
+        expect(wren('Book One').ownVoiceId).toBe('wren');
       },
     },
     'row 35: an analysis folds X into another row (files written by hand)': {
@@ -960,7 +966,7 @@ describe('a linked row whose source has another voice (#6597)', () => {
 
         expect(sound(wren('Book Two'))).toBe('STAGED-BY-SIDECAR');
         expect(zedSounds()).toBe('K-VOICE');
-        expect(xSounds()).toEqual(xBefore);
+        expect(xSounds()).toEqual(loss.xStays ? ['STAGED-BY-SIDECAR'] : xBefore);
       });
 
       it('Y2, who follows Y, changes with her', async () => {

@@ -268,12 +268,20 @@ export function oldLent(row: Row, source: Row): LinkedVoice | undefined {
   };
 }
 
-/** The link goes and the voice stays the row's own. The mark is deleted, so that it cannot come
-    back to life with a later link. `matchedFrom` is not touched: the caller removes it.
-    `sharedVoiceId` is left alone. */
+/** Is there any voice on the row: a slot of any engine, or a designed voice not saved yet? */
+export const hasAnyVoice = (row: Row): boolean =>
+  !!row.voiceUuid || Object.values(normaliseCastCharacter(row).overrideTtsVoices ?? {}).some(hasVoice);
+
+/** A row with an own-voice mark (plan 317), for a voice of any engine. */
+export const hasOwnVoiceMark = (row: Row): boolean =>
+  !!row.ownVoiceId && row.ownVoiceId === row.voiceId && hasAnyVoice(row);
+
+/** The link goes and the voice stays the row's own, under her own id: a mark on the other
+    character's id would read as "she left a share with them" (`samePerson`). The `linkedVoice`
+    mark is deleted, so that it cannot come back to life with a later link. `matchedFrom` is not
+    touched: the caller removes it. `sharedVoiceId` is left alone. */
 export function dropLink<T extends Row>(row: T): T {
-  const voiceId = row.voiceId ?? row.id;
-  const next: T = { ...row, voiceId, ownVoiceId: voiceId };
+  const next: T = { ...row, voiceId: row.id, ownVoiceId: row.id };
   delete next.linkedVoice;
   return next;
 }

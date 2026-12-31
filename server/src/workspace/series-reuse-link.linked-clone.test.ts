@@ -151,7 +151,8 @@ describe('series reuse link vs a linked copy of a cloned voice (#5811)', () => {
 /* #5858 - the stale-link revert reads a linked copy of a cloned entry as cloned, so the row keeps
    its voice fields (owner decision 2026-12-13). The relabel runs on a copy: the row stays 'designed'. */
 describe('stale-link revert vs a linked copy of a cloned voice (#5858)', () => {
-  const KEYS = new Set(['wren-new\u0000' + BOOK1]);
+  /* A link across two languages: the one removal that still takes a lent voice (plan 317). */
+  const KEYS = new Map([['wren-new\u0000' + BOOK1, { otherLanguage: true as const }]]);
   const staleRow = (): LinkableCharacter => ({
     id: 'wren-new',
     name: 'Wren',

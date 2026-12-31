@@ -426,7 +426,7 @@ describe('a "Don\'t reuse" mark the analysis heal carried, then its book breaks 
     await materialisePriorAtRunStart({
       bookDir: bookDir(title),
       bookId: bookId(title),
-      staleLinkKeys: new Set(),
+      staleLinkKeys: new Map(),
       runOwnedIds: new Set(),
       ledger: {},
     });
