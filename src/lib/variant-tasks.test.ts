@@ -100,17 +100,12 @@ describe('a voice from My voices (#4948)', () => {
   it('has no variant work, because the server refuses it', () => {
     for (const c of [
       onMyVoice(),
+      onMyVoice(lentBy),
       onMyVoice({ ...lentBy, ownVoiceId: 'wren' }),
       onMyVoice({ ...lentBy, sharedVoiceId: 'wren' }),
     ]) {
       expect(buildVariantTasks([c], used, isQwen)).toEqual([]);
       expect(countMissingVariants(c, used.get('wren'))).toBe(0);
     }
-  });
-
-  it('keeps the work of a row whose My voice a link may have lent it', () => {
-    const c = onMyVoice(lentBy);
-    expect(buildVariantTasks([c], used, isQwen)).toHaveLength(1);
-    expect(countMissingVariants(c, used.get('wren'))).toBe(1);
   });
 });

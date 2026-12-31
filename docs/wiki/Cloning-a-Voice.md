@@ -39,7 +39,7 @@ A clone can be cast in any book, in any language, and it reads a non-English boo
 
 ## 3. Your clone in My voices
 
-The clone sits in **My voices** beside your designed voices, with a **Cloned** badge, the consent line, and a chip for each engine it's ready on (**Qwen ✓**, **Coqui ✓**). From the card you can **Preview** it, tag it, pin it, or **Revoke** it. To put it on a character, press **Assign** on the card, or use the Cast screen (next section).
+The clone sits in **My voices** beside your designed voices, with a **Cloned** badge, the consent line, and a chip for each engine it's ready on (**Qwen ✓**, **Coqui ✓**). From the card you can **Preview** it, tag it, pin it, **Revoke** it or **Delete** it. To put it on a character, press **Assign** on the card, or use the Cast screen (next section).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/cloning-a-voice/03-my-voices-cloned-dark.png">
@@ -70,6 +70,8 @@ A clone works on **Qwen** and on **Coqui XTTS v2** ([Voice Engines](Voice-Engine
 ## It stays on your machine
 
 Cloning runs on your own computer with the local Qwen and Coqui engines. Your sample and the voice built from it stay on your machine. **Revoke** erases the recording and the voice built from it, after telling you what you'll lose. This can't be undone. Chapters you've already generated keep the cloned voice until you re-cast that character and regenerate them.
+
+**Delete** is on every My voices card, designed or cloned. If any character uses the voice, Castwright lists them with their books before anything is deleted, and those characters need another voice afterwards. Revoke erases a clone's recording and voice but keeps the card; Delete removes the voice from My voices as well, and deleting a clone also deletes its saved copies. This can't be undone.
 
 ## Related
 

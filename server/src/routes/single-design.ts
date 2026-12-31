@@ -178,6 +178,8 @@ async function runSingleDesign(
         persona,
         voiceUuid,
         separated,
+        /* #6867 — the row that moved keeps its emotions: only this says which. */
+        ...(separated ? { castVoices: await castVoicesAfterWrite(job.bookDir) } : {}),
       });
       return;
     }
@@ -230,7 +232,9 @@ async function runSingleDesign(
         type: 'error',
         code: 'clone_protected',
         characterId: job.characterId,
-        ...(e.separated && e.voiceUuid ? { voiceUuid: e.voiceUuid, separated: true } : {}),
+        ...(e.separated && e.voiceUuid
+          ? { voiceUuid: e.voiceUuid, separated: true, castVoices: await castVoicesAfterWrite(job.bookDir) }
+          : {}),
         message: `"${job.characterName}" has a consented cloned voice on this character, or a linked one elsewhere in the series — the design was not persisted.`,
       });
       return;

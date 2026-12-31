@@ -213,6 +213,7 @@ describe('assignLibraryVoiceFlow', () => {
       characterId: 'bob',
       characterName: 'Bob',
       chapterIds: [1],
+      bookId: 'b1',
     });
     expect(getVoices).toHaveBeenCalledWith({ currentBookId: 'b1', engine: 'qwen' });
     expect(store.getState().voices.voices).toEqual([card]);
@@ -308,6 +309,7 @@ describe('assignLibraryVoiceFlow', () => {
         characterId: 'robert',
         characterName: 'Robert',
         chapterIds: [1],
+        bookId: 'b2',
       });
     });
 

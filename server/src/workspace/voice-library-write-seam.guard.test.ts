@@ -156,6 +156,10 @@ const G1_ALLOWLIST = new Map<string, { count: number; why: string }>([
     'tts/synthesise-chapter.ts',
     { count: 1, why: ':1125 - interface method declaration, not a call.' },
   ],
+  [
+    'routes/__test-helpers__/own-voice-write-paths.ts',
+    { count: 1, why: 'test fixture for own-voice-*.test.ts: writes a first manifest in a temp workspace.' },
+  ],
 ]);
 
 /* G2 per-file expected counts of non-opaque `updateEntry(` across server/src

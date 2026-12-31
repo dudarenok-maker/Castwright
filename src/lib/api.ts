@@ -655,6 +655,9 @@ export interface VoiceOverrideScope {
   bookId?: string;
   /** The character of `bookId` the write starts at: more than one can be on the voice id (#6604). */
   characterId?: string;
+  /** Series scope (#6609): the Qwen voice that character had before the first change that has not
+      reached the series yet, null for none. */
+  voiceBefore?: { voiceUuid?: string; libraryUuid?: string } | null;
 }
 export interface StreamArgs {
   bookId: string;
@@ -2513,6 +2516,7 @@ async function realSetVoiceOverride(
   if (opts?.scope) body.scope = opts.scope;
   if (opts?.bookId) body.bookId = opts.bookId;
   if (opts?.characterId) body.characterId = opts.characterId;
+  if (opts?.voiceBefore !== undefined) body.voiceBefore = opts.voiceBefore;
   const res = await fetch(`/api/voices/${encodeURIComponent(voiceId)}/override`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -7373,6 +7377,7 @@ export interface CastDesignCallbacks {
     characterId?: string;
     voiceUuid?: string;
     separated?: boolean;
+    castVoices?: CastVoice[];
   }) => void;
   /** Single-design sub-phase tick (honest progress). */
   onPhase?: (e: { characterId: string; phase: DesignPhase }) => void;
@@ -7387,8 +7392,10 @@ export interface CastDesignCallbacks {
         resolve the uuid-keyed cache entry before the next cast refetch. */
     voiceUuid?: string;
     /** #4067 — the design first separated a declined row onto a voice of its own
-        (new uuid, qwen slot renamed, variants dropped); see SingleDesignEvent. */
+        (new uuid, qwen slot renamed); see SingleDesignEvent. `castVoices` then bring
+        the emotion variants that moved with it (#6867). */
     separated?: boolean;
+    castVoices?: CastVoice[];
   }) => void;
   /** Single-design (re)subscribe seed — replayed once on reload re-attach so the
       slice can open a single snapshot at the right character + phase. */
@@ -7521,6 +7528,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             persona: e.persona ?? '',
             voiceUuid: e.voiceUuid,
             separated: e.separated,
+            ...(e.castVoices ? { castVoices: e.castVoices } : {}),
           });
         break;
       case 'progress':
@@ -7585,6 +7593,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
           characterId: e.characterId,
           voiceUuid: e.voiceUuid,
           separated: e.separated,
+          ...(e.castVoices ? { castVoices: e.castVoices } : {}),
         });
         break;
       default:
@@ -11205,10 +11214,13 @@ async function realDeleteVoiceLibrary(
     if (body?.code === 'scan_blind') throw new VoiceLibraryScanBlindError(body.error);
     return body;
   }
-  if (!res.ok)
-    throw new Error(
-      `Voice library delete failed (${res.status}): ${(await res.text()) || res.statusText}`,
+  if (!res.ok) {
+    const failure = new Error(
+      (await failureSentence(res)) ?? 'The voice could not be deleted. Try again.',
     );
+    /* #6857 — 404: already gone. The delete flow tells it by this code. */
+    throw res.status === 404 ? Object.assign(failure, { code: 'not_found' }) : failure;
+  }
   return res.json();
 }
 
