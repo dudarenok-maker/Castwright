@@ -11,8 +11,16 @@
    visibility so the backdrop event handler doesn't intercept clicks when
    closed. */
 
-import { useId, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
 import { IconClose } from '../lib/icons';
+import { normalizeKeyEvent } from '../lib/keybindings';
 import { PrimaryButton } from '../components/primitives';
 
 export type ConfirmDialogVariant = 'default' | 'danger';
@@ -41,6 +49,24 @@ interface ConfirmDialogProps {
   variant?: ConfirmDialogVariant;
   onConfirm?: () => void;
   onClose: () => void;
+  /** #7018 — for a question the user has just opened, with no controls in its body. Focus
+      goes to the first footer button (Cancel), Escape does what Cancel does, Tab stays
+      inside, focus goes back on close, and the second click of a double click is ignored.
+      Not for a dialog that opens by itself: a key typed elsewhere would press its button. */
+  takesKeyboard?: boolean;
+}
+
+/* A global Space shortcut must not take the press from a button in here, and a
+   key held down since before the dialog opened must not press one. */
+function keepKeys(e: ReactKeyboardEvent) {
+  const space = normalizeKeyEvent(e.nativeEvent) === 'Space';
+  if (space) e.stopPropagation();
+  if (e.repeat && (space || e.key === 'Enter')) e.preventDefault();
+}
+
+/* The second click of a double click whose first one opened the dialog. */
+function ignoreSecondClick(e: ReactMouseEvent) {
+  if (e.detail > 1) e.stopPropagation();
 }
 
 export function ConfirmDialog({
@@ -57,16 +83,55 @@ export function ConfirmDialog({
   variant = 'default',
   onConfirm,
   onClose,
+  takesKeyboard = false,
 }: ConfirmDialogProps) {
   const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open || !takesKeyboard) return;
+    const opener = document.activeElement as HTMLElement | null;
+    footerRef.current!.querySelector('button')!.focus();
+    return () => opener?.focus();
+  }, [open, takesKeyboard]);
+
+  useEffect(() => {
+    if (!open || !takesKeyboard) return;
+    /* Capture phase: what listens for Escape underneath must not close too. */
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      } else if (e.key === 'Tab') {
+        const inside = [...panelRef.current!.querySelectorAll('button')];
+        const at = inside.indexOf(document.activeElement as HTMLButtonElement);
+        const leaving = e.shiftKey ? at <= 0 : at === -1 || at === inside.length - 1;
+        if (!leaving) return;
+        e.preventDefault();
+        inside[e.shiftKey ? inside.length - 1 : 0].focus();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
+
   if (!open) return null;
+  const guard = takesKeyboard
+    ? { onClickCapture: ignoreSecondClick, onKeyDown: keepKeys }
+    : undefined;
   const isInfo = !confirmLabel;
   const isDanger = variant === 'danger';
   return (
     <>
-      <div onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
-      <div className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none">
+      <div {...guard} onClick={onClose} className="fixed inset-0 bg-ink/40 z-50 fade-in" />
+      <div
+        {...guard}
+        className="fixed inset-0 z-50 grid place-items-center p-6 pointer-events-none"
+      >
         <div
+          ref={panelRef}
           className="bg-white rounded-3xl shadow-float w-full max-w-lg pointer-events-auto fade-in overflow-hidden"
           role="dialog"
           aria-modal="true"
@@ -103,7 +168,10 @@ export function ConfirmDialog({
             {typeof body === 'string' ? <p>{body}</p> : body}
           </div>
 
-          <div className="px-6 py-4 border-t border-ink/10 flex items-center justify-end gap-3">
+          <div
+            ref={footerRef}
+            className="px-6 py-4 border-t border-ink/10 flex items-center justify-end gap-3"
+          >
             {!isInfo && (
               <button onClick={onClose} className="text-sm font-medium text-ink/60 hover:text-ink">
                 {cancelLabel}

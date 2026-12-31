@@ -65,6 +65,8 @@ export interface BackupSnapshot {
   sizeBytes: number;
   /** ISO mtime, for display. */
   createdAt: string;
+  /** #7018 — the snapshot's manuscriptId differs from the book's current one. */
+  otherImport?: boolean;
 }
 
 /** List a book's snapshots, newest first. Empty when none / dir absent. */
@@ -81,6 +83,39 @@ export async function listBackups(bookId: string): Promise<BackupSnapshot[]> {
   }
   /* Zero-padded stamp ⇒ filename sort is chronological; newest first. */
   out.sort((a, b) => (a.file < b.file ? 1 : a.file > b.file ? -1 : 0));
+  return out;
+}
+
+const MARK_READS = 4;
+
+/** #7018 — set `otherImport` on each snapshot whose manuscriptId is there and
+    differs from `currentId`. Nothing is claimed when either id is missing or the
+    snapshot cannot be read. Reads every file, a few at a time, so only the list
+    route calls it: `listBackups` also serves the prune and the sweep. */
+export async function markOtherImports(
+  bookId: string,
+  currentId: string | undefined,
+  snapshots: BackupSnapshot[],
+): Promise<BackupSnapshot[]> {
+  if (!currentId) return snapshots;
+  const dir = bookBackupsDir(bookId);
+  const out = [...snapshots];
+  let next = 0;
+  const reader = async () => {
+    while (next < out.length) {
+      const i = next++;
+      const snap = join(dir, sanitizeIdSegment(safeSegment(out[i].file)));
+      assertContained(dir, snap);
+      try {
+        const value = JSON.parse(await readFile(snap, 'utf8')) as { manuscriptId?: unknown } | null;
+        const id = value?.manuscriptId;
+        if (typeof id === 'string' && id && id !== currentId) out[i] = { ...out[i], otherImport: true };
+      } catch {
+        /* unreadable or corrupt: not claimed */
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: MARK_READS }, reader));
   return out;
 }
 

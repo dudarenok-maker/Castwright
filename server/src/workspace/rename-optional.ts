@@ -45,6 +45,21 @@ export async function onRecheck<T>(look: () => Promise<T>, waitMs = ABSENT_RECHE
   return look();
 }
 
+/** `onRecheck` for a walk's many looks: all are made, then the `missed` ones are made again
+    together, after one wait. The answers keep the order of `looks`. */
+export async function onRecheckAll<T>(
+  looks: ReadonlyArray<() => Promise<T>>,
+  missed: (answer: T) => boolean = (answer) => !answer,
+): Promise<T[]> {
+  const out = await Promise.all(looks.map((look) => look()));
+  const again = out.flatMap((answer, i) => (missed(answer) ? [i] : []));
+  if (again.length) {
+    await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+    await Promise.all(again.map(async (i) => (out[i] = await looks[i]())));
+  }
+  return out;
+}
+
 /** False only when the path is absent on two looks. Any other stat error counts as there. */
 export const existsOnRecheck = (path: string): Promise<boolean> =>
   existsAnyOnRecheck([path], ABSENT_RECHECK_MS);

@@ -83,6 +83,9 @@ import type { BookStateJson } from '../workspace/scan.js';
 import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { apartFromOrigin, notWrittenWith, type ApartTest, type WriteOrigin } from '../workspace/series-voice-group.js';
+import { hadCast } from '../workspace/had-cast.js';
+import { onRecheck } from '../workspace/rename-optional.js';
+import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
 import { readCopiedFrom } from '../workspace/variant-base-rev.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
@@ -1126,7 +1129,15 @@ async function overrideOrigin(
   characterId: unknown,
   voiceBefore: unknown,
 ): Promise<WriteOrigin | undefined> {
-  const rows = (await readJson<CastJson>(castJsonPath(bookDir)))?.characters ?? [];
+  /* #6735 -- a miss would leave the write with no origin, and then no row is apart or a stranger.
+     Missing at two looks: fine for a book that waits for its analysis or never had a cast here,
+     else refused. */
+  const cast = await onRecheck(() => readJson<CastJson>(castJsonPath(bookDir)));
+  const state = cast ? null : await readStateJsonWithRecovery(stateJsonPath(bookDir));
+  if (!cast && state?.castConfirmed !== false && (!state || (await hadCast(bookDir)))) {
+    throw new RetryableForkError('This book could not be read right now; try again.');
+  }
+  const rows = cast?.characters ?? [];
   const named = rows.find((c) => c.id === characterId);
   if (!named) {
     const first = rows.find((c) => voiceLinkId(c, rows) === voiceId);

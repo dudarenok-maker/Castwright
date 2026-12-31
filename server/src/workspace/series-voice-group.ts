@@ -11,14 +11,19 @@ import { declinesVoice } from '../store/declined-voice.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
-import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
+import { onRecheck, onRecheckAll } from './rename-optional.js';
 import { listDirsStrict } from './scan-blind.js';
 import { notLinkedToPair, samePerson, type ChainOf, type PersonAt, type PersonSide } from './same-person.js';
-import { isDeclineSeparatedVoiceSync, readSplitFromSync } from './separated-voices.js';
+import {
+  isDeclineSeparatedVoiceSync,
+  lookAtDeclineRecords,
+  readSplitFromSync,
+  type DeclineCheck,
+} from './separated-voices.js';
 import { readJson } from './state-io.js';
 import { qwenVariantBaseKey } from './variant-base-rev.js';
-import { readBookId, readBookState, readHeldCast } from './voice-uuid-fork.js';
+import { readBookId, readBookState, readHeldCast, readHistories, RetryableForkError } from './voice-uuid-fork.js';
 
 /** The fields the group decision reads. */
 export type GroupRow = Pick<CharacterOutput, 'id' | 'name' | 'aliases'> & {
@@ -37,6 +42,8 @@ export interface GroupSource<T extends GroupRow> {
   bookId: string;
   /** `declinerUuidsOf` the source book and its series-mates, read once before the walk. */
   declinerUuids: ReadonlySet<string>;
+  /** `lookAtDeclineRecords` of the same rows; a source without one reads each record once. */
+  declined?: DeclineCheck;
 }
 
 /* PR #4109 review pass 3 -- the uuids a decline-marked row holds, in every cast read.
@@ -71,8 +78,14 @@ function keepsApart<T extends GroupRow>(source: GroupSource<T>, cand: T): boolea
      voice is kept apart here, never one merely first designed before Confirm (whose record is
      an OwnStamp), which unifies as on main. */
   const keptApart = (u: string | undefined): boolean =>
-    !!u && isDeclineSeparatedVoiceSync(u, source.declinerUuids.has(u));
+    !!u && (source.declined ?? isDeclineSeparatedVoiceSync)(u, source.declinerUuids.has(u));
   return source.row.voiceUuid !== cand.voiceUuid && (keptApart(source.row.voiceUuid) || keptApart(cand.voiceUuid));
+}
+
+/* The records `keepsApart` will ask about: only a row on another uuid than `row`'s reads one. */
+function lookAtDeclines(row: GroupRow, rows: GroupRow[]): Promise<DeclineCheck> {
+  const others = rows.map((r) => r.voiceUuid).filter((u) => u !== row.voiceUuid);
+  return lookAtDeclineRecords(others.length ? [...others, row.voiceUuid] : []);
 }
 
 /* Is either row marked "Not the same character" as the other? */
@@ -158,7 +171,9 @@ async function linkStepper(books: GroupBook[]): Promise<(row: ChainRow) => { row
   const byBookId = new Map<string, GroupBook>();
   for (const b of books) if (b.bookId) byBookId.set(b.bookId, b);
   const resolvers = new Map<string, ReturnType<typeof buildCastResolver<ChainRow>>>();
-  for (const b of books) resolvers.set(b.dir, buildCastResolver<ChainRow>(b.rows, await loadCastIdHistory(b.dir)));
+  /* #6715 -- read together, and a hidden one is looked at again: a retired id needs it. */
+  const histories = await readHistories(books.map((b) => b.dir));
+  for (const b of books) resolvers.set(b.dir, buildCastResolver<ChainRow>(b.rows, histories.get(resolve(b.dir))!));
   return (cursor) => {
     const from = cursor.matchedFrom;
     const book = from?.bookId ? byBookId.get(from.bookId) : undefined;
@@ -224,29 +239,49 @@ async function readableBooks(): Promise<Array<GroupBook & { series?: { author: s
       return [];
     }
   };
-  const out: Array<GroupBook & { series?: { author: string; series: string } }> = [];
+  const dirs: string[] = [];
   for (const author of list(BOOKS_ROOT)) {
     for (const series of list(join(BOOKS_ROOT, author))) {
       for (const title of list(join(BOOKS_ROOT, author, series))) {
-        const dir = join(BOOKS_ROOT, author, series, title);
-        try {
-          const { cast } = await readHeldCast<{ characters?: ChainRow[] }>(dir, false);
-          if (!cast?.characters?.length) continue;
-          const state = await readBookState(dir);
-          if (!state?.bookId) continue;
-          out.push({
-            dir: resolve(dir),
-            bookId: state.bookId,
-            rows: cast.characters,
-            series: state.isStandalone === true ? undefined : { author: state.author, series: state.series },
-          });
-        } catch (e) {
-          console.warn(`[series-voice-group] skipping unreadable book in ${dir}: ${(e as Error).message}`);
-        }
+        dirs.push(join(BOOKS_ROOT, author, series, title));
       }
     }
   }
-  return out;
+  const skip = (dir: string, e: unknown): void =>
+    console.warn(`[series-voice-group] skipping unreadable book in ${dir}: ${(e as Error).message}`);
+  /* #6715 -- no rows may be a hidden file: those books are looked at again, together. */
+  const rows = await onRecheckAll(
+    dirs.map((dir) => async (): Promise<ChainRow[] | null> => {
+      try {
+        const { cast } = await readHeldCast<{ characters?: ChainRow[] }>(dir, false);
+        return cast?.characters?.length ? cast.characters : null;
+      } catch (e) {
+        skip(dir, e);
+        return [];
+      }
+    }),
+  );
+  /* Read together too, so books with no state.json at first look share their wait. */
+  const books = await Promise.all(
+    dirs.map(async (dir, i) => {
+      const characters = rows[i];
+      if (!characters?.length) return undefined;
+      try {
+        const state = await readBookState(dir);
+        if (!state?.bookId) return undefined;
+        return {
+          dir: resolve(dir),
+          bookId: state.bookId,
+          rows: characters,
+          series: state.isStandalone === true ? undefined : { author: state.author, series: state.series },
+        };
+      } catch (e) {
+        skip(dir, e);
+        return undefined;
+      }
+    }),
+  );
+  return books.filter((b) => b !== undefined);
 }
 
 /** What the rebaseline reads once, from its source row: the link walk, the topmost character of
@@ -288,7 +323,8 @@ export type SplitTest = (cand: ChainRow, candBookId: string) => boolean;
 export async function splitChainTest(source: GroupSource<ChainRow>): Promise<SplitTest> {
   const { row, bookId } = source;
   const uuid = row.voiceUuid;
-  if (!uuid || !(row.declinedVoiceFrom?.length || isDeclineSeparatedVoiceSync(uuid, false))) return () => false;
+  if (!uuid || !(row.declinedVoiceFrom?.length || (source.declined ?? isDeclineSeparatedVoiceSync)(uuid, false)))
+    return () => false;
   let step: Awaited<ReturnType<typeof linkStepper>>;
   try {
     step = await linkStepper(await snapshotBooks());
@@ -350,6 +386,14 @@ export async function splitChainTest(source: GroupSource<ChainRow>): Promise<Spl
   };
 }
 
+/* #6715 -- the origin's own cast, for a test asked before a write: a miss would make nobody
+   apart and nobody a stranger, so one that is missing at two looks refuses the write. */
+async function readOriginRows(originDir: string): Promise<ChainRow[]> {
+  const cast = await onRecheck(() => readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir)));
+  if (!cast) throw new RetryableForkError('This book could not be read right now; try again.');
+  return cast.characters ?? [];
+}
+
 /* The test a series voice write applies to each row before it reads or writes it: the
    row is marked "Not the same character" as the origin in either row (#6604), or kept
    apart from it (`keepsApart`), or it has no Qwen slot of its own
@@ -358,8 +402,8 @@ export async function splitChainTest(source: GroupSource<ChainRow>): Promise<Spl
    The origin's OWN decline mark is not read here: a separation records its uuid
    (separated-voices.ts), which `keepsApart` reads; a marked row whose uuid no record
    names never separated, and its writes reach its linked rows as before (#3992).
-   Without an origin, or one that cannot be found, nothing is apart (the write behaves
-   as before). Everything async is read here, so the test itself runs inside a cast
+   Without an origin, or one that is not in its cast, nothing is apart (the write behaves
+   as before); a cast that is missing refuses (`readOriginRows`). Everything async is read here, so the test itself runs inside a cast
    lock's synchronous transform on the row that lock read.
    `oneBook`: the write reaches only the origin's book, so only that book is read and an
    unlistable folder elsewhere does not stop it. */
@@ -370,16 +414,18 @@ export async function apartFromOrigin(
   const never: ApartTest = () => false;
   if (!origin) return never;
   const originDir = resolve(origin.bookDir);
-  const cast = await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir));
-  const row = cast?.characters?.find((c) => c.id === origin.characterId);
+  const originRows = await readOriginRows(originDir);
+  const row = originRows.find((c) => c.id === origin.characterId);
   const bookId = row ? await readBookId(originDir) : undefined;
   if (!row || !bookId) return never;
 
-  const books = oneBook ? [{ dir: originDir, bookId, rows: cast!.characters! }] : await snapshotBooks();
+  const books = oneBook ? [{ dir: originDir, bookId, rows: originRows }] : await snapshotBooks();
+  const rows = books.flatMap((b) => b.rows);
   const source: GroupSource<ChainRow> = {
     row,
     bookId,
-    declinerUuids: declinerUuidsOf(books.flatMap((b) => b.rows)),
+    declinerUuids: declinerUuidsOf(rows),
+    declined: await lookAtDeclines(row, rows),
   };
   const byDir = new Map(books.map((b) => [b.dir, b]));
   const step = await linkStepper(books);
@@ -420,10 +466,12 @@ export async function assignGroup(
   const home = books.find((b) => b.dir === pickedDir);
   const picked = home?.rows.find((r) => r.id === pickedId);
   if (!home?.bookId || !picked) throw new Error('The picked character is not among the books of its series.');
+  const rows = books.flatMap((b) => b.rows);
   const source: GroupSource<ChainRow> = {
     row: picked,
     bookId: home.bookId,
-    declinerUuids: declinerUuidsOf(books.flatMap((b) => b.rows)),
+    declinerUuids: declinerUuidsOf(rows),
+    declined: await lookAtDeclines(picked, rows),
   };
   /* #6283 — as the rebaseline reads it: a row with a voice of its own can rejoin. */
   const linkIdOf = (row: ChainRow, rows: ChainRow[]): string => voiceLinkId(asRejoining(row), rows);
@@ -449,7 +497,7 @@ export async function assignGroup(
       const own = cand.voiceUuid;
       if (!own || own === picked.voiceUuid) return false;
       if (declinesVoice(picked, { voiceUuid: own })) return false;
-      return isDeclineSeparatedVoiceSync(own, source.declinerUuids.has(own));
+      return source.declined!(own, source.declinerUuids.has(own));
     },
     /** No Qwen slot of its own, and its `matchedFrom` chain leads to the picked row. */
     borrows(cand: ChainRow): boolean {
@@ -471,7 +519,7 @@ export async function assignGroup(
    when the row or its book is not there. */
 async function writeStart(origin: WriteOrigin) {
   const originDir = resolve(origin.bookDir);
-  const rows = (await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir)))?.characters ?? [];
+  const rows = await readOriginRows(originDir);
   const row = rows.find((c) => c.id === origin.characterId);
   const bookId = row ? await readBookId(originDir) : undefined;
   if (!row || !bookId) return undefined;

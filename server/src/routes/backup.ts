@@ -15,7 +15,13 @@ import {
   withBookOp,
 } from '../workspace/book-op-lock.js';
 import { StateFileHiddenError } from '../workspace/state-migrate.js';
-import { listBackups, backupBook, restoreBackup, BackupRestoreError } from '../workspace/auto-backup.js';
+import {
+  listBackups,
+  markOtherImports,
+  backupBook,
+  restoreBackup,
+  BackupRestoreError,
+} from '../workspace/auto-backup.js';
 import { getResolvedBackupConfig } from '../workspace/user-settings.js';
 import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
 import { busySentence } from './book-state.js';
@@ -24,8 +30,10 @@ export const backupRouter = Router();
 
 backupRouter.get('/:bookId/backups', async (req: Request, res: Response) => {
   const { bookId } = req.params;
-  if (!(await findBookByBookId(bookId))) return res.status(404).json({ error: 'book not found' });
-  res.json({ backups: await listBackups(bookId) });
+  const found = await findBookByBookId(bookId);
+  if (!found) return res.status(404).json({ error: 'book not found' });
+  const snapshots = await listBackups(bookId);
+  res.json({ backups: await markOtherImports(bookId, found.state.manuscriptId, snapshots) });
 });
 
 backupRouter.post('/:bookId/backups/now', async (req: Request, res: Response) => {

@@ -7383,6 +7383,12 @@ components:
           type: string
           format: date-time
           description: ISO timestamp the snapshot was written.
+        otherImport:
+          type: boolean
+          description: |
+            True when the snapshot's manuscriptId differs from the book's
+            current one (#7018). Absent otherwise, also when either id is
+            missing or the snapshot cannot be read.
 
     ReasoningLevel:
       type: string

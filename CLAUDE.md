@@ -665,7 +665,7 @@ Design rationale:
   Swallowing at an
   identity site would report success with `cast.json` written and the
   retirement lost; swallowing at an authoritative write reported success with
-  `cast.json` and `state.json` never written at all. FIFTEEN handlers swallow it
+  `cast.json` and `state.json` never written at all. SIXTEEN handlers swallow it
   deliberately: `reconcileRejectEdgesOnDisk`
   (`server/src/routes/analysis.ts`), which runs after every retirement has
   landed and writes only cosmetic `notLinkedTo` edges the next persist
@@ -702,7 +702,9 @@ Design rationale:
   re-stamp in `reconcileSlug`, whose shape persists until a later reconcile
   succeeds; and the designed-cover re-render after a metadata edit
   (`PUT /:bookId/state` in `routes/book-state.ts`, #4013), whose edit has already
-  landed, so the old cover stays. A SIXTEENTH site fails loud in a
+  landed, so the old cover stays; and the search for an unfinished voice id
+  (`takeUnfinishedUuid` in `routes/qwen-voice.ts`, #6901), after which the design
+  continues on an id of its own. A SEVENTEENTH site fails loud in a
   different shape and is
   counted separately for that reason: `cast-reject-orphan`'s
   `forgetSupersededId` handler answers its OWN 500 rather than rethrowing,

@@ -702,7 +702,7 @@ export async function buildSeriesInputs(author: string, series: string): Promise
 
 /* ── end series-memory helpers ───────────────────────────────────────────── */
 
-function findManuscriptFile(bookDir: string): string | null {
+export function findManuscriptFile(bookDir: string): string | null {
   const files = listFiles(bookDir);
   for (const f of files) {
     const lower = f.toLowerCase();

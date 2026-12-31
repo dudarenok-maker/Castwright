@@ -204,6 +204,8 @@ function writeBook(t: string, rows: Row[], extra: Row = {}) {
   );
   writeFileSync(join(bookDir(t), 'manuscript.txt'), 'placeholder');
   writeFileSync(file(t, 'cast.json'), JSON.stringify({ characters: rows }));
+  /* What an analysis leaves too: the proof that this book had a cast. */
+  writeFileSync(file(t, 'manuscript-edits.json'), JSON.stringify({ sentences: [{ id: 1 }] }));
 }
 
 /* A voice's whole base family, each file with its own bytes. */

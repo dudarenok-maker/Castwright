@@ -10,6 +10,7 @@ import { SectionLabel, MixedHeading, PrimaryButton, Checkbox } from '../componen
 import type { BackupSnapshot, ConfigGroup, UserSettings, UserSettingsPatch } from '../lib/types';
 import type { ThemePreference } from '../lib/use-theme';
 import { api } from '../lib/api';
+import { ConfirmDialog } from '../modals/confirm-dialog';
 import { UpgradeCard } from '../components/upgrade-card';
 import { selectLibraryBooks, libraryActions } from '../store/library-slice';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -604,6 +605,11 @@ export function AccountView() {
   );
 }
 
+/* #7018 — a snapshot whose manuscript id is not the book's current one. */
+const OTHER_IMPORT_MARK = 'from a different import of this book';
+const OTHER_IMPORT_QUESTION =
+  "This snapshot is from a different import of this book. Restoring it replaces this book's chapters and details with that import's. The cast, the audio and the manuscript file stay as they are now, so the book may stop matching its manuscript. Restore it?";
+
 /* srv-2 — Restore-from-backup picker. Picks a book from the library,
    lists its on-disk snapshots, and offers "Back up now" + per-snapshot
    "Restore" (confirm-gated). Feedback is inline text — the Account view
@@ -617,8 +623,16 @@ function BackupRestoreSection() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /* The marked snapshot the dialog is asking about. */
+  const [asking, setAsking] = useState<{ bookId: string; file: string } | null>(null);
+  /* #7018 — nothing that answers for another book is shown: every book's swept snapshot has
+     the same file name, so a row under the wrong book would still restore, unmarked. */
+  const picked = useRef('');
+  const latestRead = useRef(0);
 
-  const loadSnapshots = async (id: string) => {
+  const loadSnapshots = async (id: string, keepShownOnFailure = false) => {
+    if (id !== picked.current) return;
+    const read = ++latestRead.current;
     if (!id) {
       setSnapshots([]);
       return;
@@ -626,17 +640,22 @@ function BackupRestoreSection() {
     setLoading(true);
     setError(null);
     try {
-      setSnapshots(await api.listBookBackups(id));
+      const list = await api.listBookBackups(id);
+      if (read === latestRead.current) setSnapshots(list);
     } catch (e) {
+      /* After a failed restore the rows and its reason are worth more than this error. */
+      if (read !== latestRead.current || keepShownOnFailure) return;
       setError((e as Error).message);
       setSnapshots([]);
     } finally {
-      setLoading(false);
+      if (read === latestRead.current) setLoading(false);
     }
   };
 
   const onPickBook = (id: string) => {
+    picked.current = id;
     setBookId(id);
+    setAsking(null);
     setStatus(null);
     setError(null);
     void loadSnapshots(id);
@@ -649,37 +668,50 @@ function BackupRestoreSection() {
     setError(null);
     try {
       await api.backupBookNow(bookId);
-      setStatus('Backup created.');
+      if (picked.current === bookId) setStatus('Backup created.');
       await loadSnapshots(bookId);
     } catch (e) {
-      setError((e as Error).message);
+      if (picked.current === bookId) setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   };
 
-  const onRestore = async (file: string) => {
+  const onRestore = (s: BackupSnapshot) => {
     if (!bookId) return;
+    if (s.otherImport) {
+      setAsking({ bookId, file: s.file });
+      return;
+    }
     if (
       !window.confirm(
-        `Restore this book from "${file}"? The current state.json will be overwritten.`,
+        `Restore this book from "${s.file}"? The current state.json will be overwritten.`,
       )
     )
       return;
+    void restore(bookId, s.file);
+  };
+
+  const restore = async (id: string, file: string) => {
     setBusy(true);
     setStatus(null);
     setError(null);
+    let restored = false;
     try {
       try {
-        await api.restoreBookBackup(bookId, file);
+        await api.restoreBookBackup(id, file);
+        restored = true;
       } finally {
         /* Plan 289 (D7) — the restore rewrites state.json behind the slices a
            kept book still holds, so its next open reads it in full. Marked on a
            rejection too: a restore that landed but lost its response has an
            unknown outcome. */
-        dispatch(bookMetaActions.markNeedsFullRead({ bookId, libraryReread: true }));
+        dispatch(bookMetaActions.markNeedsFullRead({ bookId: id, libraryReread: true }));
+        /* #7018 — the restore can change the book's import, and with it the marks. Not
+           awaited: the result is shown at once. */
+        void loadSnapshots(id, !restored);
       }
-      setStatus(`Restored from ${file}.`);
+      if (picked.current === id) setStatus(`Restored from ${file}.`);
       /* srv-2 (#424) — a restore overwrites state.json, so the library's
          cached metadata (title, cover, chapter counts) may now be stale.
          Re-hydrate from the authoritative server scan so the library view
@@ -687,7 +719,7 @@ function BackupRestoreSection() {
       const refreshed = await api.getLibrary().catch(() => null);
       if (refreshed) dispatch(libraryActions.hydrate(refreshed));
     } catch (e) {
-      setError((e as Error).message);
+      if (picked.current === id) setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -741,10 +773,13 @@ function BackupRestoreSection() {
                   <div className="text-[11px] text-ink/60">
                     {new Date(s.createdAt).toLocaleString()} · {Math.round(s.sizeBytes / 1024)} KB
                   </div>
+                  {s.otherImport && (
+                    <div className="text-xs font-semibold text-ink">{OTHER_IMPORT_MARK}</div>
+                  )}
                 </div>
                 <button
                   type="button"
-                  onClick={() => onRestore(s.file)}
+                  onClick={() => onRestore(s)}
                   disabled={busy}
                   className="shrink-0 min-h-[44px] fine-pointer:min-h-0 px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink/70 hover:bg-ink/4 disabled:opacity-50"
                 >
@@ -758,6 +793,22 @@ function BackupRestoreSection() {
 
       {status && <p className="mt-2 text-xs text-magenta font-semibold">{status}</p>}
       {error && <p className="mt-2 text-xs text-rose-700">{error}</p>}
+
+      <ConfirmDialog
+        open={asking !== null}
+        eyebrow={asking?.file}
+        title="Restore snapshot"
+        body={OTHER_IMPORT_QUESTION}
+        confirmLabel="Restore"
+        variant="danger"
+        onConfirm={() => {
+          const { bookId: id, file } = asking!;
+          setAsking(null);
+          void restore(id, file);
+        }}
+        onClose={() => setAsking(null)}
+        takesKeyboard
+      />
     </div>
   );
 }
