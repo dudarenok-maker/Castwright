@@ -106,7 +106,7 @@ vi.mock('../lib/api', async (importOriginal) => {
       ],
       restoreBookBackup: (...args: unknown[]) => restoreBookBackupMock(...args),
       /* Library -> Delete (the #3784 pass-12 delete cases). */
-      deleteBook: (...args: unknown[]) => deleteBookMock(...args),
+      deleteBook: (bookId: unknown) => deleteBookMock(bookId),
       /* Cold-boot analysis state probe — return null so the analysing-pill
          rehydration short-circuits. */
       getAnalysisState: (...args: unknown[]) => getAnalysisStateMock(...args),
@@ -7241,6 +7241,33 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
     expect(getBookStateMock.mock.calls.length).toBeGreaterThan(reads);
   });
 
+  it('blocks the page while the drawer merge runs (#6866)', async () => {
+    getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
+    let finish!: () => void;
+    mergeCharactersMock.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ characters: [] }))),
+    );
+    const store = makeStore();
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    act(() => {
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    const button = await screen.findByTestId('mock-profile-merge');
+    const page = button.closest('body > *')!;
+    fireEvent.click(button);
+
+    expect(page).toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBe('A');
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(page).not.toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBeNull();
+  });
+
   it('sends no drawer merge while a queued save cannot be sent (#5609)', async () => {
     getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
     const unsent: Middleware = () => (next) => (action) =>
@@ -7902,5 +7929,73 @@ describe('Layout mounts the Whisper graphics card notice (#6319)', () => {
     const mount = source.indexOf('<TtsNoticeBanner');
     const props = source.slice(mount, source.indexOf('/>', mount));
     expect(props).toContain('onWhisperInstallStarted={ttsLifecycle.refreshHealth}');
+  });
+});
+
+/* #6891 — while the hold is on because of a delete, the cover says why. */
+describe('Layout — the wait after a delete from My voices', () => {
+  const REASON = 'Updating the cast after a voice was deleted…';
+  const UNREADABLE = "Couldn't load this book. Go back to the library and open it again.";
+  const readable = () =>
+    bookStateFor('b1', null, { cast: { characters: [{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator', voiceUuid: 'lib-1' }] } });
+
+  async function openBook() {
+    getBookStateMock.mockResolvedValue(readable());
+    const store = makeStore([persistenceMiddleware]);
+    const open = () =>
+      act(() => { store.dispatch(uiActions.openBook({ id: 'b1', status: 'complete' })); });
+    open();
+    renderLayoutAt(store, 'b1');
+    await waitFor(() => expect(store.getState().cast.characters[0]?.voiceUuid).toBe('lib-1'));
+    const yes = () =>
+      store.dispatch(deleteLibraryVoiceFlow({ voiceUuid: 'lib-1', usageDigest: 'd-1' }) as never);
+    return { store, open, yes };
+  }
+
+  it('gives no such notice for a 404 of a book that is not held', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    getBookStateMock.mockResolvedValue(null);
+    const store = makeStore([persistenceMiddleware]);
+    act(() => { store.dispatch(uiActions.openBook({ id: 'b1', status: 'complete' })); });
+    renderLayoutAt(store, 'b1');
+    await waitFor(() => expect(getBookStateMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+    expect(store.getState().notifications.toasts.map((t) => t.message)).not.toContain(UNREADABLE);
+  });
+
+  it('says why while a yes has no answer', async () => {
+    const { yes } = await openBook();
+    deleteVoiceLibraryMock.mockReturnValue(new Promise(() => {}));
+    act(() => { void yes(); });
+    const cover = await screen.findByTestId('book-loading');
+    expect(await within(cover).findByText(REASON)).toBeInTheDocument();
+    expect(within(cover).queryByText('Loading this book…')).toBeNull();
+  });
+
+  it.each([
+    /* api.getBookState answers a 404 with null. */
+    ['a 404', null],
+    /* An answer the page cannot use is not retried. */
+    ['an unusable answer', {}],
+  ])('says the book could not be read on %s, and going back to the library works', async (_name, answer) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { store, open, yes } = await openBook();
+    deleteVoiceLibraryMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    getBookStateMock.mockResolvedValue(answer);
+    await act(async () => { await yes(); });
+    const cover = await screen.findByTestId('book-loading');
+    expect(await within(cover).findByText(UNREADABLE)).toBeInTheDocument();
+    expect(within(cover).queryByText(REASON)).toBeNull();
+    const notices = () => store.getState().notifications.toasts.filter((t) => t.message === UNREADABLE);
+    expect(notices()).toHaveLength(1);
+
+    act(() => { store.dispatch(uiActions.goHome()); });
+    await waitFor(() => expect(notices()).toHaveLength(0));
+
+    /* Opened again: the book is read again. */
+    getBookStateMock.mockResolvedValue(bookStateFor('b1', null));
+    open();
+    await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
   });
 });

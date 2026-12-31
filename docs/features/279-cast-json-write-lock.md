@@ -286,7 +286,9 @@ its rebuild half was withdrawn.)
   **kept** as it is (#4039; it was removed before). For an unparseable cast
   `readPriorCastForMerge` already falls back to the carryover, so keeping it
   matches what the next analysis would read, and deleting it would lose the
-  designed voices. Any *other* read failure
+  designed voices. A carryover that is itself damaged is renamed, not replaced
+  or deleted (`setAsideDamagedSavedVoices`, #6868). A `cast.json` with no
+  characters keeps the carryover too (#6940). Any *other* read failure
   (EBUSY/EPERM/EACCES/EMFILE, etc., on an otherwise-intact `cast.json`) is
   logged and re-thrown instead: a blanket `.catch(() => null)` would treat
   a transient error on an intact cast identically to "no cast", silently

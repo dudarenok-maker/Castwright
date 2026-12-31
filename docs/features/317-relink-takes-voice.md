@@ -93,6 +93,7 @@ Before a design, a Keep or an emotion version writes file K, #6429 already moves
 
 **The source is gone (decision 8).** There is no link left to walk, so look at the other rows on K. The question is asked for the topmost row of the walk that has a slot on K; the rows below her change as she does. She is **not** left behind if one of them, in her series, is the **same person** by `sameByNameOrRow` (`same-person.ts`: a name or alias, or the same id with the same link id, and neither marked "Not the same character"), has no own-voice mark, and is not left behind herself. Otherwise she is left behind.
 
+- **A link that names an id the source book does not have, when that book shows no id history, is not decided this way (#6735).** The history file may be hidden, and the id retired to a character who is moving off K. Such a row is left behind, together only with rows in the same state: she never changes with a namesake who stays on K. A library analysed before id histories existed can hold such links, and its rows then keep the voice they had.
 - A source that moved to another voice is never confused with this: she still exists, and the walk finds her on her file.
 - **"Waiting for analysis" is not "gone".** The rows of such a book are in `cast-reuse-carryover.json`. The scan reads them, as `readCastRowsForVariants` already does (`voice-uuid-fork.ts:649`), so the link is walked as usual.
 

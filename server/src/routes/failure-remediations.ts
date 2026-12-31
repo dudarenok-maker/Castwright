@@ -18,6 +18,17 @@ export interface FailureRemediationCopy {
   helpDetail?: string;
 }
 
+/* The way out for damaged cast and voice files (#6868). The in-app "Restore from backup" brings back
+   state.json only, so these name the full backup and the label of the library's import button. It
+   adds a second book: the damaged one stays in the way until it is parsed again or deleted. */
+export const IMPORT_FULL_BACKUP =
+  'If you have a full backup (.zip) of this book, choose "Import portable bundle" in the library: the ' +
+  'book comes back beside this one, with the voices in the backup.';
+export const OR_DELETE_IF_IMPORTED = 'or delete it if you have imported a full backup (.zip) of it';
+/** With a damaged state.json the app can neither parse the book again nor restore a snapshot. */
+export const REPLACE_DAMAGED_BOOK =
+  'Import a full backup (.zip) of that book, or its manuscript, then delete the damaged book in the library and try again.';
+
 export const FAILURE_REMEDIATIONS = {
   'synth-timeout': {
     userMessage:
@@ -299,7 +310,16 @@ export const FAILURE_REMEDIATIONS = {
       "The book's cast, or the voices saved for it, could not be read, so the re-analysis was stopped and left them as they were.",
     remediation:
       'If something else briefly had the file open, wait a few seconds and run the analysis again. If ' +
-      'the file is damaged, re-parse the book or restore its cast from a backup first.',
+      `the file is damaged, re-parse the book first. ${IMPORT_FULL_BACKUP}`,
+  },
+  'saved-voices-damaged': {
+    /* #6868 - the file the voices wait in after a Re-parse is damaged. The run stops before a cast
+       is written, and goes on only for the button this remediation names (the analysis screen
+       shows it for this code alone). */
+    userMessage: "This book's saved voices are damaged, so the analysis stopped and left the damaged file as it was.",
+    remediation:
+      `${IMPORT_FULL_BACKUP} Or choose "Analyse without the ` +
+      'saved voices" on the analysis screen: the characters then get new voices, and the damaged file is kept.',
   },
   'saved-edits-unreadable': {
     /* #5197 - an analysis run refused to start because the book's saved edits could not be

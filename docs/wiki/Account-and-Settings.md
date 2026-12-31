@@ -37,8 +37,8 @@ the same side-nav accordion pattern as
   *per-device* override that always wins until cleared — when one is set,
   a pill appears here explaining which device is overridden and offers
   **Use account default** to clear it.
-- **Backups** — automatic snapshots of a book's `state.json` (cast,
-  chapters, metadata), with a cadence (daily/weekly) and a retention count
+- **Backups** — automatic snapshots of a book's `state.json` (chapters,
+  metadata), with a cadence (daily/weekly) and a retention count
   (1–365 snapshots), plus a **Restore from backup** picker: choose a book,
   see its snapshots, take one on demand with **Back up now**, or roll back
   to an earlier snapshot (confirm-gated, since it overwrites the current

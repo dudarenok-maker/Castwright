@@ -29,8 +29,8 @@ import { analysisCacheDir } from '../workspace/paths.js';
    buggy external repair — otherwise throws a context-free
    "sentences.map is not a function" deep in seedEmotionsFromTags, which the UI
    surfaces as an inscrutable "Re-analysis failed". Failing here names the
-   manuscript + chapter so the corruption is actionable (re-run that chapter or
-   restore the cache). Asserts the type so callers narrow to the array shape. */
+   manuscript + chapter so the corruption is actionable (re-run that chapter).
+   Asserts the type so callers narrow to the array shape. */
 export function assertCacheChaptersShape(
   chapters: Record<number, unknown>,
   manuscriptId?: string,
@@ -41,7 +41,7 @@ export function assertCacheChaptersShape(
       throw new Error(
         `Analysis cache${manuscriptId ? ` for ${manuscriptId}` : ''} chapter ${chapterId} is ` +
           `malformed: expected an array of sentences, got ${got}. The cache file is corrupt — ` +
-          `re-run analysis for this chapter or restore the cache from a backup.`,
+          `re-run analysis for this chapter.`,
       );
     }
   }

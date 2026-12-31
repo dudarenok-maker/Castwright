@@ -25,6 +25,12 @@ export interface TagGrammar {
   stopwords?: readonly string[];
   /** Capitalized honorifics to skip before the name in verb-name order (de). */
   titles?: readonly string[];
+  /** Words for "to" or "with": a cast name behind one is the person spoken to, not the
+      speaker (#6902). A closed list; absent = no such rule for the language. */
+  addresseeWords?: readonly string[];
+  /** The words that may stand between such a word and the name. Also closed, so that
+      `con voz ronca Tom` still names Tom. */
+  betweenWords?: readonly string[];
 }
 
 // Curated, inclusion-biased (a missing verb silently drops a real speaker; an
@@ -76,7 +82,7 @@ const FR_STOPWORDS = [
 ] as const;
 const DE_STOPWORDS = [
   'er', 'sie', 'es', 'ich', 'du', 'wir', 'ihr', 'das', 'dies', 'wer', 'was',
-  'dann', 'da', 'als', 'doch', 'aber', 'also', 'hier', 'dort', 'schließlich', 'plötzlich',
+  'dann', 'da', 'als', 'und', 'doch', 'aber', 'also', 'hier', 'dort', 'schließlich', 'plötzlich',
 ] as const;
 /* German honorifics: capitalized, so the lowercase role-token skip in the verb-name
    regex won't skip them — list them explicitly to capture the following surname. */
@@ -84,6 +90,29 @@ const DE_TITLES = [
   'Herr', 'Frau', 'Fräulein', 'Dr', 'Doktor', 'Professor', 'Prof', 'Graf',
   'Gräfin', 'Baron', 'Baronin', 'König', 'Königin', 'Prinz', 'Prinzessin',
   'Meister', 'Hauptmann',
+] as const;
+
+// No `de`, `del`, `von` or `vom`: they stand in names and descriptions of the speaker.
+const ES_ADDRESSEE_WORDS = ['a', 'al', 'para', 'hacia', 'con'] as const;
+// No possessives in es and fr: `A su madre Rosa dijo` may be Rosa speaking to her mother.
+const ES_BETWEEN_WORDS = [
+  'el', 'la', 'los', 'las', 'don', 'doña', 'señor', 'señora', 'señorita', 'sr', 'sra', 'srta',
+  'tío', 'tía', 'padre', 'madre', 'hermano', 'hermana', 'fray', 'sor', 'doctor', 'doctora',
+  'capitán', 'viejo', 'vieja', 'joven', 'pequeño', 'pequeña', 'pobre', 'buen', 'buena',
+  'querido', 'querida',
+] as const;
+const FR_ADDRESSEE_WORDS = ['à', 'au', 'aux'] as const;
+const FR_BETWEEN_WORDS = [
+  'le', 'la', 'les', 'monsieur', 'madame', 'mademoiselle', 'm', 'mme', 'mlle', 'père', 'mère',
+  'vieux', 'vieil', 'vieille', 'jeune', 'petit', 'petite', 'pauvre', 'docteur', 'capitaine',
+] as const;
+const DE_ADDRESSEE_WORDS = ['zu', 'zum', 'zur', 'an', 'gegen', 'mit', 'über', 'nach'] as const;
+const DE_BETWEEN_WORDS = [
+  ...DE_TITLES, 'Herrn', 'Onkel', 'Tante',
+  'der', 'die', 'den', 'dem', 'einen', 'einem', 'einer', 'eine', 'meinen', 'meinem', 'meiner',
+  'seinen', 'seinem', 'seiner', 'ihren', 'ihrem', 'ihrer', 'unseren', 'unserem', 'unserer',
+  'alten', 'alte', 'jungen', 'junge', 'kleinen', 'kleine', 'armen', 'arme', 'guten', 'gute',
+  'lieben', 'liebe',
 ] as const;
 
 // English name token — the historical makeTagRegex character class, except that a hyphen
@@ -101,10 +130,10 @@ const UNI_NAME = "\\p{Lu}(?:[\\p{L}’']|-(?=\\p{L}))+";
    scanning for CJK languages. */
 const TAG_GRAMMARS: Record<string, TagGrammar> = {
   en: { verbs: DIALOGUE_VERBS, orders: ['name-verb'], nameCapture: EN_NAME, flipStrategy: 'preceding' },
-  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS },
+  es: { verbs: ES_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: ES_STOPWORDS, addresseeWords: ES_ADDRESSEE_WORDS, betweenWords: ES_BETWEEN_WORDS },
   ru: { verbs: RU_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: RU_STOPWORDS },
-  fr: { verbs: FR_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: FR_STOPWORDS },
-  de: { verbs: DE_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: DE_STOPWORDS, titles: DE_TITLES },
+  fr: { verbs: FR_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: FR_STOPWORDS, addresseeWords: FR_ADDRESSEE_WORDS, betweenWords: FR_BETWEEN_WORDS },
+  de: { verbs: DE_VERBS, orders: ['verb-name', 'name-verb'], nameCapture: UNI_NAME, flipStrategy: 'adjacent', stopwords: DE_STOPWORDS, titles: DE_TITLES, addresseeWords: DE_ADDRESSEE_WORDS, betweenWords: DE_BETWEEN_WORDS },
 };
 
 /** Grammar row for a book language, or null when unmapped (caller stays gated). */
@@ -156,6 +185,58 @@ export function tagScanRegexesFor(g: TagGrammar): RegExp[] {
     // can't produce a duplicate-flag SyntaxError (P-3). Preserves u when present.
     return new RegExp(re.source, re.flags.replace(/[gm]/g, '') + 'gm');
   });
+}
+
+/** `text` with every person spoken to blanked out (#6902), at the same length, so that the
+    tag regexes find the speaker around them: `Zu Vera sagte Anton`, `dijo a Vera Tomás`.
+    `personOf` gives the id of a cast name; behind a word for "to" a name without one is kept.
+    The further words of the same person's name go with the first. A phrase that stands in one of
+    the `castNames` is part of that name (`Karl zu Falkenstein`) and is kept. */
+export function blankAddressees(
+  g: TagGrammar,
+  text: string,
+  personOf: (name: string) => string | null | undefined,
+  castNames: readonly string[],
+): string {
+  if (!g.addresseeWords) return text;
+  const either = (words: readonly string[] = []) =>
+    words.flatMap((w) => [w, w[0].toUpperCase() + w.slice(1)]).join('|');
+  const gap = '(?:(?!\\n\\s*\\n)\\s)+'; // not over a blank line
+  const addressee = new RegExp(
+    `(?<![\\p{L}’'-])(?:${either(g.addresseeWords)})${gap}(?:(?:${either(g.betweenWords)})${gap})*(${g.nameCapture})`,
+    'gu',
+  );
+  const nextWord = new RegExp(`${gap}(${g.nameCapture})`, 'uy');
+  let names: string | undefined; // joined only when a phrase needs it
+  const out = text.split('');
+  for (const m of text.matchAll(addressee)) {
+    const person = personOf(m[1]);
+    if (!person) continue;
+    names ??= ` ${castNames.join(' , ')} `.toLowerCase();
+    if (names.includes(` ${m[0].replace(/\s+/g, ' ').toLowerCase()} `)) continue;
+    let end = m.index + m[0].length;
+    nextWord.lastIndex = end;
+    let next = nextWord.exec(text);
+    for (; next && personOf(next[1]) === person; next = nextWord.exec(text)) end = nextWord.lastIndex;
+    // A comma lets a verb behind the blank open a tag, and keeps `dijo a Vera cuando Tomás` from
+    // naming Tomás. Before another name there is none: `dijo a Vera Tomás`.
+    out.fill(' ', m.index, end);
+    if (!next) out[end - 1] = ',';
+  }
+  return out.join('');
+}
+
+/** The first tag of each regex: as in `text` where that name is not a person spoken to, then
+    with those persons blanked out (`blanked`, from `blankAddressees`). */
+export function speakerTags(tagRes: readonly RegExp[], text: string, blanked: string): RegExpExecArray[] {
+  const texts = blanked === text ? [text] : [text, blanked];
+  return texts
+    .flatMap((t) => tagRes.map((re) => re.exec(t)))
+    .filter((m) => m !== null)
+    .filter((m) => {
+      const at = m.index + m[0].indexOf(m[1]);
+      return blanked.startsWith(m[1], at);
+    });
 }
 
 /** "This text carries a dialogue verb on a beat" — name NOT required; used to

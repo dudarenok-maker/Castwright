@@ -347,9 +347,9 @@ describe('LibraryView character-card click', () => {
     const onOpenCharacter = vi.fn<(v: Voice) => void>();
     renderView(library, onOpenCharacter);
     /* Both `Marlow` and the bookTitle `Book Two` render the same text node
-       in different contexts; the character card carries role="button" so
-       scope the lookup that way. */
-    const card = screen.getByText('Marlow').closest('[role="button"]')!;
+       in different contexts; scope the lookup to the character card (not
+       draggable on this page). */
+    const card = screen.getByText('Marlow').closest('div.group')!;
     expect(card).not.toBeNull();
     fireEvent.click(card);
     expect(onOpenCharacter).toHaveBeenCalledTimes(1);
@@ -359,7 +359,7 @@ describe('LibraryView character-card click', () => {
 
   it('leaves cards drag-only when onOpenCharacter is unset (no false-interactive a11y signal)', () => {
     renderView();
-    /* Without the handler the card must not advertise role="button" — the
+    /* Without the handler the card must not offer a button — the
      legacy LibraryView behavior pre-bug-fix. */
     expect(screen.queryByRole('button', { name: 'Marlow' })).toBeNull();
   });
@@ -1308,6 +1308,33 @@ describe('LibraryView merge-cast-duplicates affordance (plan 98)', () => {
     });
     /* Pill collapses on success — Selected label is gone. */
     expect(screen.queryByText(/^Selected$/)).toBeNull();
+  });
+
+  it('blocks the page while the merge runs (#6866)', async () => {
+    let finish!: () => void;
+    mergeCharactersMock.mockImplementation(
+      () => new Promise((resolve) => (finish = () => resolve({ characters: [] }))),
+    );
+    const store = makeMergeStore();
+    render(
+      <Provider store={store}>
+        <LibraryView library={libraryB1} />
+      </Provider>,
+    );
+    selectCard('Wren');
+    selectCard('Wren Sparrow');
+    const button = screen.getByRole('button', { name: 'Merge into Wren Sparrow' });
+    const page = button.closest('body > *')!;
+    fireEvent.click(button);
+
+    expect(page).toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBe('b1');
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(page).not.toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBeNull();
   });
 
   it('sends no merge while a queued save cannot be sent (#5609)', async () => {

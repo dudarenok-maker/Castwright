@@ -11,9 +11,16 @@ import { join } from 'node:path';
 
 /* Fails any copy whose destination contains this text (an EBUSY from a scanner). */
 const failCopyTo = vi.hoisted(() => ({ text: null as string | null }));
+/* #6859 -- runs `fn` before the second copy attempt of the source `__master.wav`, the second look. */
+const atSecondLook = vi.hoisted(() => ({ seen: 0, fn: null as (() => Promise<void>) | null }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const copyFile = async (src: unknown, dest: unknown, mode?: number) => {
+    if (atSecondLook.fn && String(src).endsWith('qwen-v_wren__master.wav') && ++atSecondLook.seen === 2) {
+      const fn = atSecondLook.fn;
+      atSecondLook.fn = null;
+      await fn();
+    }
     if (failCopyTo.text && String(dest).includes(failCopyTo.text)) {
       throw Object.assign(new Error(`EBUSY: resource busy or locked, copyfile '${String(dest)}'`), {
         code: 'EBUSY',
@@ -115,6 +122,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   failCopyTo.text = null;
+  atSecondLook.seen = 0;
+  atSecondLook.fn = null;
   seed();
 });
 
@@ -173,5 +182,41 @@ describe('#4037 — the series mint copies a legacy voice’s emotion variants',
     expect(readRow('Book Two').voiceUuid).toBeUndefined();
     expect(readRow('Book One').overrideTtsVoices.qwen.variants.angry.name).toBe('qwen-v_wren__angry');
     expect(readdirSync(qwenDir()).filter((f) => !f.startsWith('qwen-v_wren'))).toEqual([]);
+  });
+});
+
+describe('#6859 — a clip that only the second look sees', () => {
+  const master = () => join(qwenDir(), 'qwen-v_wren__master.wav');
+  const newFiles = () => readdirSync(qwenDir()).filter((f) => !f.startsWith('qwen-v_wren'));
+
+  it('brought by a redesign of the source: the mint refuses, leaving nothing, and a retry copies the new voice', async () => {
+    const { whileSaving } = await import('./qwen-voice.js');
+    rmSync(master());
+    atSecondLook.fn = () =>
+      whileSaving('qwen-v_wren', async () => {
+        writeFileSync(join(qwenDir(), 'qwen-v_wren.pt'), 'redesigned');
+        writeFileSync(master(), 'redesigned');
+      });
+
+    await expect(mint()).rejects.toThrow(/being saved right now/);
+    expect(atSecondLook.fn).toBeNull(); // the redesign ran
+    expect([readRow('Book One').voiceUuid, readRow('Book Two').voiceUuid]).toEqual([undefined, undefined]);
+    expect(newFiles()).toEqual([]);
+
+    const uuid = await mint();
+    expect(readRow('Book Two').voiceUuid).toBe(uuid);
+    for (const s of ['.pt', '__master.wav']) {
+      expect(readFileSync(join(qwenDir(), `qwen-${uuid}${s}`), 'utf8')).toBe('redesigned');
+    }
+  });
+
+  it('with no save in flight it is copied', async () => {
+    rmSync(master());
+    atSecondLook.fn = async () => writeFileSync(master(), 'late clip');
+
+    const uuid = await mint();
+    expect(atSecondLook.fn).toBeNull();
+    expect(readRow('Book Two').voiceUuid).toBe(uuid);
+    expect(readFileSync(join(qwenDir(), `qwen-${uuid}__master.wav`), 'utf8')).toBe('late clip');
   });
 });

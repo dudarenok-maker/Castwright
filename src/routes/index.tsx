@@ -48,6 +48,7 @@ import { buildAnalyzerPickerGroups, displayRunModel, optionsIncludeModel } from 
 import { modelLabel } from '../lib/model-label';
 import { fetchAnalyzerModels } from '../store/account-slice';
 import { Layout, type LayoutContext } from '../components/layout';
+import { MergeCover } from '../components/merge-cover';
 import { BOOK_READ_TIMEOUT_MS, readWithRetry, within } from '../lib/book-read';
 import { PairShell } from '../views/pair';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
@@ -163,36 +164,47 @@ export function BooksRoute() {
       }
       onDeleteBook={async (b) => {
         try {
-          await api.deleteBook(b.bookId);
+          await api.deleteBook(b.bookId, b.idFromFolder, b.folder);
         } catch (err) {
           showError(`Couldn't delete "${b.title}"`, (err as Error).message, 'Delete');
+          /* #7017 — the row can be gone already, deleted in another tab. */
+          const res = await api.getLibrary().catch(() => null);
+          if (res) dispatch(libraryActions.hydrate(res));
           return;
         }
-        /* The book is gone: forget its revisions cache so a later re-import
-           under the same id reads as a different book (OD31: and drop its
-           preview — the new take stays live, nothing is restored). Its kept
-           saves go too, for hygiene: a re-import's new edit epoch already
-           makes the server refuse them (plan 289, D8b). Dropping them also
-           forgets the book's details draft and commit snapshot (#3784 P12-1):
-           a re-import from the book's own bundle keeps both of its ids. */
-        dispatch(revisionsActions.forgetBook(b.bookId));
-        dispatch(dropRetainedSaves(b.bookId));
-        dispatch(uiActions.clearPreviewForBook(b.bookId));
-        /* #3784 P12-3 — the other slices may still hold the deleted book under
-           its id, and a bundle import touches none of them, so a re-import's
-           next open would read only its revisions and show (and write back)
-           the deleted book. Mark it so that open reads it in full. */
-        dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId, libraryReread: true }));
-        /* #3841 — the slices may still hold the deleted book. A bundle re-import
-           keeps both its ids, so its reopen would read only revisions and show
-           (and write back) the deleted roster. Resetting them makes that reopen
-           a full read. Read live; non-persisted actions only. */
-        if (selectHeldBookId(reduxStore.getState()) === b.bookId) {
-          resetBookSlices(dispatch, b.bookId);
+        /* #7017 — a row whose id was made from its folder name can share it with a
+           healthy book. The healthy one is still there, and everything this page
+           holds under the id is its, so only the library list is read again. */
+        const idStillInUse =
+          b.idFromFolder === true &&
+          reduxStore.getState().library.books.some((o) => o.bookId === b.bookId && !o.idFromFolder);
+        if (!idStillInUse) {
+          /* The book is gone: forget its revisions cache so a later re-import
+             under the same id reads as a different book (OD31: and drop its
+             preview — the new take stays live, nothing is restored). Its kept
+             saves go too, for hygiene: a re-import's new edit epoch already
+             makes the server refuse them (plan 289, D8b). Dropping them also
+             forgets the book's details draft and commit snapshot (#3784 P12-1):
+             a re-import from the book's own bundle keeps both of its ids. */
+          dispatch(revisionsActions.forgetBook(b.bookId));
+          dispatch(dropRetainedSaves(b.bookId));
+          dispatch(uiActions.clearPreviewForBook(b.bookId));
+          /* #3784 P12-3 — the other slices may still hold the deleted book under
+             its id, and a bundle import touches none of them, so a re-import's
+             next open would read only its revisions and show (and write back)
+             the deleted book. Mark it so that open reads it in full. */
+          dispatch(bookMetaActions.markNeedsFullRead({ bookId: b.bookId, libraryReread: true }));
+          /* #3841 — the slices may still hold the deleted book. A bundle re-import
+             keeps both its ids, so its reopen would read only revisions and show
+             (and write back) the deleted roster. Resetting them makes that reopen
+             a full read. Read live; non-persisted actions only. */
+          if (selectHeldBookId(reduxStore.getState()) === b.bookId) {
+            resetBookSlices(dispatch, b.bookId);
+          }
         }
         const res = await api.getLibrary().catch(() => null);
         if (res) dispatch(libraryActions.hydrate(res));
-        if (openBookId() === b.bookId) dispatch(uiActions.goHome());
+        if (!idStillInUse && openBookId() === b.bookId) dispatch(uiActions.goHome());
       }}
       onEditBook={async (b, patch) => {
         try {
@@ -260,7 +272,7 @@ export function BooksRoute() {
             const target =
               refreshed?.authors
                 .flatMap((a) => a.series.flatMap((s) => s.books))
-                .find((book) => book.bookId === b.bookId) ?? b;
+                .find((book) => book.bookId === b.bookId && !book.idFromFolder) ?? b;
             dispatch(
               uiActions.openBook({
                 id: target.bookId,
@@ -383,7 +395,7 @@ export function BooksRoute() {
             const res = await refreshedLibrary;
             const updatedBook = res?.authors
               .flatMap((a) => a.series.flatMap((s) => s.books))
-              .find((book) => book.bookId === b.bookId);
+              .find((book) => book.bookId === b.bookId && !book.idFromFolder);
             const target = updatedBook ?? b;
             dispatch(
               uiActions.openBook({
@@ -408,7 +420,7 @@ export function BooksRoute() {
         if (refreshed) dispatch(libraryActions.hydrate(refreshed));
         const book = refreshed?.authors
           .flatMap((a) => a.series.flatMap((s) => s.books))
-          .find((b) => b.bookId === result.bookId);
+          .find((b) => b.bookId === result.bookId && !b.idFromFolder);
         if (book) {
           dispatch(
             uiActions.openBook({
@@ -435,7 +447,7 @@ export function BooksRoute() {
         if (refreshed) dispatch(libraryActions.hydrate(refreshed));
         const importedBook = refreshed?.authors
           .flatMap((a) => a.series.flatMap((s) => s.books))
-          .find((b) => b.bookId === result.bookId);
+          .find((b) => b.bookId === result.bookId && !b.idFromFolder);
         const imported = importedBook ? `Imported: ${importedBook.title}` : 'Bundle imported';
         /* #6396 — say what did not come back. An answer without `restored`
            (an older server) reads as `complete`. */
@@ -585,7 +597,7 @@ export function SetupRoute() {
       const result = await api.loadSample('the-coalfall-commission');
       const refreshed = await api.getLibrary().catch(() => null);
       if (refreshed) dispatch(libraryActions.hydrate(refreshed));
-      const book = refreshed?.authors.flatMap((a) => a.series.flatMap((s) => s.books)).find((b) => b.bookId === result.bookId);
+      const book = refreshed?.authors.flatMap((a) => a.series.flatMap((s) => s.books)).find((b) => b.bookId === result.bookId && !b.idFromFolder);
       if (book) dispatch(uiActions.openBook({ id: book.bookId, status: book.status, manuscriptId: book.manuscriptId }));
     } catch { /* non-fatal */ }
   };
@@ -809,7 +821,7 @@ function useBookNotFound(bookId: string, enabled: boolean): boolean {
 }
 
 /* `listed`: the library lists this book, so a 404 is not "gone" — the server also
-   404s a "Ready to analyse" or unreadable row, which has no state to open. */
+   404s a "Not set up" or unreadable row, which has no state to open. */
 function BookNotLoaded({ notFound = false, listed = false }: { notFound?: boolean; listed?: boolean }) {
   const navigate = useNavigate();
   if (notFound) {
@@ -1515,7 +1527,13 @@ export const router = createHashRouter([
   { path: '/pair', element: <PairShell /> },
   {
     path: '/',
-    element: <Layout />,
+    /* #6866 — the merge cover sits beside Layout so it covers every view it renders. */
+    element: (
+      <>
+        <Layout />
+        <MergeCover />
+      </>
+    ),
     children: [
       { index: true, element: <BooksRoute /> },
       { path: 'new', element: <UploadRoute /> },

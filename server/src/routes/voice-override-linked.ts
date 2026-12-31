@@ -81,13 +81,14 @@ import { qwenVoicePtPath } from '../workspace/paths.js';
 import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import {
   forgetSeparatedVoice,
-  isDeclineSeparatedVoiceSync,
+  lookAtDeclineRecords,
   markDeclineSeparatedVoice,
   readSplitFromSync,
   recordSeparatedVoice,
   UNNAMED_OWN_STAMP,
 } from '../workspace/separated-voices.js';
-import { readCopiedFrom } from '../workspace/variant-base-rev.js';
+import { readCopiedFromOnRecheck } from '../workspace/variant-base-rev.js';
+import { onRecheck } from '../workspace/rename-optional.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
   asRejoining,
@@ -100,6 +101,7 @@ import {
 import { castAsRendered, normaliseCastCharacter } from '../tts/cast-as-rendered.js';
 import { resolveVoiceForCopy } from '../tts/resolve-voice-for-copy.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
+import { OR_DELETE_IF_IMPORTED } from './failure-remediations.js';
 import { scanSeriesFullCharactersForBookId } from '../workspace/series-full-cast-scan.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import {
@@ -185,7 +187,14 @@ function findHolder(asked: string, candidates: Holder[]): Holder | undefined {
    voice whose file is gone does not. */
 async function hasVoiceToLose(row: PersistedCharacter): Promise<boolean> {
   if (Object.entries(row.overrideTtsVoices ?? {}).some(([e, v]) => e !== 'qwen' && v?.name)) return true;
-  if (!hasSlot(row)) return (await resolveVoiceForCopy(row)).kind === 'unreadable';
+  if (!hasSlot(row)) {
+    const copy = await resolveVoiceForCopy(row);
+    if (copy.kind === 'unreadable') return true;
+    if (copy.kind !== 'voice') return false;
+    /* #6715 -- the link has a voice: render the row once more, as the first look may have missed it. */
+    const [again] = (await castAsRendered([row as CastCharacter])) as PersistedCharacter[];
+    return hasSlot(again) && hasVoiceToLose(again);
+  }
   const lib = row.overrideTtsVoices?.qwen?.libraryUuid;
   return !(await voiceFileGone(lib ? `qwen-${lib}` : qwenStorageKey(row, row.id)));
 }
@@ -277,7 +286,7 @@ voiceOverrideLinkedRouter.post(
         if (!(err instanceof SyntaxError)) throw err;
         console.warn(`[voice-override-linked] unreadable source cast: ${sourceLocated.bookDir}`, err);
         return res.status(409).json({
-          error: `The cast of "${sourceLocated.state.title}" could not be read, so nothing was changed. Restore that book from a backup or parse it again, then try once more.`,
+          error: `The cast of "${sourceLocated.state.title}" could not be read, so nothing was changed. Re-parse that book, ${OR_DELETE_IF_IMPORTED}, then try again.`,
         });
       }
       if (!sourceCast?.characters?.length) {
@@ -305,10 +314,10 @@ voiceOverrideLinkedRouter.post(
 
       /* The group decision (series-voice-group.ts). The decliner uuids and the link chains are
          read once, here, before the walk over the books. */
-      const declinerUuids = declinerUuidsOf([
-        ...sourceCast.characters,
-        ...siblings.map((r) => r.character as PersistedCharacter),
-      ]);
+      const seriesRows = [...sourceCast.characters, ...siblings.map((r) => r.character as PersistedCharacter)];
+      const declinerUuids = declinerUuidsOf(seriesRows);
+      /* #6715 -- looked at once here, for every synchronous step below and inside the cast locks. */
+      const declineCheck = await lookAtDeclineRecords(seriesRows.map((r) => r.voiceUuid));
       /* #6712 -- a book whose cast is not confirmed neither joins the halves of a split voice nor
          records a split. */
       const { castConfirmed } = sourceLocated.state;
@@ -325,8 +334,9 @@ voiceOverrideLinkedRouter.post(
         chainOf: chain.chainOf,
         linkIdOf: (row: PersistedCharacter, rows: PersistedCharacter[]) => voiceLinkId(asRejoining(row), rows),
         declinerUuids,
+        declined: declineCheck,
         splitChain: castConfirmed
-          ? await splitChainTest({ row: source as ChainRow, bookId, declinerUuids })
+          ? await splitChainTest({ row: source as ChainRow, bookId, declinerUuids, declined: declineCheck })
           : undefined,
       };
 
@@ -474,7 +484,9 @@ voiceOverrideLinkedRouter.post(
           /* #6601 -- a proposal a later design moved the row off, before it failed: the row's own
              key holds that voice now. */
           const asked = name?.toLowerCase();
-          if ((await readCopiedFrom(fromKey)).some((k) => k.toLowerCase() === asked)) name = fromKey;
+          /* #6715 -- a record still hidden leaves the old name, which `applyToBook` refuses: it is
+             not the key of the voice the rows are on. */
+          if ((await readCopiedFromOnRecheck(fromKey)).some((k) => k.toLowerCase() === asked)) name = fromKey;
           if (moves || (await voiceFileRenderedOutside(voice.bookDir, voice.rows, voice.row, writes))) {
             /* A clear leaves them no voice, so there is nothing to take. A request that names
                the voice plays it, on a row with a slot or without. */
@@ -491,7 +503,7 @@ voiceOverrideLinkedRouter.post(
                no record to ask, only the row's own mark (as mustSeparateOnDesign has it). */
             const from = voice.row.voiceUuid;
             const declined = from
-              ? isDeclineSeparatedVoiceSync(from, groupSource.declinerUuids.has(from))
+              ? declineCheck(from, declinerUuids.has(from))
               : !!voice.row.declinedVoiceFrom?.length;
             if (copy && declined) {
               /* #6712 -- a book that cannot be read stays on the voice left here. */
@@ -642,7 +654,10 @@ async function voiceToLeaveWith(
     } catch (e) {
       if (!(e instanceof VoiceFilesMissingError)) throw e;
       /* Only a file that is gone: not a voices folder that is away, nor an emotion left alone. */
-      const emotionLeft = VARIANT_EMOTIONS.some((emotion) => existsSync(qwenVoicePtPath(`${key}__${emotion}`)));
+      /* #6715 -- all the moods at one look, then all once more. */
+      const emotionLeft = await onRecheck(async () =>
+        VARIANT_EMOTIONS.some((emotion) => existsSync(qwenVoicePtPath(`${key}__${emotion}`))),
+      );
       if (emotionLeft || (played && !(await voiceFileGone(key)))) {
         throw new RetryableForkError('Its voice file could not be read. Check that the voices folder is there.');
       }
@@ -700,6 +715,7 @@ async function hasOtherQwenVoice(
   voiceId: string,
   voiceUuid: string | undefined,
   left: LeftVoice | undefined,
+  again = false,
 ): Promise<boolean> {
   /* A My voice plays whatever the ids say; the row's uuid is where its next design goes. */
   if (shown.overrideTtsVoices?.qwen?.libraryUuid) {
@@ -713,7 +729,12 @@ async function hasOtherQwenVoice(
        the group's is kept, as that loses nothing, and the group's own is shared. */
     const named = !!row.voiceUuid || (row.voiceId ?? row.id) !== voiceId;
     if (gone || !named || borrowsVoiceLink(asRejoining(row), rows)) {
-      return (await resolveVoiceForCopy(shown)).kind === 'unreadable';
+      const copy = await resolveVoiceForCopy(shown);
+      if (copy.kind === 'unreadable') return true;
+      if (copy.kind !== 'voice' || again) return false;
+      /* #6715 -- the link has a voice: render the row once more, as the first look may have missed it. */
+      const [seen] = (await castAsRendered([row as CastCharacter])) as PersistedCharacter[];
+      return hasSlot(seen) && hasOtherQwenVoice(row, seen, rows, voiceId, voiceUuid, left, true);
     }
   }
   if (gone) return false;
@@ -733,9 +754,12 @@ async function rowsKeepingIds(
 ): Promise<Set<string>> {
   const kept = new Set<string>();
   const shown = (await castAsRendered(rows as CastCharacter[])) as PersistedCharacter[];
-  for (const [i, c] of rows.entries()) {
-    if (ids.has(c.id) && (await hasOtherQwenVoice(c, shown[i], rows, voiceId, voiceUuid, left))) kept.add(c.id);
-  }
+  /* Together, so that the rows' second looks share the wait. */
+  await Promise.all(
+    rows.map(async (c, i) => {
+      if (ids.has(c.id) && (await hasOtherQwenVoice(c, shown[i], rows, voiceId, voiceUuid, left))) kept.add(c.id);
+    }),
+  );
   return kept;
 }
 

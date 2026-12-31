@@ -34,17 +34,43 @@ const isAbsent = (path: string): Promise<boolean> =>
     (e: { code?: string }) => e.code === 'ENOENT',
   );
 
+export const recheckWait = (waitMs = ABSENT_RECHECK_MS): Promise<void> =>
+  new Promise((r) => setTimeout(r, waitMs));
+
 /** `look()`, and once more after a short wait when it answers nothing. */
-export async function onRecheck<T>(look: () => Promise<T>): Promise<T> {
+export async function onRecheck<T>(look: () => Promise<T>, waitMs = ABSENT_RECHECK_MS): Promise<T> {
   const first = await look();
   if (first) return first;
-  await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+  await recheckWait(waitMs);
   return look();
+}
+
+/** `onRecheck` for a walk's many looks: all are made, then the `missed` ones are made again
+    together, after one wait. The answers keep the order of `looks`. */
+export async function onRecheckAll<T>(
+  looks: ReadonlyArray<() => Promise<T>>,
+  missed: (answer: T) => boolean = (answer) => !answer,
+): Promise<T[]> {
+  const out = await Promise.all(looks.map((look) => look()));
+  const again = out.flatMap((answer, i) => (missed(answer) ? [i] : []));
+  if (again.length) {
+    await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+    await Promise.all(again.map(async (i) => (out[i] = await looks[i]())));
+  }
+  return out;
 }
 
 /** False only when the path is absent on two looks. Any other stat error counts as there. */
 export const existsOnRecheck = (path: string): Promise<boolean> =>
-  onRecheck(async () => !(await isAbsent(path)));
+  existsAnyOnRecheck([path], ABSENT_RECHECK_MS);
+
+/** `existsOnRecheck` for any of several paths, stopping at the first one there, with the
+    caller's own wait between the two passes. */
+export const existsAnyOnRecheck = (paths: string[], waitMs: number): Promise<boolean> =>
+  onRecheck(async () => {
+    for (const path of paths) if (!(await isAbsent(path))) return true;
+    return false;
+  }, waitMs);
 
 export async function renameOptionalWithRetry(src: string, dest: string): Promise<boolean> {
   if (!(await existsOnRecheck(src))) return false;

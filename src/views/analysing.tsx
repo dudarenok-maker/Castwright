@@ -223,6 +223,28 @@ interface Props {
   onComplete: (payload: AnalyseResponse) => void;
 }
 
+/* #6868 — the code of a run stopped by damaged saved voices: the only one with a way on without
+   them. Voices that are only busy or hidden (`cast-unreadable`) just need another try. */
+const SAVED_VOICES_DAMAGED = 'saved-voices-damaged';
+
+function WithoutSavedVoices({ disabled, onChoose }: { disabled: boolean; onChoose: () => void }) {
+  return (
+    <div className="mt-3">
+      <p className="text-sm text-red-800/90">
+        Without the saved voices, the characters get new ones. The damaged file is kept beside the book.
+      </p>
+      <button
+        type="button"
+        onClick={onChoose}
+        disabled={disabled}
+        className="mt-2 inline-flex items-center min-h-[44px] fine-pointer:min-h-0 px-3 py-1.5 rounded-full border border-red-300/60 bg-white text-red-700 text-xs font-semibold hover:bg-red-50 disabled:opacity-40 disabled:pointer-events-none"
+      >
+        Analyse without the saved voices
+      </button>
+    </div>
+  );
+}
+
 export function AnalysingView({
   manuscriptId,
   bookId,
@@ -259,7 +281,12 @@ export function AnalysingView({
     nonce: number;
     fresh: boolean;
     allowStage1Shrink?: boolean;
+    /* #6868 — "Analyse without the saved voices" was clicked for this manuscript. */
+    withoutSavedVoicesOf?: string;
   }>({ nonce: 0, fresh: false });
+  /* #6868 — the click whose choice a request has carried. The analysis effect can run again for one
+     click (the analyzer drops out and comes back), and that later request must ask again. */
+  const savedVoicesChoiceSentRef = useRef(0);
   const [conn, setConn] = useState<ConnState>('idle');
   const [lastEventAt, setLastEventAt] = useState<number | null>(null);
   /* Per-phase live "Receiving response" indicator. Cleared whenever the
@@ -445,6 +472,19 @@ export function AnalysingView({
     if (snap.state !== 'halted') return undefined;
     if (isNotAFailureHaltCode(snap.haltCode)) return undefined;
     return snap.haltFixes;
+  });
+  /* #6868 — the same survival path for a run stopped by damaged saved voices, plus a chapter
+     Retry's, which sets no `error`. The button starts that same run again, so a subset run this
+     view cannot start again (an Include, or several chapters) shows none. */
+  const savedVoicesHalt = useAppSelector((s) => {
+    const snap = s.analysis.activeStream;
+    return snap &&
+      snap.manuscriptId === manuscriptId &&
+      snap.state === 'halted' &&
+      snap.haltCode === SAVED_VOICES_DAMAGED &&
+      (snap.kind !== 'subset' || (!snap.subsetOrigin && snap.subsetChapterIds?.length === 1))
+      ? snap
+      : null;
   });
   const coldBootRehydratedRef = useRef(false);
   useEffect(() => {
@@ -703,6 +743,9 @@ export function AnalysingView({
        sent alongside one — nothing to clear in that case since they didn't
        affect this run. */
     if (hasPhasePick && !selectedModelExplicit) dispatch(uiActions.clearPhaseModelPicks({ manuscriptId }));
+    const withoutSavedVoices =
+      retry.withoutSavedVoicesOf === manuscriptId && savedVoicesChoiceSentRef.current !== retry.nonce;
+    savedVoicesChoiceSentRef.current = retry.nonce;
     (async () => {
       try {
         const payload = await api.analyseManuscript(manuscriptId, {
@@ -718,6 +761,7 @@ export function AnalysingView({
               : phase1Pick ?? phase1Model ?? (defaultAnalysisModel || undefined),
           fresh: retry.fresh || undefined,
           allowStage1Shrink: retry.allowStage1Shrink || undefined,
+          analyseWithoutSavedVoices: withoutSavedVoices || undefined,
           onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu, phaseModels }) => {
             if (cancelled) return;
             setConn('streaming');
@@ -1108,7 +1152,10 @@ export function AnalysingView({
      "Pause the analysis first" while this view knows a main run is live. The
      earlier client-side pause-and-retry is withdrawn: it could not wait for
      the paused run to settle. */
-  const handleRetryChapter = (chapterId: number, opts: { allowStage1Shrink?: boolean } = {}) => {
+  const handleRetryChapter = (
+    chapterId: number,
+    opts: { allowStage1Shrink?: boolean; analyseWithoutSavedVoices?: boolean } = {},
+  ) => {
     if (!manuscriptId) return;
     if (retryingChapterId !== null) return;
     setRetryingChapterId(chapterId);
@@ -1204,6 +1251,8 @@ export function AnalysingView({
         model: requestModel,
         /* #3435 — set only by the subset shrink banner's Accept. */
         allowStage1Shrink: opts.allowStage1Shrink || undefined,
+        /* #6868 — set only by "Analyse without the saved voices". */
+        analyseWithoutSavedVoices: opts.analyseWithoutSavedVoices || undefined,
         onPhase: ({ phaseId, progress, live, model: serverModel, analysisEngine, analysisGpu, phaseModels }) => {
           markEvent();
           setConn('streaming');
@@ -1342,7 +1391,8 @@ export function AnalysingView({
         }
         /* #3084 — the reasoning-overflow terminal frame arrives as an `error`
            event with NO chapter-failed, so it is a FAILURE of this Retry, not
-           the benign no-result case below. Deliberately an allowlist of one:
+           the benign no-result case below. So does `saved-voices-damaged` (#6868),
+           whose halted snapshot shows the button. Deliberately an allowlist:
            other codes (cast_incomplete after a Retry that SUCCEEDED,
            stage1_shrink_refused, ...) keep their pre-existing paths. Keep the row, halt the run-level
            state with the fixes so "How to fix" renders and the middleware's
@@ -1350,7 +1400,10 @@ export function AnalysingView({
            block not to clear the snapshot or resume the main run (which
            would only overflow again on the same settings). The retained row
            also keeps the cast_incomplete auto-resume effect disarmed. */
-        if (err instanceof AnalysisError && err.code === 'analyzer-reasoning-overflow') {
+        if (
+          err instanceof AnalysisError &&
+          (err.code === 'analyzer-reasoning-overflow' || err.code === SAVED_VOICES_DAMAGED)
+        ) {
           retryHaltedRef.current = true;
           setFailedChapters((prev) => {
             const existing = prev.find((f) => f.chapterId === chapterId);
@@ -1478,6 +1531,19 @@ export function AnalysingView({
           }
         }
       });
+  };
+
+  /* #6868 — the run that stopped, once more, without the voices in the damaged file: the main run
+     as it was started (a Start fresh stays one), or `retryOf`'s Retry. Asked like Start fresh. */
+  const analyseWithoutSavedVoices = (retryOf?: number) => {
+    if (!manuscriptId) return;
+    if (!confirm('Analyse this book without its saved voices? The characters will get new voices.')) return;
+    if (retryOf !== undefined) {
+      handleRetryChapter(retryOf, { analyseWithoutSavedVoices: true });
+      return;
+    }
+    setAnalysisStarted(true);
+    setRetry((r) => ({ nonce: r.nonce + 1, fresh: r.fresh, withoutSavedVoicesOf: manuscriptId }));
   };
 
   const overall = computeOverallProgress(phase, progressByPhase[phase] ?? 0);
@@ -1964,6 +2030,9 @@ export function AnalysingView({
                   )}
                 </p>
               )}
+              {error.code === SAVED_VOICES_DAMAGED && (
+                <WithoutSavedVoices disabled={restructuring} onChoose={() => analyseWithoutSavedVoices()} />
+              )}
               {error.fixes && error.fixes.length > 0 && (
                 <div className="mt-3">
                   <p className="mb-1 text-xs font-semibold text-red-900">How to fix:</p>
@@ -2057,6 +2126,20 @@ export function AnalysingView({
             <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-left">
               <p className="text-sm font-semibold text-rose-900">How to fix:</p>
               <FailureFixList fixes={haltFixes} className="mt-1 flex flex-col gap-1" />
+            </div>
+          )}
+          {!error && savedVoicesHalt && (
+            <div className="mt-6 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-left">
+              <p className="text-sm font-semibold text-red-900">Analysis failed</p>
+              <p className="mt-1 text-sm text-red-800 wrap-break-word">{savedVoicesHalt.haltReason}</p>
+              <WithoutSavedVoices
+                disabled={restructuring || retryBlockedByMain}
+                onChoose={() =>
+                  analyseWithoutSavedVoices(
+                    savedVoicesHalt.kind === 'subset' ? savedVoicesHalt.subsetChapterIds?.[0] : undefined,
+                  )
+                }
+              />
             </div>
           )}
         </div>

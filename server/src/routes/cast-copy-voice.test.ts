@@ -4,7 +4,7 @@
    cast.json are made to fail. */
 
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -13,6 +13,8 @@ import request from 'supertest';
 const fail = vi.hoisted(() => ({ copySuffix: null as string | null, castWrite: false, fired: false }));
 /* #6677 -- the next `times` existsSync calls for a path ending so do not see it. */
 const hidden = vi.hoisted(() => ({ suffix: '', times: 0 }));
+/* #6859 -- the same for readFile: the next `times` reads of such a path find nothing. */
+const unread = vi.hoisted(() => ({ suffix: '', times: 0 }));
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const existsSync = (path: Parameters<typeof actual.existsSync>[0]) => {
@@ -38,7 +40,14 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     if (fail.castWrite && String(path).includes('cast.json')) inject('EIO');
     return (actual.writeFile as (...a: unknown[]) => Promise<void>)(path, ...rest);
   };
-  return { ...actual, default: { ...actual, copyFile, writeFile }, copyFile, writeFile };
+  const readFile = async (path: unknown, ...rest: unknown[]) => {
+    if (unread.times > 0 && String(path).replace(/\\/g, '/').endsWith(unread.suffix)) {
+      unread.times--;
+      throw Object.assign(new Error('ENOENT: hidden'), { code: 'ENOENT' });
+    }
+    return (actual.readFile as (...a: unknown[]) => Promise<unknown>)(path, ...rest);
+  };
+  return { ...actual, default: { ...actual, copyFile, writeFile, readFile }, copyFile, writeFile, readFile };
 });
 
 const AUTHOR = 'Della Renwick';
@@ -68,7 +77,7 @@ const separated = (): string[] => {
 };
 const voice = (name: string, body = name) => writeFileSync(join(qwenDir(), name), body);
 
-function writeBook(title: string, id: string, characters: object[], language = 'en') {
+function writeBook(title: string, id: string, characters: object[], language = 'en', castConfirmed = true) {
   const dir = dirOf(title);
   mkdirSync(join(dir, '.audiobook'), { recursive: true });
   writeFileSync(
@@ -83,7 +92,7 @@ function writeBook(title: string, id: string, characters: object[], language = '
       isStandalone: false,
       manuscriptFile: 'manuscript.txt',
       language: language,
-      castConfirmed: true,
+      castConfirmed,
       chapters: [],
       coverGradient: ['#000', '#fff'],
       createdAt: new Date().toISOString(),
@@ -92,6 +101,8 @@ function writeBook(title: string, id: string, characters: object[], language = '
   );
   writeFileSync(join(dir, 'manuscript.txt'), 'placeholder');
   writeFileSync(castFile(title), JSON.stringify({ characters }));
+  /* What an analysis leaves too: the proof that this book had a cast. */
+  writeFileSync(join(dir, '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences: [{ id: 1 }] }));
 }
 
 type Extra = Record<string, unknown>;
@@ -162,6 +173,7 @@ beforeAll(async () => {
 beforeEach(() => {
   Object.assign(fail, { copySuffix: null, castWrite: false, fired: false });
   Object.assign(hidden, { suffix: '', times: 0 });
+  Object.assign(unread, { suffix: '', times: 0 });
   rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(root, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(root, 'voice-library'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -490,6 +502,79 @@ describe('POST copy-voice', () => {
     Object.assign(hidden, { suffix: 'Book Three/.audiobook/cast.json', times: 1 });
     await expectRefused(() => copy(), 409, VOICE_EXISTS);
     expect(hidden.times).toBe(0); // the fault fired
+  });
+
+  /* #6859 -- bob has a voice only through his link to Book Three. */
+  const linkedBob = () => {
+    books([wren()], [bob(linkTo(threeId, 'far'))]);
+    writeBook('Book Three', threeId, [character('far', 'Far', { overrideTtsVoices: slot(BOB_KEY) })]);
+    voice(`${BOB_KEY}.pt`);
+  };
+  const hide = (file: string) => {
+    const path = join(dirOf('Book Three'), '.audiobook', file);
+    renameSync(path, `${path}.away`);
+  };
+
+  it('asks before replacing a linked voice whose book’s cast is hidden at both looks (#6859)', async () => {
+    linkedBob();
+    Object.assign(unread, { suffix: 'Book Three/.audiobook/cast.json', times: 2 });
+    await expectRefused(() => copy(), 409, VOICE_EXISTS);
+    expect(unread.times).toBe(0); // the fault fired
+  });
+
+  it.each(['cast.json', 'state.json'])(
+    'asks, and replaces on yes, while the linked book’s %s stays hidden (#6859)',
+    async (file) => {
+      linkedBob();
+      hide(file);
+      await expectRefused(() => copy(), 409, VOICE_EXISTS);
+      const res = await copy({ replace: true });
+      expect(res.status, res.text).toBe(200);
+      expect(res.body.copied).toBe(true);
+      const after = row('Book Two', 'bob');
+      expect(after).not.toHaveProperty('matchedFrom');
+      expect(after.declinedVoiceFrom).toEqual([threeId]);
+      expect(existsSync(join(qwenDir(), `${BOB_KEY}.pt`))).toBe(true);
+    },
+  );
+
+  /* #6735 -- the lookup by state.json and the one by folder can both miss a book whose state.json
+     comes back in between. */
+  it('never drops the link unasked, however many looks at the linked book’s state.json miss', async () => {
+    for (let times = 1; times <= 24; times++) {
+      linkedBob();
+      Object.assign(unread, { suffix: 'Book Three/.audiobook/state.json', times });
+      const res = await copy();
+      unread.times = 0;
+      /* The voice's own book is looked for in the same walk: 503 when that lookup misses. */
+      expect([times, res.status >= 400]).toEqual([times, true]);
+      expect(row('Book Two', 'bob').matchedFrom.bookId).toBe(threeId);
+    }
+  });
+
+  it('copies without asking onto a row linked to a book from an old backup, which has no cast (#6735)', async () => {
+    linkedBob();
+    rmSync(castFile('Book Three'));
+    rmSync(join(dirOf('Book Three'), '.audiobook', 'manuscript-edits.json'));
+    const res = await copy();
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.copied).toBe(true);
+  });
+
+  it('asks when the library voice at the end of the link cannot be read (#6859)', async () => {
+    libraryVoice('{ damaged');
+    books([wren()], [bob(linkTo(threeId, 'far'))]);
+    writeBook('Book Three', threeId, [character('far', 'Far', { overrideTtsVoices: { qwen: libSlot } })]);
+    await expectRefused(() => copy(), 409, VOICE_EXISTS);
+  });
+
+  it('copies without asking onto a row linked to a re-parsed book with no cast yet (#6859)', async () => {
+    books([wren()], [bob(linkTo(threeId, 'far'))]);
+    writeBook('Book Three', threeId, [], 'en', false);
+    rmSync(castFile('Book Three'));
+    const res = await copy();
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.copied).toBe(true);
   });
 
   it('R1 refuses a cloned target even with replace: true', async () => {

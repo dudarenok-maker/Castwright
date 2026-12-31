@@ -46,6 +46,12 @@ export function withSavedVoices(
   return changed ? rows : now;
 }
 
+/** #6886 — the cloned Qwen voice assigned to the row itself, not lent by its link. */
+export function ownClone(row: Character | undefined) {
+  const slot = row?.borrowedVoice?.overrideTtsVoices?.qwen ? undefined : row?.overrideTtsVoices?.qwen;
+  return slot?.provenance === 'cloned' ? slot : undefined;
+}
+
 /** The row with its own voice alone: no value that `borrowedVoice` still names. For a write that
     makes what it sends the row's own. A dropped field stays as `undefined`, so that spreading the
     result over the row clears it there too. */
@@ -63,4 +69,29 @@ export function withoutBorrowedVoice(row: Character): Character {
     next.overrideTtsVoices = own.length > 0 || lent.ownMap ? Object.fromEntries(own) : undefined;
   }
   return next;
+}
+
+/** #6891 — the sent rows that lost a deleted voice and, with it, another engine or voice the page
+    held: the server keeps what was given since. The deleted voice alone is not one of them. */
+export function rowsThatLostSettings(sent: Character[], saved: CastVoice[]): Character[] {
+  const savedById = new Map(saved.map((v) => [v.id, v]));
+  return sent.filter((row) => {
+    const now = savedById.get(row.id);
+    if (!now) return false;
+    const gone: string[] = [];
+    let other = false;
+    for (const [engine, slot] of Object.entries(row.overrideTtsVoices ?? {})) {
+      if (!slot || row.borrowedVoice?.overrideTtsVoices?.[engine]) continue;
+      if (now.overrideTtsVoices?.[engine]?.name === slot.name) continue;
+      if (slot.libraryUuid || (engine === 'qwen' && row.voiceUuid && !now.voiceUuid))
+        gone.push(engine);
+      else other = true;
+    }
+    if (gone.length === 0) return false;
+    const chosen = row.ttsEngine;
+    return (
+      other ||
+      (chosen !== undefined && !gone.includes(chosen as string) && chosen !== (now.ttsEngine ?? null))
+    );
+  });
 }

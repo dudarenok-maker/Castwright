@@ -199,6 +199,8 @@ describe('a series voice write beside a broken book', () => {
   ])('names a confirmed book of the series whose cast.json %s', async (_what, content) => {
     twoBooks();
     writeBook('Book Three');
+    /* What an analysis leaves too: the proof that this book had a cast. */
+    writeFileSync(join(bookDir('Book Three'), '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences: [{ id: 1 }] }));
     if (content === null) rmSync(castFile('Book Three'));
     else writeFileSync(castFile('Book Three'), content);
 
@@ -362,7 +364,7 @@ describe('a series voice write beside a broken book', () => {
 
     expect(res.status).toBe(409);
     expect(res.body.error).toBe(
-      'The cast of "Book One" could not be read, so nothing was changed. Restore that book from a backup or parse it again, then try once more.',
+      'The cast of "Book One" could not be read, so nothing was changed. Re-parse that book, or delete it if you have imported a full backup (.zip) of it, then try again.',
     );
     expect([bytes('Book One'), bytes('Book Two')]).toEqual(before);
   });

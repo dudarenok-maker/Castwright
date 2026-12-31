@@ -8,7 +8,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useKeyBinding } from '../../lib/keybindings';
 import { librarySlice } from '../../store/library-slice';
 import { accountSlice } from '../../store/account-slice';
 import { LibraryTable } from './library-table';
@@ -262,6 +264,36 @@ describe('LibraryTable — interactions', () => {
     expect(onDeleteBook).toHaveBeenCalledTimes(1);
   });
 
+  /* #7017 — a damaged row and a healthy one can have the same bookId. */
+  it('an open Delete dialog does not move to the other book with the same id when its own row goes', () => {
+    const damaged = makeBook({ bookId: 'a1', title: 'Book', status: 'unreadable', idFromFolder: true });
+    const healthy = makeBook({ bookId: 'a1', title: 'Renamed', idFromFolder: false });
+    const store = configureStore({ reducer: { account: accountSlice.reducer, library: librarySlice.reducer } });
+    const table = (books: LibraryBook[]) => (
+      <Provider store={store}>
+        <LibraryTable
+          loaded
+          isLibraryEmpty={false}
+          authors={[{ name: 'Author A', series: [{ name: 'S', books }] }]}
+          activeBookId={null}
+          onOpenBook={vi.fn()}
+          onDeleteBook={vi.fn()}
+          onReparseBook={vi.fn()}
+          onReplaceManuscript={vi.fn()}
+          onEditBook={vi.fn()}
+          onStartNew={vi.fn()}
+        />
+      </Provider>
+    );
+    const view = render(table([damaged, healthy]));
+    fireEvent.click(screen.getByLabelText('Actions for Book'));
+    fireEvent.click(screen.getByRole('button', { name: /Delete book/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    view.rerender(table([healthy]));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Renamed')).toBeInTheDocument();
+  });
+
   it('delete confirm dialog warns that listening history will be removed (fs-16/D14)', () => {
     const authors: LibraryAuthor[] = [
       {
@@ -510,4 +542,129 @@ describe('LibraryTable — unusable cover URL (#5968)', () => {
       expect(screen.queryByTestId('book-table-cover-a1')).toBeNull();
     },
   );
+});
+
+describe('LibraryTable — the title is a button (#6860)', () => {
+  const authors: LibraryAuthor[] = [
+    {
+      name: 'Author One',
+      series: [{ name: 'Series Alpha', books: [makeBook({ bookId: 'a1', title: 'Alpha One' })] }],
+    },
+  ];
+
+  it('opens the book exactly once from a click on the title', () => {
+    const onOpenBook = vi.fn();
+    renderTable({ authors, onOpenBook });
+    fireEvent.click(screen.getByRole('button', { name: 'Alpha One' }));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('still opens the book from a click elsewhere on the row', () => {
+    const onOpenBook = vi.fn();
+    renderTable({ authors, onOpenBook });
+    fireEvent.click(screen.getByText('today'));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the series number outside the button', () => {
+    renderTable({ authors });
+    expect(screen.getByRole('button', { name: 'Alpha One' })).toHaveTextContent(/^Alpha One$/);
+    expect(screen.getByText('#1').closest('button')).toBeNull();
+  });
+
+  it('keeps Space from the global play/pause shortcut', async () => {
+    const playPause = vi.fn();
+    const onOpenBook = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    renderTable({ authors, onOpenBook });
+    screen.getByRole('button', { name: 'Alpha One' }).focus();
+    await userEvent.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* #7017 — no route finds a book by an id that came from its folder name: everything
+   but Delete fails, or reaches a healthy book with the same id. */
+describe('LibraryTable — a row whose id came from its folder', () => {
+  const healthy = makeBook({ bookId: 'a1', title: 'Renamed', isStandalone: true, idFromFolder: false });
+  const authorsWith = (over: Partial<LibraryBook>): LibraryAuthor[] => [
+    { name: 'A', series: [{ name: 'S', books: [makeBook({ bookId: 'a1', title: 'Book', isStandalone: true, idFromFolder: true, ...over }), healthy] }] },
+  ];
+  const rowOf = (title: string) => screen.getByText(title).closest('tr')!;
+
+  it.each(['unreadable', 'complete', 'not_analysed'] as const)(
+    '%s: the title is plain text, so neither a click nor a key on it opens anything',
+    async (status) => {
+      const user = userEvent.setup();
+      const on = { onOpenBook: vi.fn(), onDeleteBook: vi.fn() };
+      renderTable({ authors: authorsWith({ status }), ...on });
+      const rowNow = () => rowOf('Book');
+      const title = within(rowNow()).getByText('Book');
+      expect(within(rowNow()).queryByRole('button', { name: 'Book' })).toBeNull();
+      await user.click(title);
+      await user.keyboard('{Enter}');
+      await user.keyboard(' ');
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+      expect(title).not.toHaveFocus();
+      expect(title).not.toHaveClass('cursor-pointer');
+      /* The menu and its Delete stay reachable by keyboard. */
+      within(rowNow()).getByLabelText('Actions for Book').focus();
+      await user.keyboard('{Enter}');
+      within(rowNow()).getByRole('button', { name: /Delete book/ }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(on.onOpenBook).not.toHaveBeenCalled();
+    },
+  );
+
+  it('an ordinary row beside a locked one still opens from its title, by click and by Enter', async () => {
+    const user = userEvent.setup();
+    const on = { onOpenBook: vi.fn(), onDeleteBook: vi.fn() };
+    renderTable({ authors: authorsWith({ status: 'unreadable' }), ...on });
+    const title = screen.getByRole('button', { name: 'Renamed' });
+    await user.click(title);
+    await user.keyboard('{Enter}');
+    expect(on.onOpenBook).toHaveBeenCalledTimes(2);
+    expect(on.onOpenBook).toHaveBeenLastCalledWith(healthy);
+  });
+
+  it.each([
+    ['unreadable', /can't read this book's details right now.*Reload.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
+    ['complete', /^Part of this book's details is missing.*full backup \(\.zip\).*"Import portable bundle"/, /finished audio, cast and voice choices in this folder/],
+    ['not_analysed', /no book details.*Add the manuscript as a new book/, /manuscript and anything else in this folder.*only copy/],
+  ] as const)('%s: a click opens nothing, the menu has only Delete, and the row says what to do', (status, note, loses) => {
+    const onOpenBook = vi.fn();
+    const onDeleteBook = vi.fn();
+    renderTable({ authors: authorsWith({ status }), onOpenBook, onDeleteBook });
+    const row = rowOf('Book');
+    fireEvent.click(row);
+    expect(onOpenBook).not.toHaveBeenCalled();
+    expect(row).not.toHaveClass('cursor-pointer');
+    expect(within(row).getByText(note)).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: /Language unset/ })).toBeNull();
+    fireEvent.click(within(row).getByLabelText('Actions for Book'));
+    expect(within(row).getAllByRole('button').map((b) => b.textContent!.trim())).toEqual(['', 'Delete book']);
+    fireEvent.click(within(row).getByRole('button', { name: /Delete book/ }));
+    expect(within(screen.getByRole('dialog')).getByText(loses)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Delete book/ }));
+    expect(onDeleteBook).toHaveBeenCalledWith(expect.objectContaining({ title: 'Book', idFromFolder: true }));
+  });
+
+  it('the healthy book with the same id keeps every action, and only it is marked as open', () => {
+    const onOpenBook = vi.fn();
+    renderTable({ authors: authorsWith({ status: 'unreadable' }), onOpenBook, activeBookId: 'a1' });
+    const row = rowOf('Renamed');
+    fireEvent.click(within(row).getByLabelText('Actions for Renamed'));
+    for (const name of [/Edit details/, /Find cover image/, /Re-parse manuscript/, /Replace manuscript/, /Delete book/]) {
+      expect(within(row).getByRole('button', { name })).toBeInTheDocument();
+    }
+    fireEvent.click(within(row).getByRole('button', { name: /Delete book/ }));
+    expect(within(screen.getByRole('dialog')).queryByText(/in this folder/)).toBeNull();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Cancel/ }));
+    fireEvent.click(row);
+    expect(onOpenBook).toHaveBeenCalledWith(healthy);
+    expect(within(row).getByText('Open')).toBeInTheDocument();
+    expect(within(rowOf('Book')).queryByText('Open')).toBeNull();
+  });
 });

@@ -604,6 +604,14 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
   - Analysis-owned: `lines`, `scenes`, `evidence`, `attributes`, `detectionSource`.
   - Everything else is user-owned, including tone (`src/modals/profile-drawer.tsx:2104-2125`).
   - A joined row takes the prior value when present, else the fresh value.
+  - One exception (#6853): on a row this run added and nobody has edited since (ledger
+    `run-owned`, in this job's ledger or in the other job's with a matching fingerprint), a known
+    gender replaces `neutral`. An unlinked row also takes a series link and its voice as one set from
+    a namesake merged into it, because the snapshot writes the row before that merge. The row may
+    have been edited, when a run added it and it holds no voice of its own and no "Don't reuse" or
+    "not the same person" mark for that entry; the namesake row must be untouched or still hold the
+    same link and voice on disk. No voice field is filled from a link the row does not end up with. Two rows
+    that collapse into one keep the known gender too. Never the narrator.
   - At persist, `lines` / `scenes` are then recounted from the final sentences for every row,
     carried rows included (item 29, #4101).
   - Joined `aliases` = current aliases ∪ analyzer names.
@@ -933,7 +941,8 @@ restores that pair's edges.
 `opts: { openSuggestions; notSamePerson; skipIds }`. It refuses to heal when:
 - either member has an open suggestion;
 - the two members share a dismissal record;
-- a member is in `skipIds`.
+- a member is in `skipIds`;
+- the group holds both a `male` and a `female` row (added by #6853; `neutral` alone does not refuse).
 
 Call sites `:4823` and `:8491` pass empty `skipIds` until Task 15.
 
@@ -2010,7 +2019,7 @@ this archive commit); the PR link is the durable pointer to the merge.
   current take, in its first pass and its pending-chapter pass, only when the run-start copy rebuilt the cache and the
   book had reached Confirm.
   Test: `#5232/#5319: a chapter the user emptied stays empty for a subset run and for a non-fresh whole-book run`
-  (`server/src/routes/analysis.single-matcher.test.ts`). Re-analysing the emptied chapter itself brings its sentences
+  (`server/src/routes/analysis.single-matcher-subset-job.test.ts`). Re-analysing the emptied chapter itself brings its sentences
   back by design.
   (3) Edits OLDER than a cached take are not limited to the time before Confirm: past it, a re-attributed chapter whose
   best-effort roll fails, or a run that stops before its persist, leaves older edits that the overlay brings back on the

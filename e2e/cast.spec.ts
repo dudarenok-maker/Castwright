@@ -81,8 +81,22 @@ test.describe('cast view → profile drawer → per-character Qwen voice', () =>
     await expect(page.getByTestId('voice-compare-overlay')).toHaveCount(0, { timeout: 5_000 });
     await expect(page.getByTestId('qwen-designed-confirm')).toBeVisible({ timeout: 5_000 });
 
+    /* #6886 — the same over a voice from My voices: the kept voice takes its place, also after
+       Save and in a drawer opened again. */
+    const myVoice = page.getByTestId('profile-drawer-assigned-my-voice');
+    await page.getByTestId('profile-drawer-my-voice-lib-pinned').click();
+    await expect(myVoice).toBeVisible({ timeout: 5_000 });
+    await designBtn.click();
+    await page.getByTestId('voice-compare-approve').click({ timeout: 5_000 });
+    await expect(page.getByTestId('voice-compare-overlay')).toHaveCount(0, { timeout: 5_000 });
+    await expect(myVoice).toHaveCount(0);
+
     /* Save — the drawer closes (the engine picker detaches). */
     await page.getByRole('button', { name: /Save changes/i }).click();
     await expect(engineSelect).toHaveCount(0, { timeout: 5_000 });
+
+    await card.click();
+    await expect(page.getByTestId('qwen-designed-confirm')).toBeVisible({ timeout: 5_000 });
+    await expect(myVoice).toHaveCount(0);
   });
 });

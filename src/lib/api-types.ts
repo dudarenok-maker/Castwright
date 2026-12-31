@@ -1566,7 +1566,9 @@ export interface paths {
          * Keep a previewed design (A/B compare) as the character's voice
          * @description Moves the staged preview design onto the character's stable voice id
          *     (`server/src/routes/qwen-voice.ts`). Refused with a 409 while an
-         *     analysis (main or subset) is running for the book (#5181).
+         *     analysis (main or subset) is running for the book (#5181). A cloned
+         *     voice assigned to the character gives way to the design in the same
+         *     step, on Coqui too, and stays in My voices (#6886).
          */
         post: operations["promoteVoice"];
         delete?: never;
@@ -2910,9 +2912,15 @@ export interface paths {
          *                     Other files not in the bundle are left in place (the
          *                     user's listen-progress.json survives), with these
          *                     exceptions. A local manuscript-hints.json the bundle
-         *                     does not carry is deleted. A bundle with cast.json or
-         *                     cast-reuse-carryover.json replaces the cast files as a
-         *                     set, removing the ones it does not carry. A bundle
+         *                     does not carry is deleted. A bundle whose cast.json or
+         *                     cast-reuse-carryover.json has characters replaces the
+         *                     cast files as a set, removing the ones it does not
+         *                     carry; without characters in either, the local cast
+         *                     files stay. A damaged cast-reuse-carryover.json
+         *                     without such a cast.json is placed only in a book with
+         *                     no voices of its own, and the next analysis asks what
+         *                     to do. A damaged local one is kept under another name
+         *                     when the import replaces it. A bundle
          *                     with a cast or text corrections removes the local
          *                     pending script review, clears the analysis cache, and
          *                     removes local text corrections it does not carry.
@@ -3282,6 +3290,11 @@ export interface paths {
          *     (404) instead of recreating the folder. Idempotent: a book that is
          *     already gone answers `204`. Refused with `409` (nothing deleted, except
          *     `book_partly_deleted`) while a long job holds the book.
+         *
+         *     Two library rows can have the same `bookId` (see
+         *     `LibraryBook.idFromFolder`). Send the row's `idFromFolder` so only that
+         *     row's folder is deleted; without it, a delete that could mean two books
+         *     is refused with `book_ambiguous`.
          */
         delete: operations["deleteBook"];
         options?: never;
@@ -4135,11 +4148,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter from the Generate screen instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences) and `chapterId` is that chapter. `error` is a curated sentence with no filesystem path. `take_repair_pending` (#4324): some of the book's audio files could not be moved into place, so nothing was written; `error` is a fixed, path-free sentence to show as is (close any program using the book's folder, check free disk space and the folder's permissions, and retry). */
+        /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter from the Generate screen instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences) and `chapterId` is that chapter. `error` is a curated sentence with no filesystem path. `take_repair_pending` (#4324): some of the book's audio files could not be moved into place, so nothing was written; `error` is a fixed, path-free sentence to show as is (close any program using the book's folder, check free disk space and the folder's permissions, and retry). `restructure_pending` (#6856): the last chapter change is unfinished and a file it needs cannot be read, so nothing was written; `error` is a fixed sentence to show as is. `state_unreadable` (#6856): `state.json` could not be read and only an older copy could answer, so this change wrote neither the chapter list nor the sentences (an earlier pending change may have been finished first, in the same request); `error` is a fixed sentence to show as is. `sentences_unreadable` (#6912): the book has sentences (a confirmed cast whose `cast.json` is there, or an analysis cache that holds some) but its edits file could not be found, or the file came, went or could not be read while a parse-fallback book was being checked, so this change wrote nothing; `error` is a fixed sentence to show as is. */
         RestructureConflictError: {
             error: string;
             /** @enum {string} */
-            code: "analysis_running" | "book_busy" | "hints_out_of_sync" | "chapter_analysis_mismatch" | "take_repair_pending";
+            code: "analysis_running" | "book_busy" | "hints_out_of_sync" | "chapter_analysis_mismatch" | "take_repair_pending" | "restructure_pending" | "state_unreadable" | "sentences_unreadable";
             /** @description Present only on `chapter_analysis_mismatch` (#5145): the id of the chapter named in `error`, the one to re-analyse. */
             chapterId?: number;
         };
@@ -5384,6 +5397,22 @@ export interface components {
         LibraryBook: {
             /** @description slug(author)__slug(series)__slug(title) */
             bookId: string;
+            /**
+             * @description #7017 — true when no `state.json` names this book's id (the file is
+             *     damaged or missing, or carries no id), so `bookId` was made from the
+             *     folder path. A healthy book that was renamed keeps the id of its old
+             *     path, so another row can have the same `bookId`. Pass it to
+             *     `DELETE /api/books/{bookId}`. Always sent by the server; optional here
+             *     only so existing fixtures need no change.
+             */
+            idFromFolder?: boolean;
+            /**
+             * @description #7017 — only on a row with `idFromFolder` true: `Author/Series/Title` as
+             *     the folders are named on disk (`title` can come from the file instead).
+             *     Two such rows can have one `bookId`; pass it to
+             *     `DELETE /api/books/{bookId}` with `idFromFolder=1`.
+             */
+            folder?: string;
             title: string;
             author: string;
             series: string;
@@ -7350,7 +7379,7 @@ export interface components {
          *     catch-all for an unmapped error (the raw message is surfaced verbatim).
          * @enum {string}
          */
-        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "voice-load-failed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "saved-edits-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
+        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "voice-load-failed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "saved-voices-damaged" | "saved-edits-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
         /**
          * @description srv-27 — advisory post-synthesis audio QA verdict for a rendered
          *     chapter. ADVISORY only: a `suspect` status drives a badge but never
@@ -8035,6 +8064,25 @@ export interface components {
         /** @description Plan 289 — field name -> opaque revision token. Clients echo it back unchanged. */
         SliceRevision: {
             [key: string]: string;
+        };
+        /**
+         * @description #6911 — answered by `POST /cast/merge` and by the suggestion accept: the revisions of the
+         *     two slices a merge rewrites, from before and after its writes. A client whose token for a
+         *     field equals `before` may take `after` without reading the book, but only if it also
+         *     applies the merge to its own copy (the answered cast, and the new speaker on the
+         *     merged-away character's lines): with the old lines, its next save would write that
+         *     character back. Any other client keeps its own token, so its next conditional save is
+         *     still refused over a change it never read.
+         */
+        MergeRevisions: {
+            before: {
+                cast: components["schemas"]["SliceRevision"];
+                manuscript: components["schemas"]["SliceRevision"];
+            };
+            after: {
+                cast: components["schemas"]["SliceRevision"];
+                manuscript: components["schemas"]["SliceRevision"];
+            };
         };
         /**
          * @description Book-open hydrate composite. Canonical per-field shape is hand-modeled
@@ -9889,6 +9937,13 @@ export interface operations {
                     phase0Model?: string;
                     /** @description Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings. */
                     phase1Model?: string;
+                    /**
+                     * @description #6868 — the user's "Analyse without the saved voices" after a run ended in
+                     *     `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                     *     starts: a request that joins a live run changes nothing about it. The damaged
+                     *     file is kept under another name once the run has written the cast.
+                     */
+                    analyseWithoutSavedVoices?: boolean;
                 };
             };
         };
@@ -10011,6 +10066,13 @@ export interface operations {
                     phase0Model?: string;
                     /** @description Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings. */
                     phase1Model?: string;
+                    /**
+                     * @description #6868 — the user's "Analyse without the saved voices" after a run ended in
+                     *     `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                     *     starts: a request that joins a live run changes nothing about it. The damaged
+                     *     file is kept under another name once the run has written the cast.
+                     */
+                    analyseWithoutSavedVoices?: boolean;
                     /**
                      * @description #3774 — what is starting the run: `include` (the Generate view's Include in
                      *     book) or `reanalyse` (Retry / Re-analyse; the default when absent or
@@ -10209,7 +10271,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) on a book whose manuscript hints came from a fresh parse and either the saved analysis sentences of a chapter do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences has a title that disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A different chapter count or ids does not refuse this operation. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: sentences_unreadable }` (#6912) when the book has sentences but its edits file could not be found; the chapter change writes nothing. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) on a book whose manuscript hints came from a fresh parse and either the saved analysis sentences of a chapter do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences has a title that disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A different chapter count or ids does not refuse this operation. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10274,7 +10336,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: sentences_unreadable }` (#6912) when the book has sentences but its edits file could not be found; the chapter change writes nothing. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10340,7 +10402,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: sentences_unreadable }` (#6912) when the book has sentences but its edits file could not be found; the chapter change writes nothing. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10403,7 +10465,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: sentences_unreadable }` (#6912) when the book has sentences but its edits file could not be found; the chapter change writes nothing. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) when the manuscript hints do not pair with state.json: a different chapter count or ids; or, for hints from a fresh parse, a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10466,7 +10528,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3837) when the manuscript hints of the book came from a fresh parse and the pass would prune an empty chapter (changing the chapter count) while the hints do not pair with state.json: a different chapter count or ids; or a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A pure exclude/include toggle is never refused. Also, on a bulk include (`excluded: false`), `{ error, code: take_repair_pending }` (#4324): a drop journal a chapter still owes could not be finished first, so nothing was written; close any program using the book's folder, check free disk space and permissions, and retry. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: sentences_unreadable }` (#6912) when the book has sentences but its edits file could not be found; the chapter change writes nothing. Also `{ error, code: hints_out_of_sync }` (#3837) when the manuscript hints of the book came from a fresh parse and the pass would prune an empty chapter (changing the chapter count) while the hints do not pair with state.json: a different chapter count or ids; or a chapter whose saved analysis sentences do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A pure exclude/include toggle is never refused. Also, on a bulk include (`excluded: false`), `{ error, code: take_repair_pending }` (#4324): a drop journal a chapter still owes could not be finished first, so nothing was written; close any program using the book's folder, check free disk space and permissions, and retry. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10522,7 +10584,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) on a book whose manuscript hints came from a fresh parse and either the saved analysis sentences of a chapter do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences has a title that disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A different chapter count or ids does not refuse this operation. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
+            /** @description Analysis is running on this book (full or subset, or a main run still stopping). Body `{ error, code: analysis_running }` is a curated sentence; nothing was written. Also `{ error, code: book_busy }` (#3774) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: stop it or wait for it to finish, then change the chapters. Checked first, ahead of any other check or write. Also `{ error, code: sentences_unreadable }` (#6912) when the book has sentences but its edits file could not be found; the chapter change writes nothing. Also `{ error, code: hints_out_of_sync }` (#3791, #3837) on a book whose manuscript hints came from a fresh parse and either the saved analysis sentences of a chapter do not match its position (when those sentences are in no chapter of the book at all and the rest pairs, `{ error, code: chapter_analysis_mismatch, chapterId }` instead (#5145): `error` names the chapter and says to re-analyse it from the Generate screen rather than re-parse the book), or a chapter with no analysed sentences has a title that disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). A different chapter count or ids does not refuse this operation. For `hints_out_of_sync` the message says to re-parse the book from its Library menu, which discards its analysis, cast and audio; nothing was written or deleted. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11353,6 +11415,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         characters: components["schemas"]["Character"][];
+                        mergeRevisions: components["schemas"]["MergeRevisions"];
                     };
                 };
             };
@@ -11773,6 +11836,8 @@ export interface operations {
                     previewVoiceId: string;
                     sampleVoiceId: string;
                     modelKey: string;
+                    /** @description #6886 — the My voices id of the clone that the page shows on the character. Absent when it shows none. */
+                    replacesClone?: string;
                 };
             };
         };
@@ -11804,8 +11869,9 @@ export interface operations {
                 content?: never;
             };
             /**
-             * @description An analysis (main or subset) is running for the book (#5181), or
-             *     no staged preview voice exists to promote.
+             * @description An analysis (main or subset) is running for the book (#5181), no
+             *     staged preview voice exists to promote, or the character holds
+             *     another cloned voice than `replacesClone` names (#6886).
              */
             409: {
                 headers: {
@@ -13029,12 +13095,18 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No character with that voiceId exists in any confirmed cast */
+            /** @description No character with that voiceId exists in any confirmed cast, or the open book's row now has another voice. Or (#6891) `{ error, code: voice_deleted }`: a `qwen-<id>` name with no My voices entry and no voice file, on a row it does not already belong to. Nothing was written. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        error: string;
+                        /** @enum {string} */
+                        code?: "voice_deleted";
+                    };
+                };
             };
             /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not see every book and refused the write. `error` is a fixed sentence that carries no path. The failure is transient and the request is safe to repeat: there is nothing to do but retry. For a fan-out the write may have been partly applied only if the failure came mid-walk, and repeating it finishes it. */
             409: {
@@ -14474,7 +14546,7 @@ export interface operations {
                             renamedTo?: string;
                         };
                         /**
-                         * @description How complete the restore is. `no-cast`: the book's cast was confirmed but the bundle has no cast.json. `not-confirmed`: the cast was not confirmed, so the book is analysed again.
+                         * @description How complete the restore is. `no-cast`: the book's cast was confirmed but the bundle has no cast.json, or one without characters. `not-confirmed`: the cast was not confirmed, so the book is analysed again.
                          * @enum {string}
                          */
                         restored: "complete" | "no-cast" | "not-confirmed";
@@ -15088,7 +15160,21 @@ export interface operations {
     };
     deleteBook: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description #7017 — the row's `LibraryBook.idFromFolder`: `1` deletes only the
+                 *     folder the id was made from, and leaves alone a healthy book with the
+                 *     same id and everything kept under that id; `0` deletes only the book
+                 *     whose `state.json` names the id.
+                 */
+                idFromFolder?: "0" | "1";
+                /**
+                 * @description #7017 — the row's `LibraryBook.folder`, only with `idFromFolder=1`: this
+                 *     folder is deleted, or nothing is. It is compared with the folder names on
+                 *     disk and never used as a path.
+                 */
+                folder?: string;
+            };
             header?: never;
             path: {
                 bookId: string;
@@ -15097,20 +15183,35 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Book deleted (or already gone) */
+            /** @description Book deleted (or already gone; with `folder`, a folder that is gone answers `book_changed`) */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
+            /** @description `idFromFolder` is neither `0` nor `1`, or `folder` is repeated or sent without `idFromFolder=1`; nothing was deleted */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
             /**
              * @description `code` is one of: `book_busy` (a long job holds the book; stop it or
              *     wait), `book_folder_in_use` (the folder is open in another program;
              *     close it and retry), `book_partly_deleted` (the book left the
              *     library but some files were left behind; delete the leftover folder
-             *     by hand), or `book_changed` (a book with no readable state gained one
-             *     while the delete waited; reload and retry).
+             *     by hand), `book_changed` (a book with no readable state gained one
+             *     while the delete waited, or the row asked for is gone and only the
+             *     other book with its id is left, or `folder` is no longer the folder of
+             *     such a row; reload and retry), or `book_ambiguous` (more than one book
+             *     answers to the id, and the request does not say which; `error` is a
+             *     fixed, path-free sentence).
              */
             409: {
                 headers: {
@@ -15120,7 +15221,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code: "book_busy" | "book_folder_in_use" | "book_partly_deleted" | "book_changed";
+                        code: "book_busy" | "book_folder_in_use" | "book_partly_deleted" | "book_changed" | "book_ambiguous";
                     };
                 };
             };
@@ -15139,7 +15240,14 @@ export interface operations {
     };
     reparseBook: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description #7017 — the row's `LibraryBook.idFromFolder`. This always acts on the
+                 *     book whose `state.json` names the id; anything but `0` is refused with
+                 *     `book_ambiguous` when a damaged row has the same id.
+                 */
+                idFromFolder?: "0" | "1";
+            };
             header?: never;
             path: {
                 bookId: string;
@@ -15171,7 +15279,9 @@ export interface operations {
              *     an in-app rename waits for the re-parse instead; reload and retry),
              *     `book_busy` (a long job — render, audio fix, analysis, scoring, voice design,
              *     script review or export — holds the book; stop it or wait for it
-             *     to finish), or absent (the manuscript file is missing on disk).
+             *     to finish), `book_ambiguous` (a damaged row has the same id; send
+             *     `idFromFolder=0` for the healthy one), or absent (the manuscript
+             *     file is missing on disk).
              */
             409: {
                 headers: {
@@ -15181,7 +15291,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "manuscript_changed" | "book_moved" | "book_busy";
+                        code?: "manuscript_changed" | "book_moved" | "book_busy" | "book_ambiguous";
                     };
                 };
             };
@@ -15203,7 +15313,14 @@ export interface operations {
     };
     replaceManuscript: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description #7017 — the row's `LibraryBook.idFromFolder`. This always acts on the
+                 *     book whose `state.json` names the id; anything but `0` is refused with
+                 *     `book_ambiguous` when a damaged row has the same id.
+                 */
+                idFromFolder?: "0" | "1";
+            };
             header?: never;
             path: {
                 bookId: string;
@@ -15245,8 +15362,9 @@ export interface operations {
             /**
              * @description Refused (nothing was written). `code` is `book_moved` (the book was
              *     moved outside the app while it was being re-parsed; an in-app
-             *     rename waits for the replace instead; reload and retry), or
-             *     `book_busy` (a long job — render, audio fix, analysis, scoring, voice design,
+             *     rename waits for the replace instead; reload and retry),
+             *     `book_ambiguous` (a damaged row has the same id; send
+             *     `idFromFolder=0` for the healthy one), or `book_busy` (a long job — render, audio fix, analysis, scoring, voice design,
              *     script review or export — holds the book; stop it or wait for it
              *     to finish).
              */
@@ -15258,7 +15376,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "book_moved" | "book_busy";
+                        code?: "book_moved" | "book_busy" | "book_ambiguous";
                     };
                 };
             };

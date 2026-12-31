@@ -22,6 +22,7 @@ import { honouredEmptiedChapterIds } from './emptied-chapters-io.js';
 import { borrowsVoiceLink, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery, updateStateJsonLocked } from './state-migrate.js';
+import { recheckWait } from './rename-optional.js';
 import { ensureChapterUuids } from './chapter-uuid.js';
 import { withBookLock } from './book-lock.js';
 import { canonicalDirKey, isUnaddressedDir } from './book-dir-key.js';
@@ -454,6 +455,14 @@ export function requireBookStateLanguage(state: BookStateJson): string {
 
 export interface LibraryBook {
   bookId: string;
+  /** #7017 — true when no state.json names this book's id, so `bookId` is made
+      from the folder path. A healthy book that was renamed can have the same id;
+      `DELETE /api/books/:bookId` asks which of the two is meant. */
+  idFromFolder: boolean;
+  /** #7017 — `idFromFolder` rows only: `Author/Series/Title` as the folders are named
+      on disk (`title` can come from the file). Two such rows can have one id; the
+      delete sends this back, and it is only ever compared with the same walk. */
+  folder?: string;
   title: string;
   author: string;
   series: string;
@@ -679,12 +688,9 @@ export async function buildInputsFromBooks(books: LibraryBook[]): Promise<Series
  *  it can enumerate a specific series without re-scanning the whole library. */
 export async function scanSeriesBooks(author: string, series: string): Promise<LibraryBook[]> {
   ensureWorkspace();
-  const books: LibraryBook[] = [];
-  for (const titleName of listDirs(join(BOOKS_ROOT, author, series))) {
-    const book = await scanBook(author, series, titleName);
-    if (book) books.push(book);
-  }
-  return books;
+  const titles = listDirs(join(BOOKS_ROOT, author, series));
+  const rows = await scanBooks(titles.map((title) => [author, series, title]));
+  return rows.filter((b) => b !== null);
 }
 
 /** Full pipeline: enumerate + scan the series, then build SeriesBookInput[]
@@ -696,7 +702,7 @@ export async function buildSeriesInputs(author: string, series: string): Promise
 
 /* ── end series-memory helpers ───────────────────────────────────────────── */
 
-function findManuscriptFile(bookDir: string): string | null {
+export function findManuscriptFile(bookDir: string): string | null {
   const files = listFiles(bookDir);
   for (const f of files) {
     const lower = f.toLowerCase();
@@ -728,10 +734,27 @@ function mtimeMs(path: string): number {
   }
 }
 
+/** `scanBook` for each folder. #7017 — a state.json that could not be read may be held by
+ *  another program for a moment: such books get one more look, after one wait for all of
+ *  them. A damaged file is not looked at again. */
+async function scanBooks(
+  folders: Array<[author: string, series: string, title: string]>,
+): Promise<Array<LibraryBook | null>> {
+  const rows: Array<LibraryBook | null> = [];
+  const held: number[] = [];
+  for (const [i, folder] of folders.entries()) {
+    rows.push(await scanBook(...folder, () => held.push(i)));
+  }
+  if (held.length > 0) await recheckWait();
+  for (const i of held) rows[i] = await scanBook(...folders[i]);
+  return rows;
+}
+
 async function scanBook(
   author: string,
   series: string,
   title: string,
+  onHeld?: () => void,
 ): Promise<LibraryBook | null> {
   const bookDir = bookDirByDisplay(author, series, title);
   const manuscriptFile = findManuscriptFile(bookDir);
@@ -751,8 +774,9 @@ async function scanBook(
   if (hasState) {
     try {
       state = await readStateJsonWithRecovery(stateJson);
-    } catch {
+    } catch (e) {
       unreadable = true;
+      if (!(e instanceof SyntaxError)) onHeld?.();
     }
     /* State files exist but none parsed (a stranded book whose backups are all
        torn): the same total loss as a torn main, so it reads the same. */
@@ -760,6 +784,7 @@ async function scanBook(
   }
 
   const bookId = state?.bookId ?? makeBookId(author, series, title);
+  const idFromFolder = state?.bookId == null;
   const coverGradient = state?.coverGradient ?? deterministicGradient(bookId);
   /* Only surface coverImageUrl when both the state.json metadata AND
      the bytes are present. State without the file (or vice versa) means
@@ -943,6 +968,8 @@ async function scanBook(
 
   return {
     bookId,
+    idFromFolder,
+    ...(idFromFolder ? { folder: folderName(author, series, title) } : {}),
     title: state?.title ?? title,
     author: state?.author ?? author,
     series: state?.series ?? series,
@@ -1001,14 +1028,25 @@ async function scanBook(
 export async function scanLibrary(): Promise<LibraryResponse> {
   ensureWorkspace();
   const authors: LibraryAuthor[] = [];
-  for (const authorName of listDirs(BOOKS_ROOT)) {
+  const tree = listDirs(BOOKS_ROOT).map((authorName) => ({
+    authorName,
+    seriesDirs: listDirs(join(BOOKS_ROOT, authorName)).map((seriesName) => ({
+      seriesName,
+      titles: listDirs(join(BOOKS_ROOT, authorName, seriesName)),
+    })),
+  }));
+  /* All books in one go, in the order of the tree. */
+  const rows = await scanBooks(
+    tree.flatMap((a) =>
+      a.seriesDirs.flatMap((s) =>
+        s.titles.map((title): [string, string, string] => [a.authorName, s.seriesName, title]),
+      ),
+    ),
+  );
+  for (const { authorName, seriesDirs } of tree) {
     const seriesList: LibrarySeries[] = [];
-    for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
-      const books: LibraryBook[] = [];
-      for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
-        const book = await scanBook(authorName, seriesName, titleName);
-        if (book) books.push(book);
-      }
+    for (const { seriesName, titles } of seriesDirs) {
+      const books = rows.splice(0, titles.length).filter((b) => b !== null);
       if (books.length) {
         books.sort(
           (a, b) =>
@@ -1045,14 +1083,20 @@ export async function findBookByBookId(bookId: string): Promise<{
   return findBookBy((state) => state.bookId === bookId);
 }
 
-/** Locate the folder of a book with no PARSEABLE state - `unreadable` (state files
-    exist, none parse) or `not_analysed` (a manuscript, no state) - by its bookId.
-    Such a row's id is derived from its folder path, not from state, so
-    `findBookByBookId` (which matches parseable state) can never find it. Walks
+const folderName = (author: string, series: string, title: string): string =>
+  `${author}/${series}/${title}`;
+
+/** #7017 — every folder whose library row has `bookId` because the id was made from
+    the folder path (`LibraryBook.idFromFolder`): an unreadable state, no state, or
+    (`readable`) a state that names no bookId. Read-only. Walks
     the SAME real directory listing the scan does and only compares the derived id
-    with the caller's, so the caller's string never becomes a path segment. */
-export async function findStatelessBookDirByBookId(bookId: string): Promise<string | null> {
+    with the caller's, so the caller's string never becomes a path segment.
+    `folder` is the row's `LibraryBook.folder`. */
+export async function findDirsByFolderId(
+  bookId: string,
+): Promise<Array<{ dir: string; folder: string; readable: boolean }>> {
   ensureWorkspace();
+  const out: Array<{ dir: string; folder: string; readable: boolean }> = [];
   for (const authorName of listDirs(BOOKS_ROOT)) {
     for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
@@ -1060,14 +1104,28 @@ export async function findStatelessBookDirByBookId(bookId: string): Promise<stri
         /* scanBook inspects the SANITISED folder (bookDirByDisplay); judge and
            remove the same one, so skip a listed name that sanitises to another
            folder (`Vol..1` -> `Vol_1`, #3625 delta review 3). */
-        const listed = join(BOOKS_ROOT, authorName, seriesName, titleName);
-        if (bookDirByDisplay(authorName, seriesName, titleName) !== listed) continue;
-        const book = await scanBook(authorName, seriesName, titleName);
-        if (book?.status === 'unreadable' || book?.status === 'not_analysed') return listed;
+        const dir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+        if (bookDirByDisplay(authorName, seriesName, titleName) !== dir) continue;
+        const stateJson = stateJsonPath(dir);
+        /* Same "is it a book, and does its state parse" as scanBook. */
+        const hasState = existsSync(stateJson) || existsSync(`${stateJson}.bak.1`);
+        if (!hasState && !findManuscriptFile(dir)) continue;
+        const state = hasState ? await readStateJsonWithRecovery(stateJson).catch(() => null) : null;
+        if (state?.bookId == null) {
+          out.push({ dir, folder: folderName(authorName, seriesName, titleName), readable: state !== null });
+        }
       }
     }
   }
-  return null;
+  return out;
+}
+
+/** Locate the folder of a book with no PARSEABLE state - `unreadable` (state files
+    exist, none parse) or `not_analysed` (a manuscript, no state) - by its bookId.
+    Such a row's id is derived from its folder path, not from state, so
+    `findBookByBookId` (which matches parseable state) can never find it. */
+export async function findStatelessBookDirByBookId(bookId: string): Promise<string | null> {
+  return (await findDirsByFolderId(bookId)).find((d) => !d.readable)?.dir ?? null;
 }
 
 /** Locate a book by its manuscriptId — used to re-hydrate the in-memory

@@ -165,7 +165,7 @@ const G1_ALLOWED = new Map<string, { writes: number; why: string }>([
     'workspace/restructure-edits-journal.ts',
     {
       writes: 2,
-      why: 'writes the restructure edits journal (restructureEditsJournalPath) and the replayed manuscript-edits.json — never state.json; its one stateJsonPath( use (replay) is the withStateJsonLock key, and state.json is only read (readBookStateOrThrow), never written.',
+      why: 'writes the restructure edits journal (restructureEditsJournalPath) and the replayed manuscript-edits.json — never state.json; its stateJsonPath( uses are the withStateJsonLock key and reads (an existence look, the refusal sentence); state.json is only read, never written.',
     },
   ],
   [
@@ -271,7 +271,11 @@ function countRawStateWrites(
    joining move-relist.ts with 1 -- the same read, not a write site. #5552 then added a
    second `stateJsonPath` site in move-relist.ts (the duplicate-bookId holder count:
    a lock-free, write-free recovering read). #6714 then joined routes/exports-portable.ts
-   with 1 -- the backup's second look at state.json, a read. Asserted BOTH
+   with 1 -- the backup's second look at state.json, a read. #7017 then took scan.ts
+   3 -> 4: findDirsByFolderId reads the state itself, not through scanBook. #6735 then
+   joined tts/resolve-voice-for-copy.ts with 1 (does a stateless book's state file exist)
+   and took routes/voices.ts 4 -> 5 (overrideOrigin asks whether a book with no
+   cast was confirmed) -- reads, no write site. Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
 const G3_STATE_SITES: Record<string, number> = {
   'audio/render-integrity/aggregate.ts': 1,
@@ -284,8 +288,9 @@ const G3_STATE_SITES: Record<string, number> = {
   'routes/import.ts': 2,
   'routes/library-sync-manifest.ts': 1,
   'routes/samples.ts': 3,
-  'routes/voices.ts': 4,
+  'routes/voices.ts': 5,
   'store/attribution-health-io.ts': 2,
+  'tts/resolve-voice-for-copy.ts': 1,
   'workspace/active-analyses.ts': 1,
   /* 6th (#4320): replayBeforeRestore reads the current state through
      readStateJsonWithRecovery (the state-migrate.ts seam) to name the chapters
@@ -297,9 +302,11 @@ const G3_STATE_SITES: Record<string, number> = {
   'workspace/fsck-orphan-audio.ts': 1,
   'workspace/library-cast-scan.ts': 1,
   'workspace/move-relist.ts': 2,
-  'workspace/restructure-edits-journal.ts': 1,
+  /* 2nd and 3rd (#6856): the replay's is-it-really-gone look and the kept
+     journal's refusal sentence -- reads, not write sites. */
+  'workspace/restructure-edits-journal.ts': 3,
   'workspace/revisions-store.ts': 1,
-  'workspace/scan.ts': 3,
+  'workspace/scan.ts': 4,
   'workspace/series-cast-scan.ts': 2,
   /* #4948 — 2: the Assign picker's strict series walk reads each book's state.json. A read. */
   'workspace/series-full-cast-scan.ts': 2,

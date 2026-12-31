@@ -349,6 +349,32 @@ describe('dedupePriorCastByName', () => {
   });
 });
 
+describe('dedupePriorCastByName — male and female under one name (#6853)', () => {
+  const voice = (name: string) => ({ voiceState: 'tuned', overrideTtsVoices: { qwen: { name } } });
+  const row = (id: string, gender: string, over: Record<string, unknown> = {}): C => ({
+    id,
+    name: 'Pell Arden',
+    gender,
+    ...over,
+  });
+  const cases: Array<[string, C[]]> = [
+    ['both unvoiced', [row('pell-m', 'male'), row('pell-f', 'female')]],
+    ['both voiced', [row('pell-m', 'male', voice('mv')), row('pell-f', 'female', voice('fv'))]],
+    ['a neutral beside them', [row('pell-n', 'neutral'), row('pell-m', 'male'), row('pell-f', 'female')]],
+  ];
+  it.each(cases)('%s: nothing is collapsed or retired', (_label, prior) => {
+    const r = dedupePriorCastByName(prior, undefined);
+    expect(r.cast).toEqual(prior);
+    expect(r.dropped).toEqual([]);
+    expect(r.retirements).toEqual([]);
+  });
+
+  it('neutral and one known gender still collapse', () => {
+    const r = dedupePriorCastByName([row('pell-n', 'neutral'), row('pell-m', 'male')], undefined);
+    expect(r.cast).toHaveLength(1);
+  });
+});
+
 describe('dedupePriorCastByName — suggestions, dismissals and the run ledger (#4031 A11)', () => {
   const pair = (): C[] => [
     { id: 'anton', name: 'Антон', voiceState: 'tuned', voiceUuid: 'U1', lines: 40 },

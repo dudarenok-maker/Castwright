@@ -35,6 +35,7 @@ import type {
   PutStateRequest,
   PutStateResponse,
   SliceRevision,
+  MergeRevisions,
   StateSlice,
   WorkspaceChangeLogResponse,
   UserSettings,
@@ -339,6 +340,10 @@ export interface AnalyseOpts {
       "Accept smaller roster" button; clicking re-fires the request
       with this flag set, which bypasses the gate for that attempt. */
   allowStage1Shrink?: boolean;
+  /** #6868 — the user's "Analyse without the saved voices" after `saved-voices-damaged`.
+      Only the click that asks for it sends it, on one request: never an automatic
+      retry, a reconnect or a resume. */
+  analyseWithoutSavedVoices?: boolean;
   /** Subset route only (#3774): what is starting the run. The server keeps it on the
       job and reports it on `GET /analysis/state`, so a client that rebuilds its
       snapshot keeps the include-origin block. Absent = a re-analyse. */
@@ -355,6 +360,8 @@ export interface MergeCharactersArgs {
 }
 export interface MergeCharactersResponse {
   characters: Character[];
+  /** #6911 — absent from the mock, which keeps no revisions. */
+  mergeRevisions?: MergeRevisions;
 }
 /* Tier-2b diminutive merge-suggestions (Task 12). Sourced from api-types.ts. */
 export type MergeSuggestion = ApiComponents['schemas']['MergeSuggestion'];
@@ -632,6 +639,8 @@ export interface PromoteQwenVoiceArgs {
   previewVoiceId: string;
   sampleVoiceId: string;
   modelKey: TtsModelKey;
+  /** #6886 — the My voices id of the clone the page shows on the row, which the voice replaces. */
+  replacesClone?: string;
 }
 export interface PromoteQwenVoiceResponse {
   /** The committed (stable) voiceId. */
@@ -1788,6 +1797,26 @@ export function mockAnalyseManuscript(
   return promise;
 }
 
+/* e2e seam (#6868): with `window.__castwrightMockDamagedVoices = []` the book's saved voices are
+   damaged. A run without the user's choice then ends as the server's does; one with it repairs the
+   book (the server keeps the file aside), and every start records the flag it was sent. */
+function mockRefuseDamagedVoices(opts: AnalyseOpts): void {
+  const seam = globalThis as unknown as { __castwrightMockDamagedVoices?: unknown[] };
+  const starts = seam.__castwrightMockDamagedVoices;
+  if (!starts) return;
+  const allowed = starts.includes(true);
+  starts.push(opts.analyseWithoutSavedVoices);
+  if (allowed || opts.analyseWithoutSavedVoices === true) return;
+  throw new AnalysisError(
+    "This book's saved voices are damaged, so the analysis stopped and left the damaged file as it was.",
+    'saved-voices-damaged',
+    undefined,
+    undefined,
+    undefined,
+    'If you have a full backup (.zip) of this book, choose "Import portable bundle" in the library: the book comes back beside this one, with the voices in the backup. Or choose "Analyse without the saved voices" on the analysis screen: the characters then get new voices, and the damaged file is kept.',
+  );
+}
+
 async function runMockAnalysis(
   manuscriptId: string,
   subs: Set<AnalyseOpts>,
@@ -1810,6 +1839,7 @@ async function runMockAnalysis(
     // Freeze on the analysing screen: never resolve, never advance.
     return new Promise<never>(() => {});
   }
+  for (const o of subs) mockRefuseDamagedVoices(o);
   const res = ANALYSIS_NORTHERN_STAR;
   let heartbeatEmitted = false;
   /* Roster frames: Phase 0 grows the cast in thirds (a third at 40% progress, two
@@ -2526,10 +2556,15 @@ async function realSetVoiceOverride(
     const refused = (await res.json()) as VoiceOverrideRefusedError;
     throw new VoiceOverrideRefused(refused);
   }
-  if (!res.ok)
-    throw new Error(
-      `Voice override update failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+  if (!res.ok) {
+    const text = (await res.text()) || res.statusText;
+    /* #6891 — the caller tells this one apart: nothing was written, for this book either. */
+    if (res.status === 404 && text.includes('"voice_deleted"'))
+      throw Object.assign(new Error((JSON.parse(text) as { error: string }).error), {
+        code: 'voice_deleted',
+      });
+    throw new Error(`Voice override update failed (${res.status}): ${text}`);
+  }
   return res.status === 204 ? {} : ((await res.json()) as SetVoiceOverrideResponse);
 }
 
@@ -2677,14 +2712,14 @@ async function realDesignQwenVoice(
 async function realPromoteQwenVoice(
   bookId: string,
   characterId: string,
-  { previewVoiceId, sampleVoiceId, modelKey }: PromoteQwenVoiceArgs,
+  { previewVoiceId, sampleVoiceId, modelKey, replacesClone }: PromoteQwenVoiceArgs,
 ): Promise<PromoteQwenVoiceResponse> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/promote-voice`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ previewVoiceId, sampleVoiceId, modelKey }),
+      body: JSON.stringify({ previewVoiceId, sampleVoiceId, modelKey, replacesClone }),
     },
   );
   if (!res.ok) {
@@ -3721,17 +3756,21 @@ async function realAnalyseManuscript(
     phase1Model,
     fresh,
     allowStage1Shrink,
+    analyseWithoutSavedVoices,
   } = opts;
   const hasBody =
     model !== undefined ||
     phase0Model !== undefined ||
     phase1Model !== undefined ||
     fresh !== undefined ||
-    allowStage1Shrink !== undefined;
+    allowStage1Shrink !== undefined ||
+    analyseWithoutSavedVoices !== undefined;
   const res = await fetch(`/api/manuscripts/${encodeURIComponent(manuscriptId)}/analysis`, {
     method: 'POST',
     headers: hasBody ? { 'Content-Type': 'application/json' } : undefined,
-    body: hasBody ? JSON.stringify({ model, phase0Model, phase1Model, fresh, allowStage1Shrink }) : undefined,
+    body: hasBody
+      ? JSON.stringify({ model, phase0Model, phase1Model, fresh, allowStage1Shrink, analyseWithoutSavedVoices })
+      : undefined,
     signal,
   });
   if (!res.ok) {
@@ -4948,6 +4987,10 @@ async function mockMergeCharacters({
      mocked environment can wire the call without crashing. Real merging is
      only meaningful against the workspace backend. */
   await wait(60);
+  /* #6866 — an e2e spec holds the request open with `window.__mockMergeHold`, mirroring the
+     `window.__mockQaReportOverride` idiom. */
+  if (typeof window !== 'undefined')
+    await (window as unknown as { __mockMergeHold?: Promise<void> }).__mockMergeHold;
   void sourceId;
   void targetId;
   return { characters: [] };
@@ -4978,6 +5021,7 @@ async function mockListMergeSuggestions(_bookId: string): Promise<MergeSuggestio
    here only because the mock has no cast to return. */
 export interface AcceptMergeSuggestionResponse {
   characters?: Character[];
+  mergeRevisions?: MergeRevisions;
 }
 
 async function realAcceptMergeSuggestion(
@@ -6118,8 +6162,12 @@ export interface ReparseBookResponse {
     excluded: boolean;
   }>;
 }
+/* `idFromFolder=0` on a re-parse and a replace: the library offers them only on a row whose
+   id is its own, and without it the server refuses when a damaged row has the same id (#7017). */
 async function realReparseBook(bookId: string): Promise<ReparseBookResponse> {
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/reparse`, { method: 'POST' });
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/reparse?idFromFolder=0`, {
+    method: 'POST',
+  });
   if (!res.ok) {
     let detail = '';
     try {
@@ -6135,7 +6183,7 @@ async function realReparseBook(bookId: string): Promise<ReparseBookResponse> {
 async function realReplaceManuscript(bookId: string, file: File): Promise<ReparseBookResponse> {
   const form = new FormData();
   form.append('file', file);
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/replace-manuscript`, {
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/replace-manuscript?idFromFolder=0`, {
     method: 'POST',
     body: form,
   });
@@ -6151,8 +6199,13 @@ async function realReplaceManuscript(bookId: string, file: File): Promise<Repars
   return res.json();
 }
 
-async function realDeleteBook(bookId: string): Promise<void> {
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}`, { method: 'DELETE' });
+/** `idFromFolder` is the library row's own value: two rows can share a `bookId`,
+ *  and the server deletes only the kind named here (#7017). A row that does not
+ *  carry it sends nothing, and the server refuses if two books answer to the id. */
+async function realDeleteBook(bookId: string, idFromFolder?: boolean, folder?: string): Promise<void> {
+  let which = idFromFolder === undefined ? '' : `?idFromFolder=${idFromFolder ? '1' : '0'}`;
+  if (idFromFolder && folder !== undefined) which += `&folder=${encodeURIComponent(folder)}`;
+  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}${which}`, { method: 'DELETE' });
   if (!res.ok) {
     let detail = '';
     try {
@@ -6164,7 +6217,7 @@ async function realDeleteBook(bookId: string): Promise<void> {
   }
 }
 
-async function mockDeleteBook(_bookId: string): Promise<void> {
+async function mockDeleteBook(_bookId: string, _idFromFolder?: boolean, _folder?: string): Promise<void> {
   await wait(80);
 }
 
@@ -6699,6 +6752,7 @@ async function realRunAnalysisForChapters(
     onWarning,
     model,
     allowStage1Shrink,
+    analyseWithoutSavedVoices,
     origin,
   }: AnalyseOpts = {},
 ): Promise<AnalyseResponse> {
@@ -6707,7 +6761,7 @@ async function realRunAnalysisForChapters(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chapterIds, model, allowStage1Shrink, origin }),
+      body: JSON.stringify({ chapterIds, model, allowStage1Shrink, analyseWithoutSavedVoices, origin }),
       signal,
     },
   );
@@ -6864,9 +6918,10 @@ async function realRunAnalysisForChapters(
 async function mockRunAnalysisForChapters(
   _manuscriptId: string,
   _chapterIds: number[],
-  _opts: AnalyseOpts = {},
+  opts: AnalyseOpts = {},
 ): Promise<AnalyseResponse> {
   await wait(120);
+  mockRefuseDamagedVoices(opts);
   /* Mocks don't have a meaningful subset behaviour — return the canned
      analysis so callers can wire the call without crashing in dev. */
   return ANALYSIS_NORTHERN_STAR;

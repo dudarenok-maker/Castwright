@@ -752,7 +752,7 @@ Design rationale:
   error's own message use (#3711) —
   `git grep -cE 'requestFailureMessage(Fs)?\(' -- server/src ':!*.test.ts'` (summed, minus the 2 definitions in
   `workspace/file-lock.ts`) matches both and enumerates all
-  one hundred and seventy-nine call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×11,
+  one hundred and eighty-four call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×11,
   `chapters-restructure` ×6, `cast-design` ×10
   (the two could-not-start 500s, the job's three terminal `error` frames, and four per-item
   reasons: the design failure's, the cloned-voice gate's, the persona fallback's and the
@@ -760,9 +760,9 @@ Design rationale:
   curated too, and the sidecar-down scan reads that curated text, so neither an fs error nor a lock timeout can be taken for a sidecar restart),
   `voices` ×4, `library` ×4, `revision-ops` ×5 (its three whole-request
   catches, plus Accept's and Reject's failed record step, #4321), `export` ×5 (the start / cancel
-  handlers, plus the job's failure reason and its backstop, #4236), `qwen-voice` ×6,
-  `voice-style` ×4 (its per-item reason, #4236), `single-design` ×3, `cast-series-patch` ×2,
-  `voice-override-linked` ×2, `voice-sample` ×4, `sidecar-health` ×3, `clip` ×3, `worktrees`, `pairing` ×2, `ollama-health`, `analyzer-models`, `analyzer/endpoint-detect`, `devices`, `config` ×3 (the `/prompts/:id` endpoints; the `.env` sites answer fixed relative-name sentences directly, not through this seam, #4236), `script-review` ×5 (its three
+  handlers, plus the job's failure reason and its backstop, #4236), `qwen-voice` ×7,
+  `voice-style` ×4 (its per-item reason, #4236), `single-design` ×4, `cast-series-patch` ×2,
+  `voice-override-linked` ×4, `voice-sample` ×4, `send-file-abort` (the 500 for a held audio file, #6918), `sidecar-health` ×3, `clip` ×3, `worktrees`, `pairing` ×2, `ollama-health`, `analyzer-models`, `analyzer/endpoint-detect`, `devices`, `config` ×3 (the `/prompts/:id` endpoints; the `.env` sites answer fixed relative-name sentences directly, not through this seam, #4236), `script-review` ×5 (its three
   start-failure sites, plus, since #4236, two `chapter-failed` frames: the per-chapter
   failure and the save-findings failure, which composes with `itemFailureReason`),
   `analysis` ×2,

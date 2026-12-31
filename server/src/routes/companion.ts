@@ -6,7 +6,7 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
-import { isClientAbort } from './send-file-abort.js';
+import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import { readCompanionApkInfo, resolveCompanionApkPath } from '../companion/apk.js';
 
 export const companionRouter = Router();
@@ -36,7 +36,13 @@ companionRouter.get('/apk', (req: Request, res: Response) => {
         `[companion] sendFile failed for ${resolveCompanionApkPath()}${res.headersSent ? ' (after headers sent)' : ''}: ${err.message}`,
         { status: (err as { status?: number }).status ?? 500 },
       );
-      if (!res.headersSent) res.status(500).end();
+      answerSendFailure(
+        err,
+        res,
+        'error',
+        'Companion APK not available',
+        'Could not send the companion app file.',
+      );
     },
   );
 });
