@@ -3165,6 +3165,7 @@ export function Layout() {
                       buildVoiceTuneEvent({
                         character: updated,
                         hadConflict: meta.hadConflict,
+                        voiceStays: meta.voiceStays,
                       }),
                     ),
                   );

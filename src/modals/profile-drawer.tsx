@@ -124,9 +124,9 @@ interface Props {
       Qwen design sub-flow is unavailable. */
   bookId?: string;
   onClose: () => void;
-  /** Meta carries the conflict flag so the change-log dispatch in layout.tsx
-      knows whether the save reset the library match. */
-  onSave: (next: Character, meta: { hadConflict: boolean }) => void;
+  /** Meta is for the change-log entry in layout.tsx. `hadConflict`: a gender or age edit made
+      this Save remove the row's link. `voiceStays`: and she keeps the voice. */
+  onSave: (next: Character, meta: { hadConflict: boolean; voiceStays?: boolean }) => void;
   onLock: (character: Character) => void;
   onShowMatchDetail?: (id: string) => void;
   onRegenerateCharacter?: (id: string) => void;
@@ -992,10 +992,11 @@ export function ProfileDrawer({
   const cardTtsVoice = resolveTtsVoiceForCharacter(editedCharacter, effectiveEngine);
 
   /* Conflict detection: a matched library voice carries its own gender +
-     age attributes. When the user's edits disagree, keeping the match
-     would produce "UI says female teen, audio sounds male adult".
-     Saving in this state automatically clears the library voiceId so the
-     engine re-picks an appropriate prebuilt voice for the new identity.
+     age attributes. When the user's edits disagree and the row follows that
+     voice, saving removes the link (plan 317, decision 17): the server keeps
+     the voice on the row, except a clone (not passed on) and an automatic
+     voice (none is stored). No prebuilt voice is picked for a stored one. A
+     row with no link and no borrowed id has nothing to remove.
 
      Gender: hard binary; a Female edit on a Male voice has no recovery
        short of swapping voices.
@@ -1016,6 +1017,33 @@ export function ProfileDrawer({
     editedGender !== voiceGender;
   const hasAgeConflict = !!voice && !!voiceAge && !!editedAge && editedAge !== voiceAge;
   const hasConflict = hasGenderConflict || hasAgeConflict;
+  /* A marked id (#6283) is not a borrowed one: the server leaves it on the row. */
+  const removesLink =
+    hasConflict &&
+    (!!character.matchedFrom || (borrowsLink && character.ownVoiceId !== character.voiceId));
+  /* What she plays, for the sentence: a clone that came through the link is not passed on, and
+     with no stored voice an automatic one plays. */
+  const playedSlot =
+    effectiveEngine === 'qwen' && designedVoiceId
+      ? (character.overrideTtsVoices?.qwen ??
+        ownCardVoice?.overrideTtsVoices?.qwen ?? {
+          name: designedVoiceId,
+          provenance: undefined,
+          libraryUuid: undefined,
+        })
+      : (character.overrideTtsVoices?.[effectiveEngine === 'qwen' ? 'kokoro' : effectiveEngine] ??
+        ownCardVoice?.overrideTtsVoices?.[effectiveEngine]);
+  const playedEntry = playedSlot?.libraryUuid
+    ? myVoices.find((e) => e.voiceUuid === playedSlot.libraryUuid)
+    : undefined;
+  const losesClone =
+    (!character.overrideTtsVoices?.[effectiveEngine] ||
+      !!character.borrowedVoice?.overrideTtsVoices?.[effectiveEngine]) &&
+    (playedSlot?.provenance === 'cloned' ||
+      playedEntry?.provenance === 'cloned' ||
+      !!playedEntry?.consent ||
+      !!(playedEntry as { clonedFrom?: unknown } | undefined)?.clonedFrom);
+  const voiceStays = removesLink && !!playedSlot && !losesClone;
 
   async function playSample() {
     if (isPlayingThis) {
@@ -1854,8 +1882,11 @@ export function ProfileDrawer({
               />
             )}
 
-            {hasConflict && (
-              <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-900">
+            {removesLink && (
+              <div
+                data-testid="voice-identity-mismatch"
+                className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-900"
+              >
                 <p className="font-semibold">⚠ Library voice / identity mismatch</p>
                 <p className="mt-1 leading-relaxed">
                   <span className="font-semibold">{voice?.character}</span> is{' '}
@@ -1872,9 +1903,12 @@ export function ProfileDrawer({
                   ]
                     .filter(Boolean)
                     .join(' · ')}
-                  . Saving will clear the library match and re-synthesise from {character.name}'s
-                  attributes — the prebuilt voice picker will pick the right slot for the new
-                  identity.
+                  .{' '}
+                  {losesClone
+                    ? `Saving removes the link. A cloned voice is not passed on, so ${character.name} will need a new voice.`
+                    : voiceStays
+                      ? `Saving removes the link. ${character.name} keeps this voice until you choose another.`
+                      : 'Saving removes the link. The automatic voice then follows the new gender and age.'}
                 </p>
               </div>
             )}
@@ -2464,18 +2498,17 @@ export function ProfileDrawer({
                   ownCardVoice?.voiceUuid ??
                   singleDesign?.preview?.voiceUuid;
               }
-              /* Conflict reset: drop the library voiceId + matchedFrom so the
-                 cast view falls back to the engine's prebuilt-voice pick. The
-                 ttsVoice line in the drawer already previewed what that will
-                 sound like for the new identity. Fires on either a gender or
-                 an age-bucket mismatch.
+              /* Conflict reset: drop the voiceId + matchedFrom of a linked row, on a
+                 gender or an age-bucket mismatch. The cast save then stores the voice
+                 she had through the link on her row (plan 317, decision 17); no
+                 prebuilt voice is picked for it.
                  #6243 — a borrowed link goes the same way once the row has a
                  voice to save under its own id. */
               const dropsBorrowedLink =
                 borrowsLink && !!qwenVoiceId && !(openedWithSlot && !next.voiceUuid);
-              if (hasConflict || dropsBorrowedLink) next.voiceId = undefined;
+              if (removesLink || dropsBorrowedLink) next.voiceId = undefined;
               /* #6283 — a link to an earlier book stays; only the shared id goes. */
-              if (hasConflict || (dropsBorrowedLink && !character.matchedFrom?.bookId)) {
+              if (removesLink || (dropsBorrowedLink && !character.matchedFrom?.bookId)) {
                 next.matchedFrom = undefined;
                 next.matchFactors = undefined;
               }
@@ -2563,7 +2596,7 @@ export function ProfileDrawer({
                     );
                   });
               }
-              onSave(next, { hadConflict: hasConflict });
+              onSave(next, { hadConflict: removesLink, voiceStays });
             }}
           >
             Save changes

@@ -23,6 +23,7 @@ import { seedSameCardPersona } from '../test/seed-same-card-persona';
 import { useAppSelector } from '../store';
 import { _resetVoiceBeforeForTests } from './voice-before';
 import { ProfileDrawer, type PriorMergeCandidate } from './profile-drawer';
+import { persistenceMiddleware, flushBookPersistence } from '../store/persistence-middleware';
 import {
   playSampleWithAutoLoad,
   playBaseVoiceSampleWithAutoLoad,
@@ -83,6 +84,10 @@ const promoteQwenVoice = vi.fn(
       url: '/audio/voices/char-halloran-qwen3-tts-0.6b-mock.mp3',
     }),
 );
+/* #6391 — the cast save's answer. */
+const putBookState = vi.fn((_bookId: string, _body: unknown) =>
+  Promise.resolve<unknown>({ revision: {} }),
+);
 /* #4040 — the post-redesign variant refresh re-reads the book. */
 const getBookState = vi.fn((_bookId: string) => Promise.resolve(null as unknown));
 const discardQwenPreview = vi.fn((_bookId: string, _characterId: string, _args?: unknown) =>
@@ -129,6 +134,7 @@ vi.mock('../lib/api', () => ({
     promoteQwenVoice: (bookId: string, characterId: string, args?: unknown) =>
       promoteQwenVoice(bookId, characterId, args),
     getBookState: (bookId: string) => getBookState(bookId),
+    putBookState: (bookId: string, body: unknown) => putBookState(bookId, body),
     discardQwenPreview: (bookId: string, characterId: string, args?: unknown) =>
       discardQwenPreview(bookId, characterId, args),
   },
@@ -5493,5 +5499,161 @@ describe('ProfileDrawer - Save names the character and her earlier voice (#6609)
     const drawer = open({ ...linked, sharedVoiceId: 'bob', ...slot('u-bob') });
     expect(drawer.save().sharedVoiceId).toBe('bob');
     expect(setVoiceOverride).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProfileDrawer — an edit that does not fit a linked voice keeps the voice (#6391)', () => {
+  const maleCard = {
+    id: 'v_male',
+    character: 'Bob',
+    bookTitle: 'One',
+    bookId: 'b0',
+    attributes: ['Male'],
+    gradient: ['#3C194F', '#0F0E0D'],
+    usedIn: 1,
+    source: 'current',
+    ttsVoice: { provider: 'kokoro', name: 'am_adam', description: 'x' },
+  } as unknown as Voice;
+  const unlinked: Character = {
+    ...baseChar,
+    id: 'wren',
+    name: 'Wren',
+    gender: 'female',
+    ttsEngine: 'kokoro',
+    voiceId: 'v_male',
+  };
+  const linked: Character = {
+    ...unlinked,
+    matchedFrom: { bookId: 'b0', characterId: 'bob', bookTitle: 'One', confidence: 1 },
+  };
+  const kokoro = { kokoro: { name: 'am_adam' } };
+  const lentVoice: Character = {
+    ...linked,
+    overrideTtsVoices: kokoro,
+    borrowedVoice: { overrideTtsVoices: kokoro },
+  };
+  const clone = {
+    qwen: { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'cloned' as const },
+  };
+  const lentClone: Character = {
+    ...linked,
+    ttsEngine: 'qwen',
+    overrideTtsVoices: clone,
+    borrowedVoice: { overrideTtsVoices: clone },
+  };
+  const keeps = 'Saving removes the link. Wren keeps this voice until you choose another.';
+  const cloned =
+    'Saving removes the link. A cloned voice is not passed on, so Wren will need a new voice.';
+  const automatic =
+    'Saving removes the link. The automatic voice then follows the new gender and age.';
+
+  const open = (character: Character, onSave = vi.fn(), castRows?: Character[]) => ({
+    onSave,
+    ...renderDrawer(character, { voice: maleCard, onSave, castRows }),
+  });
+  const box = () => screen.queryByTestId('voice-identity-mismatch');
+  const save = () => fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+
+  it.each([
+    ['a lent voice', lentVoice, keeps],
+    ['a voice of her own', { ...linked, overrideTtsVoices: kokoro }, keeps],
+    ['a cloned voice through the link', lentClone, cloned],
+    ['a clone of her own', { ...lentClone, borrowedVoice: undefined }, keeps],
+    ['no stored voice', linked, automatic],
+  ])('says what a save does with %s', (_, character, sentence) => {
+    open(character);
+    expect(box()).toHaveTextContent(sentence);
+  });
+
+  it('counts a borrowed voice id as a link', () => {
+    const bob: Character = { ...baseChar, id: 'v_male', name: 'Bob' };
+    open({ ...unlinked, overrideTtsVoices: kokoro }, vi.fn(), [bob]);
+    expect(box()).toHaveTextContent(keeps);
+  });
+
+  it.each([
+    ['no link', unlinked],
+    ['a marked id of her own and no link', { ...unlinked, ownVoiceId: 'v_male' }],
+  ])('shows no box for a character with %s, and keeps her voiceId', (_, character) => {
+    const { onSave } = open(character);
+    expect(box()).toBeNull();
+    save();
+    expect((onSave.mock.calls[0][0] as Character).voiceId).toBe('v_male');
+    expect(onSave.mock.calls[0][1]).toEqual({ hadConflict: false, voiceStays: false });
+  });
+
+  it.each([
+    ['a lent voice', lentVoice, true],
+    ['a cloned voice', lentClone, false],
+    ['no stored voice', linked, false],
+  ])('saves a linked character with %s without matchedFrom or voiceId', (_, character, stays) => {
+    const { onSave } = open(character);
+    save();
+    const next = onSave.mock.calls[0][0] as Character;
+    expect(next.matchedFrom).toBeUndefined();
+    expect(next.voiceId).toBeUndefined();
+    expect(onSave.mock.calls[0][1]).toEqual({ hadConflict: true, voiceStays: stays });
+  });
+
+  it('after the save the store has the voice of the answer, and the drawer shows it', async () => {
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        voices: voicesSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        library: librarySlice.reducer,
+        voiceLibrary: voiceLibrarySlice.reducer,
+        analysis: analysisSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+        notifications: notificationsSlice.reducer,
+        account: accountSlice.reducer,
+      },
+      preloadedState: {
+        ui: {
+          ...uiSlice.getInitialState(),
+          stage: { kind: 'ready', bookId: 'book-1', view: 'cast' } as never,
+        },
+        loadedBook: loadedPair({ bookId: 'book-1' }),
+      },
+      middleware: (g) => g({ serializableCheck: false }).concat(persistenceMiddleware),
+    });
+    store.dispatch(castActions.hydrateCharacters([lentVoice]));
+    putBookState.mockResolvedValueOnce({
+      revision: {},
+      castVoices: [
+        {
+          id: 'wren',
+          voiceId: 'wren',
+          ttsEngine: 'kokoro',
+          overrideTtsVoices: { kokoro: { name: 'bm_george' } },
+        },
+      ],
+    });
+    function Drawer({ onSave }: { onSave: (next: Character) => void }) {
+      const row = useAppSelector((s) => s.cast.characters[0]);
+      return <ProfileDrawer character={row} voice={undefined} onClose={() => {}} onSave={onSave} onLock={() => {}} />;
+    }
+    const view = (key: string) => (
+      <Provider store={store}>
+        <Drawer
+          key={key}
+          onSave={(next) => store.dispatch(castActions.setCharacters([next]))}
+        />
+      </Provider>
+    );
+    const { rerender } = render(view('first'));
+    save();
+    await act(async () => {
+      await store.dispatch(flushBookPersistence('book-1') as never);
+    });
+    expect(store.getState().cast.characters[0]).toMatchObject({
+      voiceId: 'wren',
+      overrideTtsVoices: { kokoro: { name: 'bm_george' } },
+    });
+    /* The drawer opened again, as after a Save. */
+    rerender(view('second'));
+    expect(screen.getAllByText(/george/i).length).toBeGreaterThan(0);
   });
 });
