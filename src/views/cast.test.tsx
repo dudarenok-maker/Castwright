@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { act, render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, within, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { uiSlice } from '../store/ui-slice';
 import { castSlice } from '../store/cast-slice';
@@ -22,6 +22,7 @@ import { localWriter, noWriter } from '../test/persona-writers';
 import { voicesSlice } from '../store/voices-slice';
 import { notificationsSlice } from '../store/notifications-slice';
 import { CastView } from './cast';
+import { useKeyBinding } from '../lib/keybindings';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { api } from '../lib/api';
 import type { Character, Voice, TtsModelKey, Sentence, DriftEvent, TtsEngine } from '../lib/types';
@@ -4965,6 +4966,7 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     voice: Voice = card(),
     modelKey: TtsModelKey = 'qwen3-tts-0.6b',
     target: Character = marrow,
+    onOpenProfile: (id: string | null) => void = () => {},
   ) {
     const store = configureStore({
       reducer: {
@@ -4998,7 +5000,7 @@ describe('CastView — Assign copies the voice (#6243)', () => {
           setCharacters={setCharacters}
           library={[voice]}
           title="The Northern Star"
-          onOpenProfile={() => {}}
+          onOpenProfile={onOpenProfile}
           onShowMatchDetail={() => {}}
           driftEvents={[]}
           onShowDrift={() => {}}
@@ -5083,6 +5085,57 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep current voice' }));
     expect(screen.queryByRole('dialog', { name: /^Replace/ })).toBeNull();
     expect(api.copyVoice).toHaveBeenCalledTimes(1);
+  });
+
+  /* #6860 — the same assign, started from the character's name button (wide table). */
+  async function nameAssign(user: ReturnType<typeof userEvent.setup>) {
+    vi.mocked(api.copyVoice).mockRejectedValueOnce(
+      Object.assign(new Error('exists'), { code: 'voice_exists' }),
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: /^Assign Eliza Gray to a character$/ })[0]);
+    const name = within(rowFor('Mr. Marrow')).getByRole('button', {
+      name: 'Assign Eliza Gray to Mr. Marrow',
+    });
+    name.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog', { name: /^Replace/ });
+    return name;
+  }
+
+  it('a second Enter on the name does not open the profile over the replace question', async () => {
+    const onOpenProfile = vi.fn();
+    const user = userEvent.setup();
+    renderAssign(card(), 'qwen3-tts-0.6b', marrow, onOpenProfile);
+    const name = await nameAssign(user);
+    expect(name).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onOpenProfile).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Keep current voice' }));
+    name.focus();
+    await user.keyboard('{Enter}');
+    expect(onOpenProfile).toHaveBeenCalledWith('marrow');
+  });
+
+  it('Replace voice puts the focus back on the name', async () => {
+    const user = userEvent.setup();
+    renderAssign();
+    const name = await nameAssign(user);
+    await user.click(screen.getByRole('button', { name: 'Replace voice' }));
+    expect(name).toHaveFocus();
+  });
+
+  it('a drop after an assign from the name leaves the focus alone', async () => {
+    const user = userEvent.setup();
+    renderAssign();
+    const name = await nameAssign(user);
+    await user.click(screen.getByRole('button', { name: 'Keep current voice' }));
+    name.blur();
+    vi.mocked(api.copyVoice).mockRejectedValueOnce(
+      Object.assign(new Error('exists'), { code: 'voice_exists' }),
+    );
+    await dragAssign();
+    await user.click(screen.getByRole('button', { name: 'Keep current voice' }));
+    expect(name).not.toHaveFocus();
   });
 
   it('the replace question is dropped once the page shows another book', async () => {
@@ -5566,6 +5619,28 @@ describe('CastView keyboard open and assign', () => {
     expect(screen.queryByTestId('tap-assign-banner')).toBeNull();
     expect(name).toHaveFocus();
     expect(name).not.toHaveAttribute('aria-label');
+  });
+
+  it.each(lists)('%s: Space on the name opens, not the play/pause shortcut', async (_, inTable) => {
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    const { onOpenProfile, user } = renderKeyboard();
+    buttonIn(inTable, 'Mr. Marrow').focus();
+    await user.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(lists)('%s: Space on the name assigns the waiting voice', async (_, inTable) => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    const { user } = renderKeyboard();
+    startAssign();
+    buttonIn(inTable, 'Assign Narrator to Mr. Marrow').focus();
+    await user.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
   });
 
   it.each(lists)('%s: the drift badge is a button that only shows drift', async (_, inTable) => {

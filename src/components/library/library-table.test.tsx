@@ -8,7 +8,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useKeyBinding } from '../../lib/keybindings';
 import { librarySlice } from '../../store/library-slice';
 import { accountSlice } from '../../store/account-slice';
 import { LibraryTable } from './library-table';
@@ -538,5 +540,16 @@ describe('LibraryTable — the title is a button (#6860)', () => {
     renderTable({ authors });
     expect(screen.getByRole('button', { name: 'Alpha One' })).toHaveTextContent(/^Alpha One$/);
     expect(screen.getByText('#1').closest('button')).toBeNull();
+  });
+
+  it('keeps Space from the global play/pause shortcut', async () => {
+    const playPause = vi.fn();
+    const onOpenBook = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    renderTable({ authors, onOpenBook });
+    screen.getByRole('button', { name: 'Alpha One' }).focus();
+    await userEvent.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
   });
 });

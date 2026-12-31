@@ -347,8 +347,8 @@ describe('LibraryView character-card click', () => {
     const onOpenCharacter = vi.fn<(v: Voice) => void>();
     renderView(library, onOpenCharacter);
     /* Both `Marlow` and the bookTitle `Book Two` render the same text node
-       in different contexts; the character card is the draggable group, so
-       scope the lookup that way. */
+       in different contexts; scope the lookup to the character card (not
+       draggable on this page). */
     const card = screen.getByText('Marlow').closest('div.group')!;
     expect(card).not.toBeNull();
     fireEvent.click(card);

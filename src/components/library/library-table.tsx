@@ -37,6 +37,7 @@ import { CoverPicker } from '../../modals/cover-picker';
 import { LibraryLanguageAffordance } from './library-language-affordance';
 import { computeCoverStyle } from '../../lib/cover-framing';
 import { safeImageSrc } from '../../lib/safe-url';
+import { keepSpaceForButton } from '../../lib/keybindings';
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
 import { STATUS_UI } from './library-status-ui';
 import { EmptyLibrary, LibrarySkeleton, NoFilterMatch } from './library-empty-states';
@@ -298,6 +299,7 @@ function BookRow({
   const titleButton = (
     <button
       type="button"
+      onKeyDown={keepSpaceForButton}
       onClick={(e) => {
         e.stopPropagation();
         onOpen();

@@ -46,6 +46,15 @@ export function normalizeKeyEvent(e: KeyboardEvent): string | null {
   return null;
 }
 
+/** `onKeyDown` for a button that must get Space itself: the keydown stops here, so a global
+    Space shortcut cannot cancel the button's click (#6860; other buttons: #7005). */
+export function keepSpaceForButton(e: {
+  nativeEvent: KeyboardEvent;
+  stopPropagation: () => void;
+}): void {
+  if (normalizeKeyEvent(e.nativeEvent) === 'Space') e.stopPropagation();
+}
+
 /** Human label for a normalised token, for the rebind UI. */
 export function formatKeyLabel(key: string): string {
   if (key === 'Space') return 'Space';

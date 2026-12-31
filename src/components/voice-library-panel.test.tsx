@@ -4,13 +4,14 @@
    for that character. Pre-fix the panel was drag-only. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render as rtlRender, fireEvent, screen, within, waitFor } from '@testing-library/react';
+import { render as rtlRender, renderHook, fireEvent, screen, within, waitFor } from '@testing-library/react';
 import type { RenderOptions } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { voiceLibrarySlice, type VoiceLibraryEntry, type VoiceLibraryState } from '../store/voice-library-slice';
 import { castSlice, castActions } from '../store/cast-slice';
+import { useKeyBinding } from '../lib/keybindings';
 import { VoiceCard, VoiceLibraryPanel } from './voice-library-panel';
 import type { CastVoice, Character, Voice } from '../lib/types';
 import { heldBook } from '../store/loaded-book-slice.test-helpers';
@@ -228,9 +229,8 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
 
   it('falls back to drag-only behaviour when no callbacks are supplied (Library view path)', () => {
     /* The Voices/Library view reuses VoiceCard without the Cast-view
-       handlers. Without callbacks, the card must not present itself as
-       a button — otherwise screen readers announce a non-interactive
-       affordance. */
+       handlers. Without callbacks, the name must not be a button —
+       otherwise screen readers announce a non-interactive affordance. */
     render(
       <VoiceLibraryPanel
         library={[makeVoice('v_marlow', 'Marlow')]}
@@ -238,8 +238,8 @@ describe('VoiceLibraryPanel — Cast-view interactions', () => {
         setDraggingVoiceId={vi.fn()}
       />,
     );
-    const card = screen.getByText('Marlow').closest('div.group')!;
-    expect(card.getAttribute('role')).toBeNull();
+    expect(screen.getByText('Marlow')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Marlow' })).toBeNull();
   });
 
   it('fires onSelect(voice) when the card is clicked even without a matching character (Voices view path)', async () => {
@@ -1229,6 +1229,16 @@ describe('VoiceCard — the name is the button (#6860)', () => {
     );
     return { onSelect, ...view };
   }
+
+  it('keeps Space from the global play/pause shortcut', async () => {
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    const { onSelect } = setup();
+    screen.getByRole('button', { name: 'Marlow' }).focus();
+    await userEvent.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
 
   it.each([
     ['Enter', '{Enter}'],

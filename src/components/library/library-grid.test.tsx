@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useKeyBinding } from '../../lib/keybindings';
 import { librarySlice } from '../../store/library-slice';
 import { accountSlice } from '../../store/account-slice';
 import { LibraryGrid } from './library-grid';
@@ -237,6 +239,17 @@ describe('LibraryGrid — the title is a button (#6860)', () => {
     const onOpenBook = vi.fn();
     renderGrid(authorsWith(undefined), { onOpenBook });
     fireEvent.click(screen.getByText('Chapters'));
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Space from the global play/pause shortcut', async () => {
+    const playPause = vi.fn();
+    const onOpenBook = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    renderGrid(authorsWith(undefined), { onOpenBook });
+    screen.getByRole('button', { name: 'One' }).focus();
+    await userEvent.keyboard(' ');
+    expect(playPause).not.toHaveBeenCalled();
     expect(onOpenBook).toHaveBeenCalledTimes(1);
   });
 });

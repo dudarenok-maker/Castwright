@@ -33,6 +33,7 @@ import { CoverPicker } from '../../modals/cover-picker';
 import { LibraryLanguageAffordance } from './library-language-affordance';
 import { type CoverFraming, computeCoverStyle } from '../../lib/cover-framing';
 import { safeImageSrc } from '../../lib/safe-url';
+import { keepSpaceForButton } from '../../lib/keybindings';
 import { useAppSelector } from '../../store';
 import { selectPausedSnapshotForBook } from '../../store/library-slice';
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
@@ -348,6 +349,7 @@ function BookCard({
           {/* The keyboard way into the book. No 44 px size: the whole card is the touch target. */}
           <button
             type="button"
+            onKeyDown={keepSpaceForButton}
             onClick={(e) => {
               e.stopPropagation();
               onOpen();

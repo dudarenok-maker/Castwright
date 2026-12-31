@@ -109,7 +109,9 @@ for (const size of [
   test(`Tab and Enter open a character's profile (${size.label})`, async ({ page }) => {
     await page.setViewportSize(size);
     await openCast(page);
-    await pressOn(page, page.getByRole('button', { name: 'Marcus the Cook', exact: true }));
+    /* His voice card's name is a button with the same name: scope to the cast list. */
+    const list = page.getByTestId(size.label === 'desktop' ? 'cast-row-marcus' : 'cast-cards');
+    await pressOn(page, list.getByRole('button', { name: 'Marcus the Cook', exact: true }));
     await expect(page.getByText(/Model voice/i).first()).toBeVisible({ timeout: 5_000 });
   });
 }
@@ -147,7 +149,62 @@ test('closing the replace-voice question puts the focus back on the name', async
   const keep = page.getByRole('button', { name: 'Keep current voice' });
   await pressOn(page, keep);
   await expect(keep).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Marcus the Cook', exact: true })).toBeFocused();
+  await expect(row.getByRole('button', { name: 'Marcus the Cook', exact: true })).toBeFocused();
+});
+
+/* With a chapter in the player, Space is the window's play/pause shortcut. No mock book has both
+   chapters and a full cast, so the chapter goes in through the store. */
+async function loadPlayer(page: Page) {
+  await page.evaluate(() => {
+    const { dispatch } = (window as unknown as { __store__: { dispatch: (a: unknown) => void } })
+      .__store__;
+    const chapter = { id: 1, title: 'One', duration: '01:00', state: 'done', characters: {} };
+    dispatch({ type: 'chapters/setChapters', payload: [chapter] });
+    dispatch({ type: 'ui/setCurrentTrack', payload: 1 });
+  });
+  await expect(page.getByRole('button', { name: 'Close player' })).toBeVisible();
+}
+
+for (const target of ['cast name', 'voice card name']) {
+  test(`Space on a ${target} opens the profile while a chapter is in the player`, async ({
+    page,
+  }) => {
+    test.slow(); // many Tab presses
+    await openCast(page);
+    await pressOn(page, page.getByRole('button', { name: 'This book', exact: true }));
+    await loadPlayer(page);
+    const scope =
+      target === 'cast name' ? page.getByTestId('cast-row-marcus') : page.locator('aside');
+    const name = scope.getByRole('button', {
+      name: target === 'cast name' ? 'Marcus the Cook' : 'Eliza Gray',
+      exact: true,
+    });
+    await tabTo(page, name);
+    await page.keyboard.press('Space');
+    const who = target === 'cast name' ? 'Marcus the Cook' : 'Eliza Gray';
+    await expect(page.getByRole('dialog', { name: `${who} profile` })).toBeVisible();
+  });
+}
+
+test('Space on a cast name assigns the waiting voice while a chapter is in the player', async ({
+  page,
+}) => {
+  test.slow(); // many Tab presses
+  await openCast(page);
+  await pressOn(page, page.getByRole('button', { name: 'This book', exact: true }));
+  await loadPlayer(page);
+  await pressOn(
+    page,
+    page.getByRole('button', { name: 'Assign Eliza Gray to a character', exact: true }),
+  );
+  await tabTo(
+    page,
+    page.getByRole('button', { name: 'Assign Eliza Gray to Marcus the Cook', exact: true }),
+    'Shift+Tab',
+  );
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('tap-assign-banner')).toBeHidden();
+  await expect(page.getByTestId('cast-row-marcus')).toContainText('Kore');
 });
 
 test('Tab and Enter open a voice on the Voices page', async ({ page }) => {

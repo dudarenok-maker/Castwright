@@ -88,6 +88,7 @@ import { QwenStatusNotice } from '../components/qwen-status-notice';
 import { DesignScopePicker } from '../components/design-scope-picker';
 import { MergeSuggestionCard } from '../components/merge-suggestion-card';
 import { api } from '../lib/api';
+import { keepSpaceForButton } from '../lib/keybindings';
 import type { MergeSuggestion } from '../lib/api';
 import type { CastDesignScope } from '../store/cast-design-slice';
 import { buildVariantTasks, variantWorkCounts } from '../lib/variant-tasks';
@@ -1436,11 +1437,17 @@ export function CastView({
     setAssigningVoice(null);
   }
 
+  const replaceOpen = replaceAsk !== null && replaceAsk.bookId === bookId;
+
   /* One choice for the row and the name button. `opener` is the button that asked, so the
      replace dialog can give it the focus back; a row click has none. */
   const assignOpener = useRef<HTMLButtonElement | null>(null);
   function assignOrOpen(charId: string, opener: HTMLButtonElement | null = null) {
-    if (!assigningVoice) return onOpenProfile(charId);
+    if (!assigningVoice) {
+      /* The replace question keeps no focus: a second Enter must not open the profile over it. */
+      if (!replaceOpen) onOpenProfile(charId);
+      return;
+    }
     assignOpener.current = opener;
     handleTapAssignTarget(charId);
   }
@@ -2063,6 +2070,7 @@ export function CastView({
                       {/* No 44px touch size: the whole row or card is the touch target. */}
                       <button
                         type="button"
+                        onKeyDown={keepSpaceForButton}
                         onClick={(e) => {
                           e.stopPropagation();
                           assignOrOpen(c.id, e.currentTarget);
@@ -2229,7 +2237,7 @@ export function CastView({
             grid rows so a desktop user with a narrow window still gets
             drag-to-reassign (Wave 4 will add the tap-to-assign affordance
             for touch devices). */}
-        <div className="md:hidden flex flex-col gap-3">
+        <div data-testid="cast-cards" className="md:hidden flex flex-col gap-3">
           {filtered.map((c) => {
             const voice = findVoiceForCharacter(c, library, true);
             const ttsVoice = resolveDisplayTtsVoice(c, voice, ttsEngine);
@@ -2282,6 +2290,7 @@ export function CastView({
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <button
                         type="button"
+                        onKeyDown={keepSpaceForButton}
                         onClick={(e) => {
                           e.stopPropagation();
                           assignOrOpen(c.id, e.currentTarget);
@@ -2638,7 +2647,7 @@ export function CastView({
 
       {/* #6243 — Assign onto a character that already has a designed voice. */}
       <ConfirmDialog
-        open={replaceAsk !== null && replaceAsk.bookId === bookId}
+        open={replaceOpen}
         title={`Replace ${replaceName}'s voice?`}
         body={`${replaceName} already has a designed voice. Assigning will replace it with a copy of ${replaceAsk?.voice.voiceOwner?.character}'s voice, including any emotion variants. This can't be undone.`}
         confirmLabel="Replace voice"
