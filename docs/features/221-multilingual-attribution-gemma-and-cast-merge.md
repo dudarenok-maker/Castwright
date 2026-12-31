@@ -230,6 +230,48 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > id + one Latin-transliterated id (`ольга`/`olga`, `ilya`/`илья`, `semen`/`семен`,
 > `тигренок`/`tigrenok`). Root cause is model-INDEPENDENT: the analyzer's emitted
 > character `id` is trusted verbatim and `mergeRosterChapter` merges by exact id only.
+> **Gender gate, as of #6853:** Tier-1 leaves a same-name group alone only when it holds both
+> `male` and `female`. `neutral` means the text did not say: the group merges and the known gender
+> wins (`mergeCharacterFields`, so also across chapters for one id; the narrator keeps `neutral`).
+> Tier-2a, Tier-3 and the suggestions still treat `neutral` against `male`/`female` as a conflict.
+> A series link refuses a merge only when both rows are linked and the links name different earlier
+> entries (`sameSeriesEntry`: `bookId` and `characterId`; a link with no `characterId` means the
+> row's own id). Confidence does not count, `null` is no link, voice ids do not count (#6243), and
+> no other earlier book is followed. With one link or one shared entry the rows merge, and an
+> unlinked survivor takes the other's link and voice as one set (`takeSeriesVoice`), never a
+> declined one.
+> After a stopped run or a failed chapter the unlinked survivor is already on disk, so the finishing
+> run gives it the set only when a run added it, it holds no voice of its own (`voiceId`,
+> `voiceUuid`, `ttsEngine`, `voiceStyle`, a voice slot or a locked voice; `voiceState: 'tuned'`
+> alone is not one, every profile save writes it), no "Don't reuse" and no "not the same person"
+> mark for that entry, and the other row is untouched or still holds the same link and voice. Other
+> edits on the survivor do not stop it, and they stay. If the other entry's voice was changed in
+> between, the survivor has no voice only until the next one or two analyses, which put all lines
+> on the changed row.
+> Known limits, all after a stopped run or a failed chapter:
+> - The linked row was found first and the user edits the other one: the run-start clean-up keeps the
+>   edited row (every profile save writes `voiceState: 'tuned'`) and drops the linked one, so a
+>   later analysis ends with no link and no voice.
+> - The user corrects the gender on the second row: the finishing run merges on the analyzer's
+>   genders, so the first row keeps the lines and the corrected one stays with none. Setting the
+>   gender on the row with the lines and analysing again merges them.
+> - An engine choice, a locked voice or a persona on the unlinked row counts as a voice of its own:
+>   it takes nothing, and the linked row is dropped.
+> A `neutral` and a known-gender row linked to different earlier entries were merged silently by the
+> run-start heal at the second analysis before #6853, dropping one voice. They now stay two entries,
+> both voices kept, with one merge suggestion until the user answers (owner decision, 2026-12-31).
+> This includes a link to an id that an earlier book has since merged away. It holds for a pair the
+> dedup raises the question for; the heal itself does not read links, so a pair already on disk
+> without a suggestion is still merged by it.
+> Known limit: while that question is open, an analysis that finds both again under new ids adds two
+> more entries with questions (2, 4, 6 entries with 1, 6, 15 questions). Merging the pair stops it.
+> Dismissing the question does not.
+> The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
+> holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
+> A `neutral` and a known-gender row are still merged there, and the survivor keeps the gender it
+> holds, so it can stay `neutral`: changing it raises `Gender` drift on rendered chapters, and
+> what to do about that is not decided.
+>
 > **Shipped fix** (subagent-driven TDD, 12 tasks, 3× adversarially reviewed spec +
 > opus whole-branch review): a finalization `dedupeRosterByName` pass — **Tier-1**
 > exact normalized-name auto-merge (gender-gated, narrator-safe, canonical id =

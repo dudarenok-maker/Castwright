@@ -135,6 +135,12 @@ function groupHasNotLinkedEdge(
   return false;
 }
 
+/** True when the group holds both a male and a female row: two people under one name, as in
+    the dedup's Tier 1 (#6853). `neutral` alone settles nothing either way. */
+function groupHoldsBothGenders(group: ReadonlyArray<CastRecord>): boolean {
+  return group.some((c) => c.gender === 'male') && group.some((c) => c.gender === 'female');
+}
+
 /** `a` plus the strings of `b` it lacks (a decline-marker list); non-array `b`
     contributes nothing. Never mutates either input. */
 function unionStrings(a: string[] | undefined, b: unknown): string[] | undefined {
@@ -171,8 +177,8 @@ function groupHasDismissal(group: ReadonlyArray<CastRecord>, dismissed: Readonly
 
 /** Collapse same-normalised-name rows in a prior cast to one survivor each so
     the carryover merge cannot re-add a voiced duplicate. Bespoke voice beats a
-    reuse link; narrator rows and notLinkedTo-separated pairs are never
-    collapsed; the dropped rows' names/aliases fold onto the survivor (never the
+    reuse link; narrator rows, notLinkedTo-separated pairs and groups holding both
+    a male and a female row are never collapsed; the dropped rows' names/aliases fold onto the survivor (never the
     survivor's own name). Returns a new array (original order, survivor at the
     first member's slot) + a dropped-row log for the change-log + the id
     retirements this collapse performed (each dropped row's id, superseded by
@@ -223,6 +229,7 @@ export function dedupePriorCastByName<T extends CastRecord>(
     if (
       group.length < 2 ||
       groupHasNotLinkedEdge(group, currentBookId) ||
+      groupHoldsBothGenders(group) ||
       group.some((c) => suggested.has(c.id) || opts.skipIds.has(c.id)) ||
       groupHasDismissal(group, dismissed)
     )
