@@ -4474,6 +4474,12 @@ export interface components {
              * @description ISO timestamp the snapshot was written.
              */
             createdAt: string;
+            /**
+             * @description True when the snapshot's manuscriptId differs from the book's
+             *     current one (#7018). Absent otherwise, also when either id is
+             *     missing or the snapshot cannot be read.
+             */
+            otherImport?: boolean;
         };
         /**
          * @description Reasoning level for one analyzer engine, Gemini model or endpoint.

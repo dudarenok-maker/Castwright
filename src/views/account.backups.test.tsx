@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { accountSlice, type AccountState } from '../store/account-slice';
 import { librarySlice, type LibraryState } from '../store/library-slice';
@@ -271,6 +271,99 @@ describe('AccountView — Backups card (srv-2)', () => {
     /* #6424 — the restore re-reads the library, so it goes first for titles. */
     expect(store.getState().bookMeta.libraryAhead?.sb).toBe(true);
 
+    confirmSpy.mockRestore();
+  });
+});
+
+describe('AccountView — snapshots of a different import (#7018)', () => {
+  const MARK = 'from a different import of this book';
+  const QUESTION =
+    "This snapshot is from a different import of this book. Restoring it replaces this book's chapters and details with that import's, and the book may need a new analysis. Restore it?";
+  const OWN = { file: '20260102-080000.json', sizeBytes: 100, createdAt: '2026-01-02T08:00:00.000Z' };
+  const OTHER = {
+    file: '20260101-080000.json',
+    sizeBytes: 100,
+    createdAt: '2026-01-01T08:00:00.000Z',
+    otherImport: true,
+  };
+  const mocked = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
+
+  async function openList() {
+    mocked(api.listBookBackups).mockResolvedValue([OWN, OTHER]);
+    mocked(api.restoreBookBackup).mockResolvedValue(undefined);
+    mocked(api.getLibrary).mockResolvedValue(null);
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const user = userEvent.setup();
+    renderView();
+    await user.selectOptions(screen.getByTestId('account-backup-book-picker'), 'sb');
+    await screen.findByText(OTHER.file);
+    const [own, other] = screen.getAllByTestId('account-backup-snapshot');
+    const restoreIn = (row: HTMLElement) =>
+      within(row).getByRole('button', { name: /^restore$/i });
+    return { user, own, other, restoreIn, confirmSpy };
+  }
+
+  it('marks only the snapshot of a different import', async () => {
+    const { own, other, confirmSpy } = await openList();
+    expect(other).toHaveTextContent(MARK);
+    expect(own).not.toHaveTextContent(MARK);
+    confirmSpy.mockRestore();
+  });
+
+  it('asks one question of its own for a marked one; Cancel sends nothing', async () => {
+    const { user, other, restoreIn, confirmSpy } = await openList();
+    await user.click(restoreIn(other));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(QUESTION)).toBeInTheDocument();
+    expect(confirmSpy).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.restoreBookBackup).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
+  it('Confirm restores the marked one and reads the marks again', async () => {
+    const { user, other, restoreIn, confirmSpy } = await openList();
+    /* The restore changes the book's import, so the marks swap. */
+    mocked(api.listBookBackups).mockResolvedValue([
+      { ...OWN, otherImport: true },
+      { ...OTHER, otherImport: undefined },
+    ]);
+    await user.click(restoreIn(other));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(api.restoreBookBackup).toHaveBeenCalledWith('sb', OTHER.file));
+    await waitFor(() => {
+      const [own, older] = screen.getAllByTestId('account-backup-snapshot');
+      expect(own).toHaveTextContent(MARK);
+      expect(older).not.toHaveTextContent(MARK);
+    });
+    expect(api.restoreBookBackup).toHaveBeenCalledTimes(1);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    confirmSpy.mockRestore();
+  });
+
+  it('keeps the error of a failed restore on screen', async () => {
+    const { user, other, restoreIn, confirmSpy } = await openList();
+    mocked(api.restoreBookBackup).mockRejectedValue(new Error('backup is corrupt'));
+    await user.click(restoreIn(other));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(api.listBookBackups).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('backup is corrupt')).toBeInTheDocument();
+    confirmSpy.mockRestore();
+  });
+
+  it('asks an ordinary snapshot as before', async () => {
+    const { user, own, restoreIn, confirmSpy } = await openList();
+    await user.click(restoreIn(own));
+    expect(confirmSpy).toHaveBeenCalledWith(
+      `Restore this book from "${OWN.file}"? The current state.json will be overwritten.`,
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.restoreBookBackup).not.toHaveBeenCalled();
+    confirmSpy.mockReturnValue(true);
+    await user.click(restoreIn(own));
+    await waitFor(() => expect(api.restoreBookBackup).toHaveBeenCalledWith('sb', OWN.file));
     confirmSpy.mockRestore();
   });
 });

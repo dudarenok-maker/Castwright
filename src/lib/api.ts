@@ -5,6 +5,7 @@
    Toggle with VITE_USE_MOCKS=true (.env.development). */
 
 import type {
+  BackupSnapshot,
   AppInfo,
   UpdateStatus,
   CompanionApkAvailability,
@@ -10384,17 +10385,13 @@ async function mockGetOllamaHealth(): Promise<OllamaHealth> {
    (server/src/routes/backup.ts). Mock path keeps an in-memory per-book
    list seeded with a couple of fake snapshots so mock-mode / e2e never
    404s on the Account view's Restore picker. */
-async function realListBookBackups(
-  bookId: string,
-): Promise<{ file: string; sizeBytes: number; createdAt: string }[]> {
+async function realListBookBackups(bookId: string): Promise<BackupSnapshot[]> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/backups`);
   if (!res.ok)
     throw new Error(
       `Backups fetch failed (${res.status}): ${(await res.text()) || res.statusText}`,
     );
-  const body = (await res.json()) as {
-    backups: { file: string; sizeBytes: number; createdAt: string }[];
-  };
+  const body = (await res.json()) as { backups: BackupSnapshot[] };
   return body.backups;
 }
 
@@ -10431,11 +10428,9 @@ async function realRestoreBookBackup(bookId: string, backupFile: string): Promis
   }
 }
 
-const MOCK_BACKUPS = new Map<string, { file: string; sizeBytes: number; createdAt: string }[]>();
+const MOCK_BACKUPS = new Map<string, BackupSnapshot[]>();
 
-async function mockListBookBackups(
-  bookId: string,
-): Promise<{ file: string; sizeBytes: number; createdAt: string }[]> {
+async function mockListBookBackups(bookId: string): Promise<BackupSnapshot[]> {
   await wait(40);
   if (!MOCK_BACKUPS.has(bookId)) {
     const now = Date.now();
@@ -10449,6 +10444,7 @@ async function mockListBookBackups(
         file: 'state.2026-05-30T08-00-00-000Z.json',
         sizeBytes: 17_980,
         createdAt: new Date(now - 90_000_000).toISOString(),
+        otherImport: true,
       },
     ]);
   }

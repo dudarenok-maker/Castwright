@@ -10,6 +10,7 @@ import { SectionLabel, MixedHeading, PrimaryButton, Checkbox } from '../componen
 import type { BackupSnapshot, ConfigGroup, UserSettings, UserSettingsPatch } from '../lib/types';
 import type { ThemePreference } from '../lib/use-theme';
 import { api } from '../lib/api';
+import { ConfirmDialog } from '../modals/confirm-dialog';
 import { UpgradeCard } from '../components/upgrade-card';
 import { selectLibraryBooks, libraryActions } from '../store/library-slice';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -604,6 +605,11 @@ export function AccountView() {
   );
 }
 
+/* #7018 — a snapshot whose manuscript id is not the book's current one. */
+const OTHER_IMPORT_MARK = 'from a different import of this book';
+const OTHER_IMPORT_QUESTION =
+  "This snapshot is from a different import of this book. Restoring it replaces this book's chapters and details with that import's, and the book may need a new analysis. Restore it?";
+
 /* srv-2 — Restore-from-backup picker. Picks a book from the library,
    lists its on-disk snapshots, and offers "Back up now" + per-snapshot
    "Restore" (confirm-gated). Feedback is inline text — the Account view
@@ -617,6 +623,8 @@ function BackupRestoreSection() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /* The marked snapshot the dialog is asking about. */
+  const [asking, setAsking] = useState<string | null>(null);
 
   const loadSnapshots = async (id: string) => {
     if (!id) {
@@ -658,14 +666,22 @@ function BackupRestoreSection() {
     }
   };
 
-  const onRestore = async (file: string) => {
+  const onRestore = (s: BackupSnapshot) => {
     if (!bookId) return;
+    if (s.otherImport) {
+      setAsking(s.file);
+      return;
+    }
     if (
       !window.confirm(
-        `Restore this book from "${file}"? The current state.json will be overwritten.`,
+        `Restore this book from "${s.file}"? The current state.json will be overwritten.`,
       )
     )
       return;
+    void restore(s.file);
+  };
+
+  const restore = async (file: string) => {
     setBusy(true);
     setStatus(null);
     setError(null);
@@ -678,6 +694,8 @@ function BackupRestoreSection() {
            rejection too: a restore that landed but lost its response has an
            unknown outcome. */
         dispatch(bookMetaActions.markNeedsFullRead({ bookId, libraryReread: true }));
+        /* #7018 — the restore can change the book's import, and with it the marks. */
+        await loadSnapshots(bookId);
       }
       setStatus(`Restored from ${file}.`);
       /* srv-2 (#424) — a restore overwrites state.json, so the library's
@@ -741,10 +759,13 @@ function BackupRestoreSection() {
                   <div className="text-[11px] text-ink/60">
                     {new Date(s.createdAt).toLocaleString()} · {Math.round(s.sizeBytes / 1024)} KB
                   </div>
+                  {s.otherImport && (
+                    <div className="text-xs font-semibold text-ink">{OTHER_IMPORT_MARK}</div>
+                  )}
                 </div>
                 <button
                   type="button"
-                  onClick={() => onRestore(s.file)}
+                  onClick={() => onRestore(s)}
                   disabled={busy}
                   className="shrink-0 min-h-[44px] fine-pointer:min-h-0 px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink/70 hover:bg-ink/4 disabled:opacity-50"
                 >
@@ -758,6 +779,21 @@ function BackupRestoreSection() {
 
       {status && <p className="mt-2 text-xs text-magenta font-semibold">{status}</p>}
       {error && <p className="mt-2 text-xs text-rose-700">{error}</p>}
+
+      <ConfirmDialog
+        open={asking !== null}
+        eyebrow={asking ?? ''}
+        title="Restore snapshot"
+        body={OTHER_IMPORT_QUESTION}
+        confirmLabel="Restore"
+        variant="danger"
+        onConfirm={() => {
+          const file = asking!;
+          setAsking(null);
+          void restore(file);
+        }}
+        onClose={() => setAsking(null)}
+      />
     </div>
   );
 }
