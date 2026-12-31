@@ -45,6 +45,7 @@ import {
   castWrittenSince,
   flushBookPersistence,
   releaseMergeSaves,
+  noteDroppedMerge,
   learnSliceRevisions,
   type BookFlushOutcome,
 } from './persistence-middleware';
@@ -200,6 +201,9 @@ export const MERGE_TIMEOUT_MS = 60_000;
 export const MERGE_TIMED_OUT =
   'The merge got no answer. It may still have gone through, so the book is being read again.';
 
+/* A busy server refused the merge; after any other error it may still have merged. */
+const saysNothingMerged = (err: unknown) => (err as { code?: unknown } | null)?.code === 'book_busy';
+
 /* Key order is not a difference: a save writes the same book either way. */
 const asSaved = (value: unknown) =>
   JSON.stringify(value ?? [], (_, v) =>
@@ -238,7 +242,8 @@ function learnMergedLines(bookId: string): GateThunk<Promise<void>> {
     an error may still have merged, so the book is marked for a full read.
     #6866 — the page is blocked from here until the answer is applied, and one merge runs
     at a time. Cast and manuscript saves made meanwhile by work already running are built
-    afterwards (persistence-middleware.ts). No answer in time is an error like any other. */
+    afterwards (persistence-middleware.ts). No answer in time is an error like any other, except
+    that the request can still merge: the book is read again once it does answer. */
 export function mergeKeepingSaves<R>(
   bookId: string,
   send: () => Promise<R>,
@@ -252,6 +257,7 @@ export function mergeKeepingSaves<R>(
       timer = setTimeout(resolve, MERGE_TIMEOUT_MS, 'too long' as const);
     });
     let unsure = false;
+    let merged = false;
     try {
       const writes = dispatch(flushBookPersistence(bookId)) as unknown;
       /* After the blur: what a blurred field commits is saved as typed, before the merge. */
@@ -262,28 +268,46 @@ export function mergeKeepingSaves<R>(
           throw new Error(SAVE_FAILED_BEFORE_MERGE);
       }
       let res: R;
+      let request: Promise<R> | undefined;
+      const noAnswer = new Error(MERGE_TIMED_OUT);
       try {
+        request = send();
         res = await Promise.race([
-          send(),
+          request,
           tooLong.then((): never => {
-            throw new Error(MERGE_TIMED_OUT);
+            throw noAnswer;
           }),
         ]);
       } catch (err) {
-        if ((err as { code?: unknown } | null)?.code !== 'book_busy') {
+        if (!saysNothingMerged(err)) {
           unsure = true;
           dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
+        }
+        if (err === noAnswer) {
+          dispatch(noteDroppedMerge(bookId, 'unanswered'));
+          const late = (mayHaveMerged: boolean) => {
+            dispatch(noteDroppedMerge(bookId, mayHaveMerged ? 'mayHaveMerged' : 'notMerged'));
+            if (mayHaveMerged) dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
+          };
+          void request!.then(
+            () => late(true),
+            (e: unknown) => late(!saysNothingMerged(e)),
+          );
         }
         throw err;
       }
       if (!selectHoldsBook(getState(), bookId)) return; // #3519
       apply(res);
+      merged = true;
       void dispatch(learnMergedLines(bookId));
     } finally {
       clearTimeout(timer);
       unlockPage();
       dispatch(uiActions.setMergingBook(null));
-      dispatch(releaseMergeSaves(bookId, unsure));
+      const dropped = dispatch(releaseMergeSaves(bookId, unsure)) as unknown;
+      /* An earlier merge is still unsettled: read the book, so the page knows what this one
+         left and its next save is not refused for it. */
+      if (merged && dropped === true) dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
     }
   };
 }

@@ -12,6 +12,26 @@ const stopKey = (e: KeyboardEvent) => {
 const askBeforeLeaving = (e: BeforeUnloadEvent) => e.preventDefault();
 const KEY_EVENTS = ['keydown', 'keypress', 'keyup'] as const;
 
+/* The control may stay disabled until its owner is done with the failure, so wait for that.
+   Focus that the user or the page has moved meanwhile stays where it is. */
+function giveFocusBack(to: HTMLElement) {
+  const signs = ['pointerdown', 'keydown', 'focusin'] as const;
+  const observer = new MutationObserver(() => restore());
+  const stop = () => {
+    observer.disconnect();
+    for (const type of signs) window.removeEventListener(type, stop, true);
+  };
+  const restore = () => {
+    if (to.matches(':disabled')) return;
+    stop();
+    const now = document.activeElement;
+    if (to.isConnected && (!now || now === document.body)) to.focus();
+  };
+  observer.observe(to, { attributeFilter: ['disabled'] });
+  for (const type of signs) window.addEventListener(type, stop, true);
+  restore();
+}
+
 /** Block the page; the returned function unblocks it and gives focus back. */
 export function lockPage(): () => void {
   if (typeof document === 'undefined') return () => {};
@@ -36,10 +56,7 @@ export function lockPage(): () => void {
     for (const type of KEY_EVENTS) window.removeEventListener(type, stopKey, true);
     window.removeEventListener('beforeunload', askBeforeLeaving);
     for (const el of made) el.removeAttribute('inert');
-    /* Later: the control may be disabled until its owner has re-rendered. */
-    setTimeout(() => {
-      const now = document.activeElement;
-      if (focused?.isConnected && (!now || now === document.body)) focused.focus();
-    }, 0);
+    /* Later: the owner re-renders first. */
+    if (focused) setTimeout(() => giveFocusBack(focused), 0);
   };
 }

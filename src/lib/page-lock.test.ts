@@ -83,4 +83,38 @@ describe('lockPage (#6866)', () => {
     await tick();
     expect(document.activeElement).toBe(field);
   });
+
+  /* A button its owner disables while the work runs, and enables some time after the unlock. */
+  const busyButton = async () => {
+    const button = add('button') as HTMLButtonElement;
+    button.focus();
+    unlock = lockPage();
+    button.disabled = true;
+    unlock();
+    await tick();
+    expect(document.activeElement).toBe(document.body);
+    return button;
+  };
+
+  it('gives the focus back once the control is enabled again', async () => {
+    const button = await busyButton();
+    button.disabled = false;
+    await tick();
+
+    expect(document.activeElement).toBe(button);
+  });
+
+  it.each([
+    ['focus was moved', () => add('input').focus()],
+    ['the pointer was used', () => document.body.dispatchEvent(new Event('pointerdown'))],
+    ['a key was pressed', () => press({ key: 'Tab' })],
+  ])('leaves the focus alone when %s meanwhile', async (_, act) => {
+    const button = await busyButton();
+    act();
+    (document.activeElement as HTMLElement | null)?.blur();
+    button.disabled = false;
+    await tick();
+
+    expect(document.activeElement).toBe(document.body);
+  });
 });

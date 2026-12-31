@@ -163,6 +163,21 @@ async function open(bookId: string, autosaveDebounceMs: number) {
     ) as Promise<void>;
   return {
     merge,
+    marks: () => (store.getState() as any).bookMeta.needsFullRead?.[bookId] ?? 0,
+    toasts: () => (store.getState() as any).notifications.toasts.length,
+    /* What Layout's full read does: stamp, read, learn the revisions, hydrate. */
+    async read() {
+      const readSeq = d(pm.beginFullRead(bookId));
+      const now: any = await api.getBookState(bookId);
+      d(pm.learnSliceRevisions(bookId, now.sliceRevisions, readSeq));
+      d(
+        ms.manuscriptActions.hydrateFromBookState({
+          state: now.state,
+          sentences: now.manuscriptEdits.sentences,
+        }),
+      );
+      d(cast.castActions.hydrateCharacters(now.cast.characters));
+    },
     /* What work already running leaves behind: a line's emotion and a voice field. */
     finish() {
       d(ms.manuscriptActions.setSentenceEmotion({ chapterId: 1, sentenceId: 1, emotion: 'angry' }));
@@ -297,4 +312,49 @@ it('real routes: a merge undone after the answer stays undone', async () => {
     [restored, ''],
   ]);
   expect(b.disk().cast.map(([id]: string[]) => id)).toContain(restored);
+}, 30_000);
+
+it('real routes: a merge that lands after the 60 s limit is not undone by the next change', async () => {
+  const b = await book();
+  const page = await open(b.bookId, 1);
+  const answer = latch();
+  let arrived = false;
+  gate = async (url, method, go) => {
+    if (method !== 'POST' || !url.endsWith('/cast/merge')) return go();
+    arrived = true;
+    await answer.passed;
+    return go();
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const failed = expect(page.merge()).rejects.toThrow('The merge got no answer');
+  await vi.advanceTimersByTimeAsync(60_000);
+  await failed;
+  vi.useRealTimers();
+  expect(arrived).toBe(true);
+  await page.read(); // before the server merged
+  answer.open();
+  await until(() => expect(b.disk().cast.map(([id]: string[]) => id)).toEqual(['amy', 'marcus', 'bob']));
+  /* The page has the late answer once it asks for another read; without that, wait it out. */
+  await until(() => expect(page.marks()).toBe(2));
+  page.edit();
+  await page.saved();
+
+  expect(b.disk()).toEqual({
+    lines: [
+      ['amy', ''],
+      ['marcus', ''],
+    ],
+    cast: [
+      ['amy', 'narrator', ''],
+      ['marcus', 'narrator', ''],
+      ['bob', 'narrator', ''],
+    ],
+  });
+  expect(page.toasts()).toBeGreaterThan(0);
+
+  await page.read();
+  page.edit();
+  await page.saved();
+  expect(b.disk()).toEqual(want('peach', ''));
+  gate = null;
 }, 30_000);

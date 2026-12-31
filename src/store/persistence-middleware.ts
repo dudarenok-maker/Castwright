@@ -503,12 +503,22 @@ export const castEraClearedSince = (bookId: string, readSeq: number) => ({
 });
 /* #6866 — the merge is over: build and queue the saves held while it ran. `unsure`: it was
    answered with an error and may have landed, so each carries the revision the page knew before
-   it, and the server refuses it if the merge did move the book. Not a reducer action. */
+   it, and the server refuses it if the merge did move the book. Returns true while a merge that
+   was given up on is unsettled (below). Not a reducer action. */
 const RELEASE_MERGE_SAVES = 'persistence/releaseMergeSaves';
 export const releaseMergeSaves = (bookId: string, unsure: boolean) => ({
   type: RELEASE_MERGE_SAVES,
   payload: { bookId, unsure },
 });
+/* #6866 — a merge request given up on can still land at any time. From then until a full read
+   issued after its answer, the page's cast and lines may be from before it, so their saves carry
+   the revision the page knows. A late refusal (`notMerged`) ends it at once. Not a reducer
+   action. */
+const DROPPED_MERGE = 'persistence/droppedMerge';
+export const noteDroppedMerge = (
+  bookId: string,
+  answer: 'unanswered' | 'mayHaveMerged' | 'notMerged',
+) => ({ type: DROPPED_MERGE, payload: { bookId, answer } });
 const LEARNED_SLICES: StateSlice[] = ['state', 'cast', 'manuscript', 'changeLog'];
 
 /* #4013 — the `state` fields drawn on a designed cover. */
@@ -558,6 +568,11 @@ export const persistenceMiddleware: Middleware = (store) => {
     handler?: PersistFailureHandler;
   };
   const heldSaves = new Map<FlushKey, Held>();
+  /* #6866 — per book, the dropped merge requests still unanswered and the `clock` reading of the
+     latest answer that may have merged (`noteDroppedMerge`). */
+  const dropped = new Map<string, { open: number; since: number }>();
+  const mayPredateMerge = (bookId: string, slice: StateSlice) =>
+    dropped.has(bookId) && (slice === 'cast' || slice === 'manuscript');
 
   /* The token fields a unit's value carries: its own name on `state`, the
      build's defined fields on a whole-slice unit. An undefined value is not
@@ -712,9 +727,14 @@ export const persistenceMiddleware: Middleware = (store) => {
     let failures = 0;
     let ok = true;
     for (;;) {
-      const sent = new Map(Array.from(box, ([u, e]) => [u, { value: e.value, based: !!e.base, handler: e.handler }]));
-      const base: SliceRevision = Object.assign({}, ...Array.from(box.values(), (e) => e.base));
+      const doubted = mayPredateMerge(bookId, slice);
+      const sent = new Map(Array.from(box, ([u, e]) => [u, { value: e.value, based: doubted || !!e.base, handler: e.handler }]));
       const knownAtSend = { ...known.get(key) };
+      const base: SliceRevision = Object.assign(
+        {},
+        doubted ? knownAtSend : undefined,
+        ...Array.from(box.values(), (e) => e.base),
+      );
       const patch =
         slice === 'state'
           ? Object.fromEntries(Array.from(sent).flatMap(([u, s]) => (s.value === undefined ? [] : [[u, s.value]])))
@@ -928,6 +948,17 @@ export const persistenceMiddleware: Middleware = (store) => {
     if (type === RELEASE_MERGE_SAVES) {
       const { bookId: merged, unsure } = a.payload as { bookId: string; unsure: boolean };
       releaseHeld(merged, unsure);
+      return dropped.has(merged);
+    }
+
+    if (type === DROPPED_MERGE) {
+      const { bookId: merged, answer } = a.payload as ReturnType<typeof noteDroppedMerge>['payload'];
+      const d = dropped.get(merged) ?? { open: 0, since: 0 };
+      if (answer === 'unanswered') d.open++;
+      else d.open--;
+      if (answer === 'mayHaveMerged') d.since = ++clock;
+      if (d.open === 0 && d.since === 0) dropped.delete(merged);
+      else dropped.set(merged, d);
       return result;
     }
 
@@ -968,6 +999,10 @@ export const persistenceMiddleware: Middleware = (store) => {
          read was stamped. */
       for (const slice of only ?? LEARNED_SLICES) {
         const key = flushKey(readBook, slice);
+        /* #6866 — a save queued before this read was built from the rows it replaces. */
+        if (!only && mayPredateMerge(readBook, slice)) {
+          for (const e of outbox.get(key)?.values() ?? []) e.base ??= { ...known.get(key) };
+        }
         const la = landedAt.get(key) ?? {};
         const kn = { ...known.get(key) };
         for (const f of new Set([...Object.keys(kn), ...Object.keys(revisions?.[slice] ?? {})])) {
@@ -978,6 +1013,8 @@ export const persistenceMiddleware: Middleware = (store) => {
         }
         known.set(key, kn);
       }
+      const d = dropped.get(readBook);
+      if (!only && d && d.open === 0 && readSeq > d.since) dropped.delete(readBook);
       return result;
     }
 

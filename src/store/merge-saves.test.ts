@@ -560,3 +560,158 @@ describe('a save made while a merge runs (#6866)', () => {
     await merge.done;
   });
 });
+
+/* The merge is given up on after 60 s, the book is read again, and only then does the
+   server merge and answer. */
+describe('a merge that answers after it was given up on (#6866)', () => {
+  const wren = { id: 'wren', name: 'Wren', role: '', color: 'narrator' };
+  const castOnDisk = (t: ReturnType<typeof setup>) =>
+    (t.disk.books.get('b')!.cast!.characters as { id: string; color: string }[]).map((c) => [
+      c.id,
+      c.color,
+    ]);
+  /* What Layout's full read does: stamp, read, learn the revisions, hydrate. */
+  const fullRead = (t: ReturnType<typeof setup>) => {
+    const seq = t.dispatch(beginFullRead('b')) as number;
+    const book = structuredClone(t.disk.books.get('b')!);
+    t.dispatch(learnSliceRevisions('b', t.disk.revisions('b'), seq));
+    t.dispatch(
+      manuscriptActions.hydrateFromBookState({
+        state: { bookId: 'b', manuscriptId: 'm', title: 'The Northern Star' } as never,
+        sentences: book.manuscript!.sentences as never,
+      }),
+    );
+    t.dispatch(castActions.hydrateCharacters(book.cast!.characters as never));
+  };
+  async function givenUp() {
+    const t = setup();
+    t.disk.write('b', 'cast', { characters: [amy, wren] });
+    fullRead(t);
+    let answer!: () => void;
+    let fail!: (e: unknown) => void;
+    const request = () =>
+      new Promise<{ characters: never[] }>((resolve, reject) => {
+        answer = () => resolve({ characters: [amy] as never[] });
+        fail = reject;
+      });
+    const done = expect(t.merge(request)).rejects.toThrow(MERGE_TIMED_OUT);
+    await advance(MERGE_TIMEOUT_MS);
+    await done;
+    return {
+      t,
+      answer: () => answer(),
+      fail: (e: unknown) => fail(e),
+      /* The server merges. */
+      land: () => {
+        t.mergeOnDisk();
+        t.disk.write('b', 'cast', { characters: [amy] });
+      },
+    };
+  }
+  const toasts = (t: ReturnType<typeof setup>) => t.store.getState().notifications.toasts.length;
+
+  it.each(['the answer is in', 'the answer is still out'])(
+    'keeps the old character gone when the colour is changed after it landed and %s',
+    async (when) => {
+      const merge = await givenUp();
+      const { t } = merge;
+      fullRead(t);
+      merge.land();
+      if (when === 'the answer is in') merge.answer();
+      await advance(0);
+      t.recolour();
+      await advance(10_000);
+
+      expect(castOnDisk(t)).toEqual([['amy', 'narrator']]);
+      expect(t.disk.log.map((p) => [p.base, p.outcome])).toEqual([[true, '409']]);
+      expect(toasts(t)).toBe(1);
+    },
+  );
+
+  it.each([
+    ['success', (m: { answer: () => void }) => m.answer()],
+    ['an unclear error', (m: { fail: (e: unknown) => void }) => m.fail(new Error('reset'))],
+  ])('asks for another full read after a late %s, then saves as usual', async (_, settle) => {
+    const merge = await givenUp();
+    const { t } = merge;
+    fullRead(t);
+    expect(t.marks()).toBe(1);
+    merge.land();
+    settle(merge);
+    await advance(0);
+    expect(t.marks()).toBe(2);
+
+    fullRead(t);
+    t.recolour();
+    await advance(10_000);
+    expect(t.disk.log.map((p) => [p.base, p.outcome])).toEqual([[false, 'ok']]);
+    expect(castOnDisk(t)).toEqual([['amy', 'peach']]);
+  });
+
+  it('reads nothing again after a late refusal, and saves as usual', async () => {
+    const merge = await givenUp();
+    const { t } = merge;
+    merge.fail(Object.assign(new Error('busy'), { code: 'book_busy' }));
+    await advance(0);
+    t.recolour();
+    await advance(10_000);
+
+    expect(t.marks()).toBe(1);
+    expect(t.disk.log.map((p) => [p.base, p.outcome])).toEqual([[false, 'ok']]);
+  });
+
+  it('keeps a change made before the merge lands', async () => {
+    const merge = await givenUp();
+    const { t } = merge;
+    fullRead(t);
+    t.recolour();
+    await advance(10_000);
+
+    expect(t.disk.log.map((p) => p.outcome)).toEqual(['ok']);
+    expect(castOnDisk(t)).toContainEqual(['amy', 'peach']);
+    merge.answer();
+  });
+
+  it('does not let a line edit still waiting when the book is read write the old id', async () => {
+    const merge = await givenUp();
+    const { t } = merge;
+    merge.land();
+    merge.answer();
+    await advance(0);
+    t.emote(1);
+    fullRead(t);
+    await advance(10_000);
+
+    expect(t.speakers()).toEqual(['amy', 'marcus', 'amy']);
+    expect(toasts(t)).toBe(1);
+  });
+
+  it('asks for the book to be read when it was closed by the time of the answer', async () => {
+    const merge = await givenUp();
+    const { t } = merge;
+    fullRead(t);
+    t.dispatch(manuscriptActions.resetForBook('other'));
+    merge.land();
+    merge.answer();
+    await advance(0);
+
+    expect(t.marks()).toBe(2);
+  });
+
+  it('keeps the old character gone when another merge ran in between', async () => {
+    const merge = await givenUp();
+    const { t } = merge;
+    fullRead(t);
+    await t.merge(async () => ({ characters: [amy, wren] as never[] }));
+    await advance(0);
+    /* The page holds the second merge's answer; it is read again. */
+    expect(t.marks()).toBe(2);
+    merge.land();
+    t.recolour();
+    await advance(10_000);
+
+    expect(castOnDisk(t)).toEqual([['amy', 'narrator']]);
+    expect(toasts(t)).toBe(1);
+    merge.answer();
+  });
+});

@@ -102,3 +102,65 @@ for (const [size, viewport] of [
     await expect(page).not.toHaveURL(/\/confirm$/);
   });
 }
+
+test('a failed merge gives the focus back to the pressed button', async ({ page }) => {
+  await chooseMerge(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __mockMergeHold?: Promise<void>; __failMerge?: () => void };
+    w.__mockMergeHold = new Promise<void>(
+      (_, reject) => (w.__failMerge = () => reject(new Error('the merge failed'))),
+    );
+  });
+  const merge = page.getByRole('button', { name: /^Merge$/i });
+  await merge.click();
+  await expect(page.getByTestId('merge-cover')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __failMerge: () => void }).__failMerge());
+
+  await expect(page.getByTestId('merge-cover')).toBeHidden();
+  await expect(merge).toBeEnabled();
+  await expect(merge).toBeFocused();
+});
+
+/* The app replaces its history entry as views change, so the entries behind Cast are made
+   here, carrying the router's own index. */
+test('two quick Backs during a merge leave the address and the screen in step', async ({ page }) => {
+  await chooseMerge(page);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await page.getByRole('button', { name: /Confirm cast and design voices/i }).click();
+  await expect(page).toHaveURL(/\/cast$/);
+  await page.evaluate(() => {
+    const cast = location.hash;
+    const entries = [cast.replace('/cast', '/manuscript'), cast.replace('/cast', '/generate'), cast];
+    entries.forEach((url, i) => {
+      history.pushState({ idx: i + 1 }, '', url);
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+  });
+  await page.getByText('Reluctant stowaway').first().click();
+  await page.getByRole('button', { name: /Merge Eliza into another character/i }).click();
+  await page.getByRole('button', { name: /Merge target/i }).click();
+  const picker = page.getByRole('dialog', { name: /Reassign speaker/i });
+  await picker.getByPlaceholder('Search character…').fill('Marc');
+  await picker.getByRole('option').first().click();
+  await expect(page).toHaveURL(/\/cast\?profile=eliza/);
+  const url = page.url();
+  await page.evaluate(() => {
+    const w = window as unknown as { __mockMergeHold?: Promise<void>; __failMerge?: () => void };
+    w.__mockMergeHold = new Promise<void>(
+      (_, reject) => (w.__failMerge = () => reject(new Error('the merge failed'))),
+    );
+  });
+  /* The suggestion cards have their own Merge buttons; the drawer's comes last. */
+  await page.getByRole('button', { name: /^Merge$/i }).last().click();
+  await expect(page.getByTestId('merge-cover')).toBeVisible();
+  await page.evaluate(() => {
+    history.back();
+    history.back();
+  });
+  await expect(page).toHaveURL(/\/manuscript/);
+
+  await page.evaluate(() => (window as unknown as { __failMerge: () => void }).__failMerge());
+  await expect(page.getByTestId('merge-cover')).toBeHidden();
+  await expect(page).toHaveURL(url);
+});
