@@ -361,6 +361,8 @@ describe('restructure journals the edits rewrite (#4227)', () => {
   /* Red when: the journal is written without the editsRead.kind === 'ok' guard. */
   it('W4 no edits file means no journal', async () => {
     rmSync(editsPath(), { force: true });
+    /* An unconfirmed book: a confirmed one without the file is refused (#6912). */
+    writeFileSync(statePath(), JSON.stringify({ ...JSON.parse(readFileSync(statePath(), 'utf8')), castConfirmed: false }));
     const res = await merge12();
     expect(res.status).toBe(200);
     expect(spy.log.some((p) => p.endsWith('restructure-edits-journal.json'))).toBe(false);
