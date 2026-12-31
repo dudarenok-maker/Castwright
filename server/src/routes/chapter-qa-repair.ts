@@ -75,7 +75,7 @@ import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
 import { getLastKnownQwenInstallState } from '../workspace/user-settings.js';
 import { loadAnalysisCache } from '../store/analysis-cache.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
-import { loadCastIdHistory } from '../store/cast-id-history.js';
+import { loadCastIdHistoryRechecked } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { assertDecodedBaseMatchesSegments, spliceChapterSegments, secToByteOffset, type SegmentReplacement } from '../audio/splice-chapter.js';
 import {
@@ -381,7 +381,7 @@ chapterQaRepairRouter.post(
          loop further down. Never throws (see loadCastIdHistory's own doc
          comment). Passed through WHOLE (fix round 1), not just
          `.supersededBy`. */
-      const castIdHistory = await loadCastIdHistory(bookDir);
+      const { history: castIdHistory } = await loadCastIdHistoryRechecked(bookDir);
       const castResolver = buildCastResolver(cast.characters, castIdHistory);
 
       /* Displace any in-flight regen of this chapter, only now that the repair

@@ -42,6 +42,19 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 import type { CastIdHistory } from '../store/cast-id-history.js';
 
+/* Read number `nth` of the history fails with `code`; every other read is real. */
+const fault = vi.hoisted(() => ({ nth: 0, code: '', reads: 0 }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = async (...a: Parameters<typeof actual.readFile>) => {
+    if (String(a[0]).endsWith('cast-id-history.json') && (fault.reads += 1) === fault.nth) {
+      throw Object.assign(new Error(`${fault.code}: injected`), { code: fault.code });
+    }
+    return actual.readFile(...a);
+  };
+  return { ...actual, readFile, default: { ...actual, readFile } };
+});
+
 /* Captures every options object synthesiseChapter is called with, across all
    three routers mounted below on the shared `app`. Cleared at the top of each
    `it()` so an assertion only sees calls from its own request. */
@@ -139,6 +152,31 @@ function parseSse(body: string): Array<Record<string, unknown>> {
     .map((l) => JSON.parse(l.slice('data: '.length)));
 }
 
+/* #6862 -- one hidden or busy look rendered a retired id's lines in the narrator's voice. The
+   healthy request counts the reads, so the render's own is among those that fail. */
+async function expectHistoryAtEveryLook(
+  render: () => PromiseLike<{ text: string }>,
+  supersededBy: Record<string, string>,
+): Promise<void> {
+  const run = async (nth: number, code: string): Promise<void> => {
+    Object.assign(fault, { nth, code, reads: 0 });
+    synthesiseCalls = [];
+    const { text } = await render();
+    expect(synthesiseCalls.length, `read ${nth} ${code}, got: ${text}`).toBeGreaterThan(0);
+    for (const c of synthesiseCalls) expect(c.castIdHistory?.supersededBy, `read ${nth} ${code}`).toEqual(supersededBy);
+  };
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await run(0, '');
+    const reads = fault.reads;
+    expect(reads).toBeGreaterThan(0);
+    for (let nth = 1; nth <= reads; nth += 1) for (const code of ['ENOENT', 'EBUSY']) await run(nth, code);
+  } finally {
+    fault.nth = 0;
+    warn.mockRestore();
+  }
+}
+
 describe('#2040 castIdHistory route wiring — generation.ts', () => {
   const AUTHOR = 'CastId Wiring Author';
   const SERIES = 'Standalones';
@@ -218,6 +256,13 @@ describe('#2040 castIdHistory route wiring — generation.ts', () => {
       recordedAtSeq: { 'ghost-generation': 1 },
       recordedAtIso: { 'ghost-generation': expect.any(String) },
     });
+  });
+
+  it('#6862: renders with the history when any one read of it fails', async () => {
+    await expectHistoryAtEveryLook(
+      () => request(app).post(`/api/books/${encodeURIComponent(bookId)}/generation`).send({ modelKey: 'gemini-2.5-flash', force: true, chapterIds: [1] }),
+      { 'ghost-generation': 'narrator' },
+    );
   });
 });
 
@@ -309,6 +354,13 @@ describe('#2040 castIdHistory route wiring — chapter-splice.ts', () => {
       recordedAtSeq: { 'ghost-splice': 1 },
       recordedAtIso: { 'ghost-splice': expect.any(String) },
     });
+  });
+
+  it('#6862: renders with the history when any one read of it fails', async () => {
+    await expectHistoryAtEveryLook(
+      () => request(app).post(`/api/books/${encodeURIComponent(bookId)}/chapters/1/splice`).send({ mode: 'rerecord', characterId: 'amy', modelKey: 'kokoro-v1' }),
+      { 'ghost-splice': 'amy' },
+    );
   });
 });
 
@@ -418,5 +470,12 @@ describe('#2040 castIdHistory route wiring — chapter-qa-repair.ts', () => {
       recordedAtSeq: { 'ghost-qa-repair': 1 },
       recordedAtIso: { 'ghost-qa-repair': expect.any(String) },
     });
+  });
+
+  it('#6862: renders with the history when any one read of it fails', async () => {
+    await expectHistoryAtEveryLook(
+      () => request(app).post(`/api/books/${encodeURIComponent(bookId)}/chapters/1/audio-qa-repair`).send({ dryRun: false, modelKey: 'kokoro-v1' }),
+      { 'ghost-qa-repair': 'castor' },
+    );
   });
 });
