@@ -1,7 +1,8 @@
-/* A book opens from the keyboard (#6860), in the card view and the table view. jsdom does not
-   turn Enter or Space on a button into a click, and has no Tab order, so this needs a browser. */
+/* A book opens from the keyboard (#6860), in the card view and the table view, and a character
+   opens and takes a voice the same way. jsdom has no Tab order, so this needs a browser. */
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
+import { waitForRouteReady } from './helpers';
 
 async function openLibrary(page: Page, view: 'card' | 'table') {
   await page.addInitScript((v) => window.localStorage.setItem('library.viewMode', v), view);
@@ -13,10 +14,10 @@ async function openLibrary(page: Page, view: 'card' | 'table') {
   );
 }
 
-async function tabTo(page: Page, target: Locator) {
+async function tabTo(page: Page, target: Locator, key: 'Tab' | 'Shift+Tab' = 'Tab') {
   await expect(target).toBeVisible();
-  for (let i = 0; i < 120; i++) {
-    await page.keyboard.press('Tab');
+  for (let i = 0; i < 300; i++) {
+    await page.keyboard.press(key);
     if (await target.evaluate((el) => el === document.activeElement)) return;
   }
   throw new Error('Tab never reached the target');
@@ -76,4 +77,74 @@ test('a long title on a card is still cut off with dots', async ({ page }) => {
     };
   });
   expect(cut).toEqual({ overflows: true, fits: true, ellipsis: 'ellipsis' });
+});
+
+async function openCast(page: Page) {
+  await page.goto('/#/books/ns/cast');
+  await waitForRouteReady(page);
+}
+
+async function pressOn(page: Page, target: Locator, key: 'Tab' | 'Shift+Tab' = 'Tab') {
+  await tabTo(page, target, key);
+  await page.keyboard.press('Enter');
+}
+
+/* A series book opens the voice library on "Series"; Eliza is this book's own. */
+async function assignEliza(page: Page) {
+  await pressOn(
+    page,
+    page.getByRole('button', { name: 'Assign Eliza Gray to a character', exact: true }),
+  );
+  await pressOn(
+    page,
+    page.getByRole('button', { name: 'Assign Eliza Gray to Marcus the Cook', exact: true }),
+    'Shift+Tab', // the rows come before the voice cards: back is the short way
+  );
+}
+
+for (const size of [
+  { label: 'desktop', width: 1280, height: 720 },
+  { label: '390px', width: 390, height: 844 },
+]) {
+  test(`Tab and Enter open a character's profile (${size.label})`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await openCast(page);
+    await pressOn(page, page.getByRole('button', { name: 'Marcus the Cook', exact: true }));
+    await expect(page.getByText(/Model voice/i).first()).toBeVisible({ timeout: 5_000 });
+  });
+}
+
+test('Tab and Enter assign a voice to a character and keep the focus', async ({ page }) => {
+  test.slow(); // many Tab presses
+  await openCast(page);
+  await pressOn(page, page.getByRole('button', { name: 'This book', exact: true }));
+  const row = page.getByTestId('cast-row-marcus');
+  await expect(row).not.toContainText('Kore');
+  await assignEliza(page);
+  await expect(page.getByTestId('tap-assign-banner')).toBeHidden();
+  await expect(row).toContainText('Kore');
+  await expect(page.getByRole('button', { name: 'Marcus the Cook', exact: true })).toBeFocused();
+  await expect(page.getByText(/Model voice/i)).toHaveCount(0);
+});
+
+test('closing the replace-voice question puts the focus back on the name', async ({ page }) => {
+  test.slow(); // many Tab presses
+  /* Only a designed (Qwen) voice asks before it is replaced. */
+  await page.addInitScript(() => {
+    const raw = window.localStorage.getItem('persist:ui');
+    const blob = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    blob.ttsModelKey = JSON.stringify('qwen3-tts-0.6b');
+    blob.ttsModelKeyExplicit = JSON.stringify(true);
+    window.localStorage.setItem('persist:ui', JSON.stringify(blob));
+  });
+  await openCast(page);
+  await pressOn(page, page.getByRole('button', { name: 'This book', exact: true }));
+  await assignEliza(page);
+  const row = page.getByTestId('cast-row-marcus');
+  await expect(row.getByText('Designed', { exact: true })).toBeVisible();
+  await assignEliza(page);
+  const keep = page.getByRole('button', { name: 'Keep current voice' });
+  await pressOn(page, keep);
+  await expect(keep).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Marcus the Cook', exact: true })).toBeFocused();
 });

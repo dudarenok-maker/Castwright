@@ -302,7 +302,7 @@ describe('CastView VoiceSwatch sample playback', () => {
     renderView({ onOpenProfile });
     const row = rowFor('Mr. Marrow');
     const swatch = row.querySelector('button[aria-label^="Play sample"]') as HTMLButtonElement;
-    fireEvent.click(swatch);
+    fireEvent.click(swatch, { detail: 1 }); // a mouse click; a key press is 0
     /* The row's onClick is the click target for opening the drawer;
        the swatch click bubbles up so a single click does both things. */
     expect(onOpenProfile).toHaveBeenCalledWith('marrow');
@@ -5426,5 +5426,119 @@ describe('CastView desktop select box (#6840)', () => {
     renderView();
     expect(boxInRow().className).toContain('coarse-pointer:w-11');
     expect(boxInRow().className).toContain('coarse-pointer:h-11');
+  });
+});
+
+/* #6860 — the name and the drift badge are native buttons in both lists. jsdom renders the
+   wide table and the phone cards together; only a table row carries `cast-row-<id>`. */
+describe('CastView keyboard open and assign', () => {
+  const lists = [
+    ['wide table', true],
+    ['card list', false],
+  ] as const;
+
+  function buttonIn(inTable: boolean, name: string): HTMLElement {
+    const found = screen
+      .queryAllByRole('button', { name })
+      .filter((b) => !!b.closest('[data-testid^="cast-row-"]') === inTable);
+    expect(found).toHaveLength(1);
+    return found[0];
+  }
+
+  function renderKeyboard() {
+    const onOpenProfile = vi.fn();
+    const onShowDrift = vi.fn();
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        loadedBook: heldBook('b_current'),
+      },
+      preloadedState: {
+        ui: {
+          ...uiSlice.getInitialState(),
+          ttsModelKey: 'coqui-xtts-v2' as TtsModelKey,
+          stage: {
+            kind: 'ready' as const,
+            bookId: 'b_current',
+            view: 'cast' as const,
+            currentChapterId: 1,
+            openProfileId: null,
+          },
+        },
+        cast: { ...castSlice.getInitialState(), characters: [narrator, marrow] },
+      },
+    });
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
+          library={library.map((v) => ({
+            ...v,
+            ttsVoice: { ...v.ttsVoice!, name: 'Damien Black' },
+          }))}
+          title="The Northern Star"
+          onOpenProfile={onOpenProfile}
+          onShowMatchDetail={() => {}}
+          driftEvents={[{ id: 'd1', characterId: 'marrow', chapterId: 2 } as DriftEvent]}
+          onShowDrift={onShowDrift}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    return { onOpenProfile, onShowDrift, user: userEvent.setup() };
+  }
+
+  const startAssign = () =>
+    fireEvent.click(screen.getAllByRole('button', { name: 'Assign Narrator to a character' })[0]);
+
+  it.each(lists)('%s: the name is a button that opens the profile once', async (_, inTable) => {
+    const { onOpenProfile, user } = renderKeyboard();
+    const name = buttonIn(inTable, 'Mr. Marrow');
+    name.focus();
+    await user.keyboard('{Enter}');
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+    expect(onOpenProfile).toHaveBeenCalledWith('marrow');
+  });
+
+  it.each(lists)('%s: with a voice waiting, the name assigns and keeps focus', async (_, inTable) => {
+    vi.mocked(api.setVoiceOverride).mockClear();
+    const { onOpenProfile, user } = renderKeyboard();
+    startAssign();
+    const name = buttonIn(inTable, 'Assign Narrator to Mr. Marrow');
+    name.focus();
+    await user.keyboard('{Enter}');
+    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.setVoiceOverride).mock.calls[0][0]).toBe('marrow');
+    expect(onOpenProfile).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('tap-assign-banner')).toBeNull();
+    expect(name).toHaveFocus();
+    expect(name).not.toHaveAttribute('aria-label');
+  });
+
+  it.each(lists)('%s: the drift badge is a button that only shows drift', async (_, inTable) => {
+    const { onOpenProfile, onShowDrift, user } = renderKeyboard();
+    const badge = buttonIn(inTable, '1 chapter with voice drift');
+    badge.focus();
+    await user.keyboard('{Enter}');
+    expect(onShowDrift).toHaveBeenCalledTimes(1);
+    expect(onShowDrift).toHaveBeenCalledWith('marrow');
+    expect(onOpenProfile).not.toHaveBeenCalled();
+  });
+
+  it('Enter on the row swatch only plays; a mouse click still opens the profile too', async () => {
+    const { onOpenProfile, user } = renderKeyboard();
+    const swatch = within(rowFor('Narrator')).getByRole('button', {
+      name: 'Play sample for Narrator',
+    });
+    vi.mocked(playSampleWithAutoLoad).mockClear();
+    swatch.focus();
+    await user.keyboard('{Enter}');
+    expect(playSampleWithAutoLoad).toHaveBeenCalledTimes(1);
+    expect(onOpenProfile).not.toHaveBeenCalled();
+    await user.click(swatch);
+    expect(onOpenProfile).toHaveBeenCalledWith('narrator');
   });
 });

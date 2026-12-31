@@ -1405,6 +1405,7 @@ export function CastView({
     }
     const voice = findVoice(draggingVoiceId);
     if (!voice) return;
+    assignOpener.current = null;
     void assignVoice(charId, voice);
     setDraggingVoiceId(null);
     setDropTargetCharId(null);
@@ -1422,6 +1423,19 @@ export function CastView({
     void assignVoice(charId, assigningVoice);
     setAssigningVoice(null);
   }
+
+  /* One choice for the row and the name button. `opener` is the button that asked, so the
+     replace dialog can give it the focus back; a row click has none. */
+  const assignOpener = useRef<HTMLButtonElement | null>(null);
+  function assignOrOpen(charId: string, opener: HTMLButtonElement | null = null) {
+    if (!assigningVoice) return onOpenProfile(charId);
+    assignOpener.current = opener;
+    handleTapAssignTarget(charId);
+  }
+  const assignLabel = (name: string) =>
+    assigningVoice
+      ? `Assign ${assigningVoice.character || 'this voice'} to ${name}`
+      : undefined;
 
   /* Toggle handler from voice-library-panel's "Assign" pill. Tapping the
      pill on the active voice cancels (sets back to null); tapping it on
@@ -2009,13 +2023,7 @@ export function CastView({
                   e.preventDefault();
                   handleDrop(c.id);
                 }}
-                onClick={() => {
-                  if (assigningVoice) {
-                    handleTapAssignTarget(c.id);
-                    return;
-                  }
-                  onOpenProfile(c.id);
-                }}
+                onClick={() => assignOrOpen(c.id)}
                 className={`w-full grid grid-cols-[40px_1.9fr_1fr_1.6fr_0.5fr_1fr_1fr_110px] gap-x-3 px-6 py-4 items-center text-left text-sm hover:bg-ink/2 transition-colors cursor-pointer ${i < filtered.length - 1 ? 'border-b border-ink/5' : ''} ${isDropTarget ? 'drop-active' : ''} ${selectedCharIds.includes(c.id) ? 'bg-peach/4' : ''}`}
               >
                 <button
@@ -2040,19 +2048,32 @@ export function CastView({
                   <Avatar name={c.name} color={c.color as CharColor} size={36} />
                   <span className="min-w-0">
                     <span className="flex items-center gap-1.5">
-                      <span className="font-semibold text-ink truncate">{c.name}</span>
+                      {/* No 44px touch size: the whole row or card is the touch target. */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          assignOrOpen(c.id, e.currentTarget);
+                        }}
+                        aria-label={assignLabel(c.name)}
+                        className="font-semibold text-ink truncate text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
+                      >
+                        {c.name}
+                      </button>
                       {driftChapterCountFor(c.id) > 0 && (
-                        <span
+                        <button
+                          type="button"
                           title={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
+                          aria-label={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
                           onClick={(e) => {
                             e.stopPropagation();
                             onShowDrift(c.id);
                           }}
-                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold"
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
                         >
                           <IconAlertTri className="w-2.5 h-2.5" />
                           {driftChapterCountFor(c.id)}
-                        </span>
+                        </button>
                       )}
                       {/* PR4 — 1.7B quality tier badge: visible when ttsModelKey is pinned */}
                       {storedTiers.get(c.id) === 'qwen3-tts-1.7b' && (
@@ -2074,20 +2095,25 @@ export function CastView({
                 <span className="flex items-center gap-3 min-w-0">
                   {voice ? (
                     <>
-                      {/* Swatch click intentionally bubbles to the row's
-                          onClick — so a single click opens the profile drawer
-                          AND fires the sample play. The drawer's own swatch
-                          coalesces with this play via the in-flight gate in
-                          play-sample-with-auto-load. */}
-                      <VoiceSwatch
-                        voice={voice}
-                        size="sm"
-                        showLabel={false}
-                        onSelect={() => {
-                          void playSampleFor(c, voice);
+                      {/* A mouse click on the swatch intentionally bubbles to the row, so one
+                          click plays the sample AND opens the profile drawer (the two plays
+                          coalesce in play-sample-with-auto-load). A keyboard press (detail 0)
+                          stops here: Enter on a button does only that button's action. */}
+                      <span
+                        onClick={(e) => {
+                          if (e.detail === 0) e.stopPropagation();
                         }}
-                        loading={!!rowState[c.id]?.loading}
-                      />
+                      >
+                        <VoiceSwatch
+                          voice={voice}
+                          size="sm"
+                          showLabel={false}
+                          onSelect={() => {
+                            void playSampleFor(c, voice);
+                          }}
+                          loading={!!rowState[c.id]?.loading}
+                        />
+                      </span>
                       <span className="min-w-0">
                         <span className="block text-ink/80 truncate font-medium">
                           {voice.character}
@@ -2219,13 +2245,7 @@ export function CastView({
                   e.preventDefault();
                   handleDrop(c.id);
                 }}
-                onClick={() => {
-                  if (assigningVoice) {
-                    handleTapAssignTarget(c.id);
-                    return;
-                  }
-                  onOpenProfile(c.id);
-                }}
+                onClick={() => assignOrOpen(c.id)}
                 className={`bg-white rounded-2xl border border-ink/10 shadow-card p-4 flex flex-col gap-3 text-left cursor-pointer transition-colors ${isDropTarget ? 'drop-active' : ''} ${selected ? 'bg-peach/4' : ''}`}
               >
                 <div className="flex items-start gap-3">
@@ -2248,19 +2268,31 @@ export function CastView({
                   <Avatar name={c.name} color={c.color as CharColor} size={44} />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-semibold text-ink truncate">{c.name}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          assignOrOpen(c.id, e.currentTarget);
+                        }}
+                        aria-label={assignLabel(c.name)}
+                        className="font-semibold text-ink truncate text-left cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
+                      >
+                        {c.name}
+                      </button>
                       {driftChapterCountFor(c.id) > 0 && (
-                        <span
+                        <button
+                          type="button"
                           title={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
+                          aria-label={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
                           onClick={(e) => {
                             e.stopPropagation();
                             onShowDrift(c.id);
                           }}
-                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold"
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-peach"
                         >
                           <IconAlertTri className="w-2.5 h-2.5" />
                           {driftChapterCountFor(c.id)}
-                        </span>
+                        </button>
                       )}
                     </div>
                     <p className="text-xs text-ink/60 truncate">{c.role}</p>
@@ -2602,9 +2634,13 @@ export function CastView({
         onConfirm={() => {
           if (!replaceAsk) return;
           setReplaceAsk(null);
+          assignOpener.current?.focus();
           void assignVoice(replaceAsk.charId, replaceAsk.voice, true);
         }}
-        onClose={() => setReplaceAsk(null)}
+        onClose={() => {
+          setReplaceAsk(null);
+          assignOpener.current?.focus();
+        }}
       />
     </div>
   );
