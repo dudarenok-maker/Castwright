@@ -1030,6 +1030,13 @@ paths:
                     type: string,
                     description: 'Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings.',
                   }
+                analyseWithoutSavedVoices:
+                  type: boolean
+                  description: |
+                    #6868 — the user's "Analyse without the saved voices" after a run ended in
+                    `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                    starts: a request that joins a live run changes nothing about it. The damaged
+                    file is kept under another name once the run has written the cast.
       responses:
         '200':
           description: Final analysis payload (also delivered as the terminal SSE event)
@@ -1160,6 +1167,13 @@ paths:
                     type: string,
                     description: 'Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings.',
                   }
+                analyseWithoutSavedVoices:
+                  type: boolean
+                  description: |
+                    #6868 — the user's "Analyse without the saved voices" after a run ended in
+                    `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                    starts: a request that joins a live run changes nothing about it. The damaged
+                    file is kept under another name once the run has written the cast.
                 origin:
                   type: string
                   enum: [include, reanalyse]
@@ -10957,6 +10971,7 @@ components:
         - cloned-voice-broken
         - lock-contention
         - cast-unreadable
+        - saved-voices-damaged
         - saved-edits-unreadable
         - language-unset
         - analyzer-request-rejected

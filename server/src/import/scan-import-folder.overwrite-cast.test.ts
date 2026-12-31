@@ -2,7 +2,7 @@
    the text corrections, so that a stop at any point leaves a book that is safe
    and that a second import repairs. */
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 import { ZipFile } from 'yazl';
@@ -208,6 +208,33 @@ describeForms('portable overwrite: cast and text corrections (#6396)', () => {
     const bundle = { 'cast-reuse-carryover.json': '{"characters":[{"id":"ann"}]}' };
     await overwrite(state, bundle);
     expect(filesOf(dir)).toEqual(replacedBy(bundle));
+  });
+
+  /* #6868 -- a damaged carryover still holds voices, but it is not a cast. */
+  it.each(['{ broken', '{"characters":{}}'])(
+    'a bundle whose only cast file is a damaged carryover (%s) replaces no local cast file',
+    async (damaged) => {
+      const { state, dir } = await target(`Damaged Carryover ${damaged.length}`);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await overwrite(state, { 'cast-reuse-carryover.json': damaged });
+        expect(warn.mock.calls.flat().join(' ')).toContain('cast-reuse-carryover.json');
+      } finally {
+        warn.mockRestore();
+      }
+      expect(filesOf(dir)).toEqual(LOCAL);
+    },
+  );
+
+  it.each([
+    ['replaces', FULL],
+    ['removes', { 'cast.json': BUNDLE_CAST['cast.json']! }],
+  ])('keeps a damaged local carryover under another name when the bundle %s it', async (verb, bundle) => {
+    const { state, dir } = await target(`Local Damaged ${verb}`, { ...LOCAL, 'cast-reuse-carryover.json': '{ broken' });
+    await overwrite(state, bundle as Record<string, string>);
+    expect(filesOf(dir)).toEqual(replacedBy(bundle as Record<string, string>));
+    const kept = readdirSync(dotAudiobook(dir)).filter((f) => f.startsWith('cast-reuse-carryover.damaged-'));
+    expect(kept.map((f) => textOf(dir, f))).toEqual(['{ broken']);
   });
 
   it("keeps the marker the bundle's own state carries along with the edits", async () => {

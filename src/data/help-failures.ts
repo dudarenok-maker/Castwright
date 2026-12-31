@@ -57,6 +57,7 @@ const CATEGORIES = {
      run is where it currently surfaces. */
   'lock-contention': 'files',
   'cast-unreadable': 'files',
+  'saved-voices-damaged': 'files',
   'saved-edits-unreadable': 'files',
   'language-unset': 'voices',
   auth: 'analysis',
@@ -92,6 +93,7 @@ const TITLES = {
   'cloned-voice-broken': "Cloned voice can't render as itself",
   'lock-contention': 'Something else had the book open',
   'cast-unreadable': "The book's cast or saved voices couldn't be used",
+  'saved-voices-damaged': "The book's saved voices are damaged",
   'saved-edits-unreadable': "The book's saved edits couldn't be read",
   'language-unset': "Book's language not set",
   auth: 'API key or access problem',

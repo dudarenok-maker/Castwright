@@ -7350,7 +7350,7 @@ export interface components {
          *     catch-all for an unmapped error (the raw message is surfaced verbatim).
          * @enum {string}
          */
-        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "voice-load-failed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "saved-edits-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
+        FailureCode: "vram-spill" | "sidecar-unreachable" | "analyzer-rate-limit" | "oom" | "disk-full" | "model-not-loaded" | "synth-timeout" | "xtts-speaker-desync" | "cuda-poisoned" | "auth" | "unknown" | "recycle-storm" | "analyzer-daily-quota" | "analyzer-truncated" | "analyzer-unreachable" | "analyzer-content-blocked" | "analyzer-timeout" | "analyzer-reasoning-overflow" | "attribution-incomplete" | "attribution-collapse" | "attribution-ungrounded" | "gpu-acceleration-unavailable" | "voice-not-designed" | "voice-load-failed" | "cloned-voice-broken" | "lock-contention" | "cast-unreadable" | "saved-voices-damaged" | "saved-edits-unreadable" | "language-unset" | "analyzer-request-rejected" | "analyzer-invalid-output" | "analyzer-endpoint-missing";
         /**
          * @description srv-27 — advisory post-synthesis audio QA verdict for a rendered
          *     chapter. ADVISORY only: a `suspect` status drives a badge but never
@@ -9889,6 +9889,13 @@ export interface operations {
                     phase0Model?: string;
                     /** @description Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings. */
                     phase1Model?: string;
+                    /**
+                     * @description #6868 — the user's "Analyse without the saved voices" after a run ended in
+                     *     `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                     *     starts: a request that joins a live run changes nothing about it. The damaged
+                     *     file is kept under another name once the run has written the cast.
+                     */
+                    analyseWithoutSavedVoices?: boolean;
                 };
             };
         };
@@ -10011,6 +10018,13 @@ export interface operations {
                     phase0Model?: string;
                     /** @description Optional Phase 1 (attribution) model id, applied to this run only — never saved to settings. */
                     phase1Model?: string;
+                    /**
+                     * @description #6868 — the user's "Analyse without the saved voices" after a run ended in
+                     *     `saved-voices-damaged`. Only `true` counts, and only for the run this request
+                     *     starts: a request that joins a live run changes nothing about it. The damaged
+                     *     file is kept under another name once the run has written the cast.
+                     */
+                    analyseWithoutSavedVoices?: boolean;
                     /**
                      * @description #3774 — what is starting the run: `include` (the Generate view's Include in
                      *     book) or `reanalyse` (Retry / Re-analyse; the default when absent or

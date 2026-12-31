@@ -1721,15 +1721,21 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     expect(readFileSync(carryover, 'utf8')).toBe(before);
   });
 
-  it.each(['', '?confirm=1'])(
-    'a waiting file that cannot be read refuses the delete and names the book (%s)',
-    async (query) => {
+  it.each([
+    ['', '{not json'],
+    ['?confirm=1', '{not json'],
+    /* #6868 -- damaged, not empty: the shape hides who uses the voice as well as bad JSON does. */
+    ['?confirm=1', '{"characters":{}}'],
+    ['?confirm=1', '{"characters":[{"name":"Marlow"}]}'],
+  ])(
+    'a damaged waiting file refuses the delete and names the book (%s, %s)',
+    async (query, bytes) => {
       const artifacts = await seedFullVoiceArtifacts('bad-wait');
       const readable = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', 'Book One', 'book-one', [
         onLibraryVoice('wren', 'Wren', 'bad-wait'),
       ]);
       const broken = waitingBook([]);
-      writeFileSync(paths.castReuseCarryoverJsonPath(broken), '{not json');
+      writeFileSync(paths.castReuseCarryoverJsonPath(broken), bytes);
       const files = [
         join(artifacts.entryDir, 'voice.json'),
         artifacts.ptPath,
@@ -1745,7 +1751,7 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
         error:
-          'The saved voices of "Book Three" are damaged, so this voice was not deleted. Restore that book from a backup, or analyse it again, then try once more. An analysis does not bring the saved voices back.',
+          'The saved voices of "Book Three" are damaged, so this voice was not deleted. Restore that book from a backup, or analyse it without the saved voices, then try once more.',
         code: 'scan_blind',
       });
       expect(files.map((f) => readFileSync(f, 'utf8'))).toEqual(before);

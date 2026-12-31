@@ -26,7 +26,7 @@
    a populated cache and clean up in afterAll. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
@@ -565,6 +565,30 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
 
     expect(existsSync(castPath())).toBe(false);
     expect(readFileSync(carryoverPath(), 'utf8')).toBe(original);
+  });
+
+  /* #6868 -- a damaged carryover still holds the voices: no re-parse deletes or replaces it. */
+  it.each([
+    ['no cast.json', null],
+    ['a damaged cast.json', '{not json'],
+    ['a cast with no characters', '{"characters":[]}'],
+  ])('leaves a damaged carryover where it is with %s (#6868)', async (_name, cast) => {
+    for (const damaged of ['{ broken', '{"characters":{}}']) {
+      writeFileSync(carryoverPath(), damaged);
+      if (cast !== null) writeFileSync(castPath(), cast);
+      expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+      expect(existsSync(castPath())).toBe(false);
+      expect(readFileSync(carryoverPath(), 'utf8')).toBe(damaged);
+    }
+  });
+
+  it('keeps a damaged carryover under another name when the cast replaces it (#6868)', async () => {
+    writeFileSync(carryoverPath(), '{ broken');
+    writeFileSync(castPath(), JSON.stringify({ characters: [{ id: 'wren', name: 'Wren', voiceId: 'v_now' }] }));
+    expect((await request(app).post(`/api/books/${bookId}/reparse`)).status).toBe(200);
+    expect(JSON.parse(readFileSync(carryoverPath(), 'utf8')).characters).toMatchObject([{ id: 'wren', voiceId: 'v_now' }]);
+    const kept = readdirSync(join(bookDir, '.audiobook')).filter((f) => f.startsWith('cast-reuse-carryover.damaged-'));
+    expect(kept.map((f) => readFileSync(join(bookDir, '.audiobook', f), 'utf8'))).toEqual(['{ broken']);
   });
 
   it('clears the carryover when the parsed cast has zero characters (#4039)', async () => {

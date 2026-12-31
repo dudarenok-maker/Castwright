@@ -301,6 +301,15 @@ export const FAILURE_REMEDIATIONS = {
       'If something else briefly had the file open, wait a few seconds and run the analysis again. If ' +
       'the file is damaged, re-parse the book or restore its cast from a backup first.',
   },
+  'saved-voices-damaged': {
+    /* #6868 - the file the voices wait in after a Re-parse is damaged. The run stops before a cast
+       is written, and goes on only for the button this remediation names (the analysis screen
+       shows it for this code alone). */
+    userMessage: "This book's saved voices are damaged, so the analysis stopped and left the damaged file as it was.",
+    remediation:
+      'Restore the book from a backup, then run the analysis again. Or choose "Analyse without the ' +
+      'saved voices" on the analysis screen: the characters then get new voices, and the damaged file is kept.',
+  },
   'saved-edits-unreadable': {
     /* #5197 - an analysis run refused to start because the book's saved edits could not be
        read right now. Nothing was changed: the edits file is as it was, and no chapter ran.

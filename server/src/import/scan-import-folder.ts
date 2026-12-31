@@ -104,6 +104,7 @@ import { editsMayHoldSentences, swapLeavesStaleEvidence } from '../workspace/sta
 import { removeManuscript } from '../store/manuscripts.js';
 import { withCastIdHistoryLock } from '../store/cast-id-history.js';
 import { withCastLock } from '../workspace/cast-lock.js';
+import { savedVoicesTextDamaged, setAsideDamagedSavedVoices } from '../workspace/saved-voices.js';
 import { updateStateAtDir } from '../workspace/book-state-update.js';
 import { clearAnalysisCacheWithRetry } from '../store/analysis-cache.js';
 import {
@@ -515,8 +516,9 @@ async function importOpenBundle(
         continue;
       }
       if (castAndEditsNames.includes(name)) {
-        /* cast.json and the edits passed their check above. */
-        if (!isPortableJson(buf)) {
+        /* cast.json and the edits passed their check above. A damaged carryover is staged as it
+           is (#6868): its voices are still in it, and the book's next analysis asks. */
+        if (name !== 'cast-reuse-carryover.json' && !isPortableJson(buf)) {
           console.warn(`[import] skipping ${name}: not valid JSON`);
           continue;
         }
@@ -658,11 +660,15 @@ async function importOpenBundle(
         : mintBookIdFrom(ids, author, series, title);
 
     /* #6396 (plan 316 §4) -- the rows a copy needs voices of its own for: those
-       of cast.json, or of the carryover when cast.json is absent or empty. */
+       of cast.json, or of the carryover when cast.json is absent or empty. A damaged
+       carryover (#6868) gives none. */
+    const carryover = entries.get('cast-reuse-carryover.json');
+    const carryoverDamaged = carryover !== undefined && savedVoicesTextDamaged(carryover.toString('utf8'));
     const voiceRows = (['cast.json', 'cast-reuse-carryover.json'] as const)
       .map((name) => {
         const bytes = entries.get(name);
-        return { name, bytes, file: bytes && readPortableCast(bytes) };
+        const usable = name === 'cast.json' || !carryoverDamaged;
+        return { name, bytes, file: usable && bytes && readPortableCast(bytes) };
       })
       .find((candidate) => candidate.file && candidate.file.characters.length > 0);
     /* Another book here has the bundle's id, so this one is a copy beside it. */
@@ -757,9 +763,10 @@ async function importOpenBundle(
       return castAndEditsRel.has(rel) ? rel : undefined;
     };
     const editsRel = stagedSidecar(PORTABLE_EDITS_FILE);
+    /* #6868 -- a damaged carryover alone is no cast to replace the local one with. */
     const bundleHasCast =
       stagedSidecar('cast.json') !== undefined ||
-      stagedSidecar('cast-reuse-carryover.json') !== undefined;
+      (stagedSidecar('cast-reuse-carryover.json') !== undefined && !carryoverDamaged);
     const restores = bundleHasCast || editsRel !== undefined;
 
     /* 'overwrite' into an existing folder, under the claim: re-check the target
@@ -845,6 +852,9 @@ async function importOpenBundle(
         if (skipped > 0) {
           console.warn(`[import] ${skipped} audio entries are not part of a chapter take; not installed`);
         }
+        if (carryoverDamaged && !bundleHasCast) {
+          console.warn("[import] the bundle's cast-reuse-carryover.json is damaged; the local cast files are kept");
+        }
         /* Whether the bundle's state.json (the first rename) landed. */
         let stateLanded = false;
         let castPlaced = 0;
@@ -874,6 +884,8 @@ async function importOpenBundle(
                 for (const name of PORTABLE_CAST_FILES) {
                   const rel = stagedSidecar(name);
                   const dest = join(dotAudiobook(targetDir), name);
+                  /* #6868 -- a damaged local one still holds voices: kept under another name. */
+                  if (name === 'cast-reuse-carryover.json') await setAsideDamagedSavedVoices(targetDir);
                   if (rel === undefined) {
                     await rm(dest, RM_LOCKED);
                     continue;

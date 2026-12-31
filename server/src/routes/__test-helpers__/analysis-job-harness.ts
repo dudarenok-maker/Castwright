@@ -371,6 +371,10 @@ export interface RunOpts {
   seedCache?: boolean;
   /** Replace the stock Phase-1 analyzer built from `fresh.speakerId`. */
   phase1?: Analyzer;
+  /** Main only: a Start fresh. */
+  requestedFresh?: boolean;
+  /** #6868 - this run's "Analyse without the saved voices". */
+  analyseWithoutSavedVoices?: boolean;
 }
 
 export async function run(
@@ -408,14 +412,16 @@ export async function run(
       phase1Sel,
       rec.chapterHints,
       true,
+      opts.analyseWithoutSavedVoices,
     );
     return events;
   }
   (globalThis as Record<string, unknown>)[PHASE1_GLOBAL] = phase1Sel;
   await runMainAnalyzerJob(job, rec as never, sel(phase0(fresh.roster), 'phase0-model'), {
-    requestedFresh: false,
+    requestedFresh: opts.requestedFresh ?? false,
     allowStage1Shrink: true,
     requestedModel: undefined,
+    analyseWithoutSavedVoices: opts.analyseWithoutSavedVoices,
   } as never);
   return events;
 }

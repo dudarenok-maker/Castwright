@@ -99,6 +99,7 @@ vi.mock('./book-lock.js', async (importOriginal) => {
 });
 
 import {
+  allowRunWithoutSavedVoices,
   materialisePriorAtRunStart,
   persistPlannedCast,
   PriorCastUnreadableError,
@@ -1501,5 +1502,32 @@ describe('I1 (#4031 final review): a mid-run cast.json of the wrong shape is nev
     });
     expect(ids(readCast())).toEqual(['alice']);
     expect(out.ledger.alice?.state).toBe('run-owned');
+  });
+});
+
+describe('#6868 - the damaged file is kept aside by the final write only', () => {
+  const persist = (rows: Row[]) =>
+    runWithRunEpoch(beginRunEpoch('m-6868'), async () => {
+      allowRunWithoutSavedVoices();
+      await persistPlannedCast({
+        bookDir,
+        bookId: BOOK_ID,
+        plan: planOf(...rows.map((r) => fresh(r.id))),
+        roster: roster(...rows),
+        sentences: sentences(...ids(rows)),
+        ledger: {},
+        runSuggestions: [],
+        runAddedPairs: [],
+        driftRefused: false,
+      });
+    });
+
+  it.each([
+    ['stays, so that the next run asks again, when the cast has no characters', [] as Row[], true],
+    ['is renamed when the cast has characters', [row('alice', 'Alice')], false],
+  ])('%s', async (_case, rows, stays) => {
+    writeFileSync(castReuseCarryoverJsonPath(bookDir), '{"characters":');
+    await persist(rows);
+    expect(existsSync(castReuseCarryoverJsonPath(bookDir))).toBe(stays);
   });
 });

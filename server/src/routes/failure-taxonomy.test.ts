@@ -495,6 +495,7 @@ describe('failure-remediations copy module (fe-29/fs-19 shared copy)', () => {
         'attribution-ungrounded',
         'auth',
         'cast-unreadable',
+        'saved-voices-damaged',
         'saved-edits-unreadable',
         'cloned-voice-broken',
         'cuda-poisoned',
@@ -1623,9 +1624,12 @@ describe('classifyFailure — state-lock timeout from finalize (#3625)', () => {
 
 describe('classifyAnalysisFailure - an unusable prior cast (#4031)', () => {
   it('splits transient from corrupt: own code, own copy, no detail, no path, no false retry promise', async () => {
-    const { PriorCastUnreadableError, PRIOR_CAST_UNREADABLE_MESSAGE, PRIOR_CAST_CORRUPT_MESSAGE } = await import(
-      '../workspace/prior-cast-error.js'
-    );
+    const {
+      PriorCastUnreadableError,
+      PRIOR_CAST_UNREADABLE_MESSAGE,
+      PRIOR_CAST_CORRUPT_MESSAGE,
+      PRIOR_VOICES_DAMAGED_MESSAGE,
+    } = await import('../workspace/prior-cast-error.js');
     const transient = classifyAnalysisFailure(new PriorCastUnreadableError('unreadable'), 'gemini');
     const voices = classifyAnalysisFailure(new PriorCastUnreadableError('unreadable', { savedVoices: true }), 'gemini');
     const corrupt = classifyAnalysisFailure(new PriorCastUnreadableError('corrupt'), 'gemini');
@@ -1647,7 +1651,13 @@ describe('classifyAnalysisFailure - an unusable prior cast (#4031)', () => {
       expect(text).toMatch(/saved voices/i);
       expect(text).not.toMatch(/\bcast\b/i);
     }
-    for (const r of [transient, corrupt, voices]) {
+    /* #6868 - damaged saved voices: the only case with a button of its own, so a code of its own. */
+    const damaged = classifyAnalysisFailure(new PriorCastUnreadableError('corrupt', { savedVoices: true }), 'gemini');
+    expect(damaged).toEqual({ code: 'saved-voices-damaged', ...FAILURE_REMEDIATIONS['saved-voices-damaged'], detail: undefined });
+    expect(damaged.userMessage).toBe(PRIOR_VOICES_DAMAGED_MESSAGE);
+    expect(damaged.userMessage).not.toMatch(/try again|before changing anything|nothing was changed/i);
+    expect(damaged.remediation).toContain('"Analyse without the saved voices"');
+    for (const r of [transient, corrupt, voices, damaged]) {
       expect(r.detail).toBeUndefined();
       expect(`${r.userMessage} ${r.remediation}`).not.toMatch(/\\|\/|cast\.json|\.audiobook/);
       expect(r.remediation).not.toMatch(/retry on this chapter/i);

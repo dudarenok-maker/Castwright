@@ -38,6 +38,7 @@ import {
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { ABSENT, UNREADABLE, readJsonWithStatus } from '../workspace/cast-fingerprint.js';
+import { hasDamagedSavedVoices, setAsideDamagedSavedVoices } from '../workspace/saved-voices.js';
 import { onRecheck } from '../workspace/rename-optional.js';
 import {
   CAST_REVISION_FIELDS,
@@ -1920,9 +1921,12 @@ async function applyReparse(
           }
           return row;
         });
+      /* #6868 -- a damaged carryover still holds voices: it is kept under another name when this
+         cast replaces it, and stays where it is when there is nothing to put in its place. */
       if (reuseRows.length) {
+        await setAsideDamagedSavedVoices(bookDir);
         await writeJsonAtomic(carryoverPath, { characters: reuseRows });
-      } else {
+      } else if (!(await hasDamagedSavedVoices(bookDir))) {
         await rm(carryoverPath, { force: true });
       }
       await rm(castJsonPath(bookDir), { force: true });

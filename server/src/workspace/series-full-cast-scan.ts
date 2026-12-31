@@ -25,10 +25,10 @@ import {
   BOOKS_ROOT,
   bookDirByDisplay,
   castJsonPath,
-  castReuseCarryoverJsonPath,
   ensureWorkspace,
   stateJsonPath,
 } from './paths.js';
+import { readSavedVoices } from './saved-voices.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
 import type { BookStateJson } from './scan.js';
 import { readJson } from './state-io.js';
@@ -161,8 +161,8 @@ export async function scanSeriesFullCharacters(
     try {
       const cast = await readJson<CastJson>(castJsonPath(bookDir));
       if (!state.castConfirmed) {
-        /* #6597 -- waiting to be analysed again: the carryover must parse too. */
-        if (!cast?.characters?.length) await readJson<CastJson>(castReuseCarryoverJsonPath(bookDir));
+        /* #6597 -- waiting to be analysed again: the carryover must be a good one too (#6868). */
+        if (!cast?.characters?.length) await readSavedVoices(bookDir, false);
         return;
       }
       if (!Array.isArray(cast?.characters)) {
@@ -195,7 +195,7 @@ export async function scanSeriesFullCharacters(
       const cast = await readJson<CastJson>(castJsonPath(bookDir))
         .then(async (c) => {
           if (c?.characters?.length) return c;
-          const carried = await readJson<CastJson>(castReuseCarryoverJsonPath(bookDir));
+          const carried = await readSavedVoices<CastJson>(bookDir, false);
           return carried?.characters?.length ? carried : c;
         })
         .catch(() => null);

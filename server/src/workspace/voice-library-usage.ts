@@ -12,11 +12,12 @@
 
 import { basename, join, resolve } from 'node:path';
 import { BOOKS_ROOT, castJsonPath, castReuseCarryoverJsonPath, stateJsonPath } from './paths.js';
-import { readJson, writeJsonAtomic } from './state-io.js';
+import { writeJsonAtomic } from './state-io.js';
 import { withCastLock } from './cast-lock.js';
 import { bookMoveState, withBookOp } from './book-op-lock.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
+import { SavedVoicesDamagedError } from './saved-voices.js';
 import { readHeldCast } from './voice-uuid-fork.js';
 import { hasSlot, withoutDeadSlots, withoutQwenSlot } from './borrowed-voice-link.js';
 import { ABSENT_RECHECK_MS } from './rename-optional.js';
@@ -45,7 +46,7 @@ interface CastJson {
 
 /* Why a book could not be read, as the DELETE route answers it. The way out differs:
    a re-parse drops a damaged cast.json but leaves the waiting file, which only stops
-   counting once an analysis wrote a cast, without the voices it held. */
+   counting once the user let an analysis write a cast without the voices in it (#6868). */
 const UNREADABLE = {
   busy: (t: string) => `"${t}" could not be read just now, so this voice was not deleted. Try again in a moment.`,
   cast: (t: string) =>
@@ -53,7 +54,7 @@ const UNREADABLE = {
   missing: (t: string) =>
     `The cast of "${t}" is missing, so this voice was not deleted. Try again in a moment. If it stays missing, re-parse that book or restore its cast from a backup.`,
   waiting: (t: string) =>
-    `The saved voices of "${t}" are damaged, so this voice was not deleted. Restore that book from a backup, or analyse it again, then try once more. An analysis does not bring the saved voices back.`,
+    `The saved voices of "${t}" are damaged, so this voice was not deleted. Restore that book from a backup, or analyse it without the saved voices, then try once more.`,
   state: (t: string) =>
     `The details of "${t}" are damaged, so this voice was not deleted. Restore that book from a backup, then try again.`,
 };
@@ -88,13 +89,7 @@ async function readRows(bookDir: string, state: BookStateJson, recheck = true) {
   try {
     held = await readHeldCast<CastJson>(bookDir, recheck);
   } catch (e) {
-    let why: keyof typeof UNREADABLE = 'busy';
-    if (isBadJson(e)) {
-      why = await readJson(castJsonPath(bookDir)).then(
-        () => 'waiting' as const,
-        () => 'cast' as const,
-      );
-    }
+    const why = e instanceof SavedVoicesDamagedError ? 'waiting' : isBadJson(e) ? 'cast' : 'busy';
     throw new BookUnreadableError(why, bookDir, state.title, e);
   }
   if (held.cast ? !Array.isArray(held.cast.characters) : state.castConfirmed) {
