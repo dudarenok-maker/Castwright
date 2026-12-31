@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -81,7 +81,7 @@ function reset() {
   rmSync(join(root, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(root, 'books'), { recursive: true });
 }
-const empty = { books: [], waiting: [], followers: [], heldElsewhere: false, holderBookIds: new Set<string>(), unreadableDirs: [] };
+const empty = { books: [], histories: async () => ({ schema: 1 as const, supersededBy: {} }), waiting: [], followers: [], heldElsewhere: false, waitingOnVoice: false, heldWaiting: false, holderBookIds: new Set<string>(), unreadableDirs: [] };
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'voice-uuid-fork-test-'));
@@ -370,6 +370,8 @@ describe('namedQwenVoices (#3992 P10-2, #4026)', () => {
     reset();
     const dir = book('One', ONE_ID, []);
     rmSync(join(dir, '.audiobook', 'cast.json'));
+    const state = join(dir, '.audiobook', 'state.json');
+    writeFileSync(state, readFileSync(state, 'utf8').replace('"castConfirmed":true', '"castConfirmed":false'));
     const waiting = join(dir, '.audiobook', 'cast-reuse-carryover.json');
     writeFileSync(waiting, JSON.stringify({ characters: [{ id: 'c', voiceUuid: U, ...angry('x') }] }));
     const real = await vi.importActual<typeof import('./state-io.js')>('./state-io.js');
@@ -490,5 +492,26 @@ describe('a book moved during the walk (#5426)', () => {
     }
     expect((await scan(one, { id: 'c' }, holdsUuid(U))).heldElsewhere).toBe(true);
     expect(await namedQwenVoices()).toContain(`qwen-${U}`);
+  });
+});
+
+describe('voiceFileRenderedOutside and a book that waits to be analysed again (#6836)', () => {
+  async function outside(waitingRow: object) {
+    const { voiceFileRenderedOutside } = await import('./voice-uuid-fork.js');
+    const { castReuseCarryoverJsonPath } = await import('./paths.js');
+    reset();
+    const rows = [{ id: 'c', voiceUuid: U }];
+    const one = book('One', ONE_ID, rows);
+    const two = book('Two', TWO_ID, [waitingRow]);
+    renameSync(join(two, '.audiobook', 'cast.json'), castReuseCarryoverJsonPath(two));
+    return voiceFileRenderedOutside(one, rows, rows[0], new Map([[ONE_ID, ['c']]]));
+  }
+
+  it('counts a row there on the file', async () => {
+    expect(await outside({ id: 'x', voiceUuid: U })).toBe(true);
+  });
+
+  it('counts a row there that follows a written row as that character', async () => {
+    expect(await outside({ id: 'c', voiceUuid: U, matchedFrom: { bookId: ONE_ID, characterId: 'c' } })).toBe(false);
   });
 });

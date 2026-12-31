@@ -272,7 +272,10 @@ function countRawStateWrites(
    second `stateJsonPath` site in move-relist.ts (the duplicate-bookId holder count:
    a lock-free, write-free recovering read). #6714 then joined routes/exports-portable.ts
    with 1 -- the backup's second look at state.json, a read. #7017 then took scan.ts
-   3 -> 4: findDirsByFolderId reads the state itself, not through scanBook. Asserted BOTH
+   3 -> 4: findDirsByFolderId reads the state itself, not through scanBook. #6735 then
+   joined tts/resolve-voice-for-copy.ts with 1 (does a stateless book's state file exist)
+   and took routes/voices.ts 4 -> 5 (overrideOrigin asks whether a book with no
+   cast was confirmed) -- reads, no write site. Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
 const G3_STATE_SITES: Record<string, number> = {
   'audio/render-integrity/aggregate.ts': 1,
@@ -285,8 +288,9 @@ const G3_STATE_SITES: Record<string, number> = {
   'routes/import.ts': 2,
   'routes/library-sync-manifest.ts': 1,
   'routes/samples.ts': 3,
-  'routes/voices.ts': 4,
+  'routes/voices.ts': 5,
   'store/attribution-health-io.ts': 2,
+  'tts/resolve-voice-for-copy.ts': 1,
   'workspace/active-analyses.ts': 1,
   /* 6th (#4320): replayBeforeRestore reads the current state through
      readStateJsonWithRecovery (the state-migrate.ts seam) to name the chapters

@@ -534,7 +534,7 @@ describe('the step lands whole or not at all', () => {
     beforeLocks.fn = () => writeFileSync(castFile('Book Three'), '{"characters":[');
     const res = await decline(twoId, 'wren', { fromBookId: oneId });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     unchanged();
   });
 
@@ -557,7 +557,7 @@ describe('the step lands whole or not at all', () => {
     beforeLocks.fn = () => writeFileSync(castFile('Book Four'), '{"characters":[');
     const res = await decline(twoId, 'wren', { fromBookId: oneId });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     expect(JSON.stringify(res.body)).not.toContain(root);
     unchanged();
     expect(readRows('Book Three')[0].voiceUuid).toBe('u_shared');
@@ -623,7 +623,7 @@ describe('a chain member that cannot be read refuses the decline', () => {
     familyIntact();
   };
 
-  it('Book Three unreadable from the start: "try again.", nothing changes; the retry once it reads carries Three and Four', async () => {
+  it('Book Three unreadable from the start: the answer names it, nothing changes; the retry once it reads carries Three and Four', async () => {
     seedShared();
     book('Book Three', [wren({ voiceUuid: 'u_shared', ...linkTo('Book Two') })]);
     book('Book Four', [wren({ voiceUuid: 'u_shared', ...linkTo('Book Three') })]);
@@ -631,7 +631,7 @@ describe('a chain member that cannot be read refuses the decline', () => {
     writeFileSync(castFile('Book Three'), '{"characters":[');
     const res = await decline(twoId, 'wren', { fromBookId: oneId });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     expect(JSON.stringify(res.body)).not.toContain(root);
     unchangedShared();
     expect(readRows('Book Four')[0].voiceUuid).toBe('u_shared');
@@ -654,7 +654,7 @@ describe('a chain member that cannot be read refuses the decline', () => {
     writeFileSync(castFile('Book Four'), '{"characters":[');
     const res = await decline(twoId, 'wren', { fromBookId: oneId });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     unchangedShared();
     expect(readRows('Book Three')[0].voiceUuid).toBe('u_shared');
   });
@@ -666,7 +666,7 @@ describe('a chain member that cannot be read refuses the decline', () => {
     writeFileSync(join(dirOf('Book Three'), '.audiobook', 'state.json'), '{"bookId":');
     const res = await decline(twoId, 'wren', { fromBookId: oneId });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     unchangedShared();
   });
 
@@ -688,7 +688,7 @@ describe('a chain member that cannot be read refuses the decline', () => {
     writeFileSync(join(dirOf('Book Three'), '.audiobook', 'state.json'), '{"bookId":');
     const res = await decline(twoId, 'wren', { fromBookId: oneId });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     unchangedShared();
   });
 
@@ -1039,7 +1039,7 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
     const threeBefore = readFileSync(castFile('Book Three'), 'utf8');
     const res = await linkWren();
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     expect(readFileSync(castFile('Book One'), 'utf8')).toBe(oneBefore);
     expect(readFileSync(castFile('Book Two'), 'utf8')).toBe(twoBefore);
     expect(readFileSync(castFile('Book Three'), 'utf8')).toBe(threeBefore);
@@ -1049,7 +1049,7 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
 /* Review pass 2 — P4: a repeat "Don't reuse" refuses while a book of the chain it
    would carry cannot be read. */
 describe('a repeat decline with an unreadable chain member', () => {
-  it('Book Four (two links down, left behind) unreadable: "try again.", and Book Three is not carried alone', async () => {
+  it('Book Four (two links down, left behind) unreadable: the answer names it, and Book Three is not carried alone', async () => {
     book('Book One', [wren({ voiceUuid: 'u_shared', ...slot('u_shared', ['angry']) })]);
     book('Book Two', [wren({ voiceUuid: 'u_new', voiceState: 'generated', declinedVoiceFrom: [oneId], declinedVoiceUuids: ['u_shared'], ...slot('u_new') })]);
     book('Book Three', [wren({ voiceUuid: 'u_shared', ...linkTo('Book Two'), ...slot('u_shared', ['angry']) })]);
@@ -1060,7 +1060,7 @@ describe('a repeat decline with an unreadable chain member', () => {
     writeFileSync(castFile('Book Four'), '{"characters":[');
     const res = await decline(twoId, 'wren', { fromBookId: oneId });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     expect(readFileSync(castFile('Book Three'), 'utf8')).toBe(three);
     writeFileSync(castFile('Book Four'), four);
     const retry = await decline(twoId, 'wren', { fromBookId: oneId });
@@ -1080,7 +1080,7 @@ describe('a repeat decline with an unreadable chain member', () => {
     writeFileSync(statePath, '{"bookId":');
     const res = await decline(twoId, 'wren', { fromBookId: oneId });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
+    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
     expect(readFileSync(castFile('Book Two'), 'utf8')).toBe(twoBefore);
     expect(readRows('Book Three')[0].voiceUuid).toBe('u_shared');
     writeFileSync(statePath, state);
