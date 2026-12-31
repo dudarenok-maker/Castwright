@@ -680,6 +680,12 @@ describe('GATE 2 D-2: clearStaleLink never erases a cloned voice', () => {
           qwen: { name: 'qwen-wren', libraryUuid: 'lib-2', provenance: 'designed' },
         },
         matchedFrom: { bookId: BOOK1, characterId: 'wren', bookTitle: 'Book One', confidence: 0.9 },
+        linkedVoice: {
+          from: { bookId: BOOK1, characterId: 'wren' },
+          voiceUuid: 'DESIGNED-UUID',
+          ttsEngine: 'qwen',
+          slots: { qwen: { name: 'qwen-wren', libraryUuid: 'lib-2' } },
+        },
       },
     ];
 

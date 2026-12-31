@@ -241,26 +241,6 @@ describe('a link an analysis removes: she keeps the voice she plays, as her own'
     });
   });
 
-  it.each(Object.entries(CASES))(
-    'both languages known and different: the removal of today (%s)',
-    async (_name, c) => {
-      await world(c);
-      stateOf(BOB, { language: 'es' });
-
-      await analyse(WREN);
-
-      const after = readRow(WREN, 'wren');
-      expect(after.matchedFrom).toBeUndefined();
-      expect(after.linkedVoice).toBeUndefined();
-      expect(after.voiceState).toBe('generated');
-      expect(after.voiceId).toBe('wren');
-      expect(after.ownVoiceId).toBeUndefined();
-      expect(after.overrideTtsVoices).toBeUndefined();
-      expect(after.ttsEngine).toBeUndefined();
-      expect(after.voiceUuid).toBeUndefined();
-    },
-  );
-
   it('a tuned row keeps its state, and takes the mark under her own id', async () => {
     books(bobDesigned(), linkedWren({ ...qwen('bob-uuid'), voiceState: 'tuned' }));
     later();
@@ -283,6 +263,207 @@ describe('a link an analysis removes: she keeps the voice she plays, as her own'
     expect(after.matchedFrom).toBeUndefined();
     expect(after.voiceId).toBe('wren');
     expect(after.ownVoiceId).toBeUndefined();
+  });
+});
+
+/* Decision 16: both languages are known and differ, so only what is lent goes. */
+const otherLanguage = () => stateOf(BOB, { language: 'es' });
+
+/** What the row keeps. `null`: no voice at all. */
+interface Kept {
+  sound: string;
+  uuid?: string;
+  slots?: string[];
+}
+const KEPT: Record<string, Kept | null> = {
+  'a lent designed voice, stored': null,
+  'a lent designed voice, not stored': null,
+  /* A My voice with no mark is her own; the other's uuid beside it goes. */
+  'a lent My voice, stored beside the uuid of the other': { sound: 'LIB-VOICE', slots: ['qwen'] },
+  'a lent My voice, not stored': null,
+  'a lent Kokoro voice, stored beside the uuid of the other': { sound: 'af_heart', slots: ['kokoro'] },
+  'a lent Kokoro voice, not stored': null,
+  'her own designed voice': { sound: 'WREN-VOICE', uuid: 'wren-uuid', slots: ['qwen'] },
+  'a voice designed for her and never saved': { sound: 'automatic', uuid: 'wren-uuid' },
+  'her own Kokoro voice beside a lent designed one': { sound: 'bm_george', slots: ['kokoro'] },
+  'an old row without a mark on the identical file': null,
+  'a link made by hand': null,
+};
+
+const expectRemoved = (r: Row) => {
+  expect(r.matchedFrom).toBeUndefined();
+  expect(r.linkedVoice).toBeUndefined();
+  expect(r.voiceState).toBe('generated');
+  expect(r.voiceId).toBe(r.id);
+};
+
+describe('a link across two languages: exactly the lent values go', () => {
+  it.each(Object.entries(CASES))('%s', async (name, c) => {
+    await world(c);
+    const files = await voiceFiles();
+    const bob = readRow(BOB, 'bob');
+    otherLanguage();
+
+    await analyse(WREN);
+
+    const after = readRow(WREN, 'wren');
+    const kept = KEPT[name];
+    expectRemoved(after);
+    expect(after.ownVoiceId).toBe(kept ? 'wren' : undefined);
+    expect(after.voiceUuid).toBe(kept?.uuid);
+    expect(Object.keys(after.overrideTtsVoices ?? {})).toEqual(kept?.slots ?? []);
+    expect(await plays(WREN, 'wren')).toBe(kept?.sound ?? 'automatic');
+    expect(readRow(BOB, 'bob')).toEqual(bob);
+    expect(await voiceFiles()).toEqual(files);
+  });
+
+  it('a lent engine choice and persona go with the lent voice', async () => {
+    const marked = {
+      ...qwen('bob-uuid'),
+      voiceStyle: 'a deep voice',
+      ...markOfBob({
+        voiceUuid: 'bob-uuid',
+        ttsEngine: 'qwen',
+        voiceStyle: 'a deep voice',
+        slots: { qwen: { name: 'qwen-bob-uuid' } },
+      }),
+    };
+    books(bobDesigned(), linkedWren(marked));
+    otherLanguage();
+
+    await analyse(WREN);
+
+    const after = readRow(WREN, 'wren');
+    expect(after.ttsEngine).toBeUndefined();
+    expect(after.voiceStyle).toBeUndefined();
+  });
+
+  it.each(['tuned', 'locked'])('a %s row loses the lent voice and keeps its state', async (state) => {
+    const marked = {
+      ...qwen('bob-uuid'),
+      voiceState: state,
+      ...markOfBob({ voiceUuid: 'bob-uuid', slots: { qwen: { name: 'qwen-bob-uuid' } } }),
+    };
+    books(bobDesigned(), linkedWren(marked));
+    otherLanguage();
+
+    await analyse(WREN);
+
+    const after = readRow(WREN, 'wren');
+    expect(after.voiceState).toBe(state);
+    expect(after.overrideTtsVoices).toBeUndefined();
+    expect(after.voiceUuid).toBeUndefined();
+  });
+
+  it('a cloned slot stays, beside a lent Kokoro voice that goes', async () => {
+    const cloned = { name: 'xtts-lib-9', provenance: 'cloned' };
+    const wren = linkedWren({
+      ttsEngine: 'coqui',
+      overrideTtsVoices: { coqui: cloned, kokoro: { name: 'af_heart' } },
+      ...markOfBob({ slots: { coqui: { name: 'xtts-lib-9' }, kokoro: { name: 'af_heart' } } }),
+    });
+    books(kokoroBob(), wren);
+    otherLanguage();
+
+    await analyse(WREN);
+
+    const after = readRow(WREN, 'wren');
+    expect(after.overrideTtsVoices).toEqual({ coqui: cloned });
+    expect(after.ownVoiceId).toBe('wren');
+  });
+
+  it('her own designed voice with no uuid gets one, so that her own id still plays it', async () => {
+    const wren = linkedWren({ ttsEngine: 'qwen', overrideTtsVoices: { qwen: { name: 'qwen-bob' } } });
+    books(bobDesigned(), wren);
+    writePt('qwen-bob', 'WREN-OLD-VOICE');
+    otherLanguage();
+
+    await analyse(WREN);
+
+    const after = readRow(WREN, 'wren');
+    expect(after.voiceId).toBe('wren');
+    expect(after.voiceUuid).toBeTruthy();
+    expect(await plays(WREN, 'wren')).toBe('WREN-OLD-VOICE');
+    expect(readPt('qwen-bob')).toBe('WREN-OLD-VOICE');
+  });
+
+  it('the other book is gone for good but its language differs: a row with no mark keeps all', async () => {
+    books(bobDesigned(), linkedWren(kokoro('af_heart')));
+    const { rmSync } = await import('node:fs');
+    const { judgeStaleLinks } = await import('./analysis.js');
+    const { applyStaleLinkPrune } = await import('../workspace/series-reuse-link.js');
+    otherLanguage();
+    const rows = readRows(WREN);
+    const links = await judgeStaleLinks(bookId(WREN), rows as never);
+    rmSync(bookDir(BOB), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+
+    await applyStaleLinkPrune(rows as never, links);
+
+    expect(rows[0].overrideTtsVoices).toEqual({ kokoro: { name: 'af_heart' } });
+    expect(rows[0].ownVoiceId).toBe('wren');
+  });
+});
+
+/* The run start, then the link pass over the cast, as far as the pass goes on its own. */
+async function analyseAndLink(title: string) {
+  await analyse(title);
+  const { linkSeriesReuseAtAnalysis } = await import('../workspace/series-reuse-link.js');
+  const rows = readRows(title);
+  await linkSeriesReuseAtAnalysis(bookId(title), rows as never);
+  writeFileSync(
+    join(bookDir(title), '.audiobook', 'cast.json'),
+    JSON.stringify({ characters: rows }),
+  );
+}
+
+const EARLIER = 'Earlier Book';
+const earlierWren = () => {
+  writePt('qwen-early-uuid', 'EARLY-VOICE');
+  writeBook(EARLIER, 0, [designed('wren', 'early-uuid', { name: 'Wren' })]);
+};
+
+describe('the link pass of the same analysis', () => {
+  it('after a different language and nothing left, she takes an earlier voice in hers', async () => {
+    await world(CASES['a lent designed voice, stored']);
+    earlierWren();
+    otherLanguage();
+
+    await analyseAndLink(WREN);
+
+    expect(readRow(WREN, 'wren').matchedFrom.bookId).toBe(bookId(EARLIER));
+    expect(await plays(WREN, 'wren')).toBe('EARLY-VOICE');
+  });
+
+  it('after a different language with a voice of her own left, she is not linked', async () => {
+    await world(CASES['her own designed voice']);
+    earlierWren();
+    otherLanguage();
+
+    await analyseAndLink(WREN);
+
+    expect(readRow(WREN, 'wren').matchedFrom).toBeUndefined();
+    expect(await plays(WREN, 'wren')).toBe('WREN-VOICE');
+  });
+
+  it.each([
+    'her own designed voice',
+    'a lent My voice, not stored',
+    'a lent Kokoro voice, stored beside the uuid of the other',
+  ])('she keeps her voice and gets no link, also next time: %s', async (name) => {
+    const c = CASES[name];
+    await world(c);
+    earlierWren();
+    later();
+
+    await analyseAndLink(WREN);
+
+    const after = readRow(WREN, 'wren');
+    expectUnlinked(after);
+    expect(await plays(WREN, 'wren')).toBe(c.sound);
+
+    await analyseAndLink(WREN);
+
+    expect(readRow(WREN, 'wren')).toEqual(after);
   });
 });
 

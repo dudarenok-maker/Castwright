@@ -39,7 +39,14 @@ import { castJsonPath, castReuseCarryoverJsonPath } from './paths.js';
 import { readJson } from './state-io.js';
 import { onRecheck } from './rename-optional.js';
 import { withoutDeadSlots } from './borrowed-voice-link.js';
-import { dropLink, hasAnyVoice, type LinkedVoice } from './linked-voice.js';
+import {
+  dropLink,
+  hasAnyVoice,
+  hasOwnVoiceMark,
+  lentOf,
+  oldLent,
+  type LinkedVoice,
+} from './linked-voice.js';
 import { scanLibraryCharacters, type LibraryCharacterRecord } from './library-cast-scan.js';
 import { BOOKS_ROOT, stateJsonPath } from './paths.js';
 import { join } from 'node:path';
@@ -232,11 +239,22 @@ export interface VoiceCopyMade {
   undo: () => Promise<void>;
 }
 
+/** What was read of the linked character for a removal across two languages. */
+export interface Lender {
+  characterId?: string;
+  /** Her row; absent when it is gone. */
+  row?: ReuseHydratable;
+  /** The uuids a row can hold through this link. */
+  uuids: Array<string | undefined>;
+}
+
 /** One link to remove, as `staleReuseLinkKeys` judged it. `otherLanguage`: both books' languages
-    are known and differ, so what came through the link goes with it. Otherwise the row keeps the
-    voice she plays: `next` is the row to write, valid while the row on disk still reads `judged`. */
+    are known and differ, so what is lent goes with it and her own stays; `lender` is absent when
+    the linked book could not be read, and `copy` is the copy of `copiedKey`, a voice of her own
+    with no uuid. Otherwise the row keeps the voice she plays: `next` is the row to write, valid
+    while the row on disk still reads `judged`. */
 export type StaleLink =
-  | { otherLanguage: true }
+  | { otherLanguage: true; lender?: Lender; copy?: VoiceCopyMade; copiedKey?: string }
   | { otherLanguage: false; judged: string; next: LinkableCharacter; copy?: VoiceCopyMade };
 export type StaleLinks = Map<string, StaleLink>;
 
@@ -258,31 +276,6 @@ const LINK_AND_VOICE_FIELDS = [
 type Fields = Record<string, unknown>;
 const fieldsOf = (c: LinkableCharacter): string =>
   JSON.stringify(LINK_AND_VOICE_FIELDS.map((f) => (c as unknown as Fields)[f] ?? null));
-
-/* The removal for a link across two languages: a Qwen voice bakes its language into the file, so a
-   pure reuse row reverts to a fresh, unlinked voice; a user-owned voice (tuned/locked) keeps its
-   voice and only loses the dead badge.
-
-   GATE 2 D-2 — a CLONED voice keeps its voice too: a real person's consented voice must not leave
-   the book at analysis time. The FAIL-SAFE `characterHasClonedSlot` decides (provenance only, so a
-   malformed cloned slot is kept), on the same reading of the row as the denormalise half: a row
-   holding a linked copy of a `cloned` library entry is kept like a real clone (#5858), via
-   `markLinkedCloneSlots` run on a COPY of the slots, so the relabel never reaches cast.json.
-   `keepsClonedSlot` is that answer, decided by the caller. */
-function clearOtherLanguageLink(c: LinkableCharacter, keepsClonedSlot: boolean): void {
-  delete c.matchedFrom;
-  delete c.matchFactors;
-  delete c.linkedVoice;
-  if (c.voiceState === 'reused') {
-    c.voiceId = c.id;
-    c.voiceState = 'generated';
-    if (keepsClonedSlot) return;
-    delete c.overrideTtsVoices;
-    delete c.voiceStyle;
-    delete c.ttsEngine;
-    delete c.voiceUuid;          // srv-43 — drop the inherited identity on unlink
-  }
-}
 
 /* Every other removal takes no voice (plan 317, decision 12): `row` already stores what she plays.
    With a voice on it the own-voice mark goes on, under her own id. */
@@ -363,6 +356,136 @@ async function readLinkChain(
   return { load: async (bookId) => books.get(bookId) ?? null, linked };
 }
 
+/* A designed voice on Qwen with no uuid, on a row that goes by another id: its file goes by
+   `voiceId`, which a removal changes to her own id. */
+const designedSlot = (row: LinkableCharacter): boolean => {
+  const qwen = row.overrideTtsVoices?.qwen;
+  return !!qwen?.name && !qwen.libraryUuid && !hasClonedProvenance(row as unknown as CastCharacter, 'qwen');
+};
+const needsCopy = (row: LinkableCharacter): boolean =>
+  designedSlot(row) && !row.voiceUuid && (row.voiceId ?? row.id) !== row.id;
+
+const copyRowVoice = (
+  row: LinkableCharacter,
+  copyVoice: NonNullable<LinkSeriesReuseOptions['copyVoice']>,
+): Promise<VoiceCopyMade> =>
+  copyVoice(
+    qwenStorageKey(row, row.id),
+    !!(row.overrideTtsVoices?.qwen as { variants?: unknown } | undefined)?.variants,
+  );
+
+/* `row` with its Qwen voice on the copy, and the emotions that were copied. */
+function onCopy(row: LinkableCharacter, copy: VoiceCopyMade): LinkableCharacter {
+  const { variants } = row.overrideTtsVoices!.qwen as { variants?: Record<string, unknown> };
+  const kept = copy.emotions
+    .filter((e) => variants?.[e])
+    .map((e) => [e, { name: `${copy.key}__${e}` }]);
+  return {
+    ...row,
+    voiceUuid: copy.voiceUuid,
+    overrideTtsVoices: {
+      ...row.overrideTtsVoices,
+      qwen: {
+        name: copy.key,
+        ...(kept.length ? { variants: Object.fromEntries(kept) } : {}),
+      },
+    },
+  };
+}
+
+/* The row without what is lent, for a link across two languages (plan 317, decision 16): a Qwen
+   voice bakes its language into the file. Lent is what the mark says, or `oldLent` for a row with
+   no mark, and a uuid with no designed voice that is the linked character's. A cloned voice is never
+   lent, nor a linked copy of one (#5858), so both rows are read with `markLinkedCloneSlots` run on a
+   COPY, and the relabel never reaches cast.json. While she plays a clone, the engine choice and the
+   persona stay with it. */
+async function withoutLentValues(
+  c: LinkableCharacter,
+  lender: Lender | undefined,
+): Promise<LinkableCharacter> {
+  const held = structuredClone(normaliseCastCharacter(c as unknown as CastCharacter));
+  const next = structuredClone(held) as unknown as LinkableCharacter;
+  await markLinkedCloneSlots([held], undefined, { failClosed: true });
+  const probe = held as unknown as LinkableCharacter & CastCharacter;
+  const mark =
+    probe.linkedVoice ??
+    (lender?.row ? oldLent(probe, lender.row as unknown as CastCharacter) : undefined);
+  const judged = { ...probe, linkedVoice: mark };
+  const lent = lentOf(judged);
+
+  const slots = { ...next.overrideTtsVoices };
+  for (const engine of lent.slots) {
+    delete slots[engine];
+    if (engine === 'qwen') delete next.voiceUuid;
+  }
+  next.overrideTtsVoices = slots;
+  if (!Object.keys(slots).length) delete next.overrideTtsVoices;
+
+  const markedUuid =
+    mark?.from?.bookId === c.matchedFrom?.bookId &&
+    mark?.from?.characterId === c.matchedFrom?.characterId
+      ? mark?.voiceUuid
+      : undefined;
+  if (
+    next.voiceUuid &&
+    !designedSlot(next) &&
+    /* A cloned Qwen slot keeps its row as it was. */
+    !hasClonedProvenance(probe as unknown as CastCharacter, 'qwen') &&
+    !Object.values(slots).some((s) => s?.libraryUuid === next.voiceUuid) &&
+    [...(lender?.uuids ?? []), markedUuid].includes(next.voiceUuid)
+  ) {
+    delete next.voiceUuid;
+  }
+
+  const playsClone =
+    !!next.ttsEngine && hasClonedProvenance(probe as unknown as CastCharacter, next.ttsEngine);
+  if (lent.ttsEngine && !playsClone) delete next.ttsEngine;
+  if (lent.voiceStyle && !playsClone) delete next.voiceStyle;
+  return next;
+}
+
+/* The link goes after `withoutLentValues`. A voice that is left is her own; with none she has her
+   own id and no own-voice mark, so that the link pass can give her one in her language. */
+function unlinkOtherLanguage(row: LinkableCharacter): LinkableCharacter {
+  if (hasAnyVoice(row as unknown as CastCharacter)) return clearStaleLink(row);
+  const c = { ...row, voiceId: row.id };
+  delete c.matchedFrom;
+  delete c.matchFactors;
+  delete c.linkedVoice;
+  delete c.ownVoiceId;
+  if (c.voiceState === 'reused') c.voiceState = 'generated';
+  return c;
+}
+
+/* The slow half of a removal across two languages: what the linked character holds, and the copy a
+   voice of her own needs. `null`: the link stays for this run. */
+async function judgeOtherLanguage(
+  c: LinkableCharacter,
+  read: (bookId: string) => Promise<LinkedBook>,
+  copyVoice: LinkSeriesReuseOptions['copyVoice'],
+): Promise<Extract<StaleLink, { otherLanguage: true }> | null> {
+  const chain = await readLinkChain(c, read);
+  let lender: Lender | undefined;
+  if (chain) {
+    const through = await resolveReusedVoiceFields(c, chain.load);
+    lender = {
+      characterId: c.matchedFrom?.characterId,
+      row: chain.linked,
+      uuids: [chain.linked?.voiceUuid, through?.voiceUuid],
+    };
+  } else if (
+    /* Unreadable: only a mark for this link says what is lent without it. */
+    c.linkedVoice?.from?.bookId !== c.matchedFrom?.bookId ||
+    c.linkedVoice?.from?.characterId !== c.matchedFrom?.characterId
+  ) {
+    return null;
+  }
+  const next = await withoutLentValues(c, lender);
+  if (!needsCopy(next)) return { otherLanguage: true, lender };
+  if (!copyVoice) return null;
+  const copiedKey = qwenStorageKey(next, next.id);
+  return { otherLanguage: true, lender, copy: await copyRowVoice(next, copyVoice), copiedKey };
+}
 /* The row after its link is gone, storing first what it played only through the link: the slots,
    the engine choice, the persona and the uuid, as a render reads them (a clone is never passed
    on). Values already on the row stay. `null`: the link stays for this run. */
@@ -414,27 +537,18 @@ async function judgeRemoval(
   else delete next.voiceUuid;
 
   let copy: VoiceCopyMade | undefined;
-  const qwen = slots.qwen;
-  const designed =
-    !!qwen?.name && !qwen.libraryUuid && !hasClonedProvenance(next as unknown as CastCharacter, 'qwen');
+  let stored = next;
+  const designed = designedSlot(next);
   if (designed && !next.voiceUuid) {
     /* Its file goes by `voiceId`, which changes to her own id. */
     if (!copyVoice) return null;
-    const variants = (qwen as { variants?: Record<string, { name: string }> }).variants;
     try {
-      copy = await copyVoice(qwenStorageKey(next, next.id), !!variants);
+      copy = await copyRowVoice(next, copyVoice);
     } catch (e) {
       console.warn(`[series-reuse-link] could not copy the voice of ${c.id}; its link stays`, e);
       return null;
     }
-    const { key, emotions } = copy;
-    const kept = emotions.filter((e) => variants?.[e]).map((e) => [e, { name: `${key}__${e}` }]);
-    next.voiceUuid = copy.voiceUuid;
-    slots.qwen = {
-      name: key,
-      ...(kept.length ? { variants: Object.fromEntries(kept) } : {}),
-    } as typeof qwen;
-    next.overrideTtsVoices = slots;
+    stored = onCopy(next, copy);
   } else if (
     !designed &&
     next.voiceUuid &&
@@ -445,7 +559,7 @@ async function judgeRemoval(
     delete next.voiceUuid;
   }
 
-  return { next: clearStaleLink(next), copy };
+  return { next: clearStaleLink(stored), copy };
 }
 
 /* Takes back every copy made for a removal whose row is not in `written`. Safe to call twice. */
@@ -454,7 +568,7 @@ export async function discardUnusedVoiceCopies(
   written: ReadonlyArray<object>,
 ): Promise<void> {
   for (const link of links.values()) {
-    if (link.otherLanguage || !link.copy) continue;
+    if (!link.copy) continue;
     const { voiceUuid, undo } = link.copy;
     delete link.copy;
     if (written.some((r) => (r as { voiceUuid?: unknown }).voiceUuid === voiceUuid)) continue;
@@ -529,11 +643,12 @@ export async function staleReuseLinkKeys(
 
     const key = staleLinkKey(c.id, targetBookId);
     /* Whatever else is true. A language that is not known is no difference. */
-    if (myLanguage !== null && targetLanguage !== null && targetLanguage !== myLanguage) {
-      stale.set(key, { otherLanguage: true });
-      continue;
-    }
     try {
+      if (myLanguage !== null && targetLanguage !== null && targetLanguage !== myLanguage) {
+        const across = await judgeOtherLanguage(c, readBook, options.copyVoice);
+        if (across) stale.set(key, across);
+        continue;
+      }
       const removal = await judgeRemoval(c, characters, readBook, options.copyVoice);
       if (removal) stale.set(key, { otherLanguage: false, judged: fieldsOf(c), ...removal });
     } catch (e) {
@@ -546,9 +661,9 @@ export async function staleReuseLinkKeys(
 const staleLinkKey = (rowId: string, linkBookId: string): string => `${rowId}\u0000${linkBookId}`;
 
 /* #4031 — the cheap half: remove every link `links` names. Mutates in place; returns the count
-   removed. A row that keeps its voice is written only if it still reads as it was judged. Async
-   only for the manifest read of a reused row's slots across two languages (`readEntry` is
-   lock-free, so this stays safe inside the cast lock). */
+   removed. A row that keeps the voice she plays is written only if it still reads as it was judged.
+   Across two languages the lent values are worked out from the row as it is now. Async only for the
+   manifest read there (`readEntry` is lock-free, so this stays safe inside the cast lock). */
 export async function applyStaleLinkPrune(
   characters: LinkableCharacter[],
   links: ReadonlyMap<string, StaleLink>,
@@ -558,25 +673,23 @@ export async function applyStaleLinkPrune(
     const linkBookId = c.matchedFrom?.bookId;
     const link = linkBookId ? links.get(staleLinkKey(c.id, linkBookId)) : undefined;
     if (!link) continue;
+    let next: LinkableCharacter;
     if (link.otherLanguage) {
-      /* Only a reused row can lose its voice, so only it reads a manifest. The
-         probe is a deep copy: the relabel must never reach the persisted row.
-         `failClosed`: this removal is destructive, so a slot that cannot be proven
-         "not a clone" (entry unreadable, `.pt` on disk) is kept. */
-      let keepsClonedSlot = false;
-      if (c.voiceState === 'reused') {
-        const probe = { overrideTtsVoices: structuredClone(c.overrideTtsVoices) };
-        await markLinkedCloneSlots([probe], undefined, { failClosed: true });
-        keepsClonedSlot = characterHasClonedSlot(probe);
+      if (link.lender && link.lender.characterId !== c.matchedFrom?.characterId) continue;
+      next = await withoutLentValues(c, link.lender);
+      if (needsCopy(next)) {
+        if (!link.copy || qwenStorageKey(next, next.id) !== link.copiedKey) continue;
+        next = onCopy(next, link.copy);
       }
-      clearOtherLanguageLink(c, keepsClonedSlot);
+      next = unlinkOtherLanguage(next);
     } else {
       if (fieldsOf(c) !== link.judged) continue;
-      for (const field of LINK_AND_VOICE_FIELDS) {
-        const value = (link.next as unknown as Fields)[field];
-        if (value === undefined) delete (c as unknown as Fields)[field];
-        else (c as unknown as Fields)[field] = structuredClone(value);
-      }
+      next = link.next;
+    }
+    for (const field of LINK_AND_VOICE_FIELDS) {
+      const value = (next as unknown as Fields)[field];
+      if (value === undefined) delete (c as unknown as Fields)[field];
+      else (c as unknown as Fields)[field] = structuredClone(value);
     }
     dropped++;
   }
@@ -654,6 +767,8 @@ export async function linkSeriesReuseAtAnalysis(
   for (const c of characters) {
     if (SKIP_IDS.has(c.id)) continue;
     if (c.matchedFrom) continue; // never overwrite an existing link
+    /* Plan 317: her voice is her own. Only a hand link changes that. */
+    if (hasOwnVoiceMark(c as unknown as CastCharacter)) continue;
 
     const input: CharacterMatchInput = {
       id: c.id,

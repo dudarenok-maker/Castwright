@@ -165,6 +165,13 @@ describe('stale-link revert vs a linked copy of a cloned voice (#5858)', () => {
       qwen: { name: 'qwen-lib-copy', libraryUuid: 'lib-copy', provenance: 'designed' },
     },
     matchedFrom: { bookId: BOOK1, characterId: 'wren', bookTitle: 'Book One', confidence: 0.9 },
+    linkedVoice: {
+      from: { bookId: BOOK1, characterId: 'wren' },
+      voiceUuid: 'VOICE-UUID',
+      ttsEngine: 'qwen',
+      voiceStyle: 'a poised teenage girl',
+      slots: { qwen: { name: 'qwen-lib-copy', libraryUuid: 'lib-copy' } },
+    },
   });
   const expectWiped = (c: LinkableCharacter) => {
     expect(c.matchedFrom).toBeUndefined();
