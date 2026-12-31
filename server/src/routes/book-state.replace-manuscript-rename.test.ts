@@ -295,29 +295,36 @@ describe('a DELETE queued behind a reparse / replace-manuscript waits, then remo
 describe('a step that fails keeps book-op until the other steps have ended (#7021)', () => {
   const VOICES = { qwen: { name: 'saved-voice-a' } };
 
-  async function failWhileCastStepHeld(
+  /* One step is held, the other then fails with 'boom'; `fire` is sent while the
+     held one is still running. With `heldFails` the held step fails too, once
+     released. */
+  async function failWhileStepHeld(
     route: 'reparse' | 'replace-manuscript',
     fire: () => request.Test,
+    { heldStep = 'cast' as 'cast' | 'revisions', heldFails = false } = {},
   ) {
     writeFileSync(
       join(oldDir, '.audiobook', 'cast.json'),
       JSON.stringify({ characters: [{ id: 'a', name: 'A', overrideTtsVoices: VOICES }] }),
     );
-    let castHeld!: () => void;
-    const held = new Promise<void>((r) => (castHeld = r));
+    let markHeld!: () => void;
+    const held = new Promise<void>((r) => (markHeld = r));
     let release!: () => void;
     const released = new Promise<void>((r) => (release = r));
-    hooks.holdCarryover = async () => {
-      castHeld();
+    const holdStep = async () => {
+      markHeld();
       await released;
+      if (heldFails) throw new Error('late boom');
     };
     let failed!: () => void;
     const stepFailed = new Promise<void>((r) => (failed = r));
-    hooks.hold = async () => {
+    const failStep = async () => {
       await held;
       failed();
       throw new Error('boom');
     };
+    hooks.holdCarryover = heldStep === 'cast' ? holdStep : failStep;
+    hooks.hold = heldStep === 'cast' ? failStep : holdStep;
 
     const req = request(app).post(`/api/books/${bookId}/${route}`);
     const run = (
@@ -340,14 +347,14 @@ describe('a step that fails keeps book-op until the other steps have ended (#702
       release();
     }
     const [res, after] = await Promise.all([run, next]);
-    await hooks.carryoverSettled;
+    await Promise.allSettled([hooks.carryoverSettled, hooks.resetSettled]);
     return { res, after, waited };
   }
 
   it.each(['reparse', 'replace-manuscript'] as const)(
     '%s: a rename waits, and the renamed book holds the saved voices',
     async (route) => {
-      const { res, after, waited } = await failWhileCastStepHeld(route, () =>
+      const { res, after, waited } = await failWhileStepHeld(route, () =>
         request(app)
           .put(`/api/books/${bookId}/state`)
           .send({ slice: 'state', patch: { title: NEW_TITLE } }),
@@ -366,13 +373,42 @@ describe('a step that fails keeps book-op until the other steps have ended (#702
   it.each(['reparse', 'replace-manuscript'] as const)(
     '%s: a DELETE waits, and nothing of the book comes back',
     async (route) => {
-      const { res, after, waited } = await failWhileCastStepHeld(route, () =>
+      const { res, after, waited } = await failWhileStepHeld(route, () =>
         request(app).delete(`/api/books/${bookId}`),
       );
       expect(res.status).toBe(500);
       expect(after.status).toBe(204);
       expect(files(join(ws, 'books'))).toEqual([]);
       expect(existsSync(oldDir)).toBe(false);
+      expect(waited).toBe(true);
+    },
+  );
+
+  const rename = () =>
+    request(app)
+      .put(`/api/books/${bookId}/state`)
+      .send({ slice: 'state', patch: { title: NEW_TITLE } });
+
+  it.each(['reparse', 'replace-manuscript'] as const)(
+    '%s: a rename waits for the revisions step when the cast step fails',
+    async (route) => {
+      const { res, after, waited } = await failWhileStepHeld(route, rename, {
+        heldStep: 'revisions',
+      });
+      expect(res.status).toBe(500);
+      expect(after.status).toBe(200);
+      expect(existsSync(oldDir)).toBe(false);
+      expect(waited).toBe(true);
+    },
+  );
+
+  it.each(['reparse', 'replace-manuscript'] as const)(
+    '%s: when two steps fail, the answer is the first failure in time',
+    async (route) => {
+      /* revisions fails first; the cast step, first in the list, fails later */
+      const { res, waited } = await failWhileStepHeld(route, rename, { heldFails: true });
+      expect(res.status).toBe(500);
+      expect(res.body.error).toBe("Couldn't reset this book's A/B review history.");
       expect(waited).toBe(true);
     },
   );
