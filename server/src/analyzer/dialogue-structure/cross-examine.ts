@@ -261,6 +261,7 @@ function isConventionDialogue(as: AlignedSentence, opts: CrossExamineOpts): bool
     differently made the same input decide differently either side of the
     alignment floor. */
 function isConventionRescue(as: AlignedSentence, opts: CrossExamineOpts): boolean {
+  if (as.cutNarration) return false;
   const id = as.sentence.characterId;
   return isConventionDialogue(as, opts) && opts.rosterIds.has(id) && !isNarratorOrUnknown(id, opts);
 }
