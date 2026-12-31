@@ -52,15 +52,26 @@ const SCRIPT: Array<[text: string, characterId: string]> = [
   ['Дождь шёл всю ночь.', 'narrator'],
   ['— Пойдём.', 'narrator'],
   ['Игнат ответил не сразу и поднял фонарь.', 'narrator'],
+  /* #6898 — the line before the tag, in the tag's own paragraph. */
+  ['— Идите.', 'narrator'],
+  ['Игнат ответил тихо.', 'narrator'],
   /* #6888 — the line after the tag: in the next paragraph, then in the tag's own. */
   ['— Стой, — сказала Вера.', 'vera'],
   ['— Я остался дома.', 'narrator'],
   ['— Беги, — сказала Вера.', 'vera'],
   ['— Скорее!', 'narrator'],
+  /* #6898 — a colon's line, with the next speaker's tag in the paragraph after it. */
+  ['Вера сказала:', 'narrator'],
+  ['— Вёсла на месте.', 'narrator'],
+  ['— Нет, — ответил Игнат.', 'ignat'],
 ];
-const BODY = SCRIPT.map(([text]) => text)
-  .join('\n\n')
-  .replace('\n\n— Скорее!', ' — Скорее!');
+/* Everything else is a paragraph of its own. */
+const SAME_PARAGRAPH = ['Игнат ответил не сразу.', 'Игнат ответил тихо.', '— Скорее!'];
+const bodyOf = (script: typeof SCRIPT) =>
+  script
+    .map(([text], i) => (i === 0 ? '' : SAME_PARAGRAPH.includes(text) ? ' ' : '\n\n') + text)
+    .join('');
+const BODY = bodyOf(SCRIPT);
 const EVIDENCE = Array(3).fill({ quote: '— Идём, — сказала Вера.' });
 const CHARACTERS = [
   { id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator', evidence: EVIDENCE },
@@ -72,7 +83,7 @@ const SAID = '— Вера прищурилась.';
 const SECOND: typeof SCRIPT = [...SCRIPT, [SAID, 'ignat']];
 const HINTS = [
   { id: 1, title: 'One', body: BODY },
-  { id: 2, title: 'Two', body: SECOND.map(([text]) => text).join('\n\n') },
+  { id: 2, title: 'Two', body: bodyOf(SECOND) },
 ];
 /** Who has the words in the finished script: both chapters' narration, then Игнат. */
 const squints = (lines: string[]) => lines.filter((l) => l.endsWith(`: ${SAID}`));
@@ -159,7 +170,9 @@ it('main job: the same script from a fresh run and from the cache', async () => 
     const fresh = await run('main', true);
     expect(attribute).toHaveBeenCalledTimes(2);
     expect(squints(fresh)).toEqual(SQUINTS);
-    expect(fresh).toContain('ignat: — Пойдём.');
+    expect(fresh).toContain('narrator: — Пойдём.');
+    expect(fresh).toContain('ignat: — Идите.');
+    expect(fresh).toContain('vera: — Вёсла на месте.');
     expect(fresh).toContain('narrator: — Я остался дома.');
     expect(fresh).toContain('vera: — Скорее!');
     const resumed = await run('main', false);
@@ -177,7 +190,9 @@ it('subset job', async () => {
     } as never);
     const lines = await run('subset', true);
     expect(squints(lines)).toEqual(SQUINTS);
-    expect(lines).toContain('ignat: — Пойдём.');
+    expect(lines).toContain('narrator: — Пойдём.');
+    expect(lines).toContain('ignat: — Идите.');
+    expect(lines).toContain('vera: — Вёсла на месте.');
     expect(lines).toContain('narrator: — Я остался дома.');
     expect(lines).toContain('vera: — Скорее!');
   });
