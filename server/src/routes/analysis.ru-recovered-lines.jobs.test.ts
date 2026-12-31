@@ -52,8 +52,15 @@ const SCRIPT: Array<[text: string, characterId: string]> = [
   ['Дождь шёл всю ночь.', 'narrator'],
   ['— Пойдём.', 'narrator'],
   ['Игнат ответил не сразу и поднял фонарь.', 'narrator'],
+  /* #6888 — the line after the tag: in the next paragraph, then in the tag's own. */
+  ['— Стой, — сказала Вера.', 'vera'],
+  ['— Я остался дома.', 'narrator'],
+  ['— Беги, — сказала Вера.', 'vera'],
+  ['— Скорее!', 'narrator'],
 ];
-const BODY = SCRIPT.map(([text]) => text).join('\n\n');
+const BODY = SCRIPT.map(([text]) => text)
+  .join('\n\n')
+  .replace('\n\n— Скорее!', ' — Скорее!');
 const EVIDENCE = Array(3).fill({ quote: '— Идём, — сказала Вера.' });
 const CHARACTERS = [
   { id: 'narrator', name: 'Narrator', role: 'narrator', color: 'narrator', evidence: EVIDENCE },
@@ -153,6 +160,8 @@ it('main job: the same script from a fresh run and from the cache', async () => 
     expect(attribute).toHaveBeenCalledTimes(2);
     expect(squints(fresh)).toEqual(SQUINTS);
     expect(fresh).toContain('ignat: — Пойдём.');
+    expect(fresh).toContain('narrator: — Я остался дома.');
+    expect(fresh).toContain('vera: — Скорее!');
     const resumed = await run('main', false);
     expect(attribute).toHaveBeenCalledTimes(2);
     expect(resumed).toEqual(fresh);
@@ -169,5 +178,7 @@ it('subset job', async () => {
     const lines = await run('subset', true);
     expect(squints(lines)).toEqual(SQUINTS);
     expect(lines).toContain('ignat: — Пойдём.');
+    expect(lines).toContain('narrator: — Я остался дома.');
+    expect(lines).toContain('vera: — Скорее!');
   });
 }, 60_000);
