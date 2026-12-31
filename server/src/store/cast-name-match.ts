@@ -1,6 +1,8 @@
 /* Name/decline comparators shared by the cast merge and the single re-analysis
    matcher (#4031). A leaf: imports nothing from store/. */
 
+import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
+
 /** Surname-tolerant name comparison for the name-fallback (#2536). Two
     normalised names match when identical (unchanged exact behaviour) OR one is
     a strict token-superset of the other by exactly one TRAILING token — same
@@ -93,9 +95,19 @@ export function sameSeriesEntry(a: unknown, b: unknown): boolean {
   return x.bookId === y?.bookId && x.characterId === y.characterId;
 }
 
-/** A row's series link and voice, which only move together. */
+/** A link with no `characterId` means the row's own id. */
+export function withCharacterId(link: unknown, rowId: string): unknown {
+  const l = link as SeriesLink | null | undefined;
+  return typeof l?.bookId === 'string' && l.characterId === undefined ? { ...l, characterId: rowId } : link;
+}
+
+/** A row's series link and voice, which only move together. The three marks say where the voice
+    is from, so they go with it. */
 export const SERIES_VOICE_FIELDS = [
   'matchedFrom',
+  'linkedVoice',
+  'sharedVoiceId',
+  'ownVoiceId',
   'voiceId',
   'voiceUuid',
   'voiceState',
@@ -112,4 +124,56 @@ export function takeSeriesVoice(target: object, from: object): void {
     if (f[k] === undefined) delete t[k];
     else t[k] = f[k];
   }
+}
+
+type Rec = Record<string, unknown>;
+
+/** #6853 — the row holds "Don't reuse" or "not the same person" for the earlier entry that
+    `from` is linked to. */
+export function refusesLink(r: Rec, from: Rec): boolean {
+  const link = from.matchedFrom as SeriesLink;
+  const holds = (list: unknown, v: unknown): boolean => Array.isArray(list) && list.includes(v);
+  return (
+    holds(r.declinedVoiceFrom, link.bookId) ||
+    holds(r.declinedVoiceUuids, from.voiceUuid) ||
+    (Array.isArray(r.notLinkedTo) && r.notLinkedTo.some((e) => sameSeriesEntry(e, link)))
+  );
+}
+
+/** #6889 — a voice somebody picked for the row. An engine, a persona or `voiceState` alone is
+    none: every profile save writes `voiceState: 'tuned'`. */
+function hasPickedVoice(r: Rec): boolean {
+  return (
+    !!(r.voiceId || r.voiceUuid || r.overrideTtsVoice) ||
+    Object.keys((r.overrideTtsVoices as object | null | undefined) ?? {}).length > 0
+  );
+}
+
+/** #6889 — an entry a user may have edited takes the series link and voice of its namesake `from`,
+    unless it has a link or a picked voice, or it (or one of `also`) refuses that earlier entry.
+    An engine, a persona and a lock it holds stay. */
+export function giveSeriesVoice(target: Rec, from: Rec, also: ReadonlyArray<Rec> = []): void {
+  if (target.matchedFrom != null || hasPickedVoice(target)) return;
+  if ([target, ...also].some((r) => refusesLink(r, from))) return;
+  const { ttsEngine, voiceStyle, voiceState } = target;
+  takeSeriesVoice(target, from);
+  if (ttsEngine) target.ttsEngine = ttsEngine;
+  if (voiceStyle) target.voiceStyle = voiceStyle;
+  if (voiceState === 'locked') target.voiceState = voiceState;
+}
+
+/** #6853 — `neutral` means the text did not say, so a known gender replaces it, but never on the
+    narrator and (#6889) not once there is audio of one of the merged entries `ids`. */
+export function takesKnownGender(
+  row: { id: string; gender?: unknown },
+  gender: unknown,
+  ids: readonly string[],
+  hasAudio: (id: string) => boolean,
+): boolean {
+  return (
+    row.gender === 'neutral' &&
+    (gender === 'male' || gender === 'female') &&
+    !NARRATOR_CHARACTER_IDS.includes(row.id) &&
+    !ids.some(hasAudio)
+  );
 }

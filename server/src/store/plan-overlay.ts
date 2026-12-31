@@ -8,8 +8,11 @@ import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { isDefaultNarratorName } from '../tts/language-registry.js';
 import {
   SERIES_VOICE_FIELDS,
+  giveSeriesVoice,
+  refusesLink,
   sameSeriesEntry,
   takeSeriesVoice,
+  takesKnownGender,
   unionNotLinkedTo,
 } from './cast-name-match.js';
 import type {
@@ -93,33 +96,6 @@ function addAliases(display: unknown, base: unknown, names: unknown[]): string[]
   return out;
 }
 
-/** #6853 — `neutral` means the text did not say, so a known gender replaces it. */
-const knownOver = (mine: unknown, other: unknown): boolean =>
-  mine === 'neutral' && (other === 'male' || other === 'female');
-
-/** #6853 — a voice the user can have set on a row that holds no series link. Not `voiceState:
-    'tuned'` alone: every profile save writes it, whatever was changed. */
-function hasOwnVoice(r: Rec): boolean {
-  const slots = r.overrideTtsVoices as Record<string, unknown> | null | undefined;
-  return (
-    !!(r.voiceId || r.voiceUuid || r.ttsEngine || r.voiceStyle) ||
-    r.voiceState === 'locked' ||
-    Object.keys(slots ?? {}).length > 0
-  );
-}
-
-/** #6853 — the row holds "Don't reuse" or "not the same person" for the earlier entry that
-    `from` is linked to. */
-function refusesLink(r: Rec, from: Rec): boolean {
-  const link = from.matchedFrom as { bookId?: unknown };
-  const holds = (list: unknown, v: unknown): boolean => Array.isArray(list) && list.includes(v);
-  return (
-    holds(r.declinedVoiceFrom, link.bookId) ||
-    holds(r.declinedVoiceUuids, from.voiceUuid) ||
-    (Array.isArray(r.notLinkedTo) && r.notLinkedTo.some((e) => sameSeriesEntry(e, link)))
-  );
-}
-
 /** #6853 — the same voice on both rows; in the JSON list `null` and absent are the same. */
 function sameVoice(a: Rec, b: Rec): boolean {
   const of = (r: Rec) =>
@@ -137,7 +113,7 @@ function sameVoice(a: Rec, b: Rec): boolean {
     Every other field keeps the first row's value. */
 function collapseInto(base: Rec, other: Rec): Rec {
   const out: Rec = { ...base };
-  if (!isNarratorId(String(base.id)) && knownOver(base.gender, other.gender)) out.gender = other.gender;
+  if (takesKnownGender({ id: String(base.id), gender: base.gender }, other.gender, [], () => false)) out.gender = other.gender;
   if (typeof base.lines === 'number' && typeof other.lines === 'number') out.lines = base.lines + other.lines;
   if (Array.isArray(base.scenes) || Array.isArray(other.scenes)) {
     const seen = new Set<string>();
@@ -317,6 +293,11 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
       decisions, and #6853 reads its fingerprints; drops and fingerprint bookkeeping
       stay on `ledger` (the subset never deletes by `addedRows`, invariant 6). */
   otherLedger?: RunAddedLedger;
+  /** #6889 - is there audio of this character (`readCharacterAudio`)? */
+  hasAudio: (id: string) => boolean;
+  /** #6889 - persist only: each analyzer row before the dedup, with the gender the analyzer gave it
+      and the id of the row it was merged `into` (its own id when it was not). */
+  analysed?: ReadonlyArray<{ id: string; gender?: unknown; into: string }>;
 }): {
   characters: Array<C | PriorRow>;
   ledger: RunAddedLedger;
@@ -355,8 +336,11 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
 
   // Group the roster rows by the cast row they land on.
   const byOutput = decisionsByOutput(plan);
-  /* `merged`: more than one analyzer row landed on this one. */
-  const groups = new Map<string, { row: Rec; fresh: boolean; declines: NotLinkedEntry[]; merged: boolean }>();
+  /* `merged`: more than one analyzer row landed on this one. `into`: the roster rows that did. */
+  const groups = new Map<
+    string,
+    { row: Rec; fresh: boolean; declines: NotLinkedEntry[]; merged: boolean; into: string[] }
+  >();
   for (const c of roster) {
     const ds = byOutput.get(c.id);
     if (!ds) {
@@ -411,13 +395,14 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
         row: collapseInto(prev.row, row),
         declines: unionNotLinkedTo(prev.declines, declines) as NotLinkedEntry[],
         merged: true,
+        into: [...prev.into, c.id],
       });
-    } else groups.set(target, { row, fresh, declines, merged: ds.length > 1 });
+    } else groups.set(target, { row, fresh, declines, merged: ds.length > 1, into: [c.id] });
   }
 
   const written = new Map<string, Rec>();
   const added: Rec[] = [];
-  for (const [target, { row, fresh, declines, merged }] of groups) {
+  for (const [target, { row, fresh, declines, merged, into }] of groups) {
     if (fresh) {
       /* #4031 (Task 24, N1) - a row the overlay adds is never written without counts:
          a snapshot's roster leaves a reused decision's lines/scenes unset (the row is
@@ -451,17 +436,19 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     /* #6853 - a series link and its voice move together. A row this run or the main run added
        without them takes them from the namesake merged into it, while that row still holds the same
        link and voice on disk ("Don't reuse" or a voice change there is respected). The user's other
-       edits do not stop it; a voice of the row's own, or a refusal of that earlier entry, does. A
+       edits do not stop it (#6889: an engine, a lock or a persona stays beside the voice); a picked
+       voice, or a refusal of that earlier entry, does. A
        merged row that does not end up with the link takes none of its voice fields either: they may
        be the namesake's. */
     const linked = typeof (row.matchedFrom as { bookId?: unknown } | null | undefined)?.bookId === 'string';
     const donor = (r: PriorRow) =>
       sameSeriesEntry(r.matchedFrom, row.matchedFrom) &&
       (untouchedRow(r) || sameVoice(r as Rec, row));
-    /* An untouched row's voice fields are the analyzer's own, not a choice of the user's. */
-    const free = untouched || (isRunRow(target) && !NARRATOR_CHARACTER_IDS.includes(target) && !hasOwnVoice(cur));
-    if (linked && out.matchedFrom == null && free && !refusesLink(cur, row) && current.some(donor))
-      takeSeriesVoice(out, row);
+    if (linked && isRunRow(target) && !NARRATOR_CHARACTER_IDS.includes(target) && current.some(donor)) {
+      /* An untouched row's voice fields are the analyzer's own, not a choice of the user's. */
+      if (!untouched) giveSeriesVoice(out, row);
+      else if (out.matchedFrom == null && !refusesLink(cur, row)) takeSeriesVoice(out, row);
+    }
     const otherLink = merged && linked && !sameSeriesEntry(out.matchedFrom, row.matchedFrom);
     for (const [k, v] of Object.entries(row)) {
       if (otherLink && (SERIES_VOICE_FIELDS as readonly string[]).includes(k)) continue;
@@ -472,8 +459,29 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     }
     /* #6853 - on an untouched run row, the merged entry's known gender replaces the `neutral` the
        snapshot wrote before the dedup merged the namesake into it. Never the narrator, never an
-       established row. */
-    if (untouched && knownOver(out.gender, row.gender)) out.gender = row.gender;
+       established row, never one with audio (#6889). */
+    const members = (input.analysed ?? []).filter((x) => into.includes(x.into));
+    const ids = [target, ...members.map((x) => x.id)];
+    if (untouched && takesKnownGender({ id: target, gender: out.gender }, row.gender, ids, input.hasAudio)) {
+      out.gender = row.gender;
+    }
+    /* #6889 - the user corrected the gender of one of the merged rows: the entry that has the lines
+       takes it, and so does every other of these rows that stays on disk, so the next run start can
+       join them. Two different corrections are two people: nothing changes. */
+    const edited = members.flatMap((x) => {
+      const disk = currentById.get(x.id);
+      return disk && isRunRow(x.id) && !untouchedRow(disk) ? [{ disk, analysed: x.gender }] : [];
+    });
+    const corrected = new Set(
+      edited.filter((e) => !isAbsent(e.disk.gender) && e.disk.gender !== e.analysed).map((e) => e.disk.gender),
+    );
+    if (corrected.size === 1 && !isNarratorId(target) && !ids.some(input.hasAudio)) {
+      const [gender] = corrected;
+      out.gender = gender;
+      for (const { disk } of edited) {
+        if (disk.id !== target && disk.gender !== gender) written.set(disk.id, { ...disk, gender });
+      }
+    }
     /* R47: a code-seeded default narrator name ("Narrator", or any language's
        default) is analysis-owned, so the fresh, re-localised name wins; a name
        the user chose stays. */

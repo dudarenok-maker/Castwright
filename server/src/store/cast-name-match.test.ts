@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sameSeriesEntry, takeSeriesVoice } from './cast-name-match.js';
+import { giveSeriesVoice, sameSeriesEntry, takeSeriesVoice, takesKnownGender } from './cast-name-match.js';
 
 describe('sameSeriesEntry (#6853)', () => {
   const link = (bookId: string, characterId: string, confidence = 1) => ({ bookId, characterId, confidence });
@@ -28,5 +28,71 @@ describe('takeSeriesVoice (#6853)', () => {
     const target = { id: 'n', name: 'N', voiceId: 'own', voiceUuid: 'own-uuid', voiceStyle: 'own persona' };
     takeSeriesVoice(target, from);
     expect(target).toEqual({ ...from, id: 'n', name: 'N' });
+  });
+});
+
+describe('giveSeriesVoice (#6889)', () => {
+  const from = {
+    id: 'old',
+    matchedFrom: { bookId: 'A', characterId: 'x' },
+    voiceId: 'vx',
+    voiceUuid: 'u1',
+    voiceState: 'reused',
+    ttsEngine: 'qwen',
+    voiceStyle: 'soft',
+    overrideTtsVoices: { qwen: { name: 'q' } },
+  };
+  const given = (over: Record<string, unknown>, also: Array<Record<string, unknown>> = []) => {
+    const target: Record<string, unknown> = { id: 'n', ...over };
+    giveSeriesVoice(target, from, also);
+    return target;
+  };
+
+  it.each([
+    ['nothing', {}, {}],
+    ['what every profile save writes', { voiceState: 'tuned', ttsEngine: null }, {}],
+    ['an engine', { ttsEngine: 'kokoro' }, { ttsEngine: 'kokoro' }],
+    ['a persona', { voiceStyle: 'gruff' }, { voiceStyle: 'gruff' }],
+    ['a lock', { voiceState: 'locked' }, { voiceState: 'locked' }],
+  ])('a row that holds %s takes link and voice, and keeps its own field', (_label, over, kept) => {
+    expect(given(over)).toEqual({ ...from, id: 'n', ...kept });
+  });
+
+  it.each([
+    ['a voiceId', { voiceId: 'own' }],
+    ['a voiceUuid', { voiceUuid: 'own' }],
+    ['a voice slot', { overrideTtsVoices: { kokoro: { name: 'k' } } }],
+    ['an old single voice', { overrideTtsVoice: { engine: 'coqui', name: 'c' } }],
+    ['another link', { matchedFrom: { bookId: 'B', characterId: 'x' } }],
+    ['"Don\'t reuse" for the book', { declinedVoiceFrom: ['A'] }],
+    ['"Don\'t reuse" for the voice', { declinedVoiceUuids: ['u1'] }],
+    ['"not the same person"', { notLinkedTo: [{ bookId: 'A', characterId: 'x' }] }],
+  ])('a row that holds %s takes nothing', (_label, over) => {
+    expect(given(over)).toEqual({ id: 'n', ...over });
+  });
+
+  it('takes nothing when another merged row refuses the earlier entry', () => {
+    expect(given({}, [{ declinedVoiceFrom: ['A'] }])).toEqual({ id: 'n' });
+  });
+});
+
+describe('takesKnownGender (#6889)', () => {
+  const nobody = () => false;
+  it.each([
+    ['neutral takes male', 'neutral', 'male', true],
+    ['neutral takes female', 'neutral', 'female', true],
+    ['neutral takes no neutral', 'neutral', 'neutral', false],
+    ['a known gender stays', 'female', 'male', false],
+    ['an absent gender is not `neutral`', undefined, 'male', false],
+  ])('%s', (_label, mine, other, takes) => {
+    expect(takesKnownGender({ id: 'n', gender: mine }, other, ['n', 'o'], nobody)).toBe(takes);
+  });
+
+  it('never the narrator', () => {
+    expect(takesKnownGender({ id: 'narrator', gender: 'neutral' }, 'male', [], nobody)).toBe(false);
+  });
+
+  it.each(['n', 'o'])('not when there is audio of %s, one of the merged entries', (id) => {
+    expect(takesKnownGender({ id: 'n', gender: 'neutral' }, 'male', ['n', 'o'], (x) => x === id)).toBe(false);
   });
 });

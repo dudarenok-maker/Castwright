@@ -36,7 +36,8 @@ import { removeSuggestionPairsLocked } from '../store/cast-merge-suggestions.js'
 import { clearNotLinkedEdgesForDroppedRejectionsLocked } from '../store/not-linked-edges.js';
 import { retargetPlanForMerge } from '../store/plan-overlay.js';
 import { sliceRevision, type SliceRevision } from '../workspace/slice-revision.js';
-import { unionKeepingUserMarks } from '../store/cast-name-match.js';
+import { takesKnownGender, unionKeepingUserMarks } from '../store/cast-name-match.js';
+import { withCharacterAudio } from '../audio/character-audio.js';
 import type { NotSamePersonRecord } from '../store/reanalysis-types.js';
 import { normaliseForMatch } from './analysis.js';
 import { castIdentityBusyRefusal } from './book-state.js';
@@ -184,8 +185,8 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
     if (!target) throw { status: 404, error: `Character "${targetId}" not found.` };
 
     /* Build the merged target. The field rules are close to mergeRosterChapter's but
-       not the same: gender and ageRange only fill an empty value, so a `neutral`
-       target keeps it. Also, for the manual-merge case:
+       not the same: gender and ageRange only fill an empty value, except that a
+       known gender replaces `neutral` while neither has audio (#6889). Also, for the manual-merge case:
          - aliases: target's existing + source's name + source's existing,
            deduped on lower-case. Captures the human's intent ("these are the
            same person") so the matcher can use it later.
@@ -233,6 +234,10 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
 
     /* Identity fields: only adopt source's value when target lacks one. */
     if (!merged.gender && source.gender) merged.gender = source.gender;
+    const known = await withCharacterAudio(bookDir, cast.characters, undefined, (hasAudio) =>
+      takesKnownGender(target, source.gender, [sourceId, targetId], hasAudio),
+    );
+    if (known) merged.gender = source.gender;
     if (!merged.ageRange && source.ageRange) merged.ageRange = source.ageRange;
 
     /* Filter source out of the cast (in-place build for stable order). */

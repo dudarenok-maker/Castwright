@@ -606,11 +606,13 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
   - A joined row takes the prior value when present, else the fresh value.
   - One exception (#6853): on a row this run added and nobody has edited since (ledger
     `run-owned`, in this job's ledger or in the other job's with a matching fingerprint), a known
-    gender replaces `neutral`. An unlinked row also takes a series link and its voice as one set from
+    gender replaces `neutral`, unless there is audio of the character (#6889). An unlinked row also takes a series link and its voice as one set from
     a namesake merged into it, because the snapshot writes the row before that merge. The row may
-    have been edited, when a run added it and it holds no voice of its own and no "Don't reuse" or
-    "not the same person" mark for that entry; the namesake row must be untouched or still hold the
-    same link and voice on disk. No voice field is filled from a link the row does not end up with. Two rows
+    have been edited, when a run added it and it holds no picked voice and no "Don't reuse" or
+    "not the same person" mark for that entry (an engine, a lock or a persona the user set stays,
+    #6889); the namesake row must be untouched or still hold the same link and voice on disk. A
+    gender the user corrected on one of the merged rows also reaches the row with the lines, while
+    there is no audio (#6889). No voice field is filled from a link the row does not end up with. Two rows
     that collapse into one keep the known gender too. Never the narrator.
   - At persist, `lines` / `scenes` are then recounted from the final sentences for every row,
     carried rows included (item 29, #4101).
@@ -942,7 +944,8 @@ restores that pair's edges.
 - either member has an open suggestion;
 - the two members share a dismissal record;
 - a member is in `skipIds`;
-- the group holds both a `male` and a `female` row (added by #6853; `neutral` alone does not refuse).
+- the group holds both a `male` and a `female` row (added by #6853; `neutral` alone does not refuse);
+- the rows are linked to different earlier entries (added by #6889; it then returns a question for them).
 
 Call sites `:4823` and `:8491` pass empty `skipIds` until Task 15.
 

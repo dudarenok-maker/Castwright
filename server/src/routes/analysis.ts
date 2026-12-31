@@ -1215,7 +1215,7 @@ export function dedupAndPrepare(
   rewrites: Record<string, string>;
   suggestions: StoredSuggestion[];
   preDedupSentences: { id: number; chapterId: number; characterId: string }[];
-  preDedupRoster: { id: string; name: string }[];
+  preDedupRoster: { id: string; name: string; gender?: string }[];
   /** Plan 291 (#4031) - the dedup's `new`+`new` merges, for `rekeyPlanForMergedNew`. */
   mergedNew: MergedNewGroup[];
 } {
@@ -1225,7 +1225,7 @@ export function dedupAndPrepare(
     chapterId: s.chapterId,
     characterId: s.characterId,
   }));
-  const preDedupRoster = characters.map((c) => ({ id: c.id, name: c.name }));
+  const preDedupRoster = characters.map((c) => ({ id: c.id, name: c.name, gender: c.gender }));
 
   const dd = dedupeRosterByName(characters, sentences, { language, constraints });
   const rewrittenSentences = sentences.map((s) =>
@@ -1770,6 +1770,7 @@ function plannedPersistArgs(a: {
       ? []
       : [...planSuggestionsFor(plan, a.roster, a.prior), ...pruneSuggestionsToRoster(a.dd.suggestions, a.roster)],
     driftRefused,
+    analysed: a.dd.preDedupRoster.map((c) => ({ id: c.id, gender: c.gender, into: a.dd.rewrites[c.id] ?? c.id })),
     ...(a.ledgers.kind === 'main'
       ? { ledger: a.cache.addedRows ?? {}, runAddedPairs: a.cache.runAddedPairs ?? [] }
       : {
