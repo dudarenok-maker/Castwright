@@ -3196,6 +3196,7 @@ export function Layout() {
                           characterId: updated.id,
                           characterName: updated.name,
                           chapterIds: affectedChapters,
+                          bookId: bookId ?? undefined,
                         }),
                       );
                     }

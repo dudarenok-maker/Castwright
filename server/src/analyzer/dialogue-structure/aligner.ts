@@ -62,6 +62,9 @@ export interface AlignedSentence {
   spans: SpanEvidence[];
   /** true when it overlaps BOTH a speech span and a tag/narration span */
   lumped: boolean;
+  /** #6841 — narration cut off the speech it shared a sentence with (`split-lumped.ts`).
+      The dash it opens with is the tag's, not a dialogue marker. */
+  cutNarration?: true;
 }
 
 export interface AlignmentResult {
