@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { evalFixture, rosterToStage1, familyBreakdown, aggStage, aggregateFixture, rosterAliasMap, scoreStage, type StageScore, type ReviewScore, type FixtureResult } from './run-eval.js';
+import { evalFixture, reasonsPerReplySentence, rosterToStage1, familyBreakdown, aggStage, aggregateFixture, rosterAliasMap, scoreStage, type StageScore, type ReviewScore, type FixtureResult } from './run-eval.js';
 import type { LabelledChapter } from './schema.js';
 import type { RosterSnapshot } from './roster-schema.js';
 import type { SentenceOutput } from '../../handoff/schemas.js';
@@ -107,6 +107,24 @@ const mkStage = (recall: number, byFamily: StageScore['byFamily'], seg = 0): Sta
   recall, precision: 1, segMismatch: seg, total: 10, byFamily,
 });
 
+describe('reasonsPerReplySentence (#6841)', () => {
+  it('gives a sentence the engine cut the reason lumped, and every other its own', () => {
+    const raw = ['A b.', '— C, — said d. — E.', 'F.'].map((text) => ({ text }));
+    const pieces = ['A b.', '— C,', '— said d.', '— E.', 'F.'].map((text) => ({ text }));
+    const reasons = ['r0', 'r1', 'r2', 'r3', 'r4'].map((reason, index) => ({ index, reason, bucket: 'flagged' as const }));
+    expect(reasonsPerReplySentence(raw, pieces, reasons).map((r) => r.reason)).toEqual([
+      'r0',
+      'lumped',
+      'r4',
+    ]);
+  });
+  it('returns the reasons as they are when nothing was cut', () => {
+    const list = [{ text: 'A.' }, { text: '' }];
+    const reasons = ['r0', 'r1'].map((reason, index) => ({ index, reason, bucket: 'flagged' as const }));
+    expect(reasonsPerReplySentence(list, list, reasons)).toBe(reasons);
+  });
+});
+
 describe('aggStage (multi-run averaging)', () => {
   it('averages per-run recall and reports the range', () => {
     const agg = aggStage([mkStage(0.60, {}), mkStage(0.66, {}), mkStage(0.63, {})]);
@@ -145,6 +163,28 @@ describe('evalFixture', () => {
     expect(res.raw.recall).toBeCloseTo(1);
     expect(res.final.recall).toBeCloseTo(1);
     expect(res.final.total).toBe(2);
+  });
+
+  it('pairs the reply with its own reasons when the engine cut a Russian line (#6841)', async () => {
+    const lines = [
+      { text: '— Идём, — сказала Вера.', speakerId: 'vera' },
+      { text: 'Лодка качалась у берега.', speakerId: 'narrator' },
+    ];
+    const res = await evalFixture({
+      analyzer: {
+        ...fakeAnalyzer,
+        runStage2Chapter: () => Promise.resolve({
+          sentences: lines.map(({ text, speakerId }, i) => ({ id: i + 1, chapterId: 44, characterId: speakerId, text })),
+        }),
+      },
+      manuscriptId: 'm', title: 'T',
+      truth: { chapterText: lines.map((l) => l.text).join('\n\n'), lines },
+      roster: { characters: [{ id: 'vera', name: 'Вера', gender: 'female' }] },
+      chapterId: 44,
+      stageCall: { language: 'ru' } as never,
+    });
+    expect(Object.keys(res.raw.byFamily).sort()).toEqual(['lumped', 'narration']);
+    expect(Object.keys(res.deterministic.byFamily).sort()).toEqual(['narration', 'tag']);
   });
 
   it('populates raw.byFamily so the per-family gate has data (Target C)', async () => {

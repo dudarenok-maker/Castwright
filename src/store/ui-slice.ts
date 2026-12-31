@@ -109,6 +109,10 @@ export interface UiState {
     characterId: string;
     characterName: string;
     chapterIds: number[];
+    /** #6857 — the voice she is rendered with was deleted from My voices. */
+    lostVoice?: boolean;
+    /** The book the slices held: the banner is shown only over it. */
+    bookId?: string;
   } | null;
   /** Plan 55 — when truthy, the revision-history modal is mounted. The
       value carries `chapterId` (null = cross-chapter view) so the modal
@@ -152,6 +156,9 @@ export interface UiState {
       Apply / Discard or whenever the upload stage exits. Transient —
       not persisted. */
   reuploadingBookId: string | null;
+  /** #6866 — the book whose characters are being merged, for as long as the page is blocked
+      (`mergeKeepingSaves`). Transient. */
+  mergingBookId?: string | null;
   /** Plan 102 — true while the global Queue modal is open. The modal is
       mounted in Layout and reachable from the top-bar queue chip + the
       Generate view's "View queue" button (below 412 px: the menu drawer's
@@ -235,6 +242,7 @@ const initialState: UiState = {
   ttsModelKeyExplicit: false,
   themeOverride: null,
   reuploadingBookId: null,
+  mergingBookId: null,
   queueModalOpen: false,
   rebaselineModalOpen: false,
   rebaselineBookId: null,
@@ -539,6 +547,9 @@ export const uiSlice = createSlice({
        Layout and renders nothing when closed; both the top-bar queue chip
        and the Generate view's "View queue" button, plus (below 412 px) the
        menu drawer's Generation queue row, dispatch openQueueModal. */
+    setMergingBook: (s, a: PayloadAction<string | null>) => {
+      s.mergingBookId = a.payload;
+    },
     openQueueModal: (s) => {
       s.queueModalOpen = true;
     },

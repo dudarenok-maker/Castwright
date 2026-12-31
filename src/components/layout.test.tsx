@@ -75,6 +75,7 @@ const unlinkAliasMock = vi.fn();
 const repointAliasMock = vi.fn();
 const getBookBusyMock = vi.fn(async (..._a: unknown[]): Promise<string[]> => []);
 const linkPriorMock = vi.fn();
+const deleteVoiceLibraryMock = vi.fn();
 
 vi.mock('../lib/api', async (importOriginal) => {
   const mod = await importOriginal<typeof import('../lib/api')>();
@@ -208,6 +209,8 @@ vi.mock('../lib/api', async (importOriginal) => {
       getBookBusy: (...args: unknown[]) => getBookBusyMock(...args),
       /* The drawer's manual prior-book link (review pass 3, H). */
       linkPriorCharacter: (...args: unknown[]) => linkPriorMock(...args),
+      /* Delete on a My voices card (#6857). */
+      deleteVoiceLibrary: (...args: unknown[]) => deleteVoiceLibraryMock(...args),
     },
     AnalysisError: class extends Error {},
     ExportIncompleteError: class extends Error {
@@ -338,6 +341,7 @@ import type { RootState } from '../store';
 import { modelLabel } from '../lib/model-label';
 import type { AnalyzerCatalog } from '../lib/types';
 import { StaleAudioBanner } from './stale-audio-banner';
+import { deleteLibraryVoiceFlow } from '../store/delete-library-voice-flow';
 import { BooksRoute } from '../routes/index';
 import { AccountView } from '../views/account';
 import { createBookStateDisk } from '../test/book-state-disk';
@@ -1123,6 +1127,66 @@ describe('Layout — edits are gated while the slices do not hold the stage book
 
     expect(store.getState().chapters.chapters).toEqual([]);
     expect(store.getState().changeLog.events).toEqual([]);
+  });
+});
+
+/* #6857 — the yes to a delete lost its answer, and so did the read of the cast after it. The
+   server has cleared Eliza's voice; the page still holds it. */
+describe('Layout — a delete from My voices that lost its answer', () => {
+  const voiced = {
+    id: 'eliza', name: 'Eliza', role: '', color: 'narrator',
+    voiceUuid: 'lib-1', overrideTtsVoices: { qwen: { name: 'qwen-lib-1' } },
+  };
+
+  it.each([
+    ['the user goes back to the book', false],
+    ['the book is on screen', true],
+  ])('saves no cast before the book was read again: %s', async (_name, onScreen) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      getBookStateMock.mockResolvedValue(bookStateFor('b1', null, { cast: { characters: [voiced] } }));
+      const store = makeStore([persistenceMiddleware]);
+      /* Ready, not Confirm: Confirm saves its own voice match. */
+      const open = () =>
+        act(() => { store.dispatch(uiActions.openBook({ id: 'b1', status: 'complete' })); });
+      open();
+      renderLayoutAt(store, 'b1');
+      const row = () => store.getState().cast.characters[0];
+      await waitFor(() => expect(row()?.voiceUuid).toBe('lib-1'));
+      if (!onScreen) act(() => { store.dispatch(uiActions.goHome()); });
+
+      deleteVoiceLibraryMock.mockRejectedValue(new TypeError('Failed to fetch'));
+      getBookStateMock.mockRejectedValue(new TypeError('Failed to fetch'));
+      await act(async () => {
+        await store.dispatch(
+          deleteLibraryVoiceFlow({ voiceUuid: 'lib-1', usageDigest: 'd-1' }) as never,
+        );
+      });
+      if (!onScreen) open();
+      expect(await screen.findByTestId('book-loading')).toBeInTheDocument();
+
+      act(() => { store.dispatch(castActions.updateCharacter({ ...row(), color: 'peach' })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      const castPuts = () => putBookStateMock.mock.calls.filter(([, req]) => req.slice === 'cast');
+      expect(castPuts()).toEqual([]);
+      expect(screen.getByTestId('book-loading')).toBeInTheDocument();
+
+      /* The connection is back: Layout's own retry reads the book. */
+      getBookStateMock.mockResolvedValue(bookStateFor('b1', null));
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+      expect(row().voiceUuid).toBeUndefined();
+
+      act(() => { store.dispatch(castActions.updateCharacter({ ...row(), color: 'peach' })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(castPuts()).toHaveLength(1);
+      expect(JSON.stringify(castPuts())).not.toContain('lib-1');
+    } finally {
+      vi.mocked(console.error).mockRestore();
+      vi.mocked(console.warn).mockRestore();
+    }
   });
 });
 
@@ -7175,6 +7239,33 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
     await waitFor(() => expect(store.getState().cast.characters.map((c) => c.id)).toEqual(['eliza', 'kestrel']));
     expect(mergeCharactersMock).toHaveBeenCalledWith({ bookId: 'A', sourceId: 'eliza', targetId: 'other' });
     expect(getBookStateMock.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it('blocks the page while the drawer merge runs (#6866)', async () => {
+    getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
+    let finish!: () => void;
+    mergeCharactersMock.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ characters: [] }))),
+    );
+    const store = makeStore();
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    act(() => {
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    const button = await screen.findByTestId('mock-profile-merge');
+    const page = button.closest('body > *')!;
+    fireEvent.click(button);
+
+    expect(page).toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBe('A');
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(page).not.toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBeNull();
   });
 
   it('sends no drawer merge while a queued save cannot be sent (#5609)', async () => {

@@ -9,7 +9,7 @@
    slice applies the patch to the matching entry immediately. Assign/Edit are
    left to the parent via callback props: `MyVoicesSection` wires `onAssign`
    to the assign-to-character picker (#4948); `MyVoicesSection` wires `onEdit` to open
-   `RedesignLibraryVoiceModal`. */
+   `RedesignLibraryVoiceModal`, and `onDelete` to the Delete window (#6857). */
 
 import { useState } from 'react';
 import { useAppDispatch, useAppSelector } from '../../store';
@@ -26,6 +26,7 @@ interface Props {
   entry: VoiceLibraryEntry;
   onAssign?: (entry: VoiceLibraryEntry) => void;
   onEdit?: (entry: VoiceLibraryEntry) => void;
+  onDelete?: (entry: VoiceLibraryEntry) => void;
 }
 
 type EngineStatus = 'ready' | 'deriving' | 'stale' | 'failed';
@@ -135,7 +136,7 @@ function assignLockedHint(entry: VoiceLibraryEntry): string | null {
   return null;
 }
 
-export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
+export function VoiceLibraryCard({ entry, onAssign, onEdit, onDelete }: Props) {
   const dispatch = useAppDispatch();
   const ttsModelKey = useAppSelector((s) => s.ui.ttsModelKey);
   const playback = useSamplePlayback();
@@ -303,7 +304,7 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
         />
       </div>
 
-      <div className="flex items-center gap-2 pt-1">
+      <div className="flex flex-wrap items-center gap-2 pt-1">
         <button
           type="button"
           onClick={() => void playSample()}
@@ -353,6 +354,17 @@ export function VoiceLibraryCard({ entry, onAssign, onEdit }: Props) {
             className={`px-3 py-1.5 rounded-full text-xs font-semibold text-red-600/90 hover:bg-red-600/10 transition-colors min-h-[44px] fine-pointer:min-h-0 ${onAssign ? '' : 'ml-auto'}`}
           >
             Revoke
+          </button>
+        )}
+        {onDelete && (
+          <button
+            type="button"
+            onClick={() => onDelete(entry)}
+            aria-label={`Delete ${entry.name}`}
+            data-testid={`voice-library-delete-${entry.voiceUuid}`}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold text-red-600/90 hover:bg-red-600/10 transition-colors min-h-[44px] fine-pointer:min-h-0 ${onAssign || entry.provenance === 'cloned' ? '' : 'ml-auto'}`}
+          >
+            Delete
           </button>
         )}
       </div>

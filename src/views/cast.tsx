@@ -1382,7 +1382,19 @@ export function CastView({
 
   async function handleDismissSuggestion(sourceId: string, targetId: string) {
     if (!bookId) return;
-    await api.dismissMergeSuggestion(bookId, sourceId, targetId);
+    try {
+      await api.dismissMergeSuggestion(bookId, sourceId, targetId);
+    } catch (err) {
+      /* #6862 — the server refuses while the merge history is busy: say so, and keep the card. */
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'error',
+          message: err instanceof Error ? err.message : String(err),
+          dedupeKey: `merge-suggestion-dismiss-error:${bookId}:${sourceId}:${targetId}`,
+        }),
+      );
+      return;
+    }
     setMergeSuggestions((prev) =>
       prev.filter((s) => !(s.sourceId === sourceId && s.targetId === targetId)),
     );

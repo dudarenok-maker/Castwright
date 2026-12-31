@@ -32,6 +32,20 @@ vi.mock('../workspace/cast-lock.js', async (importOriginal) => {
   };
 });
 
+/* The next `left` reads of cast-id-history.json, after the first `skip`, fail with EBUSY. */
+const historyFault = vi.hoisted(() => ({ skip: 0, left: 0 }));
+vi.mock('../workspace/state-io.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/state-io.js')>();
+  const readJson: typeof actual.readJson = async (path) => {
+    if (String(path).endsWith('cast-id-history.json') && historyFault.left > 0 && (historyFault.skip -= 1) < 0) {
+      historyFault.left -= 1;
+      throw Object.assign(new Error(`EBUSY: injected, open '${path}'`), { code: 'EBUSY' });
+    }
+    return actual.readJson(path);
+  };
+  return { ...actual, readJson };
+});
+
 const AUTHOR = 'Suggestions Author';
 const SERIES = 'Standalones';
 const TITLE = 'Suggestions Book';
@@ -458,6 +472,40 @@ describe('POST merge-suggestions/dismiss — durable (#4031)', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  /* Without the record, a later analysis joins the two and one voice is lost, so the dismissal is
+     refused whole. `skip` 1: the look before the write is healthy, and the writer's own two are not. */
+  it.each([0, 1])('#6862: a history busy at both looks (after %i healthy) refuses, changes nothing, and a retry works', async (skip) => {
+    reseed({
+      historyRaw: JSON.stringify({ schema: 1, supersededBy: { old: 'olga' } }),
+    });
+    const files = ['cast.json', 'cast-id-history.json', 'cast-merge-suggestions.json'];
+    const onDisk = (): string[] => files.map((f) => readFileSync(join(bookDir, '.audiobook', f), 'utf8'));
+    const before = onDisk();
+    const dismiss = () =>
+      request(app)
+        .post(`/api/books/${bookId}/cast/merge-suggestions/dismiss`)
+        .send({ sourceId: 'olya', targetId: 'olga' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    Object.assign(historyFault, { skip, left: 2 });
+    try {
+      const res = await dismiss();
+      expect(historyFault.left).toBe(0);
+      expect(res.status).toBe(500);
+      expect(res.body.error).toMatch(/nothing was changed.*try again/i);
+      expect(res.body.error).not.toMatch(/EBUSY|\.json|audiobook/);
+      expect(onDisk()).toEqual(before);
+    } finally {
+      Object.assign(historyFault, { skip: 0, left: 0 });
+      warn.mockRestore();
+      error.mockRestore();
+    }
+    expect((await dismiss()).status).toBe(200);
+    expect(readHistory()?.notSamePerson).toEqual([expect.objectContaining({ a: 'olga', b: 'olya' })]);
+    expect(readCastRows().find((r) => r.id === 'olya')?.notLinkedTo).toEqual([{ bookId, characterId: 'olga' }]);
+    expect(readSuggestionsFile().suggestions.map((s) => s.sourceId)).toEqual(['marlo']);
   });
 
   it('dismiss answers a curated 500 on a lock timeout', async () => {

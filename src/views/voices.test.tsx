@@ -1310,6 +1310,33 @@ describe('LibraryView merge-cast-duplicates affordance (plan 98)', () => {
     expect(screen.queryByText(/^Selected$/)).toBeNull();
   });
 
+  it('blocks the page while the merge runs (#6866)', async () => {
+    let finish!: () => void;
+    mergeCharactersMock.mockImplementation(
+      () => new Promise((resolve) => (finish = () => resolve({ characters: [] }))),
+    );
+    const store = makeMergeStore();
+    render(
+      <Provider store={store}>
+        <LibraryView library={libraryB1} />
+      </Provider>,
+    );
+    selectCard('Wren');
+    selectCard('Wren Sparrow');
+    const button = screen.getByRole('button', { name: 'Merge into Wren Sparrow' });
+    const page = button.closest('body > *')!;
+    fireEvent.click(button);
+
+    expect(page).toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBe('b1');
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(page).not.toHaveAttribute('inert');
+    expect(store.getState().ui.mergingBookId).toBeNull();
+  });
+
   it('sends no merge while a queued save cannot be sent (#5609)', async () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const unsent: Middleware = () => (next) => (action) =>

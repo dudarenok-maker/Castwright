@@ -48,6 +48,7 @@ import { buildAnalyzerPickerGroups, displayRunModel, optionsIncludeModel } from 
 import { modelLabel } from '../lib/model-label';
 import { fetchAnalyzerModels } from '../store/account-slice';
 import { Layout, type LayoutContext } from '../components/layout';
+import { MergeCover } from '../components/merge-cover';
 import { BOOK_READ_TIMEOUT_MS, readWithRetry, within } from '../lib/book-read';
 import { PairShell } from '../views/pair';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
@@ -1515,7 +1516,13 @@ export const router = createHashRouter([
   { path: '/pair', element: <PairShell /> },
   {
     path: '/',
-    element: <Layout />,
+    /* #6866 — the merge cover sits beside Layout so it covers every view it renders. */
+    element: (
+      <>
+        <Layout />
+        <MergeCover />
+      </>
+    ),
     children: [
       { index: true, element: <BooksRoute /> },
       { path: 'new', element: <UploadRoute /> },

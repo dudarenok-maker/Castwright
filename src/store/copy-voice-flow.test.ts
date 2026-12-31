@@ -114,6 +114,7 @@ describe('copyVoiceFlow', () => {
       characterId: 'bob',
       characterName: 'Bob',
       chapterIds: [1],
+      bookId: 'b1',
     });
     expect(getVoices).toHaveBeenCalledWith({ currentBookId: 'b1', engine: 'qwen' });
     expect(store.getState().voices.voices).toEqual([card]);

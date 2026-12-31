@@ -1137,7 +1137,7 @@ interface MarkedRow {
    book's file, so separating on not knowing is safe.
    A REPEATED decline is a no-op: a row that already declined `fromBookId` and is
    not on a voice it declined was separated by the first one, so a double click or
-   a stale tab never separates it again (which would drop its variants and leave
+   a stale tab never separates it again (which would leave
    the rows a later analysis linked to it behind). A row with no uuid is checked
    first: it cannot have been separated. */
 export function mustSeparateOnDecline(row: MarkedRow, scan: VoiceScan, fromBookId: string): boolean {
@@ -1199,7 +1199,9 @@ async function readCastRowsForVariants(dir: string): Promise<NonNullable<Variant
   if (cast === UNREADABLE) return UNREADABLE;
   if (cast?.characters?.length) return cast.characters;
   try {
-    return (await readJson<VariantCastFile>(castReuseCarryoverJsonPath(dir)))?.characters ?? [];
+    /* #6862 -- absent only at two looks: the sweep deletes the files of the moods it does not see. */
+    const carried = await onRecheck(() => readJson<VariantCastFile>(castReuseCarryoverJsonPath(dir)));
+    return carried?.characters ?? [];
   } catch (e) {
     console.warn(`[voice-uuid-fork] skipping unreadable cast-reuse-carryover.json in ${dir}: ${(e as Error).message}`);
     return UNREADABLE;
