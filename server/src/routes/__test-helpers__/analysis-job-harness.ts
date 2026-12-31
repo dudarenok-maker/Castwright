@@ -27,7 +27,7 @@
 
    Also mock `./ollama-health.js` and `../gpu/analyzer-device-state.js` as the
    sibling route tests do, and run with OLLAMA_URL=http://127.0.0.1:1. See
-   `analysis.single-matcher.test.ts` for a complete example. */
+   `analysis-single-matcher.ts` (beside this file) for a complete example. */
 import { vi } from 'vitest';
 import { mkdirSync, readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

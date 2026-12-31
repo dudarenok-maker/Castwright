@@ -68,6 +68,8 @@ export function useAbPlayback({ urlA, urlB }: Args): UseAbPlaybackResult {
   urlARef.current = urlA;
   const urlBRef = useRef(urlB);
   urlBRef.current = urlB;
+  /* #6918 — where each side was when it errored. */
+  const resumeAtRef = useRef<Record<AbVersion, number>>({ A: 0, B: 0 });
 
   /* Lazy-init audio elements so SSR + the initial render don't pay the
      cost; React Strict-Mode double-effect doesn't create two pairs. */
@@ -85,12 +87,14 @@ export function useAbPlayback({ urlA, urlB }: Args): UseAbPlaybackResult {
      the next play() click. */
   useEffect(() => {
     const a = ensureAudio('A');
+    resumeAtRef.current.A = 0;
     if (urlA && a.src !== urlA) a.src = urlA;
     if (!urlA) a.removeAttribute('src');
   }, [urlA]);
 
   useEffect(() => {
     const b = ensureAudio('B');
+    resumeAtRef.current.B = 0;
     if (urlB && b.src !== urlB) b.src = urlB;
     if (!urlB) b.removeAttribute('src');
   }, [urlB]);
@@ -141,6 +145,13 @@ export function useAbPlayback({ urlA, urlB }: Args): UseAbPlaybackResult {
        boundary while the new one starts. */
     other.pause();
 
+    /* #6918 — an errored element plays nothing until it is loaded again. */
+    if (target.error) {
+      resumeAtRef.current[version] = target.currentTime || resumeAtRef.current[version];
+      target.load();
+      target.currentTime = resumeAtRef.current[version];
+    }
+
     if (typeof opts.start === 'number' && Number.isFinite(opts.start)) {
       target.currentTime = opts.start;
     }
@@ -173,9 +184,11 @@ export function useAbPlayback({ urlA, urlB }: Args): UseAbPlaybackResult {
     /* Clear playing state when the track ends naturally — full-revision
        playback (no `end` bound) relies on this, not the timeupdate
        listener. */
-    target.onended = () => {
+    const stopShowing = () => {
       setSnap((s) => (s.playing === version ? { playing: null, segmentId: null } : s));
     };
+    target.onended = stopShowing;
+    target.onerror = stopShowing;
 
     setSnap({ playing: version, segmentId: opts.segmentId ?? null });
     try {
