@@ -21,7 +21,14 @@ import { selectCastHeld, selectHeldBookId, type LoadedBookState } from './loaded
 import type { UiState } from './ui-slice';
 import type { ChangeLogState } from './change-log-slice';
 import type { BookMetaState } from './book-meta-slice';
-import type { CastVoice, Character, PutStateResponse, SliceRevision, StateSlice } from '../lib/types';
+import type {
+  CastVoice,
+  Character,
+  MergeRevisions,
+  PutStateResponse,
+  SliceRevision,
+  StateSlice,
+} from '../lib/types';
 import { api } from '../lib/api';
 import { withSavedVoices } from '../lib/saved-voices';
 import { libraryActions } from './library-slice';
@@ -459,6 +466,15 @@ export const learnSliceRevisions = (
      token it knows. Omitted: all of them (Layout's full read hydrates every slice). */
   only?: StateSlice[],
 ) => ({ type: LEARN_REVISIONS, payload: { bookId, revisions, readSeq, only } });
+/* #6911 — a merge moved the cast's and the manuscript's revisions. A field whose token the page
+   knew is the one the merge started from takes the one it left, at once: a save that fails before
+   the next read is then re-sent against it. A page that knew another token keeps it, so the
+   server still refuses over a change the page never read. Not a reducer action. */
+const LEARN_MERGE = 'persistence/learnMergeRevisions';
+export const learnMergeRevisions = (bookId: string, revisions: MergeRevisions | undefined) => ({
+  type: LEARN_MERGE,
+  payload: { bookId, revisions },
+});
 /* #4227 — the token the client last learned for a slice's fields, or an empty map
    when it learned none. The Restructure view compares the manuscript's with the
    one a restructure response names, to tell that the edits moved under it. Not a
@@ -967,6 +983,19 @@ export const persistenceMiddleware: Middleware = (store) => {
       if (answer === 'mayHaveMerged') d.since = ++clock;
       if (d.open === 0 && d.since === 0) dropped.delete(merged);
       else dropped.set(merged, d);
+      return result;
+    }
+
+    if (type === LEARN_MERGE) {
+      const { bookId: merged, revisions } = a.payload as ReturnType<typeof learnMergeRevisions>['payload'];
+      for (const slice of ['cast', 'manuscript'] as const) {
+        const key = flushKey(merged, slice);
+        const kn = { ...known.get(key) };
+        for (const [f, token] of Object.entries(revisions?.after[slice] ?? {})) {
+          if (kn[f] !== undefined && kn[f] === revisions!.before[slice]?.[f]) kn[f] = token;
+        }
+        known.set(key, kn);
+      }
       return result;
     }
 
