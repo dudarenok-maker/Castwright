@@ -1151,7 +1151,8 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
     writeMp3(64 * 1024 * 1024);
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'debug').mockImplementation(() => {});
-    let serverSocket: import('node:net').Socket | undefined;
+    let gotSocket!: (s: import('node:net').Socket) => void;
+    const serverSocket = new Promise<import('node:net').Socket>((r) => (gotSocket = r));
     let cbDone!: () => void;
     const callbackRan = new Promise<void>((r) => (cbDone = r));
     const orig = express.response.sendFile;
@@ -1161,7 +1162,7 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
       o: object,
       cb: (e?: Error) => void,
     ) {
-      serverSocket = this.req.socket;
+      gotSocket(this.req.socket);
       return orig.call(this, p, o, (e?: Error) => {
         cb(e);
         cbDone();
@@ -1171,15 +1172,25 @@ describe('chapter-audio sendFile callback: client abort vs real failure (#5669)'
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     try {
       const { port } = server.address() as AddressInfo;
-      await new Promise<void>((resolve) => {
+      await new Promise<void>((resolve, reject) => {
         const clientReq = http.get(
           { host: '127.0.0.1', port, path: `/api/books/${bookId}/chapters/1/audio.mp3` },
           (r) => {
-            r.once('data', () => {
-              serverSocket!.destroy(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
-              resolve();
-            });
             r.on('error', () => {});
+            /* Anything but a 200 never went through sendFile, so there is no
+               socket to wait for: fail with the answer the route gave (#6913). */
+            if (r.statusCode !== 200) {
+              let body = '';
+              r.on('data', (c) => (body += c));
+              r.on('end', () => reject(new Error(`expected 200, got ${r.statusCode}: ${body}`)));
+              return;
+            }
+            r.once('data', () => {
+              void serverSocket.then((s) => {
+                s.destroy(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+                resolve();
+              });
+            });
           },
         );
         clientReq.on('error', () => resolve());
