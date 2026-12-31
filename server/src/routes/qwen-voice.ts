@@ -131,6 +131,7 @@ import { declinesVoice } from '../store/declined-voice.js';
 import {
   type VoiceHolds,
   legacyKeyHolderBookIds,
+  voiceUuidHolderBooks,
   namedQwenVoices,
   scanVoiceHolders,
   planVoiceGroups,
@@ -2528,6 +2529,74 @@ async function stampOwnRow(
   });
 }
 
+/* #6901 (owner decision: the next design joins the two) -- a first design that failed to save, or
+   a crash there, leaves its row on a voice id with no file. A mint with no voice to copy takes that
+   id when the same person holds it in another book of the series, and stamps it on the designing
+   row. Not an id that anybody kept apart is on too, and none at all when one of the person's ids has
+   a voice (that looks twice, keysWithoutBaseFiles). Undefined: the caller mints its own, also when
+   the series cannot be read, so nothing is refused here. */
+async function takeUnfinishedUuid(
+  bookDir: string,
+  characterId: string,
+  linkId: string,
+  series: { author: string; series: string },
+): Promise<string | undefined> {
+  try {
+    const bookId = await readBookId(bookDir);
+    if (!bookId) return undefined;
+    const apart = await apartFromOrigin({ bookDir, characterId });
+    const stranger = await strangerToOrigin({ bookDir, characterId });
+    const others = await voiceUuidHolderBooks(bookDir, linkId, series);
+    /* No book-op is taken unless this person holds one of those ids. */
+    if (!others.some((b) => b.rows.some((c) => !apart(c, b.dir) && !stranger(c, b.dir)))) return undefined;
+    const taken = await withBookOps([bookId, ...others.map((b) => b.bookId)], async (books) => {
+      /* The designing book too; a book renamed out of the series since the look is left out. */
+      const dirs = books
+        .filter((b) => b.state.castConfirmed && b.state.isStandalone !== true)
+        .filter((b) => b.state.author === series.author && b.state.series === series.series)
+        .map((b) => b.bookDir);
+      return withCastLocks([bookDir, ...dirs], async () => {
+        const own = await readCast(bookDir);
+        const idx = own?.characters?.findIndex((c) => c.id === characterId) ?? -1;
+        if (!own || idx === -1) return undefined;
+        const row = own.characters[idx];
+        if (row.voiceUuid) return undefined;
+        const held = new Set<string>();
+        const keptApart = new Set<string>();
+        for (const dir of dirs) {
+          const rows = await readRows(dir);
+          for (const c of rows) {
+            if (!c.voiceUuid || (c.voiceId ?? c.id) !== linkId || borrowsVoiceLink(c, rows)) continue;
+            const excluded =
+              apart(c, dir) ||
+              stranger(c, dir) ||
+              hasDeclineMarker(c) ||
+              characterHasClonedSlot(c) ||
+              !!c.overrideTtsVoices?.qwen?.libraryUuid;
+            (excluded ? keptApart : held).add(c.voiceUuid);
+          }
+        }
+        const uuids: string[] = [];
+        /* Sorted: of several, every design takes the same one. */
+        for (const uuid of [...held].sort()) {
+          if (keptApart.has(uuid) || (await isSeparatedVoice(uuid))) continue;
+          if (!(await isLibraryVoiceUuidOnRecheck(uuid))) uuids.push(uuid);
+        }
+        if (!uuids.length) return undefined;
+        const bare = await keysWithoutBaseFiles(uuids.map((u) => `qwen-${u}`));
+        if (bare.size < uuids.length) return undefined;
+        own.characters[idx] = { ...row, voiceUuid: uuids[0] };
+        await writeJsonAtomic(castJsonPath(bookDir), own);
+        return uuids[0];
+      });
+    });
+    return taken === BOOK_GONE ? undefined : taken;
+  } catch (e) {
+    console.error('[qwen-voice] could not look for an unfinished voice id in the series', e);
+    return undefined;
+  }
+}
+
 /* srv-43 — ensure a character has an immutable voiceUuid BEFORE its bespoke
    voice is designed (the .pt is named from qwenStorageKey, which reads the
    uuid). Idempotent for a live character: returns the existing uuid untouched.
@@ -2671,7 +2740,7 @@ async function mintSeriesVoiceUuid(
       await removeFiles(copied);
       /* Owner decision (share a first design): the landing shares it when it
          writes the key's first file, under its locks (shareFirstDesign). */
-      return stampOwnRow(bookDir, characterId, uuid);
+      return (await takeUnfinishedUuid(bookDir, characterId, linkId, seriesFilter)) ?? stampOwnRow(bookDir, characterId, uuid);
     }
     /* #4037 — the emotion variants travel with the base, before any row is stamped
        (a failed copy removes its own files; the base copy goes too). */
