@@ -46,24 +46,55 @@ export function normalizeKeyEvent(e: KeyboardEvent): string | null {
   return null;
 }
 
-/** `onKeyDown` for a button that must get Space itself: the keydown stops here, so a global
-    Space shortcut cannot cancel the button's click (#6860; other buttons: #7005). */
-export function keepSpaceForButton(e: {
-  nativeEvent: KeyboardEvent;
-  stopPropagation: () => void;
-}): void {
-  if (normalizeKeyEvent(e.nativeEvent) === 'Space') e.stopPropagation();
+/* #7005 — Space belongs to a control that was reached with the keyboard: one is, when the last
+   thing the user did before it got the focus was a key press, not a pointer press (so a focus
+   moved by a script, as into a dialog, follows how the user got there; a later press on it with
+   the pointer gives Space back to the shortcut). `:focus-visible` cannot tell: Chromium turns it
+   on with the next key pressed. Tracked from load, before any shortcut is bound. */
+let lastInputWasKey = true;
+let focused: EventTarget | null = null;
+let focusedByKeyboard = false;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'keydown',
+    () => {
+      lastInputWasKey = true;
+    },
+    true,
+  );
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      lastInputWasKey = false;
+      focusedByKeyboard = false;
+    },
+    true,
+  );
+  window.addEventListener(
+    'focusin',
+    (e) => {
+      /* The same element again is the window coming back, not a new way of getting there. */
+      if (e.target === focused) return;
+      focused = e.target;
+      focusedByKeyboard = lastInputWasKey;
+    },
+    true,
+  );
 }
 
-/** `onMouseDown` for such a button: the pointer also leaves focus on it, and Space is still the
-    global shortcut's then, so let go of it. Mouse down, not click: a drag, a right click or a
-    press released elsewhere has no click. Deferred, because the focus arrives after the event
-    (`preventDefault` would stop a voice card being dragged by its name). A tap sends a mouse
-    down too; a keyboard press or a scripted click does not, and keeps the focus.
-    `:focus-visible` cannot tell them apart: Chromium turns it on with the next key pressed. */
-export function blurAfterMouseDown(e: { currentTarget: HTMLElement }): void {
-  const button = e.currentTarget;
-  setTimeout(() => button.blur(), 0);
+/* What Space presses. Not a link: a browser does not press one with Space. */
+const SPACE_CONTROLS = [
+  'button',
+  'summary',
+  'input:is([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset])',
+  '[role=button], [role=switch], [role=checkbox], [role=radio], [role=option], [role=tab]',
+  '[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]',
+].join(', ');
+
+function spaceControl(target: EventTarget | null): Element | null {
+  if (!(target instanceof Element)) return null;
+  return target.matches(SPACE_CONTROLS) && !target.matches('a[href], :disabled') ? target : null;
 }
 
 /** Human label for a normalised token, for the rebind UI. */
@@ -78,7 +109,9 @@ export function formatKeyLabel(key: string): string {
  * Mirrors the marker-`M` listener already in the mini-player: window-level
  * keydown, skip text-entry targets, skip modifier chords (so Ctrl/Cmd+K stays
  * available to the browser), preventDefault on a match (the space bar would
- * otherwise scroll the page).
+ * otherwise scroll the page). A Space binding leaves a control reached with the
+ * keyboard alone (#7005). A `role` element with its own Space handler must skip
+ * an event that is already `defaultPrevented`.
  *
  * @param key      normalised token to match (e.g. 'Space', 'K'); empty/falsey disables.
  * @param handler  fired on a match.
@@ -91,14 +124,28 @@ export function useKeyBinding(
 ): void {
   useEffect(() => {
     if (!enabled || !key) return;
+    function takes(e: KeyboardEvent): boolean {
+      if (e.metaKey || e.ctrlKey || e.altKey) return false;
+      if (normalizeKeyEvent(e) !== key) return false;
+      if (key === 'Space' && spaceControl(e.target)) return !focusedByKeyboard;
+      return !isTextEntryTarget(e.target);
+    }
     function onKey(e: KeyboardEvent): void {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (isTextEntryTarget(e.target)) return;
-      if (normalizeKeyEvent(e) !== key) return;
-      e.preventDefault();
+      if (!takes(e)) return;
+      e.preventDefault(); // also stops the click a button would get on keyup
       handler();
     }
+    /* A `role` element presses itself in its own handler, which runs before `onKey`: mark the
+       event on the way down. A native control needs only the cancel in `onKey`. */
+    function onKeyDownFirst(e: KeyboardEvent): void {
+      const control = key === 'Space' ? spaceControl(e.target) : null;
+      if (control && !control.matches('button, summary, input') && takes(e)) e.preventDefault();
+    }
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKeyDownFirst, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKeyDownFirst, true);
+    };
   }, [key, handler, enabled]);
 }

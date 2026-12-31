@@ -320,9 +320,6 @@ test('after a right click on a cast name, Space plays and pauses', async ({ page
     .getByTestId('cast-row-marcus')
     .getByRole('button', { name: 'Marcus the Cook', exact: true });
   await name.click({ button: 'right' });
-  /* The deferred blur runs about 0.1 s after a right click in Chromium: faster than a hand, not
-     faster than Playwright. */
-  await expect(name).not.toBeFocused();
   await spaceTogglesPlayback(page);
   await expect(page.getByRole('dialog')).toBeHidden();
 });
@@ -339,6 +336,70 @@ test.describe('touch', () => {
       .tap();
     await expect(page.getByRole('dialog')).toBeVisible();
     await spaceTogglesPlayback(page);
+  });
+});
+
+/* #7005 — the general rule, on the player's own controls: a plain button and a menu entry. The app
+   has no `role="switch"`; the switch is in the unit tests. */
+test.describe('Space on the player’s controls', () => {
+  const transport = (page: Page) => page.getByRole('button', { name: /^(Play|Pause)$/ });
+
+  /* Twice the same answer, a moment apart: a second toggle would have landed by then. */
+  async function stays(page: Page, label: string) {
+    await expect(transport(page)).toHaveAttribute('aria-label', label);
+    await page.waitForTimeout(250);
+    await expect(transport(page)).toHaveAttribute('aria-label', label);
+  }
+
+  async function openPlayer(page: Page) {
+    await openCast(page);
+    await loadPlayer(page);
+    const label = (await transport(page).getAttribute('aria-label'))!;
+    return { label, other: label === 'Play' ? 'Pause' : 'Play' };
+  }
+
+  test('Tab to Play: one Space toggles once, also when held', async ({ page }) => {
+    test.slow(); // many Tab presses
+    const { label, other } = await openPlayer(page);
+    await tabTo(page, transport(page), 'Shift+Tab');
+    await page.keyboard.press('Space');
+    await stays(page, other);
+    for (let i = 0; i < 3; i++) await page.keyboard.down('Space'); // the later ones are repeats
+    await page.keyboard.up('Space');
+    await stays(page, label);
+  });
+
+  test('Tab to a menu button and a menu entry: Space presses them only', async ({ page }) => {
+    test.slow(); // many Tab presses
+    const { label } = await openPlayer(page);
+    const speed = page.getByRole('button', { name: 'Playback speed' });
+    await tabTo(page, speed, 'Shift+Tab');
+    await page.keyboard.press('Space');
+    const entry = page.getByRole('menuitemradio', { name: /1\.5/ });
+    await expect(entry).toBeVisible();
+    await tabTo(page, entry);
+    await page.keyboard.press('Space');
+    await expect(speed).toContainText('1.5');
+    await stays(page, label);
+  });
+
+  test('after a mouse click, Space plays and pauses and presses nothing', async ({ page }) => {
+    const { label, other } = await openPlayer(page);
+    const speed = page.getByRole('button', { name: 'Playback speed' });
+    await speed.click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Space');
+    await stays(page, other);
+    await expect(menu).toBeVisible(); // a press would have closed it
+    await page.keyboard.press('Space');
+    await stays(page, label);
+    await expect(menu).toBeVisible();
+    /* The player's own button: the click toggles, then each Space toggles once. */
+    await transport(page).click();
+    await stays(page, other);
+    await page.keyboard.press('Space');
+    await stays(page, label);
   });
 });
 
