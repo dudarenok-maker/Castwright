@@ -1627,16 +1627,27 @@ describe('classifyAnalysisFailure - an unusable prior cast (#4031)', () => {
       '../workspace/prior-cast-error.js'
     );
     const transient = classifyAnalysisFailure(new PriorCastUnreadableError('unreadable'), 'gemini');
+    const voices = classifyAnalysisFailure(new PriorCastUnreadableError('unreadable', { savedVoices: true }), 'gemini');
     const corrupt = classifyAnalysisFailure(new PriorCastUnreadableError('corrupt'), 'gemini');
     expect(transient.code).toBe('cast-unreadable');
     expect(corrupt.code).toBe('cast-unreadable');
+    /* #6862: a Start fresh has already cleared the old analysis by the second read of the cast. */
+    for (const f of [transient, corrupt]) {
+      expect(`${f.userMessage} ${f.remediation}`).not.toMatch(/before changing anything|nothing was changed/i);
+    }
     expect(transient.userMessage).toBe(PRIOR_CAST_UNREADABLE_MESSAGE);
     expect(corrupt.userMessage).toBe(PRIOR_CAST_CORRUPT_MESSAGE);
     expect(transient.userMessage).toMatch(/try again/i);
     expect(corrupt.userMessage).not.toMatch(/try again/i);
     expect(corrupt.remediation).toMatch(/re-parse/i);
     expect(corrupt.remediation).not.toBe(transient.remediation);
-    for (const r of [transient, corrupt]) {
+    /* #6862 - the busy file held the voices, not the cast. */
+    expect(voices.code).toBe('cast-unreadable');
+    for (const text of [voices.userMessage, voices.remediation]) {
+      expect(text).toMatch(/saved voices/i);
+      expect(text).not.toMatch(/\bcast\b/i);
+    }
+    for (const r of [transient, corrupt, voices]) {
       expect(r.detail).toBeUndefined();
       expect(`${r.userMessage} ${r.remediation}`).not.toMatch(/\\|\/|cast\.json|\.audiobook/);
       expect(r.remediation).not.toMatch(/retry on this chapter/i);

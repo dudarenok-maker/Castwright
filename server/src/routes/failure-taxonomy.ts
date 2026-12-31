@@ -78,6 +78,7 @@ import {
   PRIOR_CAST_CORRUPT_MID_RUN_REMEDIATION,
   PRIOR_CAST_CORRUPT_REMEDIATION,
   PRIOR_CAST_UNREADABLE_REMEDIATION,
+  PRIOR_VOICES_UNREADABLE_REMEDIATION,
 } from '../workspace/prior-cast-error.js';
 
 /* #4031 R48 — an AUTHORITATIVE analysis persist write (the planned cast.json persist,
@@ -1219,8 +1220,8 @@ export function classifyAnalysisFailure(
   if (isLockAcquisitionTimeout(err)) {
     return withCopy('lock-contention', LOCK_CONTENTION_REQUEST_ERROR);
   }
-  /* #4031 - run start refused because the existing cast.json is unreadable (transient)
-     or corrupt (a retry can never fix it). The error's message is a fixed, path-free
+  /* #4031 - run start refused because the existing cast.json (or, #6862, the file the voices
+     wait in after a Re-parse) is unreadable (transient) or corrupt (a retry can never fix it). The error's message is a fixed, path-free
      sentence, so it is safe as `userMessage`; NO `detail` (the raw cause stays in the
      server log). Remediation is run-level, picked by reason. */
   if (err instanceof PriorCastUnreadableError) {
@@ -1232,7 +1233,9 @@ export function classifyAnalysisFailure(
         ? PRIOR_CAST_CORRUPT_MID_RUN_REMEDIATION
         : err.reason === 'corrupt'
           ? PRIOR_CAST_CORRUPT_REMEDIATION
-          : PRIOR_CAST_UNREADABLE_REMEDIATION,
+          : err.savedVoices
+            ? PRIOR_VOICES_UNREADABLE_REMEDIATION
+            : PRIOR_CAST_UNREADABLE_REMEDIATION,
     );
   }
   /* #4031 R48 — fixed, path-free message; NO `detail` (the raw cause is in the log). */

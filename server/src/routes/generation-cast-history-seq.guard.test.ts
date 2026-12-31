@@ -37,7 +37,7 @@
      needs this guard's `castHistorySeq:` check literal updated by hand
      alongside it, never silently.
    - `tts/qwen-run-needs-history.ts` (`loadRunNeedsCastIdHistory`) is a SECOND reader of the
-     history, called from this handler for the Qwen run-needs keep. The `loadCastIdHistory(`
+     history, called from this handler for the Qwen run-needs keep. The `loadCastIdHistory*(`
      count stays at 1 only because that read lives in a separate file this guard does not scan,
      so the handler really reads the history twice. That is safe: the render's `castHistorySeq`
      stamp (`castHistorySeq: castIdHistory.seq`) still comes from the one `castIdHistory`, and the
@@ -148,8 +148,8 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
     expect(renderBody.length).toBeGreaterThan(5000);
   });
 
-  it('calls loadCastIdHistory exactly once in the render body', () => {
-    expect(renderBody.match(/loadCastIdHistory\(/g)?.length ?? 0).toBe(1);
+  it('loads the history (any loadCastIdHistory* reader) exactly once in the render body', () => {
+    expect(renderBody.match(/loadCastIdHistory\w*\(/g)?.length ?? 0).toBe(1);
   });
 
   it('stamps castHistorySeq from the castIdHistory binding, not a fresh read', () => {
@@ -178,7 +178,7 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
     const body = blankOutOpaque(extractRouteHandlerBody(violating, ROUTE));
 
     // Axis 1: the re-read is a SECOND loadCastIdHistory( call.
-    expect(body.match(/loadCastIdHistory\(/g)?.length ?? 0).not.toBe(1);
+    expect(body.match(/loadCastIdHistory\w*\(/g)?.length ?? 0).not.toBe(1);
 
     // Axis 2: the stamped expression no longer starts with the bare binding.
     const args = callArgsText(body, 'prepareChapterAudio')!;
@@ -197,7 +197,7 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
       });
     `;
     const body = blankOutOpaque(extractRouteHandlerBody(clean, ROUTE));
-    expect(body.match(/loadCastIdHistory\(/g)?.length ?? 0).toBe(1);
+    expect(body.match(/loadCastIdHistory\w*\(/g)?.length ?? 0).toBe(1);
     const args = callArgsText(body, 'prepareChapterAudio')!;
     const value = propertyValueText(args, 'castHistorySeq')!;
     expect(value.startsWith('castIdHistory')).toBe(true);
@@ -215,7 +215,7 @@ describe('guard 6 — the full-render castHistorySeq stamp reads the loaded hist
       });
     `;
     const body = blankOutOpaque(extractRouteHandlerBody(commented, ROUTE));
-    expect(body.match(/loadCastIdHistory\(/g)?.length ?? 0).toBe(1);
+    expect(body.match(/loadCastIdHistory\w*\(/g)?.length ?? 0).toBe(1);
   });
 });
 
