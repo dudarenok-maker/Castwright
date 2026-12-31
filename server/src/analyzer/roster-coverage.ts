@@ -30,7 +30,7 @@
    env-override + injected-`call` shape of stage2-coverage.ts. */
 
 import { safeId } from '../util/safe-id.js';
-import { grammarFor, tagScanRegexesFor } from './tag-grammar.js';
+import { blankAddressees, grammarFor, tagScanRegexesFor } from './tag-grammar.js';
 import { normaliseBookLanguage } from '../tts/language.js';
 
 export interface RosterCoverageThresholds {
@@ -223,6 +223,13 @@ function lineOpensWithHyphen(body: string, tagIndex: number): boolean {
   return /^\s*-/.test(body.slice(lineStart, tagIndex + 1));
 }
 
+/** The tag as the book prints it. Where it opens on the comma of a blanked name (`prose`, from
+    `blankAddressees`), the last letter of that name is left out. */
+function printedTag(body: string, prose: string, m: RegExpExecArray): string {
+  const start = m.index + (prose[m.index] === body[m.index] ? 0 : 1);
+  return body.slice(start, m.index + m[0].length).trim();
+}
+
 /** A grammar's language sentence-opener stopwords as a Set (es/ru/fr/de). Empty
     for en (no g.stopwords) so the English path stays byte-identical — the loop
     still applies the existing isStopword() de-pluralization predicate first. */
@@ -241,7 +248,8 @@ export function validateRosterCoverage(
   const g = grammarFor(language);
   if (!g) return { ok: true, missingSpeakers: [], issues: [] }; // unmapped → gated
   const t = resolveThresholds(thresholds);
-  const roster = rosterTokenSet(rosterNames);
+  const castNames = [...rosterNames];
+  const roster = rosterTokenSet(castNames);
   const ignore = ignoredNames();
   const langStops = langStopwords(g); // language sentence-opener stopwords (es/ru/fr/de)
   const tagRes = tagScanRegexesFor(g);
@@ -250,12 +258,14 @@ export function validateRosterCoverage(
   const quoteChars = normaliseBookLanguage(language) === 'en' ? QUOTE_CHARS : QUOTE_CHARS_WIDE;
 
   const body = bodyText || '';
+  // Any name behind a word for "to", surname included, is somebody spoken to: no guess.
+  const prose = blankAddressees(g, body, () => 'anybody', castNames);
   interface Acc { name: string; tagCount: number; sampleTag: string; quoteAdjacent: boolean }
   const candidates = new Map<string, Acc>();
   const seenSpans = new Set<number>(); // R2-1: count each source span once
 
   for (const tagRe of tagRes) {
-    for (let m = tagRe.exec(body); m; m = tagRe.exec(body)) {
+    for (let m = tagRe.exec(prose); m; m = tagRe.exec(prose)) {
       const nameIdx = m.index + m[0].indexOf(m[1]);
       if (seenSpans.has(nameIdx)) continue; // matched by another order already
       seenSpans.add(nameIdx);
@@ -289,7 +299,7 @@ export function validateRosterCoverage(
         candidates.set(key, {
           name: rawName,
           tagCount: 1,
-          sampleTag: m[0].trim(),
+          sampleTag: printedTag(body, prose, m),
           quoteAdjacent: adjacent,
         });
       }
@@ -391,12 +401,15 @@ export function validateAttributionCoverage(
   const g = grammarFor(language);
   if (!g) return { ok: true, halfStateSpeakers: [], issues: [] }; // unmapped → gated
   const t = resolveThresholds(thresholds);
-  const tokenToId = rosterTokenToId(roster);
+  const cast = [...roster];
+  const tokenToId = rosterTokenToId(cast);
   const ignore = ignoredNames();
   const langStops = langStopwords(g);
   const tagRes = tagScanRegexesFor(g);
   const quoteChars = normaliseBookLanguage(language) === 'en' ? QUOTE_CHARS : QUOTE_CHARS_WIDE;
   const body = bodyText || '';
+  const castNames = cast.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
+  const prose = blankAddressees(g, body, (name) => tokenToId.get(name.toLowerCase()), castNames);
 
   /* Attributed-line counts per character id for THIS chapter. */
   const linesById = new Map<string, number>();
@@ -416,7 +429,7 @@ export function validateAttributionCoverage(
   const seenSpans = new Set<number>(); // R2-1
 
   for (const tagRe of tagRes) {
-    for (let m = tagRe.exec(body); m; m = tagRe.exec(body)) {
+    for (let m = tagRe.exec(prose); m; m = tagRe.exec(prose)) {
       const nameIdx = m.index + m[0].indexOf(m[1]);
       if (seenSpans.has(nameIdx)) continue;
       seenSpans.add(nameIdx);
@@ -447,7 +460,7 @@ export function validateAttributionCoverage(
           id,
           name: rawName,
           tagCount: 1,
-          sampleTag: m[0].trim(),
+          sampleTag: printedTag(body, prose, m),
           quoteAdjacent: adjacent,
         });
       }
