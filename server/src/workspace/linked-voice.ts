@@ -283,6 +283,11 @@ export function carryLent<T extends Row>(before: Row, next: T): T {
   }
   if (lent.ttsEngine && next.ttsEngine) mark.ttsEngine = next.ttsEngine;
   if (lent.voiceStyle && next.voiceStyle) mark.voiceStyle = next.voiceStyle;
+  /* A lent uuid with no slot beside it moves too, or it would read as a design of her own. */
+  if (!lent.slots.includes('qwen') && lentUuidOf(before)) {
+    if (next.voiceUuid) mark.voiceUuid = next.voiceUuid;
+    else delete mark.voiceUuid;
+  }
   return { ...next, linkedVoice: mark };
 }
 

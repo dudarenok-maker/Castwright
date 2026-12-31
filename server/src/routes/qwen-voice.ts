@@ -74,6 +74,7 @@ import {
   withoutQwenSlot,
   withoutVoiceLink,
 } from '../workspace/borrowed-voice-link.js';
+import { carryLent } from '../workspace/linked-voice.js';
 import {
   clearSplitFrom,
   isDeclineSeparatedVoiceSync,
@@ -986,8 +987,11 @@ export async function readRowForDesign(
     if (!cast || !row || !repair) return row;
     let next: CastCharacter = borrowed ? withoutVoiceLink(row) : { ...row };
     /* #6283 — a link to an earlier book stays; only the shared id goes. */
-    const { matchedFrom, matchFactors, voiceState } = row as CastCharacter & BorrowableRow;
-    if (matchedFrom?.bookId) next = { ...next, ...{ matchedFrom, matchFactors, voiceState } };
+    const { matchedFrom, matchFactors, voiceState, linkedVoice } = row as CastCharacter &
+      BorrowableRow;
+    if (matchedFrom?.bookId) {
+      next = { ...next, ...{ matchedFrom, matchFactors, voiceState, linkedVoice } };
+    }
     let copy: VoiceCopy | undefined;
     const shared =
       hasSlot(row) && (onEntry || (await voiceUuidHeldByAnother(bookDir, cast.characters, row)));
@@ -1008,6 +1012,7 @@ export async function readRowForDesign(
       delete next.voiceUuid;
       if (copy) next = onCopy(next, slot, copy);
     }
+    next = keepLent(row, next);
     cast.characters[cast.characters.indexOf(row)] = next;
     try {
       await writeJsonAtomic(castJsonPath(bookDir), cast);
@@ -1038,6 +1043,12 @@ async function storeLinkedVoice(bookDir: string, characterId: string, key: strin
   });
 }
 
+/* #6391 -- `next`, `before` moved onto a copy of its voice: what was lent stays lent. A row whose
+   link went in the move has no mark to carry. */
+function keepLent<T extends CastCharacter>(before: CastCharacter, next: T): T {
+  return (next as BorrowableRow).matchedFrom ? carryLent(before, next) : next;
+}
+
 /* #6429 -- `row` with its Qwen voice on `copy`: each variant it had that the copy carries. */
 function onCopy(
   row: CastCharacter,
@@ -1064,12 +1075,15 @@ function movedMember(
   copy: Pick<VoiceCopy, 'voiceUuid' | 'key' | 'emotions'> | undefined,
   root?: { id: string; isRoot: boolean; borrowedId: string | undefined },
 ): CastCharacter {
-  const { matchedFrom, matchFactors, voiceState } = row as CastCharacter & BorrowableRow;
+  const { matchedFrom, matchFactors, voiceState, linkedVoice } = row as CastCharacter &
+    BorrowableRow;
   let next: CastCharacter = { ...row };
   if (root && (root.isRoot || (root.borrowedId && row.voiceId === root.borrowedId))) {
     next = withoutVoiceLink(next);
     /* A link to an earlier book stays; only the shared id goes. */
-    if (matchedFrom?.bookId) next = { ...next, ...{ matchedFrom, matchFactors, voiceState } };
+    if (matchedFrom?.bookId) {
+      next = { ...next, ...{ matchedFrom, matchFactors, voiceState, linkedVoice } };
+    }
     if (!root.isRoot && row.id !== root.id) next.voiceId = root.id;
     /* #6391 — a mark on the root's own id is no share: it is all that protects a kept voice. */
     if (root.isRoot && row.ownVoiceId === row.id && row.voiceId === row.id) {
@@ -1330,7 +1344,7 @@ async function writeMembers(
         /* #6665 -- no cast is a book that went missing, not a row to pass over. */
         if (!cast) throw new HolderBookGoneError();
         if (!row || !moves(row, isRoot, m)) return;
-        const next = to(row, isRoot);
+        const next = keepLent(row, to(row, isRoot));
         cast.characters[cast.characters.indexOf(row)] = next;
         if (waiting) await writeJsonAtomic(castReuseCarryoverJsonPath(bookDir), cast);
         else await writeJsonAtomic(castJsonPath(bookDir), cast);
@@ -1825,6 +1839,7 @@ export function withDeclineMark(row: MarkedCharacter, fromBookId: string | undef
   }
   if (fromBookId && row.matchedFrom?.bookId === fromBookId) {
     delete next.matchedFrom;
+    delete (next as BorrowableRow).linkedVoice;
     if (row.voiceState !== 'locked' && row.voiceState !== 'tuned') next.voiceState = 'generated';
   }
   /* #6283 — "Don't reuse" (and a copy onto a linked row) also ends a shared voice. */
@@ -1967,7 +1982,7 @@ async function carryStranded(stranded: LinkFollower[], x: MarkedCharacter, write
       const characters = await Promise.all(cast.characters.map(async (c) => {
         if (!onSameVoice(c)) return c;
         changed = true;
-        return withForkedUuid(c, x.voiceUuid as string);
+        return keepLent(c, await withForkedUuid(c, x.voiceUuid as string));
       }));
       if (!changed) continue;
       await writeCast(dir, { ...cast, characters });
@@ -2184,7 +2199,7 @@ export async function separateVoiceLocked(
         if (!holds(c) || !linkIds.has(c.voiceId ?? c.id)) return c;
         changed = true;
         moved.push({ bookId: followerBookId, characterId: c.id });
-        return withForkedUuid(c, newUuid, isCopied);
+        return keepLent(c, await withForkedUuid(c, newUuid, isCopied));
       }));
       if (!changed) continue;
       await writeCast(dir, { ...cast, characters });
@@ -2195,7 +2210,9 @@ export async function separateVoiceLocked(
     for (let i = 0; i < fresh.characters.length; i++) {
       const c = fresh.characters[i];
       if (!holds(c) || !comes(c)) continue;
-      fresh.characters[i] = await withForkedUuid(c, newUuid, isCopied);
+      const forked = await withForkedUuid(c, newUuid, isCopied);
+      /* #6391 -- the row the step is for does not carry: after "Don't reuse" her voice is her own. */
+      fresh.characters[i] = c.id === characterId ? forked : keepLent(c, forked);
       if (ownBookId) moved.push({ bookId: ownBookId, characterId: c.id });
       if (c.id !== characterId) movedSameBook.push(c.id);
     }

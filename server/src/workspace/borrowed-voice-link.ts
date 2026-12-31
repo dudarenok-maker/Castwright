@@ -19,6 +19,8 @@ export interface BorrowableRow {
   voiceState?: string;
   matchedFrom?: { bookId?: string } | null;
   matchFactors?: unknown;
+  /** Plan 317: which values came through `matchedFrom`. It goes with the link. */
+  linkedVoice?: unknown;
   overrideTtsVoices?: { qwen?: { name?: string; libraryUuid?: string } } | null;
   overrideTtsVoice?: { engine: string; name?: string } | null;
 }
@@ -57,6 +59,7 @@ export function withoutVoiceLink<T extends BorrowableRow>(row: T): T {
   delete next.sharedVoiceId;
   delete next.ownVoiceId;
   delete next.matchedFrom;
+  delete next.linkedVoice;
   delete next.matchFactors;
   if (next.voiceState === 'reused') next.voiceState = 'generated';
   return next;

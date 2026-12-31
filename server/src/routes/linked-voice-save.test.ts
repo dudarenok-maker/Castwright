@@ -2663,3 +2663,218 @@ describe('borrowedVoice is the same after a save and after a reload', () => {
     expect(herRow().overrideTtsVoices.kokoro).toEqual({ name: 'af_heart' });
   });
 });
+
+/* Step 9: a row moved to a copy of its voice keeps what was lent on it, lent. */
+const lentSlot = (uuid: string): Row => ({ qwen: { name: `qwen-${uuid}` } });
+const variantSlot = (uuid: string): Row => ({
+  qwen: { name: `qwen-${uuid}`, variants: { sad: { name: `qwen-${uuid}__sad` } } },
+});
+/** A row on `uuid` with every value of it lent by `from`, and a Kokoro voice of her own. */
+const lentOn = (uuid: string, source: { bookId: string; characterId: string }): Row => ({
+  voiceUuid: uuid,
+  ttsEngine: 'qwen',
+  voiceStyle: 'a deep voice',
+  overrideTtsVoices: { ...lentSlot(uuid), kokoro: { name: 'bm_george' } },
+  linkedVoice: {
+    from: source,
+    voiceUuid: uuid,
+    ttsEngine: 'qwen',
+    voiceStyle: 'a deep voice',
+    slots: lentSlot(uuid),
+  },
+});
+const fromBob = () => ({ bookId: bookId(BOB), characterId: 'bob' });
+const fromWren = () => ({ bookId: bookId(WREN), characterId: 'wren' });
+/** Wren's follower in the third book: on her id, linked to her. */
+const followerOfWren = (extra: Row): Row => ({
+  ...row('wren', { name: 'Wren' }),
+  voiceId: 'bob',
+  voiceState: 'reused',
+  matchedFrom: from(WREN, 'wren'),
+  ...extra,
+});
+const ALL_LENT = { slots: ['qwen'], ttsEngine: true, voiceStyle: true };
+const NOTHING_LENT = { slots: [], ttsEngine: false, voiceStyle: false };
+
+/** What a move to a copy must leave: a new file, the old sound, the same values lent. */
+async function expectMovedLent(title: string, sound: string, id = 'wren') {
+  const r = readRow(title, id);
+  expect(r.voiceUuid).not.toBe('k-uuid');
+  expect(await lent(title, id)).toEqual(ALL_LENT);
+  expect(r.linkedVoice.voiceUuid).toBe(r.voiceUuid);
+  expect(r.overrideTtsVoices.kokoro).toEqual({ name: 'bm_george' });
+  expect(await plays(title, id)).toBe(sound);
+}
+
+describe('step 9: a group move keeps lent values lent', () => {
+  it('a left-behind follower and her follower, when another character on the file is designed', async () => {
+    writePt('qwen-k-uuid', 'K-VOICE');
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    writeBook(BOB, 1, [bobDesigned()]);
+    writeBook(WREN, 2, [linkedWren(lentOn('k-uuid', fromBob()))]);
+    writeBook(LATER, 3, [followerOfWren(lentOn('k-uuid', fromWren()))]);
+    writeBook('Zed Book', 4, [designed('zed', 'k-uuid', { name: 'Zed' })]);
+
+    const res = await designInPlace('Zed Book', 'zed');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+
+    await expectMovedLent(WREN, 'K-VOICE');
+    await expectMovedLent(LATER, 'K-VOICE');
+    expect(readRow(WREN, 'wren').voiceUuid).toBe(readRow(LATER, 'wren').voiceUuid);
+  });
+});
+
+describe("step 9: Don't reuse", () => {
+  /** Wren, Wren in the same book, and a follower of Wren, all on Bob's file. */
+  async function declined() {
+    writePt('qwen-k-uuid', 'K-VOICE');
+    writeBook(BOB, 1, [designed('bob', 'k-uuid', { name: 'Bob' })]);
+    writeBook(WREN, 2, [
+      linkedWren(lentOn('k-uuid', fromBob())),
+      linkedWren({ ...lentOn('k-uuid', fromBob()), id: 'wren-young', aliases: ['Wren'] }),
+    ]);
+    writeBook(LATER, 3, [
+      followerOfWren(lentOn('k-uuid', fromWren())),
+      /* The uuid came through the link with no slot beside it (step 8). */
+      followerOfWren({
+        id: 'wren-old',
+        aliases: ['Wren'],
+        voiceUuid: 'k-uuid',
+        linkedVoice: { from: fromWren(), voiceUuid: 'k-uuid' },
+      }),
+    ]);
+
+    const res = await post(WREN, 'wren/decline-voice-link', { fromBookId: bookId(BOB) });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  }
+
+  it('her voice is her own, and her followers keep theirs as lent', async () => {
+    await declined();
+
+    const her = herRow();
+    expect(her.voiceUuid).not.toBe('k-uuid');
+    expect(her.matchedFrom).toBeUndefined();
+    expect(her.linkedVoice).toBeUndefined();
+    expect(await plays(WREN, 'wren')).toBe('K-VOICE');
+    await expectMovedLent(LATER, 'K-VOICE');
+    await expectMovedLent(WREN, 'K-VOICE', 'wren-young');
+    const slotless = readRow(LATER, 'wren-old');
+    expect(slotless.voiceUuid).toBe(her.voiceUuid);
+    expect(slotless.linkedVoice.voiceUuid).toBe(her.voiceUuid);
+  });
+
+  it('a later hand-written link to the same character does not make her voice lent', async () => {
+    await declined();
+
+    writeBook(WREN, 2, [{ ...herRow(), matchedFrom: from(BOB, 'bob') }]);
+
+    expect(await lent(WREN)).toEqual(NOTHING_LENT);
+  });
+});
+
+describe('step 9: the rows an earlier "Don\'t reuse" left behind', () => {
+  it('carried onto her voice: lent before, lent after, with the emotion versions', async () => {
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    writePt('qwen-k-uuid', 'K-VOICE');
+    writePt('qwen-k-uuid__sad', 'K-SAD');
+    writePt('qwen-own-uuid', 'OWN-VOICE');
+    writePt('qwen-own-uuid__sad', 'OWN-SAD');
+    writeBook(BOB, 1, [bobDesigned()]);
+    writeBook(WREN, 2, [
+      {
+        ...designed('wren', 'own-uuid', { name: 'Wren', voiceId: 'bob' }),
+        declinedVoiceFrom: [bookId(BOB)],
+        declinedVoiceUuids: ['k-uuid'],
+      },
+    ]);
+    writeBook(LATER, 3, [
+      followerOfWren({ ...lentOn('k-uuid', fromWren()), overrideTtsVoices: variantSlot('k-uuid') }),
+    ]);
+
+    const res = await post(WREN, 'wren/decline-voice-link', { fromBookId: bookId(BOB) });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+
+    const after = readRow(LATER, 'wren');
+    expect(after.voiceUuid).toBe('own-uuid');
+    expect(await lent(LATER)).toEqual(ALL_LENT);
+    expect(after.overrideTtsVoices.qwen.variants.sad.name).toBe('qwen-own-uuid__sad');
+    expect(readPt('qwen-own-uuid__sad')).toBe('OWN-SAD');
+  });
+});
+
+describe('step 9: a design gives a row a copy of its own', () => {
+  it('lent before, lent after, with the emotion versions', async () => {
+    await libraryEntry();
+    writePt('qwen-lib-1', 'LIB-VOICE');
+    writePt('qwen-lib-1__sad', 'LIB-SAD');
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+    writeBook(BOB, 1, [bobDesigned()]);
+    writeBook(WREN, 2, [
+      linkedWren({ ...lentOn('lib-1', fromBob()), overrideTtsVoices: variantSlot('lib-1') }),
+    ]);
+
+    const res = await post(WREN, 'wren/design-voice', {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: 'wren',
+      emotion: 'angry',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+
+    const after = herRow();
+    expect(after.voiceUuid).not.toBe('lib-1');
+    expect(await lent(WREN)).toEqual(ALL_LENT);
+    expect(after.linkedVoice.voiceUuid).toBe(after.voiceUuid);
+    expect(Object.keys(after.overrideTtsVoices.qwen.variants).sort()).toEqual(['angry', 'sad']);
+    expect(readPt(`qwen-${after.voiceUuid}__sad`)).toBe('LIB-SAD');
+    expect(await plays(WREN, 'wren')).toBe('LIB-VOICE');
+  });
+});
+
+describe('step 9: a link that goes takes its mark with it', () => {
+  /** Wren, all lent from Bob, with a Kokoro voice lent too. */
+  const allLent = () => {
+    const lentRow = lentOn('k-uuid', fromBob());
+    lentRow.linkedVoice.slots = { ...lentSlot('k-uuid'), kokoro: { name: 'bm_george' } };
+    return linkedWren(lentRow);
+  };
+  const ACTIONS: Record<string, () => Promise<request.Response>> = {
+    'a copy of a voice onto her': () =>
+      post(WREN, 'wren/copy-voice', {
+        sourceBookId: bookId(WREN),
+        sourceCharacterId: 'zed',
+        replace: true,
+      }),
+    '"Only this book"': async () => {
+      await libraryEntry();
+      writePt('qwen-lib-1', 'LIB-VOICE');
+      return request(app)
+        .post('/api/voice-library/lib-1/assign')
+        .send({
+          bookId: bookId(WREN),
+          characterId: 'wren',
+          modelKey: QWEN_KEY,
+          confirm: { replace: true, switchEngine: true, series: 'book' },
+        });
+    },
+  };
+
+  it.each(Object.entries(ACTIONS))('%s: no mark, and a later link lends nothing', async (_name, run) => {
+    writePt('qwen-k-uuid', 'K-VOICE');
+    writePt('qwen-zed-uuid', 'ZED-VOICE');
+    writeBook(BOB, 1, [designed('bob', 'k-uuid', { name: 'Wren' })]);
+    writeBook(WREN, 2, [allLent(), designed('zed', 'zed-uuid', { name: 'Zed' })]);
+    expect((await lent(WREN)).slots.sort()).toEqual(['kokoro', 'qwen']);
+    /* "Only this book" declines the earlier books whose Wren differs. */
+    writeBook(BOB, 1, [designed('bob', 'bob-uuid', { name: 'Wren' })]);
+    writePt('qwen-bob-uuid', 'BOB-VOICE');
+
+    const res = await run();
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+
+    const her = herRow();
+    expect(her.matchedFrom).toBeUndefined();
+    expect(her.linkedVoice).toBeUndefined();
+    writeBook(WREN, 2, [{ ...her, matchedFrom: from(BOB, 'bob') }]);
+    expect(await lent(WREN)).toEqual(NOTHING_LENT);
+  });
+});
