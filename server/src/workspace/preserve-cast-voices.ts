@@ -71,9 +71,9 @@ export function preserveDesignedVoicesOnCastWrite<T extends { id: string }>(
        found) — same scope PRESERVED_DESIGN_FIELDS already uses. */
     if (old.voiceUuid !== undefined) {
       /* #3992 — an incoming row on a DIFFERENT uuid than disk's is a stale one: a
-         fork moved the row to a new uuid and dropped its qwen `variants` (the
-         render key `qwen-<uuid>__<emotion>` would have no `.pt`), while the client's
-         redux row still carries them. The qwen slot, variants included, goes with
+         fork moved the row to a new uuid and renamed its qwen `variants`, or dropped
+         one with no file (the render key `qwen-<uuid>__<emotion>` would have no
+         `.pt`), while the client's redux row still carries the old ones. The qwen slot, variants included, goes with
          the uuid it belongs to, so it comes from disk too. */
       if (merged.voiceUuid !== old.voiceUuid) {
         const oldQwen = (old.overrideTtsVoices as { qwen?: unknown } | undefined)?.qwen;

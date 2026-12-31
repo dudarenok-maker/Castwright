@@ -516,6 +516,47 @@ describe('ru: narration stays with the narrator when tagged lines are recovered 
     expect(both(lines, [[lines[0], 'narrator'], ...first, ...rest])).toContainEqual(SQUINT);
   });
 
+  /* #6888 meets the case above: the long piece placed on its first copy is the tag whose
+     next line is asked about. */
+  it.each<[string, Answer[]]>([
+    ['the model kept the first', [['— Лодка готова, — сказала Вера, улыбаясь.', 'vera']]],
+    ['the model changed the first', [['— Лодка уже готова, — сказала Вера, улыбаясь.', 'vera']]],
+    ['the model left the first out', []],
+  ])('and the line after the second copy of that piece, when %s', (_case, first) => {
+    const around = (last: string[]) => [
+      'Старая лодка медленно качалась у самого берега.',
+      '— Лодка готова, — сказала Вера, улыбаясь.',
+      ...APART_LINES,
+      ...last,
+      'Шёл дождь.',
+      'Стемнело.',
+      'Было тихо.',
+      'Лодка ушла.',
+    ];
+    const answersOf = (lines: string[]): Answer[] => [
+      [lines[0], 'narrator'],
+      ...first,
+      ...lines.slice(2).map((l): Answer => [l, l.startsWith('— Пора') || l === lines[2] ? 'vera' : 'narrator']),
+    ];
+    const who = (found: Array<Array<string>>, text: string) => found.find(([, t]) => t === text)![0];
+
+    const nextParagraph = around(['— Пора, — сказала Вера, улыбаясь.', '— Я остался дома.']);
+    const apart = both(nextParagraph, answersOf(nextParagraph));
+    expect(apart).toContainEqual(SQUINT);
+    expect(who(apart, '— Я остался дома.')).toBe('narrator');
+
+    /* The interrupted speech, returned as its own sentence and left on the narrator. */
+    const interrupted = around(['— Пора, — сказала Вера, улыбаясь. — Скорее!']);
+    const sameLine = answersOf(interrupted).flatMap((a): Answer[] =>
+      a[0].endsWith('Скорее!')
+        ? [['— Пора, — сказала Вера, улыбаясь.', 'vera'], ['— Скорее!', 'narrator']]
+        : [a],
+    );
+    const found = recover(interrupted, engine(interrupted, sameLine).examined.sentences);
+    expect(found).toContainEqual(SQUINT);
+    expect(who(found, '— Скорее!')).toBe('vera');
+  });
+
   const LOST = Array.from({ length: 3 }, (): Answer => ['Ничего такого в главе нет.', 'narrator']);
   /* Игнат says the words of the narration, so only its place tells the two apart. */
   const SAID = '— Вера прищурилась.';

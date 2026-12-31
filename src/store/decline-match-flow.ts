@@ -72,9 +72,11 @@ export function declineMatchFlow(characterId: string) {
       const { voiceUuid, separated, movedCharacterIds, declinedVoiceFrom, declinedVoiceUuids } = marker;
       dispatch(castActions.setDeclinedVoice({ characterId, declinedVoiceFrom, declinedVoiceUuids }));
       /* The route may have moved the row onto a voice of its own, with the other
-         rows of this book on the same key (pass 10); the fork reducer mirrors
-         the server's rename of the qwen slot and drops its variant slots (#4067),
-         or the next whole-roster save writes the old ones back. Only when the
+         rows of this book on the same key (pass 10). `castVoices` above already
+         brought its new voice, emotions included (#6867). For a row changed
+         meanwhile the fork reducer mirrors the server's rename of the qwen slot and
+         drops its old variant slots (#4067), or the next whole-roster save writes
+         them back. Only when the
          route says it moved the row: a decline that left it on the voice it
          already owned reports that same uuid, and mirroring a fork it never made
          would delete the row's emotion variants. */

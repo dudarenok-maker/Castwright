@@ -358,7 +358,7 @@ A base voice file is never deleted by any of these. What is lost is the way to i
 | Today | Replaced by |
 |---|---|
 | The five arms in `cast-link-prior.ts` (`shouldDenormaliseVoice`, `takesTargetUuid`, `copiedOtherSlots`, `linkedToTarget`, `rejoins`), `keepSourceVoice` for `tuned`, and `planRelinkFollowers` with its rollback | `takeFromLink`, `followChange` |
-| `myVoiceLinkOf`, `isLentMyVoiceSlot` (`qwen-voice.ts:205-221`) with their two known gaps | `lentOf` |
+| `myVoiceLinkOf`, `isLentMyVoiceSlot` (`qwen-voice.ts`) with their two known gaps | Nothing: already removed by #6867, a My voice takes no emotion, lent or not |
 | The `copied` and `sameLink` slots in `dropBorrowedVoices` (`cast-as-rendered.ts`) | the mark |
 | `dropLentVoice` (`cast-slice.ts`) | the route's `castVoices` |
 

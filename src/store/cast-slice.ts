@@ -236,8 +236,11 @@ const keptBorrowed = (existing: Character, inc: Character): Partial<Character> =
 
 /* #4067 — the client half of the server's `withForkedUuid` (qwen-voice.ts): the
    row takes the new uuid, loses its qwen `variants`, and its qwen slot name
-   follows to `qwen-<uuid>` unless a `libraryUuid` keys it. Runs on an Immer draft. */
+   follows to `qwen-<uuid>` unless a `libraryUuid` keys it. Which variants moved with
+   it only the server knows (#6867): its `castVoices` bring them, and a row that has
+   the uuid already got them. Runs on an Immer draft. */
 function forkRow(c: Character, voiceUuid: string): void {
+  if (c.voiceUuid === voiceUuid) return;
   dropBorrowedSlot(c, 'qwen');
   c.voiceUuid = voiceUuid;
   const qwen = c.overrideTtsVoices?.qwen;
@@ -483,9 +486,9 @@ export const castSlice = createSlice({
       const c = s.characters.find((x) => x.id === characterId);
       if (!c) return;
       /* #3992 — a CHANGED uuid is a fork (the design-time separation of a
-         declined row): the server dropped the row's qwen `variants` with it
-         (their `<uuid>__<emotion>` files belong to the old uuid) and renamed its
-         slot, so the autosave spreads must not write either back (#4067). A first
+         declined row): the row's qwen `variants` name `<uuid>__<emotion>` files of
+         the old uuid, and the server renamed its slot, so the autosave spreads must
+         not write either back (#4067). A first
          mint (no uuid before) is not a fork by this test: the server keeps the
          legacy name. A row with no uuid that the design DID separate is not
          visible here; the design stream says so (`separated`) and dispatches

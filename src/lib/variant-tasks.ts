@@ -9,7 +9,7 @@
    base that the row only borrows from a linked book, #6259, is not on it). A
    row on a voice from My voices has no variant work at all (#4948). */
 import type { Character, Emotion } from './types';
-import { onOwnMyVoice } from './voice-status';
+import { onMyVoice } from './voice-status';
 
 export interface VariantTask {
   characterId: string;
@@ -31,7 +31,7 @@ export function buildVariantTasks(
 ): VariantTask[] {
   const tasks: VariantTask[] = [];
   for (const c of characters) {
-    if (!isQwen(c) || onOwnMyVoice(c)) continue;
+    if (!isQwen(c) || onMyVoice(c)) continue;
     const used = usedEmotions.get(c.id);
     if (!used || used.size === 0) continue;
     const designed = new Set(Object.keys(c.overrideTtsVoices?.qwen?.variants ?? {}));
