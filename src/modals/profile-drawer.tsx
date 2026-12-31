@@ -41,7 +41,9 @@ import { withoutBorrowedVoice } from '../lib/saved-voices';
 import { gradientForTtsVoice } from '../lib/voice-palette';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
-import { selectHoldsBook } from '../store/open-book';
+import { selectHoldsBook, stageNamesBook } from '../store/open-book';
+import { selectCastReadOnly } from '../store/book-busy-slice';
+import { flushBookPersistence, type BookFlushOutcome } from '../store/persistence-middleware';
 import { refreshVoiceCards, saveVoiceOverride } from '../store/assign-voice-shared';
 import { takeCastVoices } from '../store/take-cast-voices';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
@@ -245,6 +247,18 @@ const ownClone = (c: Character | undefined) => {
   return slot?.provenance === 'cloned' ? slot : undefined;
 };
 
+/** The row as the server leaves it when it takes a My voice off. */
+const withoutMyVoice = (c: Character, libraryUuid: string): Character => ({
+  ...c,
+  overrideTtsVoices: Object.fromEntries(
+    Object.entries(c.overrideTtsVoices ?? {}).filter(([, slot]) => slot?.libraryUuid !== libraryUuid),
+  ),
+});
+
+const DEFAULT_TONE = { warmth: 50, pace: 50, authority: 50, emotion: 50 };
+/* What the drawer's own controls set, next to the voice. */
+const EDITED_KEYS = ['tone', 'gender', 'ageRange', 'ttsEngine', 'voiceStyle', 'ttsModelKey'] as const;
+
 export function ProfileDrawer({
   character,
   voice,
@@ -268,9 +282,7 @@ export function ProfileDrawer({
   qwen17bAvailable = false,
   onReassignLines,
 }: Props) {
-  const [tone, setTone] = useState(
-    character.tone ?? { warmth: 50, pace: 50, authority: 50, emotion: 50 },
-  );
+  const [tone, setTone] = useState(character.tone ?? DEFAULT_TONE);
   /* Editable identity. The analyzer's guess (or the absence of one) seeds
      these; saving the drawer persists them onto the character. They drive
      the voice picker server-side, so a wrong inference can be corrected
@@ -410,9 +422,6 @@ export function ProfileDrawer({
   const [persona, setPersona] = useState<string>(character.voiceStyle ?? '');
   const personaRef = useRef(persona);
   personaRef.current = persona;
-  /* The caller's onSave writes the whole cast: after a wait, use the one of the latest render. */
-  const onSaveRef = useRef(onSave);
-  onSaveRef.current = onSave;
   const [personaBusy, setPersonaBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   /* #6243 — an old "Assign" left some rows with another character's voice id and
@@ -485,6 +494,16 @@ export function ProfileDrawer({
      by both, matching this drawer's existing local-error convention
      (`engineError`/`overrideError`) rather than a global toast. */
   const [libraryActionBusy, setLibraryActionBusy] = useState<string | null>(null);
+  /* #6886 — a Save that first takes a clone off, and why it could not. */
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [libraryActionError, setLibraryActionError] = useState<string | null>(null);
   /* #6434, #6508 — notes on a SUCCESSFUL assign (Coqui decline, server `warning`);
      amber, never the error slot. */
@@ -1196,8 +1215,11 @@ export function ProfileDrawer({
   useEffect(() => {
     if (qwenOverrideName && !qwenOverrideName.endsWith('-preview')) {
       setDesignedVoiceId(qwenOverrideName);
+      /* The sample and Save go by the uuid. A My voice keeps the one it was picked with. */
+      const row = store.getState().cast.characters.find((c) => c.id === character.id);
+      if (row?.voiceUuid && !row.overrideTtsVoices?.qwen?.libraryUuid) setStagedVoiceUuid(row.voiceUuid);
     }
-  }, [qwenOverrideName]);
+  }, [qwenOverrideName, character.id, store]);
 
   /* Re-design completion: when the slice flips to `ready-to-compare` for this
      character, open the A/B compare seeded from the staged preview. */
@@ -1233,19 +1255,239 @@ export function ProfileDrawer({
      unassigned: it refuses a cast save that replaces one, and its series write keeps it. False when
      that failed, and then nothing is saved. */
   async function takeCloneOff(libraryUuid: string): Promise<boolean> {
-    if (!bookId || libraryActionBusy) return false;
-    setLibraryActionError(null);
-    setLibraryActionBusy('unassign');
+    if (!bookId) return false;
     try {
       await dispatch(
         unassignVoice({ voiceUuid: libraryUuid, bookId, characterId: character.id }),
       ).unwrap();
       return true;
     } catch (e) {
-      setLibraryActionError((e as Error).message || 'Could not remove the cloned voice.');
+      const reason = (e as Error).message || 'Could not remove the cloned voice.';
+      if (mountedRef.current) setSaveError(reason);
+      else
+        dispatch(
+          notificationsActions.pushToast({
+            kind: 'error',
+            message: `The changes to ${character.name} were not saved. ${reason}`,
+            dedupeKey: `series-voice-override-${character.id}`,
+          }),
+        );
       return false;
+    }
+  }
+
+  /* Save. `waited` is set when it first took a clone off (`saveChanges`): the row and the page can
+     have changed by then, so only what this drawer changed goes onto the row as it is now. */
+  function finishSave(waited?: { cloneOff: string; was: Character }) {
+    const state = store.getState();
+    const holds = !waited || !bookId || selectHoldsBook(state, bookId); // #3519
+    const stored =
+      waited && holds ? state.cast.characters.find((c) => c.id === character.id) : character;
+    if (!stored) return; // merged into somebody else meanwhile
+    const row = waited ? withoutMyVoice(stored, waited.cloneOff) : stored;
+    /* The autosave only sends the open book, and none while its cast is read-only. */
+    const unsent =
+      !!waited &&
+      !!bookId &&
+      (!holds ||
+        stageNamesBook(state.ui.stage, { bookId, manuscriptId: '' }) !== true ||
+        selectCastReadOnly(state, bookId));
+    /* Per-character engine (plan 108): 'default' clears the
+       field (use the project default); a real engine pins it. */
+    const nextEngine = engineChoice === 'default' ? undefined : engineChoice;
+    const personaTrimmed = persona.trim();
+    /* When Qwen is selected with a designed voice, pin it into
+       the character's per-engine override map so the cast view +
+       synth resolve it. The series-scoped write below propagates
+       it to disk across the series.
+       #6259 — not when the drawer still shows the Qwen voice that the row
+       borrows from a linked book: the link brings it, and nobody picked it. */
+    const lent = character.borrowedVoice;
+    const keepsBorrowedVoice =
+      !lockedToQwen &&
+      !redesignApprovedRef.current &&
+      lent?.ttsEngine === 'qwen' &&
+      !!designedVoiceId &&
+      lent.overrideTtsVoices?.qwen?.name === designedVoiceId;
+    const qwenVoiceId =
+      engineChoice === 'qwen' && !keepsBorrowedVoice
+        ? (designedVoiceId ?? undefined)
+        : undefined;
+    /* A picked voice is the row's own, so nothing borrowed stays beside it. */
+    const base = qwenVoiceId ? withoutBorrowedVoice(row) : row;
+    const edits: Pick<Character, (typeof EDITED_KEYS)[number]> = {
+      tone,
+      gender: gender || undefined,
+      ageRange: ageRange || undefined,
+      ttsEngine: nextEngine ?? null,
+      voiceStyle: personaTrimmed || character.voiceStyle,
+      /* fs-56 — persist 1.7B Quality-tier selection. Only relevant
+         for Qwen characters; null clears back to the 0.6B default. */
+      ttsModelKey: engineChoice === 'qwen' || lockedToQwen ? (charModelKey ?? null) : null,
+    };
+    const was = waited && { ...waited.was, tone: waited.was.tone ?? DEFAULT_TONE };
+    const untouched = EDITED_KEYS.filter(
+      (k) => was && JSON.stringify(edits[k] ?? null) === JSON.stringify(was[k] ?? null),
+    );
+    const next: Character = {
+      ...base,
+      ...edits,
+      ...Object.fromEntries(untouched.map((k) => [k, row[k]])),
+      voiceState: 'tuned',
+    };
+    if (engineChoice === 'qwen' && qwenVoiceId) {
+      next.overrideTtsVoices = {
+        ...(base.overrideTtsVoices ?? {}),
+        /* Preserve the existing qwen slot (esp. designed emotion
+           `variants`, fs-25/fs-34) when re-pinning the base name —
+           a bare `{ name: qwenVoiceId }` dropped variants, and the
+           onSave → setCharacters persist then erased them from
+           cast.json (the server-written variant clobbered on Save). */
+        qwen: { ...(base.overrideTtsVoices?.qwen ?? {}), name: qwenVoiceId },
+      };
+      /* srv-43 — stagedVoiceUuid (seeded on design/tune approve,
+         line ~1105) was previously ONLY read by the in-drawer
+         "Play 12s" sample request, never persisted here. Without
+         it, a character whose row had no prior voiceUuid (first
+         design, or one that was never stamped) saves with a
+         correct overrideTtsVoices.qwen.name but a null voiceUuid —
+         pickVoiceForEngine's qwen branch (voice-mapping.ts)
+         ignores the override name for the actual synth key and
+         falls back to `qwen-<character.id>`, a file that was
+         never written, 409-ing every future sample/generation
+         even though the cast row shows "Designed". Same fallback
+         chain as the sample-play requestSubject above (line
+         ~645-649) — kept identical so the two resolvers can't
+         drift apart again. */
+      next.voiceUuid =
+        stagedVoiceUuid ??
+        character.voiceUuid ??
+        ownCardVoice?.voiceUuid ??
+        singleDesign?.preview?.voiceUuid;
+    }
+    /* Conflict reset: drop the library voiceId + matchedFrom so the
+       cast view falls back to the engine's prebuilt-voice pick. The
+       ttsVoice line in the drawer already previewed what that will
+       sound like for the new identity. Fires on either a gender or
+       an age-bucket mismatch.
+       #6243 — a borrowed link goes the same way once the row has a
+       voice to save under its own id. */
+    const dropsBorrowedLink =
+      borrowsLink && !!qwenVoiceId && !(openedWithSlot && !next.voiceUuid);
+    if (hasConflict || dropsBorrowedLink) next.voiceId = undefined;
+    /* #6283 — a link to an earlier book stays; only the shared id goes. */
+    if (hasConflict || (dropsBorrowedLink && !row.matchedFrom?.bookId)) {
+      next.matchedFrom = undefined;
+      next.matchFactors = undefined;
+    }
+    /* Series-scoped override write — fire-and-forget; the redux
+       character carries the same value so the UI is correct even
+       if the disk write is slow. Only when we actually designed a
+       Qwen voice and have a book to anchor the series. */
+    /* #6283 — not for a row on a shared voice whose Qwen voice is as the drawer
+       found it: the other row may have been given another voice since, and
+       nobody picked this one. */
+    const sharedVoiceUntouched =
+      onSharedVoice &&
+      opened.engine === 'qwen' &&
+      qwenVoiceId === opened.qwenName &&
+      !redesignApprovedRef.current;
+    if (engineChoice === 'qwen' && qwenVoiceId && bookId && !sharedVoiceUntouched) {
+      /* #6243 — its own id may name another character in another book, so a row
+         that borrowed its link is written here and nowhere else. For any other
+         row the server passes over whoever is somebody else (#6609). */
+      const ownRowOnly = borrowsLink;
+      if (ownRowOnly) next.sharedVoiceId = undefined; // #6283
+      const voiceBefore = voiceBeforeOf(beforeKey, openedVoice);
+      if (!ownRowOnly) noteVoiceChange(beforeKey, openedVoice, qwenVoiceId);
+      void api
+        .setVoiceOverride(
+          ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
+          { engine: 'qwen', name: qwenVoiceId },
+          ownRowOnly
+            ? { scope: 'book', bookId }
+            : { scope: 'series', bookId, characterId: character.id, voiceBefore },
+        )
+        .then(() => {
+          if (!ownRowOnly) noteSeriesSaved(beforeKey, qwenVoiceId, next);
+          if (!unsent || EDITED_KEYS.every((k) => k === 'ttsEngine' || untouched.includes(k))) return;
+          dispatch(
+            notificationsActions.pushToast({
+              kind: 'info',
+              message: `The new voice of ${row.name} is saved. The other changes in that profile are not, because the book was closed or is being analysed.`,
+              dedupeKey: `series-voice-override-${character.id}`,
+            }),
+          );
+        })
+        .catch(async (err: unknown) => {
+          /* #6886 — did the open book's own save (onSave below) land? */
+          const book = unsent ? null : await dispatch(flushBookPersistence(bookId));
+          if (unsent || (book as BookFlushOutcome | null)?.failedSlices?.includes('cast')) {
+            const off = waited
+              ? `${row.name} no longer uses the voice from My voices, but the new voice isn't saved yet.`
+              : `The voice of ${row.name} isn't saved yet.`;
+            dispatch(
+              notificationsActions.pushToast({
+                kind: 'error',
+                message: `${off} Open the character again and ${unsent ? 'choose a voice' : 'click Save changes'}.`,
+                /* The autosave's own message for the same failure: one is enough. */
+                dedupeKey: `book-persist-failed:${bookId}`,
+              }),
+            );
+            return;
+          }
+          if (ownRowOnly) {
+            dispatch(
+              notificationsActions.pushToast({
+                kind: 'error',
+                message: `The voice of ${character.name} may not have been saved. Open the character again to check.`,
+                dedupeKey: `series-voice-override-${character.id}`,
+              }),
+            );
+            return;
+          }
+          /* The open book's own save stands. A 409 is either a consented-clone refusal (#4104)
+             or the transient scan_blind refusal (#5426: a library
+             folder could not be listed; retrying works), told apart
+             by body.code. The route's third 409, book_repaired_reload,
+             never gets here, since repairFetch reloads the page and
+             its promise never settles. A refusal leaves the whole
+             series write undone, so say so. Any other failure is told
+             too, rather than swallowed. A toast, not drawer state, since Save
+             closes the drawer. */
+          const status = (err as { status?: number } | null)?.status;
+          const scanBlind =
+            status === 409 &&
+            (err as { body?: { code?: string } } | null)?.body?.code === 'scan_blind';
+          const refused = status === 409 && !scanBlind;
+          dispatch(
+            notificationsActions.pushToast({
+              kind: refused ? 'info' : 'error',
+              message: scanBlind
+                ? `Saved for this book only. ${(err as Error).message}`
+                : refused
+                  ? 'Saved for this book only. Another book in the series uses a cloned voice for this character, so the rest of the series was left as it was.'
+                  : 'Saved for this book, but the voice could not be applied to the rest of the series.',
+              dedupeKey: `series-voice-override-${character.id}`,
+            }),
+          );
+        });
+    }
+    if (holds) onSave(next, { hadConflict: hasConflict });
+  }
+  const finishSaveRef = useRef(finishSave);
+  finishSaveRef.current = finishSave;
+
+  async function saveChanges() {
+    if (readOnly || saving || libraryActionBusy) return;
+    setSaveError(null);
+    const cloneId = engineChoice === 'qwen' && designedVoiceId && ownClone(character)?.libraryUuid;
+    if (!cloneId || !keptOver(cloneId)) return finishSave();
+    setSaving(true);
+    try {
+      if (await takeCloneOff(cloneId)) finishSaveRef.current({ cloneOff: cloneId, was: character });
     } finally {
-      setLibraryActionBusy(null);
+      setSaving(false);
     }
   }
 
@@ -1402,7 +1644,8 @@ export function ProfileDrawer({
         </div>
         <CastEditsPausedBanner className="mx-6 mt-4 rounded-xl" />
 
-        <div className="p-6 space-y-8">
+        {/* #6886 — a change made here while Save waits would be lost when the drawer closes. */}
+        <div className="p-6 space-y-8" inert={saving} data-testid="profile-drawer-body">
           <p className="text-sm text-ink/70 leading-relaxed">{character.description}</p>
 
           <section>
@@ -2386,10 +2629,26 @@ export function ProfileDrawer({
           </section>
         </div>
 
-        <div className="sticky bottom-0 bg-white border-t border-ink/10 px-6 py-4 flex items-center gap-3">
+        <div className="sticky bottom-0 bg-white border-t border-ink/10 px-6 py-4 flex flex-wrap items-center gap-3">
+          {saveError ? (
+            <p
+              role="alert"
+              data-testid="profile-drawer-save-error"
+              className="basis-full text-xs text-red-600/90 font-medium"
+            >
+              ⚠ Nothing was saved. {saveError}
+            </p>
+          ) : (
+            libraryActionBusy && (
+              <p role="status" className="basis-full text-xs text-ink/60">
+                Wait until the change to My voices is done, then save.
+              </p>
+            )
+          )}
           <button
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-ink/70 hover:text-ink"
+            disabled={saving}
+            className="px-4 py-2 text-sm font-medium text-ink/70 hover:text-ink disabled:opacity-50 disabled:cursor-wait"
           >
             Discard
           </button>
@@ -2397,176 +2656,18 @@ export function ProfileDrawer({
               tooltip is reachable by keyboard and touch; the click is ignored. */}
           <PrimaryButton
             variant="dark"
-            softDisabled={readOnly}
+            softDisabled={readOnly || saving || !!libraryActionBusy}
             title={readOnly ? CAST_EDITS_PAUSED_TOOLTIP : undefined}
-            onClick={async () => {
-              if (readOnly) return;
-              /* Per-character engine (plan 108): 'default' clears the
-                 field (use the project default); a real engine pins it. */
-              const nextEngine = engineChoice === 'default' ? undefined : engineChoice;
-              const personaTrimmed = persona.trim();
-              /* When Qwen is selected with a designed voice, pin it into
-                 the character's per-engine override map so the cast view +
-                 synth resolve it. The series-scoped write below propagates
-                 it to disk across the series.
-                 #6259 — not when the drawer still shows the Qwen voice that the row
-                 borrows from a linked book: the link brings it, and nobody picked it. */
-              const lent = character.borrowedVoice;
-              const keepsBorrowedVoice =
-                !lockedToQwen &&
-                !redesignApprovedRef.current &&
-                lent?.ttsEngine === 'qwen' &&
-                !!designedVoiceId &&
-                lent.overrideTtsVoices?.qwen?.name === designedVoiceId;
-              const qwenVoiceId =
-                engineChoice === 'qwen' && !keepsBorrowedVoice
-                  ? (designedVoiceId ?? undefined)
-                  : undefined;
-              const cloneId = qwenVoiceId && ownClone(character)?.libraryUuid;
-              const cloneOff = cloneId && keptOver(cloneId) ? cloneId : undefined;
-              if (cloneOff && !(await takeCloneOff(cloneOff))) return;
-              /* A picked voice is the row's own, so nothing borrowed stays beside it. */
-              const base = qwenVoiceId ? withoutBorrowedVoice(character) : character;
-              const next: Character = {
-                ...base,
-                tone,
-                gender: gender || undefined,
-                ageRange: ageRange || undefined,
-                voiceState: 'tuned',
-                ttsEngine: nextEngine ?? null,
-                voiceStyle: personaTrimmed || character.voiceStyle,
-                /* fs-56 — persist 1.7B Quality-tier selection. Only relevant
-                   for Qwen characters; null clears back to the 0.6B default. */
-                ttsModelKey:
-                  (engineChoice === 'qwen' || lockedToQwen) ? (charModelKey ?? null) : null,
-              };
-              if (engineChoice === 'qwen' && qwenVoiceId) {
-                /* #6886 — the slots the server cleared with the clone. */
-                const slots = cloneOff
-                  ? Object.fromEntries(
-                      Object.entries(base.overrideTtsVoices ?? {}).filter(
-                        ([, slot]) => slot?.libraryUuid !== cloneOff,
-                      ),
-                    )
-                  : base.overrideTtsVoices;
-                next.overrideTtsVoices = {
-                  ...(slots ?? {}),
-                  /* Preserve the existing qwen slot (esp. designed emotion
-                     `variants`, fs-25/fs-34) when re-pinning the base name —
-                     a bare `{ name: qwenVoiceId }` dropped variants, and the
-                     onSave → setCharacters persist then erased them from
-                     cast.json (the server-written variant clobbered on Save). */
-                  qwen: { ...(slots?.qwen ?? {}), name: qwenVoiceId },
-                };
-                /* srv-43 — stagedVoiceUuid (seeded on design/tune approve,
-                   line ~1105) was previously ONLY read by the in-drawer
-                   "Play 12s" sample request, never persisted here. Without
-                   it, a character whose row had no prior voiceUuid (first
-                   design, or one that was never stamped) saves with a
-                   correct overrideTtsVoices.qwen.name but a null voiceUuid —
-                   pickVoiceForEngine's qwen branch (voice-mapping.ts)
-                   ignores the override name for the actual synth key and
-                   falls back to `qwen-<character.id>`, a file that was
-                   never written, 409-ing every future sample/generation
-                   even though the cast row shows "Designed". Same fallback
-                   chain as the sample-play requestSubject above (line
-                   ~645-649) — kept identical so the two resolvers can't
-                   drift apart again. */
-                next.voiceUuid =
-                  stagedVoiceUuid ??
-                  character.voiceUuid ??
-                  ownCardVoice?.voiceUuid ??
-                  singleDesign?.preview?.voiceUuid;
-              }
-              /* Conflict reset: drop the library voiceId + matchedFrom so the
-                 cast view falls back to the engine's prebuilt-voice pick. The
-                 ttsVoice line in the drawer already previewed what that will
-                 sound like for the new identity. Fires on either a gender or
-                 an age-bucket mismatch.
-                 #6243 — a borrowed link goes the same way once the row has a
-                 voice to save under its own id. */
-              const dropsBorrowedLink =
-                borrowsLink && !!qwenVoiceId && !(openedWithSlot && !next.voiceUuid);
-              if (hasConflict || dropsBorrowedLink) next.voiceId = undefined;
-              /* #6283 — a link to an earlier book stays; only the shared id goes. */
-              if (hasConflict || (dropsBorrowedLink && !character.matchedFrom?.bookId)) {
-                next.matchedFrom = undefined;
-                next.matchFactors = undefined;
-              }
-              /* Series-scoped override write — fire-and-forget; the redux
-                 character carries the same value so the UI is correct even
-                 if the disk write is slow. Only when we actually designed a
-                 Qwen voice and have a book to anchor the series. */
-              /* #6283 — not for a row on a shared voice whose Qwen voice is as the drawer
-                 found it: the other row may have been given another voice since, and
-                 nobody picked this one. */
-              const sharedVoiceUntouched =
-                onSharedVoice &&
-                opened.engine === 'qwen' &&
-                qwenVoiceId === opened.qwenName &&
-                !redesignApprovedRef.current;
-              if (engineChoice === 'qwen' && qwenVoiceId && bookId && !sharedVoiceUntouched) {
-                /* #6243 — its own id may name another character in another book, so a row
-                   that borrowed its link is written here and nowhere else. For any other
-                   row the server passes over whoever is somebody else (#6609). */
-                const ownRowOnly = borrowsLink;
-                if (ownRowOnly) next.sharedVoiceId = undefined; // #6283
-                const voiceBefore = voiceBeforeOf(beforeKey, openedVoice);
-                if (!ownRowOnly) noteVoiceChange(beforeKey, openedVoice, qwenVoiceId);
-                void api
-                  .setVoiceOverride(
-                    ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
-                    { engine: 'qwen', name: qwenVoiceId },
-                    ownRowOnly
-                      ? { scope: 'book', bookId }
-                      : { scope: 'series', bookId, characterId: character.id, voiceBefore },
-                  )
-                  .then(() => {
-                    if (!ownRowOnly) noteSeriesSaved(beforeKey, qwenVoiceId, next);
-                  })
-                  .catch((err: unknown) => {
-                    if (ownRowOnly) {
-                      dispatch(
-                        notificationsActions.pushToast({
-                          kind: 'error',
-                          message: `The voice of ${character.name} may not have been saved. Open the character again to check.`,
-                          dedupeKey: `series-voice-override-${character.id}`,
-                        }),
-                      );
-                      return;
-                    }
-                    /* The open book's own save (onSave below) stands either
-                       way. A 409 is either a consented-clone refusal (#4104)
-                       or the transient scan_blind refusal (#5426: a library
-                       folder could not be listed; retrying works), told apart
-                       by body.code. The route's third 409, book_repaired_reload,
-                       never gets here, since repairFetch reloads the page and
-                       its promise never settles. A refusal leaves the whole
-                       series write undone, so say so. Any other failure is told
-                       too, rather than swallowed. A toast, not drawer state, since Save
-                       closes the drawer. */
-                    const status = (err as { status?: number } | null)?.status;
-                    const scanBlind =
-                      status === 409 &&
-                      (err as { body?: { code?: string } } | null)?.body?.code === 'scan_blind';
-                    const refused = status === 409 && !scanBlind;
-                    dispatch(
-                      notificationsActions.pushToast({
-                        kind: refused ? 'info' : 'error',
-                        message: scanBlind
-                          ? `Saved for this book only. ${(err as Error).message}`
-                          : refused
-                            ? 'Saved for this book only. Another book in the series uses a cloned voice for this character, so the rest of the series was left as it was.'
-                            : 'Saved for this book, but the voice could not be applied to the rest of the series.',
-                        dedupeKey: `series-voice-override-${character.id}`,
-                      }),
-                    );
-                  });
-              }
-              onSaveRef.current(next, { hadConflict: hasConflict });
-            }}
+            onClick={() => void saveChanges()}
           >
-            Save changes
+            {saving ? (
+              <span className="inline-flex items-center gap-1.5">
+                <IconSpinner className="w-3.5 h-3.5" />
+                Saving…
+              </span>
+            ) : (
+              'Save changes'
+            )}
           </PrimaryButton>
         </div>
       </div>

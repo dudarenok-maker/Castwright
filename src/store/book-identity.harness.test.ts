@@ -919,7 +919,59 @@ const drawerHandlerRow = (
 
 const newRow = (id: string) => ({ id, name: id, role: 'Supporting', color: 'peach' });
 
+/* #6886 — Wren (and with `both`, Moss) on a clone, each a voice of her own. */
+const onClones = (h: H, book: string, both = false) => {
+  const clone = { name: 'qwen-lib1', libraryUuid: 'lib1', provenance: 'cloned' as const };
+  h.store.dispatch(
+    castActions.hydrateCharacters(
+      bookCast(book).map((c) =>
+        c.id === 'wren' || (both && c.id === 'moss')
+          ? { ...c, ttsEngine: 'qwen' as const, overrideTtsVoices: { qwen: { ...clone } } }
+          : c,
+      ),
+    ),
+  );
+};
+
+/** Keep a new voice for Wren in the layout's drawer. */
+const keepForWren = async (h: H, book: string) => {
+  const promoted = pend('promoteQwenVoice');
+  layout(h, `/books/${book}/cast`);
+  await propsOf<DrawerProps>('ProfileDrawer');
+  const at = { bookId: book, characterId: 'wren', lastTickAt: 1 };
+  act(() => {
+    h.store.dispatch(castDesignActions.beginSingle({ ...at, name: 'Wren', mode: 'redesign' }));
+    h.store.dispatch(
+      castDesignActions.previewReady({
+        ...at,
+        previewVoiceId: 'qwen-u-kept-preview',
+        previewUrl: '/preview.mp3',
+        persona: 'a kept persona',
+      }),
+    );
+  });
+  click('voice-compare-approve');
+  await called('promoteQwenVoice');
+  await promoted({ voiceId: 'qwen-u-kept', url: '/a.mp3', voiceUuid: 'u-kept' });
+};
+
+/** Save that voice; the returned function answers the unassign its Save waits for. */
+const lateSave = async (h: H, book: string): Promise<Late> => {
+  await keepForWren(h, book);
+  const answer = pend('unassignLibraryVoice');
+  clickButton('Save changes');
+  await called('unassignLibraryVoice');
+  return () => answer({ cleared: ['qwen'] });
+};
+
 const layoutRows: Row[] = [
+  {
+    writer: '[view] modals/profile-drawer.tsx Save of a voice kept over a clone (cast)',
+    stage: drawerOpenOn,
+    arrange: onClones,
+    start: lateSave,
+    lands: (h) => expect(row(h, 'wren').overrideTtsVoices).toEqual({ qwen: { name: 'qwen-u-kept' } }),
+  },
   drawerHandlerRow(
     '[view] components/layout.tsx merge characters (cast)',
     'mergeCharacters',
@@ -2013,3 +2065,90 @@ function writerSuite(r: Row) {
 }
 
 for (const r of rows) describe(r.writer, { timeout: 20_000 }, () => writerSuite(r));
+
+/* #6886 — a Save over a clone waits for the unassign, and the page works meanwhile. */
+describe('a late Save in the profile drawer, in its own book', { timeout: 20_000 }, () => {
+  const profile = (h: H) => (h.store.getState().ui.stage as { openProfileId?: string | null }).openProfileId;
+  const open = (both = false) => {
+    const h = createStageSliceHarness();
+    appStore.current = h.store;
+    act(() => {
+      h.holdBook('A');
+      onClones(h, 'A', both);
+      h.moveStage(drawerOpenOn('A'));
+    });
+    return h;
+  };
+  const moss = () => screen.findByRole('dialog', { name: 'Moss of A profile' });
+
+  it("keeps another character's change, and leaves the drawer opened for that one", async () => {
+    const h = open();
+    const late = await lateSave(h, 'A');
+    act(() => void h.store.dispatch(uiActions.setOpenProfileId(null)));
+    act(() => void h.store.dispatch(uiActions.setOpenProfileId('moss')));
+    act(() => {
+      h.store.dispatch(castActions.setQwenOverrideName({ characterId: 'moss', voiceId: 'qwen-u-moss2' }));
+    });
+    await late();
+    expect(row(h, 'moss').overrideTtsVoices?.qwen?.name).toBe('qwen-u-moss2');
+    expect(row(h, 'wren').overrideTtsVoices?.qwen).toEqual({ name: 'qwen-u-kept' });
+    expect(profile(h)).toBe('moss');
+    expect(await moss()).toBeInTheDocument();
+  });
+
+  it('keeps a rename made in the open drawer, and closes that drawer', async () => {
+    const h = open();
+    const late = await lateSave(h, 'A');
+    fireEvent.click(screen.getByRole('button', { name: 'Rename character' }));
+    fireEvent.change(screen.getByLabelText('Character name'), { target: { value: 'Jenny' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    await late();
+    expect(row(h, 'wren')).toMatchObject({ name: 'Jenny', voiceUuid: 'u-kept' });
+    expect(profile(h)).toBeNull();
+  });
+
+  it('writes nothing when she was merged into somebody else meanwhile', async () => {
+    const h = open();
+    const late = await lateSave(h, 'A');
+    act(() => {
+      h.store.dispatch(
+        castActions.setCharacters(h.store.getState().cast.characters.filter((c) => c.id !== 'wren')),
+      );
+    });
+    const before = h.snapshot();
+    await late();
+    h.expectUnchanged(before);
+    expect(apiFn('setVoiceOverride')).not.toHaveBeenCalled();
+  });
+
+  it.each(['A', 'B'])('leaves a drawer for the same id open in book B, slices still on %s', async (held) => {
+    const h = open();
+    const late = await lateSave(h, 'A');
+    act(() => {
+      if (held === 'B') h.holdBook('B');
+      h.moveStage(drawerOpenOn('B'));
+    });
+    await late();
+    expect(profile(h)).toBe('wren');
+    expect(h.store.getState().ui.staleAudio).toBeNull();
+    /* She gets her voice in A all the same. */
+    expect(apiFn('setVoiceOverride').mock.calls[0]).toMatchObject([
+      'v-wren',
+      { engine: 'qwen', name: 'qwen-u-kept' },
+      { scope: 'series', bookId: 'A', characterId: 'wren' },
+    ]);
+  });
+
+  it('a kept voice does not follow to the character opened next', async () => {
+    const h = open(true);
+    await keepForWren(h, 'A');
+    act(() => void h.store.dispatch(uiActions.setOpenProfileId('moss')));
+    await moss();
+    clickButton('Save changes');
+    await flush();
+    expect(apiFn('unassignLibraryVoice')).not.toHaveBeenCalled();
+    expect(row(h, 'moss').overrideTtsVoices?.qwen).toMatchObject({ name: 'qwen-lib1', libraryUuid: 'lib1' });
+    expect(row(h, 'moss').voiceUuid).not.toBe('u-kept');
+    expect(row(h, 'moss').voiceStyle).not.toBe('a kept persona');
+  });
+});

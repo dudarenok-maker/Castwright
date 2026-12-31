@@ -4,7 +4,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router';
 import { DelayedSpinner } from './delayed-spinner';
 import { BuildStamp } from './build-stamp';
 import { useAppDispatch, useAppSelector, useAppSelectorShallow, type RootState } from '../store';
-import { uiActions } from '../store/ui-slice';
+import { uiActions, uiSelectors } from '../store/ui-slice';
 import { castActions } from '../store/cast-slice';
 import { declineMatchFlow } from '../store/decline-match-flow';
 import { resetBookSlices } from '../store/reset-book-slices';
@@ -2952,6 +2952,8 @@ export function Layout() {
           );
           return (
             <ProfileDrawer
+              /* #6886 — one drawer per character: what is staged for one never reaches the next. */
+              key={`${bookId}:${profileCharacter.id}`}
               character={profileCharacter}
               voice={profileVoice ?? undefined}
               bookId={bookId ?? undefined}
@@ -3147,12 +3149,16 @@ export function Layout() {
               }
               onClose={() => dispatch(uiActions.setOpenProfileId(null))}
               onSave={(updated, meta) => {
-                const prior = profileCharacter;
+                /* #6886 — a Save that waited lands on the cast as it is now. */
+                const now = store.getState();
+                const prior = now.cast.characters.find((c) => c.id === updated.id);
                 dispatch(
                   castActions.setCharacters(
-                    characters.map((c) => (c.id === updated.id ? updated : c)),
+                    now.cast.characters.map((c) => (c.id === updated.id ? updated : c)),
                   ),
                 );
+                /* The rest is about the open page, which can show another book by now. */
+                if (bookId && stageNamesBook(now.ui.stage, { bookId, manuscriptId: '' }) !== true) return;
                 /* Only log a tune event when the drawer actually saved a tuned
                voice — the drawer also fires onSave from the "Discard"-less
                identity edits via the same path, and we don't want to spam
@@ -3189,7 +3195,7 @@ export function Layout() {
                     JSON.stringify(prior.overrideTtsVoices ?? {}) !==
                       JSON.stringify(updated.overrideTtsVoices ?? {});
                   if (voiceChanged) {
-                    const affectedChapters = renderedChaptersForCharacter(updated.id, chapters);
+                    const affectedChapters = renderedChaptersForCharacter(updated.id, now.chapters.chapters);
                     if (affectedChapters.length > 0) {
                       dispatch(
                         uiActions.setStaleAudio({
@@ -3201,7 +3207,7 @@ export function Layout() {
                     }
                   }
                 }
-                dispatch(uiActions.setOpenProfileId(null));
+                if (uiSelectors.profileId(now) === updated.id) dispatch(uiActions.setOpenProfileId(null));
               }}
               onLock={(character) => {
                 /* Idempotent: clicking Lock when already locked is a no-op for
