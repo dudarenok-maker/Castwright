@@ -1911,8 +1911,8 @@ async function applyReparse(
         return;
       }
       const reuseRows = existingCast.characters
-        // A hand-edited row can be null or a scalar: skip it, never throw on it.
-        .filter((c) => typeof c?.id === 'string')
+        // A hand-edited row can be null or a scalar, or have an empty id: skip it, never throw on it.
+        .filter((c) => typeof c?.id === 'string' && c.id !== '')
         .map((c) => {
           const row: Record<string, unknown> = { id: c.id, name: c.name };
           if (c.aliases !== undefined) row.aliases = c.aliases;

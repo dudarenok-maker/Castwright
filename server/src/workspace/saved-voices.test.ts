@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readPortableCast } from './portable-files.js';
 import {
   SavedVoicesDamagedError,
   readSavedVoices,
   savedVoicesDamaged,
+  savedVoicesTextDamaged,
   setAsideDamagedSavedVoices,
 } from './saved-voices.js';
 
@@ -22,47 +24,58 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 const FILE = 'cast-reuse-carryover.json';
 
+const DAMAGED: Array<[string, unknown]> = [
+  ['not JSON', null],
+  ['a list', []],
+  ['no characters', {}],
+  ['characters not a list', { characters: {} }],
+  ['a row that is null', { characters: [null] }],
+  ['a row that is text', { characters: ['wren'] }],
+  ['a row without an id', { characters: [{ name: 'Wren', voiceId: 'v' }] }],
+  ['a row with an empty id', { characters: [{ id: '' }] }],
+  ['a name that is not text', { characters: [{ id: 'w', name: 7 }] }],
+  ['aliases that are not a list', { characters: [{ id: 'w', aliases: 'Wrennie' }] }],
+  ['an alias that is not text', { characters: [{ id: 'w', aliases: [null] }] }],
+  ['a voiceId that is not text', { characters: [{ id: 'w', voiceId: {} }] }],
+  ['a voiceUuid that is not text', { characters: [{ id: 'w', voiceUuid: 1 }] }],
+  ['voices that are a list', { characters: [{ id: 'w', overrideTtsVoices: [] }] }],
+  ['a voice slot that is text', { characters: [{ id: 'w', overrideTtsVoices: { qwen: 'x' } }] }],
+  ['one bad row among good ones', { characters: [{ id: 'a' }, { id: 1 }] }],
+];
+const GOOD: Array<[string, unknown]> = [
+  ['no voices', { characters: [] }],
+  ['a plain row', { characters: [{ id: 'w' }] }],
+  [
+    'a full row',
+    {
+      characters: [
+        {
+          id: 'w',
+          name: 'Wren',
+          aliases: ['W'],
+          voiceId: 'v',
+          voiceUuid: null,
+          overrideTtsVoices: { qwen: { name: 'q' }, coqui: null },
+        },
+      ],
+    },
+  ],
+];
+
 describe('savedVoicesDamaged (#6868)', () => {
-  it.each([
-    ['not JSON', null],
-    ['a list', []],
-    ['no characters', {}],
-    ['characters not a list', { characters: {} }],
-    ['a row that is null', { characters: [null] }],
-    ['a row that is text', { characters: ['wren'] }],
-    ['a row without an id', { characters: [{ name: 'Wren', voiceId: 'v' }] }],
-    ['a name that is not text', { characters: [{ id: 'w', name: 7 }] }],
-    ['aliases that are not a list', { characters: [{ id: 'w', aliases: 'Wrennie' }] }],
-    ['an alias that is not text', { characters: [{ id: 'w', aliases: [null] }] }],
-    ['a voiceId that is not text', { characters: [{ id: 'w', voiceId: {} }] }],
-    ['a voiceUuid that is not text', { characters: [{ id: 'w', voiceUuid: 1 }] }],
-    ['voices that are a list', { characters: [{ id: 'w', overrideTtsVoices: [] }] }],
-    ['a voice slot that is text', { characters: [{ id: 'w', overrideTtsVoices: { qwen: 'x' } }] }],
-    ['one bad row among good ones', { characters: [{ id: 'a' }, { id: 1 }] }],
-  ])('%s is damaged', (_name, value) => {
+  it.each(DAMAGED)('%s is damaged', (_name, value) => {
     expect(savedVoicesDamaged(value)).toBe(true);
   });
 
-  it.each([
-    ['no voices', { characters: [] }],
-    ['a plain row', { characters: [{ id: 'w' }] }],
-    [
-      'a full row',
-      {
-        characters: [
-          {
-            id: 'w',
-            name: 'Wren',
-            aliases: ['W'],
-            voiceId: 'v',
-            voiceUuid: null,
-            overrideTtsVoices: { qwen: { name: 'q' }, coqui: null },
-          },
-        ],
-      },
-    ],
-  ])('%s is not', (_name, value) => {
+  it.each(GOOD)('%s is not', (_name, value) => {
     expect(savedVoicesDamaged(value)).toBe(false);
+  });
+
+  /* An import places a file that is damaged or that this other check accepts: one that is
+     neither would be dropped without a word. */
+  it.each([...DAMAGED, ...GOOD])('the import has a place for a file with %s', (_name, value) => {
+    const bytes = Buffer.from(value === null ? '{ broken' : JSON.stringify(value));
+    expect(savedVoicesTextDamaged(bytes.toString('utf8')) || readPortableCast(bytes) !== null).toBe(true);
   });
 });
 

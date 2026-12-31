@@ -198,7 +198,7 @@ export interface ImportPortableBundleResult {
 }
 
 /** How complete the restore is: `no-cast` = a confirmed book whose bundle has no
-    cast.json; `not-confirmed` = the cast was never confirmed. */
+    cast.json, or one without characters; `not-confirmed` = the cast was never confirmed. */
 export type RestoredLevel = 'complete' | 'no-cast' | 'not-confirmed';
 
 const LIBRARY_CHANGED = 'The library changed while this book was being imported; try again.';
@@ -464,8 +464,9 @@ async function importOpenBundle(
   if (editsProblem) {
     throw new InvalidBundleError('malformed_edits', `${PORTABLE_EDITS_FILE} ${editsProblem}.`);
   }
+  const castHasRows = !!(cast && readPortableCast(cast)?.characters.length);
   const restored: RestoredLevel =
-    state.castConfirmed !== true ? 'not-confirmed' : cast ? 'complete' : 'no-cast';
+    state.castConfirmed !== true ? 'not-confirmed' : castHasRows ? 'complete' : 'no-cast';
 
   const author = state.author;
   const series = state.series || STANDALONES_SERIES;

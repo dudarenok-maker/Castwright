@@ -35,6 +35,8 @@ const fail = vi.hoisted(() => ({
   rmOnce: null as string | null,
   /* Every read of this path fails with EBUSY. */
   read: null as string | null,
+  /* Only the next one does. */
+  readOnce: null as string | null,
 }));
 vi.mock('node:fs/promises', async () => {
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
@@ -43,6 +45,10 @@ vi.mock('node:fs/promises', async () => {
     ...actual,
     readFile: (async (...a: Parameters<typeof actual.readFile>) => {
       if (fail.read !== null && String(a[0]) === fail.read) throw busy('read');
+      if (String(a[0]) === fail.readOnce) {
+        fail.readOnce = null;
+        throw busy('read');
+      }
       return actual.readFile(...a);
     }) as typeof actual.readFile,
     rename: (async (from: string, to: string) => {
@@ -84,6 +90,7 @@ beforeEach(() => {
   fail.rm = null;
   fail.rmOnce = null;
   fail.read = null;
+  fail.readOnce = null;
 });
 
 afterAll(() => {
@@ -275,6 +282,54 @@ describeForms('portable overwrite: cast and text corrections (#6396)', () => {
       expect(textOf(dir, 'cast.json')).toBe((files as Record<string, string>)['cast.json'] ?? null);
       expect(keptIn(dir)).toEqual(name.startsWith('a damaged') ? ['{ local'] : []);
     }
+  });
+
+  /* What decides whether the book has voices of its own (`hasLocalVoices`). */
+  const DAMAGED = { [CARRYOVER]: '{ broken' };
+  const OWN_CAST = { 'cast.json': LOCAL['cast.json']! };
+
+  it('keeps a cast with characters, with no carryover beside it, from a damaged one in the bundle', async () => {
+    const { state, dir } = await target('Own Cast Only', OWN_CAST);
+    await overwrite(state, DAMAGED);
+    expect(textOf(dir, 'cast.json')).toBe(OWN_CAST['cast.json']);
+    expect(textOf(dir, CARRYOVER)).toBeNull();
+  });
+
+  it("places the bundle's damaged carryover beside a cast.json that is not JSON", async () => {
+    const { state, dir } = await target('Own Cast Broken', { 'cast.json': '{ local' });
+    await overwrite(state, DAMAGED);
+    expect(textOf(dir, 'cast.json')).toBe('{ local');
+    expect(textOf(dir, CARRYOVER)).toBe('{ broken');
+  });
+
+  it.each([
+    ['cast.json', OWN_CAST],
+    [CARRYOVER, { [CARRYOVER]: LOCAL[CARRYOVER]! }],
+  ])('stops, and leaves a good %s, when it is locked for one read', async (name, files) => {
+    const { state, dir } = await target(`Own Locked ${name}`, files as Record<string, string>);
+    fail.readOnce = local(dir, name);
+    await expect(overwrite(state, DAMAGED)).rejects.toThrow(/EBUSY/);
+    expect(fail.readOnce).toBeNull();
+    for (const f of ['cast.json', CARRYOVER]) {
+      expect(textOf(dir, f)).toBe((files as Record<string, string>)[f] ?? null);
+    }
+    expect(keptIn(dir)).toEqual([]);
+  });
+
+  it('places a carryover with an empty id, which no analysis can use', async () => {
+    const rows = '{"characters":[{"id":"ann","voiceId":"v1"},{"id":"","name":"x"}]}';
+    for (const cast of [{}, { 'cast.json': '{"characters":[]}' }] as Array<Record<string, string>>) {
+      const { state, dir } = await target(`Empty Id ${Object.keys(cast).length}`, {});
+      await overwrite(state, { ...cast, [CARRYOVER]: rows });
+      expect(textOf(dir, CARRYOVER)).toBe(rows);
+    }
+  });
+
+  it('does not call a restore complete when the backup has a cast without characters', async () => {
+    const { state, dir } = await target('Kept Own Cast');
+    const result = await overwrite(state, { 'cast.json': '{"characters":[]}' });
+    expect(result.restored).toBe('no-cast');
+    expect(textOf(dir, 'cast.json')).toBe(LOCAL['cast.json']);
   });
 
   /* #6940 -- a book whose cast is empty has its voices in the carryover; a bundle with no

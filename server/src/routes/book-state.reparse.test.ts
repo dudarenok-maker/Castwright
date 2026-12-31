@@ -592,7 +592,7 @@ describe('reparse handler — reuse/voice carryover (srv-13)', () => {
   });
 
   /* #6940 -- an empty cast holds no voices to put in their place, like no cast at all. */
-  it.each(['[]', '[null]'])('keeps the carryover when the parsed cast has no characters (%s, #6940)', async (rows) => {
+  it.each(['[]', '[null]', '[{"id":"","voiceId":"v"}]'])('keeps the carryover when the parsed cast has no characters (%s, #6940)', async (rows) => {
     const original = JSON.stringify({ characters: [{ id: 'old', voiceState: 'reused' }] });
     writeFileSync(carryoverPath(), original);
     writeFileSync(castPath(), `{"characters":${rows}}`);

@@ -76,7 +76,7 @@ Limits:
 - The two checks run on the entries. A failure is `InvalidBundleError('malformed_cast' | 'malformed_edits')`, a 400, with nothing written. The other cast files are staged as they are; one that is not JSON is dropped with a warning, as bad hints are today.
 - They are staged under `.audiobook/`, byte for byte, except in section 4.
 - `sentencesPredateChapters`: when the bundle carries the edits, the marker in the bundle's own `state.json` is kept, because it describes those edits. Without the edits it is dropped, as today.
-- The 201 answer gains `restored: 'complete' | 'no-cast' | 'not-confirmed'`. `no-cast`: `state.castConfirmed` is true and there is no `cast.json` entry (a backup from an older version, or of a book restored from one). `castConfirmed` is not cleared, because that would send a finished book back to the cast step. `not-confirmed`: `state.castConfirmed` is not true.
+- The 201 answer gains `restored: 'complete' | 'no-cast' | 'not-confirmed'`. `no-cast`: `state.castConfirmed` is true and there is no `cast.json` entry with characters (a backup from an older version, or of a book restored from one). `castConfirmed` is not cleared, because that would send a finished book back to the cast step. `not-confirmed`: `state.castConfirmed` is not true.
 - **A book whose cast was not confirmed** is analysed again after a restore, because the analysis cache does not travel, and that run writes new sentences. The app says so (section 7). For a confirmed book the saved text is used as it is.
 
 ### 4. A copy beside its original gets its own voices

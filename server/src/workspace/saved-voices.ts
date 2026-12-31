@@ -18,6 +18,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const usableRow = (row: unknown): boolean =>
   isObject(row) &&
   typeof row.id === 'string' &&
+  row.id !== '' && // as `checkPortableCast`: an import places what one of the two accepts
   (row.name === undefined || typeof row.name === 'string') &&
   (row.aliases == null || (Array.isArray(row.aliases) && row.aliases.every((a) => typeof a === 'string'))) &&
   (['voiceId', 'voiceUuid'] as const).every((k) => row[k] == null || typeof row[k] === 'string') &&
