@@ -488,17 +488,11 @@ export function EditBookMetaModal({
                       <button
                         type="button"
                         data-testid={`tag-suggestion-${s}`}
-                        /* onMouseDown so the click registers BEFORE the
-                           input's blur fires — otherwise the dropdown
-                           closes before the click lands. */
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          pickSuggestion(s);
-                        }}
-                        /* #7057 — Enter and Space: a keyboard click has no `detail`. */
-                        onClick={(e) => {
-                          if (e.detail === 0) pickSuggestion(s);
-                        }}
+                        /* The input keeps the focus, so the list does not close under the
+                           pointer. The tag is added on click, not here: a right or middle
+                           button also gives a mousedown (#7057). */
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => pickSuggestion(s)}
                         className="w-full text-left px-3 py-1.5 text-sm text-ink hover:bg-ink/4"
                       >
                         {s}

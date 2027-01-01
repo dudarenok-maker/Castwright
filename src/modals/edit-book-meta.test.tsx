@@ -240,7 +240,7 @@ describe('EditBookMetaModal — tag suggestions (plan 73)', () => {
     renderModal();
     const input = screen.getByLabelText('Add tag') as HTMLInputElement;
     fireEvent.focus(input);
-    fireEvent.mouseDown(screen.getByTestId('tag-suggestion-draft'));
+    fireEvent.click(screen.getByTestId('tag-suggestion-draft'));
     expect(screen.getByTestId('tag-chip-draft')).toBeInTheDocument();
   });
 

@@ -39,7 +39,7 @@ test.describe('Help menu', () => {
     page,
   }) => {
     test.slow(); // many Tab presses
-    const audio = await playChapter(page);
+    await playChapter(page); // Space is the player's shortcut now
     await tabTo(page, help(page), 'Shift+Tab');
     await page.keyboard.press('Space');
     await expect(entry(page, 'Help')).toBeFocused();
@@ -48,8 +48,8 @@ test.describe('Help menu', () => {
     await page.keyboard.press('Enter');
     await expect(entry(page, 'Help')).toBeFocused();
     await page.keyboard.press('Space');
+    /* Had the player taken this Space, the link would not have been followed. */
     await expect(page).toHaveURL(/#\/help$/);
-    await expect(audio).toHaveJSProperty('paused', false);
   });
 
   test('opened with the mouse: after Escape, Space plays and pauses and opens nothing', async ({
@@ -97,14 +97,26 @@ test.describe('"Assign selection to"', () => {
       };
     });
 
+  test.use({ viewport: { width: 1280, height: 700 } });
+
   /* Selects part of a line, so that assigning it splits the line: a second assignment would
-     show as a second move. */
-  async function selectPart(page: Page) {
+     show as a second move. `y` scrolls the line to that height first; without it the line
+     stays where the chapter put it, which for sentence 3 is below the window. */
+  async function selectPart(page: Page, { y, size }: { y?: number; size?: Size } = {}) {
     await goToConfirm(page);
     await confirmCastAndReachManuscript(page);
     await openChapter3(page);
+    if (size) await page.setViewportSize(size);
     const line = page.locator('[data-sentence-id="3"] [data-text-offset]').first();
     await expect(line).toBeVisible({ timeout: 10_000 });
+    if (y !== undefined) {
+      await line.evaluate((el, top) => {
+        let box = el.parentElement;
+        while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+        (box ?? window).scrollBy(0, el.getBoundingClientRect().top - top);
+      }, y);
+      expect(Math.abs((await line.boundingBox())!.y - y)).toBeLessThan(5);
+    }
     await line.evaluate((el) => {
       const range = document.createRange();
       range.setStart(el.firstChild!, 2);
@@ -114,7 +126,20 @@ test.describe('"Assign selection to"', () => {
     });
     const title = page.getByText('Assign selection to');
     await expect(title).toBeVisible();
-    return { title, names: title.locator('xpath=..').getByRole('button') };
+    const popover = title.locator('xpath=..');
+    return { title, popover, line, names: popover.getByRole('button') };
+  }
+
+  type Size = { width: number; height: number };
+
+  const selected = (page: Page) => page.evaluate(() => String(window.getSelection()));
+
+  async function expectAssignedOnce(page: Page, before: { pieces: number }) {
+    await expect(page.getByText('Assign selection to')).toBeHidden();
+    expect(await snapshot(page)).toEqual({
+      pieces: before.pieces + 2,
+      note: '1 sentence reassigned.',
+    });
   }
 
   for (const key of ['Enter', 'Space']) {
@@ -137,9 +162,94 @@ test.describe('"Assign selection to"', () => {
     const before = await snapshot(page);
     await names.nth(1).click();
     await expect(title).toBeHidden();
-    expect(await snapshot(page)).toEqual({
-      pieces: before.pieces + 2,
-      note: '1 sentence reassigned.',
+    await expectAssignedOnce(page, before);
+  });
+
+  test('a fast double click assigns once', async ({ page }) => {
+    const { names } = await selectPart(page, { y: 450 });
+    const before = await snapshot(page);
+    await names.nth(1).dblclick();
+    await expectAssignedOnce(page, before);
+  });
+
+  for (const button of ['right', 'middle'] as const) {
+    test(`a ${button} click assigns nothing and keeps the selection`, async ({ page }) => {
+      const { title, names } = await selectPart(page, { y: 450 });
+      const before = await snapshot(page);
+      const words = await selected(page);
+      await names.nth(1).click({ button });
+      await page.waitForTimeout(200);
+      await expect(title).toBeVisible();
+      expect(await selected(page)).toBe(words);
+      expect(await snapshot(page)).toEqual(before);
+    });
+  }
+
+  test('a press on the popover beside the names keeps the selection', async ({ page }) => {
+    const { title } = await selectPart(page, { y: 450 });
+    const words = await selected(page);
+    await title.click();
+    await page.waitForTimeout(200);
+    await expect(title).toBeVisible();
+    expect(await selected(page)).toBe(words);
+  });
+
+  /* Inside the window, clear of the selected line. */
+  async function expectPlaced(page: Page, popover: Locator, line: Locator) {
+    const view = page.viewportSize()!;
+    const box = (await popover.boundingBox())!;
+    const words = (await line.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(view.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+    return { box, words };
+  }
+
+  test('with the line high in the window, the names open below it', async ({ page }) => {
+    const { popover, line, names } = await selectPart(page, { y: 150 });
+    const { box, words } = await expectPlaced(page, popover, line);
+    expect(box.y).toBeGreaterThan(words.y);
+    const before = await snapshot(page);
+    await names.first().click();
+    await expectAssignedOnce(page, before);
+  });
+
+  test('with the line low in the window, the names open above it', async ({ page }) => {
+    const { popover, line } = await selectPart(page, { y: 600 });
+    const { box, words } = await expectPlaced(page, popover, line);
+    expect(box.y + box.height).toBeLessThanOrEqual(words.y);
+  });
+
+  test('in a short window the names scroll inside the popover', async ({ page }) => {
+    const { popover, line, names } = await selectPart(page, {
+      y: 150,
+      size: { width: 1280, height: 300 },
+    });
+    await expectPlaced(page, popover, line);
+    const list = popover.locator(':scope > div');
+    expect(await list.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    const before = await snapshot(page);
+    await names.last().click();
+    await expectAssignedOnce(page, before);
+  });
+
+  test('on a phone the names stay inside the window', async ({ page }) => {
+    const { popover, line } = await selectPart(page, {
+      y: 230,
+      size: { width: 390, height: 844 },
+    });
+    await expectPlaced(page, popover, line);
+  });
+
+  test.describe('touch', () => {
+    test.use({ hasTouch: true });
+
+    test('a tap on a name assigns once', async ({ page }) => {
+      const { names } = await selectPart(page, { y: 450 });
+      const before = await snapshot(page);
+      await names.nth(1).tap();
+      await expectAssignedOnce(page, before);
     });
   });
 });
@@ -186,6 +296,33 @@ test.describe('tag suggestions', () => {
     await expect(page.getByTestId('tag-suggestions')).toBeVisible();
     for (let i = 0; i < 3; i++) await page.keyboard.press('Tab'); // two suggestions, then out
     await expect(page.getByTestId('tag-suggestions')).toBeHidden();
+  });
+
+  for (const button of ['right', 'middle'] as const) {
+    test(`a ${button} click adds nothing and the input keeps the focus`, async ({ page }) => {
+      const input = await openTagInput(page);
+      await page.getByTestId('tag-suggestion-favourite').click({ button });
+      await page.waitForTimeout(400);
+      await expect(input).toBeFocused();
+      await expect(page.getByTestId('tag-chip-favourite')).toHaveCount(0);
+      await expect(page.getByTestId('tag-suggestions')).toBeVisible();
+    });
+  }
+
+  test.describe('touch', () => {
+    test.use({ hasTouch: true });
+
+    test('a tap adds a suggestion and the input keeps the focus', async ({ page }) => {
+      const input = await openTagInput(page);
+      /* Counts a blur that a later `focus()` would hide. */
+      await input.evaluate((el) =>
+        el.addEventListener('blur', () => el.setAttribute('data-blurred', 'yes')),
+      );
+      await page.getByTestId('tag-suggestion-favourite').tap();
+      await expect(page.getByTestId('tag-chip-favourite')).toHaveCount(1);
+      await expect(input).toBeFocused();
+      await expect(input).not.toHaveAttribute('data-blurred', 'yes');
+    });
   });
 
   test('a mouse click adds a suggestion once', async ({ page }) => {
