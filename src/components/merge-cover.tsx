@@ -2,47 +2,29 @@
    under it inert). It takes the pointer at once and shows its message after a moment, so a
    quick merge does not flash. */
 
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { useBlocker, useHref, useLocation } from 'react-router';
+import { useBlocker } from 'react-router';
 import { useAppSelector } from '../store';
+import { ignoreMovesOfZero, isReturnToHeldEntry } from '../lib/history-index';
 import { DelayedSpinner } from './delayed-spinner';
 
 /** Mounted beside Layout (routes/index.tsx): `useBlocker` needs the data router. */
 export function MergeCover() {
   const merging = useAppSelector((s) => s.ui.mergingBookId);
-  useScreenEntry(Boolean(merging));
   return merging ? <Cover /> : null;
 }
 
-/* A second Back that arrives before the blocker has undone the first gets past it: the
-   address moves to an earlier entry and the screen stays. Once the merge is over, go back to
-   the screen's own entry. An address the app has rewritten meanwhile is already right. */
-function useScreenEntry(merging: boolean) {
-  const screen = useRef('');
-  screen.current = useHref(useLocation());
-  const held = useRef<number | null>(null);
-  useEffect(() => {
-    if (merging) {
-      held.current = window.history.state?.idx ?? null;
-      return;
-    }
-    const entry = held.current;
-    held.current = null;
-    if (entry === null) return;
-    /* Later: the merge's own navigation comes first. */
-    const timer = setTimeout(() => {
-      const at = window.history.state?.idx;
-      if (window.location.hash !== screen.current && typeof at === 'number' && at !== entry)
-        window.history.go(entry - at);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [merging]);
-}
-
 function Cover() {
-  /* Back and forward would leave the book; `inert` does not reach them. */
-  const blocker = useBlocker(({ historyAction }) => historyAction === 'POP');
+  /* Back and forward would leave the book; `inert` does not reach them. The move back to the
+     book's own entry (lib/history-index.ts) is let through, and so is a move to the same page. */
+  useEffect(() => ignoreMovesOfZero(), []);
+  const blocker = useBlocker(
+    ({ historyAction, currentLocation: from, nextLocation: to }) =>
+      historyAction === 'POP' &&
+      !isReturnToHeldEntry() &&
+      (from.pathname !== to.pathname || from.search !== to.search),
+  );
   useEffect(() => {
     if (blocker.state === 'blocked') blocker.reset();
   }, [blocker]);
