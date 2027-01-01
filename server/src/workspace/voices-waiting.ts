@@ -6,6 +6,25 @@ import { onRecheck } from './rename-optional.js';
 import { readSavedVoices } from './saved-voices.js';
 import { readJson } from './state-io.js';
 
+type Held = { characters?: unknown[] } | null | undefined;
+
+/** The note is there and neither file shows a row: the waiting voices are out of sight, and the
+    book counts as one that could not be read. A cast with rows wins over a wrong note. */
+export function waitingVoicesHidden(
+  state: { voicesWaiting?: true } | null | undefined,
+  cast: Held,
+  carried: Held,
+): boolean {
+  return state?.voicesWaiting === true && !cast?.characters?.length && !carried?.characters?.length;
+}
+
+export class WaitingVoicesHiddenError extends Error {
+  constructor() {
+    super('the voices noted as waiting are not in sight');
+    this.name = 'WaitingVoicesHiddenError';
+  }
+}
+
 /** Whether the waiting file holds a row. One that is there but cannot be read, or is
     damaged, counts: it may hold voices. */
 export async function voicesAreWaiting(bookDir: string): Promise<boolean> {

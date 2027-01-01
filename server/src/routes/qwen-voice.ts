@@ -162,6 +162,7 @@ import {
   bookCalled,
   bookUnreadRefusal,
 } from '../workspace/voice-uuid-fork.js';
+import { WaitingVoicesHiddenError } from '../workspace/voices-waiting.js';
 import { nanoid } from 'nanoid';
 import {
   clearCopiedFrom,
@@ -1265,6 +1266,20 @@ async function refuseIfSeriesUnreadable(writer: VoiceWriter, key: string, lost?:
   throw bookUnreadRefusal('The new voice was not saved', book);
 }
 
+/* #7007 -- a design or Keep over a voice that exists is refused while a book of the series may be
+   waiting to get it back, also where the row would first move to a voice of its own. A voice this
+   unconfirmed book made for itself is nobody else's. */
+async function refuseOverHiddenWaiting(
+  bookDir: string,
+  self: CastCharacter,
+  scan: Pick<VoiceScan, 'waitingHidden'>,
+): Promise<void> {
+  if (!scan.waitingHidden) return;
+  if (!(await exists(qwenVoicePtPath(qwenStorageKey(self, self.id))))) return;
+  if (await ownsUnconfirmedUuid(bookDir, self.voiceUuid)) return;
+  throw bookUnreadRefusal('The new voice was not saved', scan.waitingHidden);
+}
+
 /* #6429 -- a row with a voice of its own on `key` sits in a book that cannot be written. */
 async function refuseIfHolderUnmovable(
   writer: VoiceWriter,
@@ -1320,6 +1335,7 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
   const self = (await readRows(writer.bookDir)).find((c) => c.id === writer.characterId);
   if (!self) throw new CharacterGoneError();
   const scan = await scanVoiceHolders(writer.bookDir, self, (y) => hasOwnMark(y));
+  await refuseOverHiddenWaiting(writer.bookDir, self, scan); // #7007
   const books = [...scan.books, ...scan.waiting];
   const plan = await planVoiceGroups(
     writer.bookDir,
@@ -1339,7 +1355,11 @@ async function planGroups(writer: VoiceWriter, leaving = false) {
    more, not the library: a new scan stops for no hidden book of another series, and takes one
    whose waiting rows are not found for a book never analysed. */
 async function readPlannedCast(dir: string) {
-  const read = () => readHeldCast<CastFile>(dir);
+  const read = () =>
+    readHeldCast<CastFile>(dir).catch(async (e) => {
+      if (!(e instanceof WaitingVoicesHiddenError)) throw e; // #7007
+      throw bookUnreadRefusal('The new voice was not saved', await bookCalled(dir));
+    });
   const isHidden = async ({ absent, cast }: Awaited<ReturnType<typeof read>>) =>
     absent && (await exists(dir)) && (!cast || (await plannedCastIsHidden(dir)));
   let held = await read();
@@ -1536,6 +1556,7 @@ async function leaveUnreadableKey(writer: VoiceWriter, key: string, confirmed: b
       if (!blocked && !hasDeclineMarker(self)) return false;
       const holds: VoiceHolds = (y) => [key, copy?.key].includes(qwenStorageKey(y, y.id));
       const scan = await scanVoiceHolders(writer.bookDir, self, holds);
+      await refuseOverHiddenWaiting(writer.bookDir, self, scan); // #7007
       const separates = mustSeparateOnDesign(self as MarkedCharacter, scan);
       if (!blocked && !(separates && scan.chainUnreadable)) return false;
       /* A My voices uuid's file is the entry's, a clone's among them: readRowForDesign alone
@@ -2457,6 +2478,7 @@ async function isolateUnconfirmedRow(bookDir: string, characterId: string, keepP
   if (!row) throw new CharacterGoneError(); // #6665
   const split = readSplitFromSync(row.voiceUuid, true);
   const scan = await scanVoiceHolders(bookDir, row, heldOrSplit(row, split));
+  await refuseOverHiddenWaiting(bookDir, row, scan); // #7007
   if (!split.length && !(await mustIsolateUnconfirmed(row as MarkedCharacter, scan, bookDir)))
     return { uuid: row.voiceUuid ?? undefined, separated: false };
   return separateDeclinedVoiceForDesign(bookDir, characterId, true, keepPreviewId);

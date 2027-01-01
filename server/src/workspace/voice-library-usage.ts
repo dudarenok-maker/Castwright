@@ -20,6 +20,7 @@ import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError
 import { OR_DELETE_IF_IMPORTED, REPLACE_DAMAGED_BOOK } from '../routes/failure-remediations.js';
 import { SavedVoicesDamagedError } from './saved-voices.js';
 import { readHeldCast } from './voice-uuid-fork.js';
+import { WaitingVoicesHiddenError } from './voices-waiting.js';
 import { hasSlot, withoutDeadSlots, withoutQwenSlot } from './borrowed-voice-link.js';
 import { ABSENT_RECHECK_MS } from './rename-optional.js';
 import { markDuplicateBookIds, newWalkTrack, refuseIfMoveHidAnyBook, type WalkTrack } from './move-relist.js';
@@ -50,6 +51,8 @@ interface CastJson {
    counting once the user let an analysis write a cast without the voices in it (#6868). */
 const UNREADABLE = {
   busy: (t: string) => `"${t}" could not be read just now, so this voice was not deleted. Try again in a moment.`,
+  hidden: (t: string) =>
+    `The saved voices of "${t}" could not be read, so this voice was not deleted. Try again in a moment. If you see this again, analyse that book, without the saved voices if it asks.`,
   cast: (t: string) =>
     `The cast of "${t}" is damaged, so this voice was not deleted. Re-parse that book, ${OR_DELETE_IF_IMPORTED}, then try again.`,
   missing: (t: string) =>
@@ -90,7 +93,14 @@ async function readRows(bookDir: string, state: BookStateJson, recheck = true) {
   try {
     held = await readHeldCast<CastJson>(bookDir, recheck);
   } catch (e) {
-    const why = e instanceof SavedVoicesDamagedError ? 'waiting' : isBadJson(e) ? 'cast' : 'busy';
+    const why =
+      e instanceof SavedVoicesDamagedError
+        ? 'waiting'
+        : e instanceof WaitingVoicesHiddenError
+          ? 'hidden'
+          : isBadJson(e)
+            ? 'cast'
+            : 'busy';
     throw new BookUnreadableError(why, bookDir, state.title, e);
   }
   if (held.cast ? !Array.isArray(held.cast.characters) : state.castConfirmed) {
