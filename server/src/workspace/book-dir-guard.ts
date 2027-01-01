@@ -82,6 +82,9 @@ export interface WithVerifiedBookDirOpts extends VerifyBookDirForWriteOpts {
      BookDirUnresolvedError; 'drop' skips the callback entirely so a
      cleanup/aggregate passes silently over a dead book. */
   mode?: 'throw' | 'drop';
+  /* #6919 -- 'drop' also leaves the write out while the book is held; set this where going on
+     without the write would spoil what the caller makes next. */
+  heldThrows?: boolean;
 }
 
 /* ------------------------------------------------------------------ *
@@ -177,7 +180,14 @@ export async function withVerifiedBookDir(
   ctx: WithVerifiedBookDirOpts,
   fn: (bookDir: string) => Promise<void>,
 ): Promise<void> {
-  const result = await resolveVerifiedBookDir(ctx);
+  let result: VerifyBookDirResult;
+  try {
+    result = await resolveVerifiedBookDir(ctx);
+  } catch (err) {
+    if (ctx.mode !== 'drop' || ctx.heldThrows || !(err instanceof BookLookupHeldError)) throw err;
+    console.warn(`[book-dir-guard] book is in use; write skipped for ${JSON.stringify(ctx.manuscriptId)}`);
+    return;
+  }
   if (result.status === 'unresolved') {
     if (ctx.mode === 'drop') return;
     throw new BookDirUnresolvedError();

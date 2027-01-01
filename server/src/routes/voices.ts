@@ -321,7 +321,7 @@ async function aggregateVoices(
   /* One memoised cast loader for reused-voice hydration, shared across every
      book scanned below so each source book's cast.json is read at most once
      (many reused characters across the series resolve to the same source). */
-  const reuseLoader = createWorkspaceCastLoader({ leaveOutHeld: true });
+  const reuseLoader = createWorkspaceCastLoader();
 
   /* The voice-sample cache is workspace-global (not per-book), so read it
      once. Empty for preset engines — the `sampled` lifecycle tier is

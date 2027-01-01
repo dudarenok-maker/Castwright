@@ -564,10 +564,7 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
     /* #6259 — serve the rows as a render sees them (after the tokens above, which
        describe the bytes on disk). */
     if (cast?.characters && Array.isArray(cast.characters)) {
-      cast.characters = await castAsRendered(
-        cast.characters as CastCharacter[],
-        createWorkspaceCastLoader({ failClosed: true, leaveOutHeld: true }),
-      );
+      cast.characters = await castAsRendered(cast.characters as CastCharacter[]);
     }
 
     /* #2040 Wave 3 review round 1 IMPORTANT — loaded as its OWN statement

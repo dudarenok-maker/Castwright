@@ -785,6 +785,7 @@ async function scanBook(
     if (!state) unreadable = true;
   }
 
+  if (state) remember(bookDir, state);
   const bookId = state?.bookId ?? makeBookId(author, series, title);
   const idFromFolder = state?.bookId == null;
   const coverGradient = state?.coverGradient ?? deterministicGradient(bookId);
@@ -1183,6 +1184,16 @@ export async function listAllChangeLogs(): Promise<BookChangeLogEvents[]> {
   return out;
 }
 
+/* #6919 -- the ids each folder's state.json last held, so that a held folder can be told from
+   the book that is looked up, and the folders already logged as unreadable. */
+const lastRead = new Map<string, BookStateJson>();
+const heldLogged = new Set<string>();
+
+function remember(dir: string, { bookId, manuscriptId }: BookStateJson): void {
+  lastRead.set(dir, { bookId, manuscriptId } as BookStateJson);
+  heldLogged.delete(dir);
+}
+
 async function findBookBy(predicate: (state: BookStateJson) => boolean): Promise<{
   bookDir: string;
   author: string;
@@ -1229,6 +1240,7 @@ async function findBookByOnce(predicate: (state: BookStateJson) => boolean): Pro
           if (!(err instanceof SyntaxError)) held.push(folder);
           return null;
         });
+        if (raw) remember(dir, raw);
         if (raw && predicate(raw)) return located(folder, raw);
       }
     }
@@ -1236,18 +1248,32 @@ async function findBookByOnce(predicate: (state: BookStateJson) => boolean): Pro
   if (!held.length) return null;
   /* One wait for all of them together, not one per folder. */
   await recheckWait();
-  let stillHeld = false;
+  let maybe = false;
+  let known: string | undefined;
+  let byPath: string | undefined;
   for (const folder of held) {
     const raw = await readStateJsonWithRecovery(stateJsonPath(folder.dir)).catch((err: unknown) => {
-      if (!(err instanceof SyntaxError)) {
-        stillHeld = true;
+      if (err instanceof SyntaxError) return null;
+      if (!heldLogged.has(folder.dir)) {
+        heldLogged.add(folder.dir);
         console.warn('[scan] state.json read failed', err);
+      }
+      const before = lastRead.get(folder.dir);
+      if (before) {
+        if (predicate(before)) known = folder.dir;
+        maybe ||= predicate(before);
+      } else {
+        /* Never read: it may be any book. An id made from the path says which, most of the time. */
+        maybe = true;
+        const bookId = makeBookId(folder.author, folder.series, folder.title);
+        if (predicate({ bookId } as BookStateJson)) byPath = folder.dir;
       }
       return null;
     });
+    if (raw) remember(folder.dir, raw);
     if (raw && predicate(raw)) return located(folder, raw);
   }
-  if (stillHeld) throw new BookLookupHeldError();
+  if (maybe) throw new BookLookupHeldError(known ?? byPath);
   return null;
 }
 

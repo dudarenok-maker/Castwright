@@ -44,7 +44,7 @@ seriesCastRouter.get('/:bookId/series-cast', async (req: Request, res: Response)
     const byBook = new Map<string, typeof records>();
     for (const r of records) byBook.set(r.bookId, [...(byBook.get(r.bookId) ?? []), r]);
     /* #6259 — with the voices a render gives them, like the open book's own rows. */
-    const load = createWorkspaceCastLoader({ failClosed: true, leaveOutHeld: true });
+    const load = createWorkspaceCastLoader({ failClosed: true });
     const books = [...byBook.values()].map(async (book) => {
       const rows = await castAsRendered(book.map((r) => r.character as unknown as CastCharacter), load);
       return rows.map((c) => ({

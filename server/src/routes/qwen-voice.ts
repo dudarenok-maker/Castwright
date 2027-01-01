@@ -192,6 +192,7 @@ import { httpStatusForSidecarError } from './sidecar-error-status.js';
 import { refuseIfScanBlind, ScanBlindError } from '../workspace/scan-blind.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 export { SidecarDesignError, evaluateDesignLiveness };
 export type { DesignLivenessResult };
 
@@ -269,7 +270,11 @@ async function refuseIfNoBaseVoice(stored: CastCharacter, row: CastCharacter): P
   if (slot?.name || slot?.libraryUuid) return;
   if (row.ttsEngine === 'coqui' && libraryVoiceForEngine(row, 'coqui')) return;
   if (hasSlot(row)) {
-    const located = await findBookByBookId(from.bookId);
+    /* #6919 -- another book: held, it is treated as one that cannot be read. */
+    const located = await findBookByBookId(from.bookId).catch((e: unknown) => {
+      if (!(e instanceof BookLookupHeldError)) throw e;
+      return null;
+    });
     if (!located && !(await findStatelessBookDirByBookId(from.bookId))) return;
     const rows = located && (await readJson<CastFile>(castJsonPath(located.bookDir)).catch(() => null))?.characters;
     if (rows && !rows.some((r) => r.id === from.characterId)) return;
@@ -4257,13 +4262,7 @@ qwenVoiceRouter.post(
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }
     /* #6821 -- the voice an emotion is made from is the one she speaks with, through her link too. */
-    let character: CastCharacter;
-    try {
-      character = emotion ? await withLinkedVoice(stored) : stored;
-    } catch (e) {
-      if (answerBookInUse(res, e)) return; // #6919 -- the linked book is held
-      throw e;
-    }
+    const character = emotion ? await withLinkedVoice(stored) : stored;
 
     /* #4948 -- refused before the persona step, which can write cast.json. A clone keeps its
        own refusal below. */

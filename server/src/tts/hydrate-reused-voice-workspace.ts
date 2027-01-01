@@ -25,23 +25,25 @@ import { markLinkedCloneSlots } from './mark-linked-clone-slots.js';
 
 /** A memoised CastLoader over the workspace: bookId → that book's characters.
     `failClosed` is for the paths that SAVE a copy of the voice; render-time
-    hydration keeps the fail-open default (see mark-linked-clone-slots.ts).
-    A held source book fails the load, so that nothing renders or saves the row with
-    another voice (#6919); `leaveOutHeld` is for the reads that only show or label. */
+    hydration keeps the fail-open default (see mark-linked-clone-slots.ts). */
 export function createWorkspaceCastLoader({
   failClosed = false,
-  leaveOutHeld = false,
-}: { failClosed?: boolean; leaveOutHeld?: boolean } = {}): CastLoader {
+}: { failClosed?: boolean } = {}): CastLoader {
   /* The running read, not its result: a cast's rows are hydrated side by side (#6259). */
   const cache = new Map<string, Promise<ReuseHydratable[] | null>>();
   const read = async (bookId: string) => {
     let chars: ReuseHydratable[] | null = null;
     try {
-      const located = await findBookByBookId(bookId);
-      if (located) {
-        const cast = await readJson<{ characters?: ReuseHydratable[] }>(
-          castJsonPath(located.bookDir),
-        );
+      const bookDir = await findBookByBookId(bookId).then(
+        (located) => located?.bookDir,
+        (err: unknown) => {
+          if (!(err instanceof BookLookupHeldError)) throw err;
+          /* #6919 -- only state.json is held: the cast beside it still gives the row its voice. */
+          return err.bookDir;
+        },
+      );
+      if (bookDir) {
+        const cast = await readJson<{ characters?: ReuseHydratable[] }>(castJsonPath(bookDir));
         chars = cast?.characters ?? null;
         /* #5811 — relabel a linked copy of a cloned voice (#5766) on the SOURCE
            characters before they are memoised, so the resolver's terminal-source
@@ -52,11 +54,7 @@ export function createWorkspaceCastLoader({
            since a saved copy outlives the transient read error. */
         if (chars) await markLinkedCloneSlots(chars, undefined, { failClosed });
       }
-    } catch (err) {
-      if (err instanceof BookLookupHeldError) {
-        if (!leaveOutHeld) throw err;
-        console.warn(`[cast-loader] book ${JSON.stringify(bookId)} is in use; its voices are left out`);
-      }
+    } catch {
       chars = null;
     }
     return chars;

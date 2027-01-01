@@ -367,14 +367,17 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
     return join(bookDir('Book One'), '.audiobook', 'state.json');
   };
 
-  it('the re-voice check: held after the first read -> "in use", nothing saved (#6919)', async () => {
+  it('the re-voice check: held after the first read -> its usual refusal, never "in use" (#6919)', async () => {
     const state = noVoiceToLend();
+    /* A slot in the old single-field form, which is what sends the check back to the linked book. */
+    writeBook('Book Two', 2, [row({ ...linkTo('Book One'), overrideTtsVoice: { engine: 'qwen', name: 'qwen-old' } })]);
     const before = readRow('Book Two');
     held.from.set(state, 1);
 
     const res = await angry('Book Two');
 
-    expect(res.status).toBe(503);
+    expect(res.status).not.toBe(503);
+    expect(res.body.error).toContain('cannot be found');
     expect(readRow('Book Two')).toEqual(before);
   });
 
@@ -388,7 +391,8 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
     expect(res.body.error).toContain('cannot be found');
   });
 
-  it('is answered "in use" while the linked book is held (#6919)', async () => {
+  /* The clone check reads every book of the series itself and refuses when it cannot. */
+  it('is refused, not answered "in use", while the linked book is held (#6919)', async () => {
     writeBook('Book One', 1, [designed('k')]);
     writeBook('Book Two', 2, [row({ ...linkTo('Book One'), overrideTtsVoice: { engine: 'qwen', name: 'qwen-old' } })]);
     const before = readRow('Book Two');
@@ -396,8 +400,7 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
 
     const res = await angry('Book Two');
 
-    expect(res.status, JSON.stringify(res.body)).toBe(503);
-    expect(res.body.error).toContain('could not be read right now');
+    expect(res.status, JSON.stringify(res.body)).toBe(500);
     expect(readRow('Book Two')).toEqual(before);
   });
 

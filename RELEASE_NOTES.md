@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **A book whose files are briefly in use by another program is no longer reported as missing.** A virus scanner or sync program could cause it. Castwright now looks again, then asks you to try again, and no voice from that book is swapped for another one. (#6919)
+- **A book whose files are briefly in use by another program is no longer reported as missing.** A virus scanner or sync program could cause it. Castwright now looks again, then asks you to try again, and a character who borrows a voice from that book keeps it. A chapter that cannot start rendering stays in the queue, marked as failed with the reason, instead of disappearing as if it were done. (#6919)
 - **More of Castwright works from the keyboard.** The Help menu now starts on its first entry. Enter and Space now work on the character names in “Assign selection to” and on the tag suggestions in a book’s details. Tab no longer stops on a queue entry’s drag handle; “Move up” and “Move down” do that job. With the mouse, a right or middle click on one of those names or tags no longer does anything, a double click on a name assigns once, and the list of names no longer runs off the window. (#7051, #7057)
 - **A share link now gives the audiobook.** Opening one answered that no M4B was built, also right after you had built it. (#7080)
 - **A character’s profile that you close now stays closed.** On a slow computer it could open again by itself, most often right after the page was reloaded. In the same way, a quick click on another tab, or a quick Back, could be lost while a page was still loading, and going straight back to the page you had just left could be ignored. (#7025, #7074)

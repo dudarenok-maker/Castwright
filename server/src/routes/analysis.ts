@@ -7176,8 +7176,10 @@ async function runMainAnalyzerJobBody(
            LIVE book dir (mode:'drop', #2196), never `recordRef.bookDir` directly:
            a renamed book whose old path now holds another book (or nothing)
            must lose none of its files to this fresh run. */
+        /* #6919 -- a held book stops a Start fresh: left in place, the old edits file would fold its
+           merges and emptied chapters into the new run (`rollManuscriptEdits`). */
         await withVerifiedBookDir(
-          { manuscriptId: job.manuscriptId, candidateBookDir: liveBookDir(job), mode: 'drop' },
+          { manuscriptId: job.manuscriptId, candidateBookDir: liveBookDir(job), mode: 'drop', heldThrows: true },
           async (freshBookDir) => {
             /* #3784 — `book`-locked, so a slice PUT that passed its manuscript
                check cannot recreate the pre-wipe file after this delete. */

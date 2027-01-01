@@ -10075,6 +10075,13 @@ export interface operations {
                     };
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     analyseChapterSubset: {
@@ -10186,6 +10193,13 @@ export interface operations {
                         chapterId?: number;
                     };
                 };
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

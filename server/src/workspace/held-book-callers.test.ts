@@ -3,7 +3,7 @@
    book". */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
@@ -78,6 +78,7 @@ beforeAll(async () => {
   app.use('/api/books', (await import('../routes/series-cast.js')).seriesCastRouter);
   app.use('/api/books', (await import('../routes/chapters-restructure.js')).chaptersRestructureRouter);
   app.use('/api/books', (await import('../routes/generation.js')).generationRouter);
+  app.use('/api/books', (await import('../routes/voice-override-linked.js')).voiceOverrideLinkedRouter);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -251,6 +252,30 @@ describe('the folder check before a write', () => {
   });
 });
 
+describe('a side write while the book is held', () => {
+  const ctx = (extra: object = {}) => ({
+    manuscriptId: book.manuscriptId,
+    candidateBookDir: book.dir,
+    mode: 'drop' as const,
+    ...extra,
+  });
+
+  it('is left out, and the run goes on', async () => {
+    hold(book);
+    const write = vi.fn(async () => {});
+    await guard.withVerifiedBookDir(ctx(), write);
+    expect(write).not.toHaveBeenCalled();
+    expect(warnings('book-dir-guard')).toHaveLength(1);
+  });
+
+  it('stops the run where leaving it out would spoil the result', async () => {
+    hold(book);
+    await expect(guard.withVerifiedBookDir(ctx({ heldThrows: true }), async () => {})).rejects.toBeInstanceOf(
+      BookLookupHeldError,
+    );
+  });
+});
+
 describe('a locked write by book id', () => {
   it('held at both looks -> rejects and never runs the write', async () => {
     hold(book);
@@ -290,13 +315,35 @@ describe('queueing chapters', () => {
 });
 
 describe('a voice from a held book', () => {
-  it('held at both looks -> the load fails; a display load leaves it out and logs once', async () => {
+  it('held at both looks -> the linked voice, from the cast beside the held file', async () => {
     hold(source);
-    await expect(loader.hydrateCastReusedVoices([linkedRow()])).rejects.toBeInstanceOf(BookLookupHeldError);
-    const load = loader.createWorkspaceCastLoader({ leaveOutHeld: true });
-    const rows = await loader.hydrateCastReusedVoices([linkedRow(), linkedRow()], load);
-    expect(rows).toEqual([linkedRow(), linkedRow()]);
-    expect(warnings('cast-loader')).toHaveLength(1);
+    const [row] = await loader.hydrateCastReusedVoices([linkedRow()]);
+    expect(row).toMatchObject({ overrideTtsVoices: { qwen: { name: 'qwen-k' } } });
+  });
+
+  it('the linked book held and its cast unreadable too -> the row as it is, no error', async () => {
+    writeFileSync(source.cast, '{ torn');
+    hold(source);
+    expect(await loader.hydrateCastReusedVoices([linkedRow()])).toEqual([linkedRow()]);
+  });
+
+  it('a linked book held since before it was ever read -> found by its folder name', async () => {
+    const unread = seed('Never Seen', 5, [{ ...WREN, voiceId: 'wren', overrideTtsVoices: { qwen: { name: 'qwen-n' } } }]);
+    hold(unread);
+    const [row] = await loader.hydrateCastReusedVoices([
+      { ...linkedRow(), matchedFrom: { bookId: unread.bookId, characterId: 'wren' } },
+    ]);
+    expect(row).toMatchObject({ overrideTtsVoices: { qwen: { name: 'qwen-n' } } });
+  });
+
+  it('a link to a deleted book, while another folder cannot be read -> the row as it is', async () => {
+    const other = seed('Never Read', 4);
+    writeFileSync(other.state, '{}');
+    held.always.add(other.state);
+    const row = { ...WREN, voiceId: 'wren', matchedFrom: { bookId: 'a__s__deleted', characterId: 'wren' } };
+    expect(await loader.hydrateCastReusedVoices([row])).toEqual([row]);
+    const res = await render();
+    expect(res.text).toContain('No analysed sentences');
   });
 
   it('held at the first look only -> the linked voice', async () => {
@@ -316,14 +363,35 @@ describe('a voice from a held book', () => {
   const render = () =>
     request(app).post(`/api/books/${book.bookId}/generation`).send({ modelKey: 'kokoro-v1', chapterIds: [1] });
 
-  it('a render: held at both looks -> refused before a line is looked at', async () => {
+  it('a render: the linked book held at both looks -> goes on', async () => {
     hold(source);
-    const before = bytes(book);
+    expect((await render()).text).toContain('No analysed sentences');
+  });
+
+  it('a render: the book itself held -> a frame that names the chapter and says in use', async () => {
+    hold(book);
     const res = await render();
-    expect(res.text).toContain('Could not start the render.');
-    expect(res.text).not.toContain('No analysed sentences');
-    expect(bytes(book)).toEqual(before);
-    expect(existsSync(join(book.dir, 'audio')) ? readdirSync(join(book.dir, 'audio')) : []).toEqual([]);
+    expect(res.text).toContain(JSON.stringify({ type: 'chapter_failed', chapterId: 1, errorReason: SENTENCE }));
+  });
+
+  it('a cast save: the linked book held -> saved', async () => {
+    hold(source);
+    const rows = [{ ...linkedRow(), name: 'Wren Renamed' }];
+    const res = await request(app)
+      .put(`/api/books/${book.bookId}/state`)
+      .send({ slice: 'cast', patch: { characters: rows } });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(readFileSync(book.cast, 'utf8')).characters[0].name).toBe('Wren Renamed');
+  });
+
+  it('a voice picked for the linked character: the linked book held -> a reason per book, no 500', async () => {
+    mkdirSync(paths.qwenVoicesDir(), { recursive: true });
+    hold(source);
+    const res = await request(app)
+      .post(`/api/books/${book.bookId}/cast/wren/voice-override-linked`)
+      .send({ override: { engine: 'qwen', name: 'qwen-k' } });
+    rmSync(paths.qwenVoicesDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    expect([res.status, res.body.error]).toEqual([207, undefined]);
   });
 
   it('a render: held at the first look only -> goes on', async () => {
@@ -351,12 +419,13 @@ describe('a voice from a held book', () => {
     expect((await request(app).get(url())).status).toBe(200);
   });
 
-  it('the series cast, asked from another book: the linked row is listed although its source is held', async () => {
+  it('the series cast, asked from another book: the linked row has its voice although its source is held', async () => {
     const third = seed('Book Three', 3, [{ ...WREN, id: 'other', name: 'Other' }]);
     hold(source);
     const res = await request(app).get(`/api/books/${third.bookId}/series-cast`);
     expect(res.status).toBe(200);
-    expect(res.body.characters.map((c: { id: string }) => c.id)).toContain('wren');
+    const wren = res.body.characters.find((c: { id: string }) => c.id === 'wren');
+    expect(wren.overrideTtsVoices.qwen.name).toBe('qwen-k');
   });
 
   const link = async () => {
@@ -372,12 +441,11 @@ describe('a voice from a held book', () => {
     return { linked, row };
   };
 
-  it('series linking at analysis: held at both looks -> linked without the voice copy', async () => {
+  it('series linking at analysis: held at both looks -> linked with the voice', async () => {
     hold(source);
     const { linked, row } = await link();
     expect(linked).toBe(1);
-    expect(row.matchedFrom.bookId).toBe(source.bookId);
-    expect(row.overrideTtsVoices).toBeUndefined();
+    expect(row.overrideTtsVoices.qwen.name).toBe('qwen-k');
   });
 
   it('series linking at analysis: held at the first look only -> linked with it', async () => {

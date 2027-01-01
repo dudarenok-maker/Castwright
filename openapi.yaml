@@ -1043,6 +1043,7 @@ paths:
                     starts: a request that joins a live run changes nothing about it. The damaged
                     file is kept under another name once the run has written the cast.
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: Final analysis payload (also delivered as the terminal SSE event)
           content:
@@ -1191,6 +1192,7 @@ paths:
                     include-origin job-start block. A request that joins a live run never
                     changes its origin.
       responses:
+        '503': { description: 'The book''s state file is held by another program. Retry. Body: `{ error }`.' }
         '200':
           description: SSE stream identical in shape to the full-book analysis route.
           content:

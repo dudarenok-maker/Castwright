@@ -107,3 +107,22 @@ describe('findBookByManuscriptId with a held state.json', () => {
     expect((await scan.findBookByManuscriptId('m-One'))?.title).toBe('One');
   });
 });
+
+describe('a held folder that was read before', () => {
+  it('is known to be another book: a missing id is null, not "in use"', async () => {
+    const state = seed('One');
+    await scan.findBookByBookId('id-One');
+    held.always.add(state);
+    expect(await scan.findBookByBookId('id-nobody')).toBeNull();
+    expect(await scan.findBookByManuscriptId('m-nobody')).toBeNull();
+  });
+
+  it('a folder that stays unreadable is logged once, not at every lookup', async () => {
+    const state = seed('Locked');
+    held.always.add(state);
+    const warn = vi.mocked(console.warn);
+    warn.mockClear();
+    for (let i = 0; i < 3; i += 1) await scan.findBookByBookId('id-nobody').catch(() => {});
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
