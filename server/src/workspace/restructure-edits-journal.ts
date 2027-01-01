@@ -62,8 +62,11 @@
         already landed, or a client save since, changes the sha.
 
    Triggers: the start of every restructure, server boot (both added by later
-   children of #4227), and the registration of an analysis run (#3506 pass 3).
-   Reads never replay a journal.
+   children of #4227), the registration of an analysis run (#3506 pass 3), and
+   an export or a sentence save (`finishPendingRestructure`, #7044). The page
+   re-sends a sentence save answered `restructure_pending`, so that trigger
+   comes round again. Any other long job registering finishes only a change
+   that moves no line (#7044). Reads never replay a journal.
 
    A replay that passes guard c also writes that state to `state.json.bak.1`
    before it reads the sentences, as the route does (#6929). If that fails, it is
@@ -78,10 +81,11 @@
    5.A) and adds no state.json field.
 
    Accepted residual: an in-process edits-write failure WITHOUT a crash leaves
-   the old-keyed edits until the next restructure of that book, the next
-   analysis registration of that book (`consumeRestructureEditsJournal`), or the
-   next server start. A client save of manuscript-edits.json in that window changes
-   the sha, so the journal is then discarded rather than applied. */
+   the old-keyed edits until one of those triggers runs for the book. A sentence
+   save finishes the change before it writes, and when it cannot, the page keeps
+   the text and sends it again (#7044). The merge of characters
+   does not yet (#7048): its write changes the sha, so the journal is then
+   discarded rather than applied. */
 
 import { readFile, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -213,7 +217,7 @@ type Outcome = 'none' | 'replayed' | 'discarded' | 'kept';
 export async function replayRestructureEditsJournal(
   bookDir: string,
   bookId: string,
-  opts: { discardMissing?: boolean } = {},
+  opts: { discardMissing?: boolean; onRenumbered?: () => void; onlyUnmoved?: boolean } = {},
 ): Promise<Outcome> {
   if (!existsSync(restructureEditsJournalPath(bookDir))) return 'none';
 
@@ -269,6 +273,18 @@ export async function replayRestructureEditsJournal(
           (c, i) => c.id === journal.chapters[i]!.id && c.uuid === journal.chapters[i]!.uuid,
         );
       if (!matches) return discard('state.json did not land or chapters changed');
+      /* #7044 -- the change has landed; say whether it moves a sentence to another number. Asked of
+         the remap, not of the file: a change stopped after the sentences has nothing left to write,
+         and a page that read before it is out of date all the same. */
+      const renumbers = journal.remap.some(
+        (r) => r.oldChapterId !== r.newChapterId || r.oldSentenceId !== r.newSentenceId,
+      );
+      if (renumbers) opts.onRenumbered?.();
+      /* No sentence gets another number and no chapter another id. A journal without the chapter
+         map cannot say: two chapters without lines may have changed places. */
+      const movesNothing =
+        !renumbers && journal.cacheRemap?.idMap.every(([from, to]) => from === to) === true;
+      if (opts.onlyUnmoved && !movesNothing) return 'kept';
       /* #6929 -- the stopped change may not have copied it; do so before the sentences move. */
       const copy = { ...state, language: state.language ?? null };
       const copied = await saveMatchingStateCopy(stateJsonPath(bookDir), copy);
@@ -300,7 +316,15 @@ export async function replayRestructureEditsJournal(
       const emptied = carryEmptiedChapterIds(emptiedChapterIds(old), sentences, journal.carryNoText ?? {});
       await writeJsonAtomic(manuscriptEditsJsonPath(bookDir), {
         sentences,
-        ...(old?.mergedAwayKeys ? { mergedAwayKeys: carryMergedAwayKeys(old.mergedAwayKeys, journal.remap) } : {}),
+        /* #7044 -- when nothing moves the marks stay as they are, those of a chapter with no line
+           left included: the page's next save is based on them. */
+        ...(old?.mergedAwayKeys
+          ? {
+              mergedAwayKeys: movesNothing
+                ? old.mergedAwayKeys
+                : carryMergedAwayKeys(old.mergedAwayKeys, journal.remap),
+            }
+          : {}),
         ...(emptied ? { emptiedChapterIds: emptied } : {}),
       });
       await clearRestructureEditsJournal(bookDir);
@@ -335,8 +359,8 @@ export async function replayRestructureEditsJournal(
   });
 }
 
-/** The book's pending journal could not be consumed. Path-free. The export and
-    the chapter changes answer it as a 409 `restructure_pending`; the analysis
+/** The book's pending journal could not be consumed. Path-free. The export, the
+    chapter changes and the sentence save answer it as a 409 `restructure_pending`; the analysis
     routes send its sentence in their `error` frame. */
 export class PendingRestructureJournalError extends Error {
   constructor(message = "This book's last chapter change could not be finished. Try again in a moment.") {
@@ -352,7 +376,8 @@ export async function keptJournalError(bookDir: string): Promise<PendingRestruct
 }
 
 /** #3506 pass 3 — consume the book's pending journal (replay it, or discard it
-    when a guard fails) before an analysis run registers. Only that registration
+    when a guard fails) before an analysis run registers, or for
+    `finishPendingRestructure`. Only the registration
     passes `discardMissing`, which discards over a file that is really gone;
     any other unreadable file keeps the journal and refuses (#6856). Only an analysis run
     writes chapter-keyed cache records, and it may first clear or create the
@@ -368,19 +393,43 @@ export async function keptJournalError(bookDir: string): Promise<PendingRestruct
     registered and none can have been written since, so that is refused too. */
 export async function consumeRestructureEditsJournal(
   book: { bookId: string; bookDir: string; state: BookStateJson },
-  opts: { discardMissing?: boolean } = {},
-): Promise<void> {
-  if (!existsSync(restructureEditsJournalPath(book.bookDir))) return;
+  opts: { discardMissing?: boolean; onRenumbered?: () => void; onlyUnmoved?: boolean } = {},
+): Promise<Outcome> {
+  if (!existsSync(restructureEditsJournalPath(book.bookDir))) return 'none';
   const { manuscriptId } = book.state;
   if (!manuscriptId || isRestructuring(manuscriptId) || !beginRestructure(manuscriptId)) {
     throw new PendingRestructureJournalError();
   }
+  let outcome: Outcome;
   try {
-    await replayRestructureEditsJournal(book.bookDir, book.bookId, opts);
+    outcome = await replayRestructureEditsJournal(book.bookDir, book.bookId, opts);
   } finally {
     endRestructure(manuscriptId);
   }
   if (existsSync(restructureEditsJournalPath(book.bookDir))) throw await keptJournalError(book.bookDir);
+  return outcome;
+}
+
+/** #7044 — finish a stopped chapter change before anything else touches the
+    sentences: its replay needs them byte for byte. Without a journal this is one
+    existence check. A job registered for the book may be using the files, so it
+    refuses instead; `ownJobs` is how many of the registrations are the caller's.
+    Resolves to whether the finished change renumbered sentences (a rename, an
+    exclude toggle and a title refresh do not). The caller holds book-op. */
+export async function finishPendingRestructure(
+  book: { bookId: string; bookDir: string; state: BookStateJson },
+  opts: { ownJobs?: number; onlyUnmoved?: boolean } = {},
+): Promise<boolean> {
+  if (!existsSync(restructureEditsJournalPath(book.bookDir))) return false;
+  if (bookJobKinds(book.bookId).length > (opts.ownJobs ?? 0)) {
+    throw new PendingRestructureJournalError();
+  }
+  let renumbered = false;
+  await consumeRestructureEditsJournal(book, {
+    onRenumbered: () => (renumbered = true),
+    onlyUnmoved: opts.onlyUnmoved,
+  });
+  return renumbered;
 }
 
 export interface ReplayAllResult {

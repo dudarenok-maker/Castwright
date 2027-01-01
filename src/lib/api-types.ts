@@ -1779,13 +1779,15 @@ export interface paths {
          * Mark a queue entry in_progress (no reorder)
          * @description Flips the entry's status to `in_progress` WITHOUT reordering. Under the
          *     queue-sole-concurrency model (one queue worker = one chapter) the
-         *     dispatcher fires this the instant it claims an entry and opens that
-         *     chapter's stream, so MULTIPLE entries can be `in_progress` at once —
+         *     dispatcher fires this when a claimed chapter's stream has started,
+         *     so MULTIPLE entries can be `in_progress` at once —
          *     unlike the legacy single-in-flight `startEntry` mutator, this does not
          *     pin the entry to order 0 nor enforce a single-in-flight invariant. The
          *     queue modal renders every `in_progress` entry as "In flight".
          *     Idempotent (already-in_progress / missing id both 200). Persists to
-         *     `<workspace>/.queue.json`.
+         *     `<workspace>/.queue.json`. Only an entry that is being rendered is
+         *     marked (#6598): without a render for it the entry is left as it is and the
+         *     current snapshot is returned. The render request itself marks its entry.
          *
          *     An entry for a repaired bookId (#3713) is changed only by a request
          *     carrying the current `X-Repair-Epoch` (#4029); otherwise 409
@@ -1824,7 +1826,8 @@ export interface paths {
          *     Body `outcome` (default `done`): `failed` keeps the entry as `failed` with `errorReason`.
          *     `requeued` (#3436) flips an `in_progress` entry straight back to `queued` in one step and
          *     writes no `failed` state, for a render the server refused 409 `book_busy` because its book is
-         *     analysing (nothing ran). A no-op for a missing or non-`in_progress` entry.
+         *     analysing, or 409 `queue_paused` (nothing ran). A no-op for a missing or non-`in_progress`
+         *     entry, and for one a job is rendering.
          */
         post: operations["completeQueueEntry"];
         delete?: never;
@@ -2695,6 +2698,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;
@@ -2987,8 +2997,8 @@ export interface paths {
         };
         /**
          * Public-facing M4B proxy for a share slug
-         * @description Plan 67 — resolves the slug to the book's most-recent
-         *     successful M4B export and streams the bytes. Mounted at the
+         * @description Plan 67 — resolves the slug to the book's newest finished M4B
+         *     export whose file is still there, and streams the bytes. Mounted at the
          *     app root (not under `/api`) so the URL reads like a share link
          *     in a chat paste. Responses:
          *       - 200: streams `audio/mp4` (the M4B file) with a
@@ -2999,8 +3009,10 @@ export interface paths {
          *       - 404 `book_not_found`: slug resolved but the book has
          *         been removed from the workspace.
          *       - 409 `no_m4b_ready`: book is on file but no M4B export
-         *         has finished yet. Surfaces "Build an M4B first" rather
-         *         than a misleading 404.
+         *         has finished yet, or its file was deleted since. Says to build
+         *         the M4B rather than a misleading 404.
+         *       - 503: an export record could not be read just now, or the
+         *         book's state file is held by another program; try again.
          */
         get: operations["getBookShareDownload"];
         put?: never;
@@ -7132,6 +7144,8 @@ export interface components {
         };
         Character: {
             id: string;
+            /** @description #7053 - only in `GET /api/books/{bookId}/series-cast`, beside `sourceBookId`: the primary language subtag of that book ("en-US" is "en"). Absent when the book sets no language. */
+            sourceBookLanguage?: string;
             name: string;
             role: string;
             color: string;
@@ -9332,6 +9346,13 @@ export interface operations {
                     };
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     backupBookNow: {
@@ -9574,6 +9595,13 @@ export interface operations {
             };
             /** @description The requested `bookId` does not exist. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10052,6 +10080,13 @@ export interface operations {
                     };
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     analyseChapterSubset: {
@@ -10163,6 +10198,13 @@ export interface operations {
                         chapterId?: number;
                     };
                 };
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -10643,6 +10685,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getCover: {
@@ -10667,6 +10716,13 @@ export interface operations {
             };
             /** @description Book has no cached cover */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10850,6 +10906,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     uploadCover: {
@@ -11027,6 +11090,13 @@ export interface operations {
                     };
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getListenProgress: {
@@ -11051,6 +11121,13 @@ export interface operations {
             };
             /** @description Book not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11338,6 +11415,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CastMergeSuggestionsResponse"];
                 };
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -11825,6 +11909,13 @@ export interface operations {
                         code?: "language_unset" | "clone_protected" | "gpu_busy";
                     };
                 };
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -12364,6 +12455,13 @@ export interface operations {
                     /** @description Re-synthesise even if an audio file already exists on disk. */
                     force?: boolean;
                     /**
+                     * @description Id of the queue entry this render fulfils; sent only by the queue dispatcher.
+                     *     Stamped on every tick. An accepted render marks the entry `in_progress`.
+                     *     With it, the render is refused 409 `queue_paused` while
+                     *     the queue is paused (#6598).
+                     */
+                    queueEntryId?: string;
+                    /**
                      * @description Plan 285 — present only on a single-chapter A/B review render.
                      *     A request carrying `review` that does not name exactly one
                      *     chapter gets a 400 before any SSE header is sent. The chapter
@@ -12403,6 +12501,14 @@ export interface operations {
              *     Plain JSON, sent before any SSE header. Wait for the analysis to finish, then
              *     try again. Rendering audio rebuilds the analysis cache mid-run, which races the
              *     analysis's own persist. Any other job kind on the book does not refuse this.
+             *
+             *     `queue_paused` (#6598): the request carries a `queueEntryId` and the queue is paused,
+             *     so the chapter was not started and a running job was not stopped. Plain JSON, sent before
+             *     any SSE header. Keep the entry queued, not failed, and send the request again once the
+             *     queue is resumed. A request without `queueEntryId` is never refused this way.
+             *
+             *     With either code the server itself puts an `in_progress` entry named by `queueEntryId`
+             *     back to `queued`, unless another request is rendering that entry.
              */
             409: {
                 headers: {
@@ -12412,7 +12518,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code: "book_busy";
+                        code: "book_busy" | "queue_paused";
                     };
                 };
             };
@@ -12685,6 +12791,13 @@ export interface operations {
                     "application/json": components["schemas"]["ChapterAudio"];
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getChapterClip: {
@@ -12734,6 +12847,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getChapterAudioPrevious: {
@@ -12759,6 +12879,13 @@ export interface operations {
             };
             /** @description No preserved audio for this chapter */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12817,6 +12944,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getChapterAudioPreviousM4a: {
@@ -12847,6 +12981,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getChapterAudioPreviousOgg: {
@@ -12872,6 +13013,13 @@ export interface operations {
             };
             /** @description No preserved audio of this file type for this chapter */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ message }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14068,6 +14216,13 @@ export interface operations {
                     "application/json": components["schemas"]["RevisionsResponse"];
                 };
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     acceptRevision: {
@@ -14290,6 +14445,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     createBookExport: {
@@ -14366,6 +14528,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     cancelBookExport: {
@@ -14426,6 +14595,13 @@ export interface operations {
             };
             /** @description Job id unknown or staging file missing */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14694,6 +14870,13 @@ export interface operations {
             };
             /** @description No M4B export ready for this book */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An export record could not be read just now, or the book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15003,6 +15186,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     putBookState: {
@@ -15131,7 +15321,20 @@ export interface operations {
              *     Plan 289: `stale_revision` — the request carried a `baseRevision`
              *     and a field the write would change has moved on disk since that
              *     base. Nothing was written; re-read the book. A request without
-             *     `baseRevision` is never refused this way.
+             *     `baseRevision` is refused this way only in the case below (#7044).
+             *
+             *     #7044 — a `manuscript` write first finishes a chapter change that
+             *     stopped before it was done. When that change renumbers sentences
+             *     (a reorder, a merge, a split, or a removal that renumbers) and
+             *     `baseRevision` does not name `sentences`, the write is refused as
+             *     `stale_revision`; one that names it is judged as usual. A rename,
+             *     a title refresh or an include/exclude toggle renumbers nothing and
+             *     refuses nothing, unless the toggle re-attaches a sentence of an
+             *     unknown chapter or removes an empty chapter that comes before
+             *     sentences. `restructure_pending` — the change could not be
+             *     finished (a file is held by another program, or a job is registered
+             *     for the book), so the sentences were not written; `error` is a
+             *     fixed, path-free sentence to show as is.
              *
              *     #4341 — `slug_bound` (`{ error: 'slug_bound', message }`): a state
              *     save carrying `chapters` is refused, and nothing is written, when it
@@ -15158,7 +15361,7 @@ export interface operations {
                         /** @description Present with `error: slug_bound`; a fixed, path-free sentence. */
                         message?: string;
                         /** @enum {string} */
-                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision" | "take_repair_pending";
+                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision" | "take_repair_pending" | "restructure_pending";
                         /** @description Present only with `code: stale_revision`: the carried fields whose base revision is stale (names from the slice's fixed field list). Never a path or lock text. */
                         fields?: string[];
                     };
@@ -16047,6 +16250,13 @@ export interface operations {
             };
             /** @description Book not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

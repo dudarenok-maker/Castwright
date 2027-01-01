@@ -9,14 +9,16 @@
      The narrator and the catch-all buckets settle by their own id only (R49).
      The highest tier with any candidate decides: one candidate joins, several
      make a `new` row with suggestions (the open-question row excepted), none
-     make a plain `new` row. Aliases are never matched. */
+     make a plain `new` row. Aliases are never matched.
+     With several candidates of the exact name (T2), a `male` or `female` row
+     joins the only candidate of its gender (#6893), unless another row of the
+     run joins that one or would pick it too. */
 
 import { normaliseForMatch } from '../util/text-match.js';
 import { normaliseNameKey } from '../util/safe-id.js';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
-import { FEMALE_BUCKET_ID, MALE_BUCKET_ID } from '../analyzer/fold-minor-cast.js';
 import { notLinkedToId } from './not-linked-to-scope.js';
-import { surnameTolerantMatch, unionNotLinkedTo } from './cast-name-match.js';
+import { isCatchAllId, surnameTolerantMatch, unionNotLinkedTo } from './cast-name-match.js';
 import type {
   FreshRow,
   JoinTier,
@@ -33,7 +35,6 @@ import type {
 const byId = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
 
 const isNarratorId = (id: string): boolean => NARRATOR_CHARACTER_IDS.includes(id);
-const isCatchAllId = (id: string): boolean => id === MALE_BUCKET_ID || id === FEMALE_BUCKET_ID;
 
 const nameOf = (row: object): string => {
   const name = (row as { name?: unknown }).name;
@@ -161,6 +162,8 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
   };
 
   const out: Record<string, MatchDecision> = {};
+  /* #6893 - rows whose gender picks one of their candidates, settled after all others. */
+  const picks: Array<{ raw: string; pick: PriorRow; cands: PriorRow[] }> = [];
   const assigned = new Set<string>();
 
   const joinTo = (raw: string, priorId: string, tier: JoinTier): void => {
@@ -188,6 +191,12 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
       suggest: candidates.map((c) => c.id).sort(byId),
       inheritedDeclines: crossBookOnly(declines, currentBookId),
     };
+  };
+
+  const ambiguous = (raw: string, cands: ReadonlyArray<PriorRow>): void => {
+    const open = openQuestionRow(cands, openSuggestions);
+    if (open) joinTo(raw, open.id, 'open-question');
+    else newRow(raw, cands);
   };
 
   const keepAsNew = (raw: string): void => {
@@ -265,14 +274,30 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
     if (cands.length === 1) {
       joinTo(r.id, cands[0].id, tier);
     } else if (cands.length > 1) {
-      const open = openQuestionRow(cands, openSuggestions);
-      if (open) joinTo(r.id, open.id, 'open-question');
-      else newRow(r.id, cands);
+      const pick = tier === 'name' ? onlyOneOfGender(cands, r.gender) : null;
+      if (pick) picks.push({ raw: r.id, pick, cands });
+      else ambiguous(r.id, cands);
     } else {
       newRow(r.id, []);
     }
   }
+
+  /* The gender tells two people apart, it never puts two analyzer rows on one entry. */
+  const landed = new Set(input.landed);
+  for (const d of Object.values(out)) if (d.kind === 'join') landed.add(d.priorId);
+  for (const { raw, pick, cands } of picks) {
+    const shared = landed.has(pick.id) || picks.some((o) => o.raw !== raw && o.pick.id === pick.id);
+    if (shared) ambiguous(raw, cands);
+    else joinTo(raw, pick.id, 'name');
+  }
   return out;
+}
+
+/** #6893 - the candidate a known gender settles on: the only one of that gender. */
+function onlyOneOfGender(cands: ReadonlyArray<PriorRow>, gender: string | undefined): PriorRow | null {
+  if (gender !== 'male' && gender !== 'female') return null;
+  const same = cands.filter((c) => c.gender === gender);
+  return same.length === 1 ? same[0] : null;
 }
 
 /** The one candidate an earlier run created as `new` whose open suggestions

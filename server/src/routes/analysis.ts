@@ -9,6 +9,8 @@ import { dirname } from 'node:path';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { getManuscript, getOrHydrateManuscript } from '../store/manuscripts.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
+import { bookInUseHandler } from './book-in-use.js';
 import type { ManuscriptRecord } from '../store/manuscripts.js';
 import { safeBookId } from '../util/safe-id.js';
 import { runStage1ChapterChunked, resolveStage1ChunkCharBudget, stage1WindowShortfall, stage1CastTrimmed, trimStage1CastToFit, renderSeriesPriorBlock, type Stage1Recency } from '../analyzer/stage1-chunk.js';
@@ -183,6 +185,7 @@ import {
   remapSentenceIds,
   rerouteDeletedTargets,
   retargetPlanForMerge,
+  addedOnce,
   userOwnedFingerprint,
 } from '../store/plan-overlay.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
@@ -200,6 +203,7 @@ import {
   type PersistOutcomeError,
   type PriorCastSnapshot,
 } from '../workspace/analysis-cast-io.js';
+import { hasCastRows } from '../workspace/voices-waiting.js';
 import { reconcileRejectEdges } from '../store/reject-edge-reconcile.js';
 import { clearNotLinkedEdgesForDroppedRejections } from '../store/not-linked-edges.js';
 import { updateStateAtDir } from '../workspace/book-state-update.js';
@@ -1436,10 +1440,10 @@ export function subsetCompletedAddedOnce(out: {
   const written = persistWrittenIds(out);
   const res: RunAddedLedger = {};
   for (const [id, e] of Object.entries(out.ledger)) {
-    if (e.state === 'added-once' || written.has(id)) res[id] = { state: 'added-once' };
+    if (e.state === 'added-once' || written.has(id)) res[id] = addedOnce(e);
   }
   for (const [id, e] of Object.entries(out.mainLedger ?? {})) {
-    if (e.state === 'run-owned' && e.by === 'subset' && written.has(id)) res[id] = { state: 'added-once' };
+    if (e.state === 'run-owned' && e.by === 'subset' && written.has(id)) res[id] = addedOnce(e);
   }
   return res;
 }
@@ -1657,7 +1661,7 @@ async function planRunCastIdentity(a: {
     }
   }
   const input = {
-    fresh: raw.map((c) => ({ id: c.id, name: c.name, aliases: c.aliases })),
+    fresh: raw.map((c) => ({ id: c.id, name: c.name, aliases: c.aliases, gender: c.gender })),
     prior,
     history,
     openSuggestions,
@@ -1671,7 +1675,15 @@ async function planRunCastIdentity(a: {
   let plan: MatchPlan;
   if (cache.matchPlan) {
     const uncovered = input.fresh.filter((r) => !Object.hasOwn(cache.matchPlan!.decisions, r.id));
-    plan = uncovered.length > 0 ? extendPlan(cache.matchPlan, { ...input, fresh: uncovered }) : cache.matchPlan;
+    /* #6893 - the entries the covered rows of this roster have. A decision whose row is no
+       longer in the roster holds none. */
+    const inRoster = new Set(raw.map((c) => c.id));
+    const landed = new Set(
+      Object.values(cache.matchPlan.decisions).flatMap((d) =>
+        inRoster.has(d.rawId) ? [d.kind === 'join' ? d.priorId : d.id] : [],
+      ),
+    );
+    plan = uncovered.length > 0 ? extendPlan(cache.matchPlan, { ...input, fresh: uncovered, landed }) : cache.matchPlan;
   } else {
     plan = matchFreshToPrior(input);
   }
@@ -1770,6 +1782,7 @@ function plannedPersistArgs(a: {
       ? []
       : [...planSuggestionsFor(plan, a.roster, a.prior), ...pruneSuggestionsToRoster(a.dd.suggestions, a.roster)],
     driftRefused,
+    analysed: a.dd.preDedupRoster.map((c) => ({ ...c, into: a.dd.rewrites[c.id] ?? c.id })),
     ...(a.ledgers.kind === 'main'
       ? { ledger: a.cache.addedRows ?? {}, runAddedPairs: a.cache.runAddedPairs ?? [] }
       : {
@@ -5198,7 +5211,7 @@ function refusalFrame(r: { error: string; message: string; draining?: boolean })
 const MANUSCRIPT_REPLACED_MESSAGE =
   "This book's manuscript was replaced while the analysis was starting. Reopen the book and start the analysis again.";
 type StartRecord = NonNullable<Awaited<ReturnType<typeof getOrHydrateManuscript>>>;
-async function recordForLease(
+export async function recordForLease(
   manuscriptId: string,
   captured: StartRecord,
   lease: BookJobLease | null,
@@ -5206,7 +5219,38 @@ async function recordForLease(
   if (!lease) return captured;
   const refusal = { refusal: { kind: 'error', code: 'unknown_manuscript', message: MANUSCRIPT_REPLACED_MESSAGE } };
   if (lease.state.manuscriptId !== manuscriptId) return refusal;
-  return (await getOrHydrateManuscript(manuscriptId)) ?? refusal;
+  try {
+    return (await getOrHydrateManuscript(manuscriptId)) ?? refusal;
+  } catch (err) {
+    if (!(err instanceof BookLookupHeldError)) throw err;
+    return { refusal: bookInUseFrame(err) };
+  }
+}
+
+/* #6919 -- the terminal frame for a start that finds its book held after the stream opened. */
+const bookInUseFrame = (err: BookLookupHeldError): Record<string, unknown> => ({
+  kind: 'error',
+  code: 'book_in_use',
+  message: err.message,
+});
+
+/* The record for a handler whose headers are sent: a held book ends the stream here, and is
+   never answered as an unknown manuscript. Null when it did. */
+export async function recordAfterHeaders(
+  manuscriptId: string,
+  res: Response,
+  send: (payload: unknown) => void,
+  keepAlive: NodeJS.Timeout,
+): Promise<{ record: StartRecord | undefined } | null> {
+  try {
+    return { record: await getOrHydrateManuscript(manuscriptId) };
+  } catch (err) {
+    if (!(err instanceof BookLookupHeldError)) throw err;
+    send(bookInUseFrame(err));
+    clearInterval(keepAlive);
+    res.end();
+    return null;
+  }
 }
 
 /* Exported for tests + the B2 frontend's cheap "is a job running?" probe
@@ -6255,7 +6299,8 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
      and collapsed to 'en' by the whole-body catch). The two genuinely
      pre-confirm carve-outs still resolve 'en' and sail through here:
      - `located === null` — no book on disk yet, nothing to have been set.
-     - a scan lookup failure — never block analysis on a disk read. */
+     - a scan lookup failure — never block analysis on a disk read.
+     A held book throws on to the router's 503 (#6919). */
   try {
     await resolveBookLanguageForManuscript(manuscriptId);
   } catch (e) {
@@ -6359,7 +6404,9 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
   /* In-memory lookup with a workspace-disk fallback. Lets the analysis
      resume after a server restart for any book that lives in the workspace
      tree (state.json carries the manuscriptId). */
-  const record = await getOrHydrateManuscript(manuscriptId);
+  const hydrated = await recordAfterHeaders(manuscriptId, res, send, keepAlive);
+  if (!hydrated) return;
+  const { record } = hydrated;
   if (!record) {
     send({
       kind: 'error',
@@ -6487,7 +6534,7 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
      re-check below so #3004's window stays `await`-free. */
   const leased = await recordForLease(manuscriptId, record, lease);
   if ('refusal' in leased) {
-    console.log(`[analysis] refused manuscript_replaced manuscript=${JSON.stringify(manuscriptId)}`);
+    console.log(`[analysis] refused ${String(leased.refusal.code)} manuscript=${JSON.stringify(manuscriptId)}`);
     send(leased.refusal);
     clearInterval(keepAlive);
     return res.end();
@@ -6749,12 +6796,14 @@ export interface MainAnalyzerJobOpts {
    - `located === null` — no book on disk yet, so there is no language to have
      been set (deliberate carve-out, must survive).
    - a scan *lookup* failure — a disk read must never block analysis.
+   A held book is neither (#6919): the lookup's `BookLookupHeldError` is thrown on.
    Everything else uses the honest strict reader. */
 export async function resolveBookLanguageForManuscript(manuscriptId: string): Promise<string> {
   let located: Awaited<ReturnType<typeof findBookByManuscriptId>>;
   try {
     located = await findBookByManuscriptId(manuscriptId);
-  } catch {
+  } catch (err) {
+    if (err instanceof BookLookupHeldError) throw err;
     return 'en';
   }
   if (!located) return 'en';
@@ -6768,7 +6817,8 @@ export async function resolveBookAuthorForManuscript(manuscriptId: string): Prom
   try {
     const located = await findBookByManuscriptId(manuscriptId);
     return located?.state?.author ?? '';
-  } catch {
+  } catch (err) {
+    if (err instanceof BookLookupHeldError) throw err;
     return '';
   }
 }
@@ -7137,8 +7187,10 @@ async function runMainAnalyzerJobBody(
            LIVE book dir (mode:'drop', #2196), never `recordRef.bookDir` directly:
            a renamed book whose old path now holds another book (or nothing)
            must lose none of its files to this fresh run. */
+        /* #6919 -- a held book stops a Start fresh: left in place, the old edits file would fold its
+           merges and emptied chapters into the new run (`rollManuscriptEdits`). */
         await withVerifiedBookDir(
-          { manuscriptId: job.manuscriptId, candidateBookDir: liveBookDir(job), mode: 'drop' },
+          { manuscriptId: job.manuscriptId, candidateBookDir: liveBookDir(job), mode: 'drop', heldThrows: true },
           async (freshBookDir) => {
             /* #3784 — `book`-locked, so a slice PUT that passed its manuscript
                check cannot recreate the pre-wipe file after this delete. */
@@ -10063,6 +10115,8 @@ async function runMainAnalyzerJobBody(
                  #3966 review pass 2), so no chapter's take here was replayed
                  from a cache keyed to an older chapter list. */
               if (editsLanded) delete next.sentencesPredateChapters;
+              /* #7007 -- the voices that waited are in cast.json now. */
+              if (editsLanded && next.voicesWaiting && (await hasCastRows(writeDir))) delete next.voicesWaiting;
               return next;
             }, {
               /* Re-verified inside the book lock (a rename holds it) but BEFORE
@@ -10146,16 +10200,16 @@ async function runMainAnalyzerJobBody(
            pass 3 P3-1): unchanged, it is already on disk, or a route (a merge)
            deleted it mid-run and it stays deleted. */
         const writtenIds = new Set((persisted?.characters ?? []).map((c) => c.id));
-        const addedOnce: Record<string, LedgerEntry> = {};
+        const sticky: Record<string, LedgerEntry> = {};
         for (const [k, e] of Object.entries(persisted?.ledger ?? {})) {
-          if (e.state === 'run-owned' ? writtenIds.has(k) : true) addedOnce[k] = { state: 'added-once' };
+          if (e.state === 'run-owned' ? writtenIds.has(k) : true) sticky[k] = addedOnce(e);
         }
-        cache.addedRows = Object.keys(addedOnce).length > 0 ? addedOnce : undefined;
+        cache.addedRows = Object.keys(sticky).length > 0 ? sticky : undefined;
         delete cache.runAddedPairs;
         await mutateAnalysisCache(manuscriptId, {
           fields: { takesPersisted: true, confirmReached: true },
           clearLedger: true,
-          ledger: ledgerDelta(ledgerBeforePersist, addedOnce, persisted ? persistWrittenIds(persisted) : undefined),
+          ledger: ledgerDelta(ledgerBeforePersist, sticky, persisted ? persistWrittenIds(persisted) : undefined),
           ...rerouteDeletedTakesPatch(persisted),
         });
       }
@@ -10426,7 +10480,9 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
     }
   };
 
-  const record = await getOrHydrateManuscript(manuscriptId);
+  const hydrated = await recordAfterHeaders(manuscriptId, res, send, keepAlive);
+  if (!hydrated) return;
+  const { record } = hydrated;
   if (!record) {
     send({
       kind: 'error',
@@ -10620,7 +10676,7 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
      names, and re-derive the chapters from it, before the `await`-free re-check. */
   const leased = await recordForLease(manuscriptId, record, lease);
   if ('refusal' in leased) {
-    console.log(`[analysis-subset] refused manuscript_replaced manuscript=${JSON.stringify(manuscriptId)}`);
+    console.log(`[analysis-subset] refused ${String(leased.refusal.code)} manuscript=${JSON.stringify(manuscriptId)}`);
     send(leased.refusal);
     clearInterval(keepAlive);
     return res.end();
@@ -12363,6 +12419,8 @@ async function runSubsetAnalyzerJobBody(
                 } } : {}),
                 updatedAt: new Date().toISOString(),
               };
+              /* #7007 -- as in the main job. */
+              if (editsLanded && next.voicesWaiting && (await hasCastRows(writeDir))) delete next.voicesWaiting;
               return next;
             }, {
               /* Re-verified inside the book lock (a rename holds it) but BEFORE
@@ -12503,3 +12561,6 @@ async function runSubsetAnalyzerJobBody(
    classifyStatus have been moved to failure-taxonomy.ts (classifyAnalysisFailure
    / tryParseApiError exported). Call sites above now use classifyAnalysisFailure.
    Note: classifyStatus was renamed statusToFailureCode (private) in its new home. */
+
+/* #6919 -- a start whose book is held, before its stream opens. */
+analysisRouter.use(bookInUseHandler());

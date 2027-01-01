@@ -98,8 +98,8 @@ export function computeRunQwenNeeds(input: RunQwenNeedsInput): { keep06: boolean
   for (const e of input.queueEntries) {
     if (e.bookId !== input.bookId || !PENDING_STATUSES.has(e.status)) continue;
     /* Only this POST's own entry is skipped (by id): the target is already evaluated at the request's
-       key. With no entry id, a target chapter's `in_progress` entry stands in for it (the dispatcher
-       flips an entry to `in_progress` at claim, before its POST). Every other entry (a re-queue at
+       key. With no entry id, a target chapter's `in_progress` entry stands in for it (an
+       accepted POST has marked its entry `in_progress` before this runs, #6598). Every other entry (a re-queue at
        another tier, even a claimed one) renders on its own POST and counts at its stamp. */
     if (input.ownQueueEntryId != null) {
       if (e.id === input.ownQueueEntryId) continue;

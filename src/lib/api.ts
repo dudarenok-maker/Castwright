@@ -4,6 +4,7 @@
 
    Toggle with VITE_USE_MOCKS=true (.env.development). */
 
+import { BookInUseError, bookInUseSentence } from './book-read';
 import type {
   BackupSnapshot,
   AppInfo,
@@ -19,6 +20,7 @@ import type {
   BulkRevisionsResponse,
   ChapterAudio,
   GenerationTick,
+  NotAChapterFailure,
   Character,
   Voice,
   CastVoice,
@@ -462,7 +464,8 @@ export interface SeriesRosterResponse {
    confirmed book in the same (author, series). Distinct from getSeriesRoster's
    thin entries — the rebaseline modal needs the same shape getBookState
    returns so it can merge series-mates onto the anchor cast (merge-series-cast.ts).
-   Each character also carries `sourceBookId`/`sourceBookTitle` provenance. */
+   Each character also carries `sourceBookId`/`sourceBookTitle` provenance, and
+   `sourceBookLanguage` when that book sets one. */
 export interface SeriesCastResponse {
   characters: import('./types').Character[];
   /* Titles of the series' books that cannot be read (#6601). An older server does not send it. */
@@ -694,6 +697,8 @@ export interface StreamArgs {
         back to a synthetic per-line average. */
     duration?: string;
   }>;
+  /** Called just before each request leaves, reconnects included. Ignored by the mock. */
+  onRequest?: () => void;
   /** Mock-only: false once `getChapters` returns another book's rows. */
   holdsBook?: () => boolean;
   onTick: (ev: GenerationTick & { type: GenerationTick['type'] }) => void;
@@ -2782,10 +2787,12 @@ async function realGetBookState(
 ): Promise<BookStateResponse | null> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/state`, { signal });
   if (res.status === 404) return null;
-  if (!res.ok)
-    throw new Error(
-      `Book state fetch failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+  if (!res.ok) {
+    const body = await res.text();
+    const inUse = bookInUseSentence(res.status, body);
+    if (inUse) throw new BookInUseError(inUse);
+    throw new Error(`Book state fetch failed (${res.status}): ${body || res.statusText}`);
+  }
   return res.json();
 }
 
@@ -3804,7 +3811,7 @@ async function realAnalyseManuscript(
       'chapters_restructuring',
     ]);
     if (refusal) throw refusal;
-    throw new AnalysisError(msg, ANALYSIS_STREAM_FAILED);
+    throw new AnalysisError(bookInUseSentence(res.status, body) ?? msg, ANALYSIS_STREAM_FAILED);
   }
   if (!res.body) throw new AnalysisError(`Analysis stream failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
 
@@ -6571,7 +6578,8 @@ async function postRestructure(
       if (typeof chapterId === 'number') refusal.chapterId = chapterId;
       throw refusal;
     }
-    throw new Error(detail || `Chapter ${endpoint} failed (${res.status}).`);
+    /* #7044 - the code says whether the refusal can have changed anything. */
+    throw Object.assign(new Error(detail || `Chapter ${endpoint} failed (${res.status}).`), { code });
   }
   return res.json();
 }
@@ -6776,7 +6784,10 @@ async function realRunAnalysisForChapters(
     const body = await res.text().catch(() => '');
     const refusal = analysisRefusalFromBody(res.status, body, ['main_analysis_running', 'chapters_restructuring']);
     if (refusal) throw refusal;
-    throw new AnalysisError(`Subset analysis failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
+    throw new AnalysisError(
+      bookInUseSentence(res.status, body) ?? `Subset analysis failed (${res.status}).`,
+      ANALYSIS_STREAM_FAILED,
+    );
   }
   if (!res.body) throw new AnalysisError(`Subset analysis failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
 
@@ -7006,6 +7017,7 @@ function realStreamGeneration({
   queueEntryId,
   fallbackConfirmed,
   review,
+  onRequest,
   onTick: rawOnTick,
 }: StreamArgs): () => void {
   const onTick = safeOnTick(rawOnTick);
@@ -7019,8 +7031,10 @@ function realStreamGeneration({
      reason to report. Left unset for the "no idle after repeated reconnects"
      exhaustion exit (shape D), which gets its own stable default there. */
   let failureReason: string | undefined;
-  /* #3436 -- set with `failureReason` when the start was refused with the server's 409 `book_busy`. */
-  let failureCode: 'book-busy' | undefined;
+  /* #3436, #6598 -- set when this is not a failure of the chapter: the start was refused with a 409
+     that means "not started" (the book is busy, or the queue is paused), or the last request of a
+     queue entry was lost on the network. */
+  let failureCode: NotAChapterFailure | undefined;
   /* Track whether the controller has aborted so the inner catch can
      distinguish "user clicked stop" (AbortError) from "fetch died mid-stream
      and we want to reconnect". */
@@ -7029,7 +7043,9 @@ function realStreamGeneration({
   });
 
   const openOnce = async (): Promise<{ shouldReconnect: boolean }> => {
+    failureCode = undefined;
     try {
+      onRequest?.();
       const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/generation`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -7049,8 +7065,10 @@ function realStreamGeneration({
            reconnect loop (below) delivers the chapter_failed + idle pair once,
            whichever shape produced it. */
         const busy = bookBusySentence(res.status, detail);
-        failureReason = busy ?? `Generation stream failed (${res.status}): ${detail || res.statusText}`;
-        failureCode = busy != null ? 'book-busy' : undefined;
+        const paused = refusalSentence(res.status, detail, 'queue_paused');
+        failureReason =
+          busy ?? paused ?? `Generation stream failed (${res.status}): ${detail || res.statusText}`;
+        failureCode = busy != null ? 'book-busy' : paused != null ? 'queue-paused' : undefined;
         return { shouldReconnect: false };
       }
 
@@ -7088,6 +7106,9 @@ function realStreamGeneration({
       return { shouldReconnect: !cancelled && !sawIdle && sawAnyTick };
     } catch (e) {
       if ((e as { name?: string })?.name === 'AbortError') return { shouldReconnect: false };
+      /* #6598 -- an HTTP answer never lands here, so this is the network. Only the queue
+         dispatcher can find out what became of the render. */
+      if (queueEntryId) failureCode = 'connection-lost';
       /* Network error / server bounce mid-stream lands here. If we'd already
          seen ticks, reconnect — the queue likely still has work. Otherwise
          the failure is the first POST itself; recorded for the terminal
@@ -7325,10 +7346,15 @@ async function realStreamQaRepair({
    `error` is the sentence to show) while an analysis is live for the book. Returns that
    sentence, or null for any other failure so the caller keeps its status-prefixed reason. */
 function bookBusySentence(status: number, body: string): string | null {
+  return refusalSentence(status, body, 'book_busy');
+}
+
+/* The `error` sentence of a 409 whose body carries `code`, else null. */
+function refusalSentence(status: number, body: string, code: string): string | null {
   if (status !== 409) return null;
   try {
     const parsed = JSON.parse(body) as { error?: unknown; code?: unknown };
-    return parsed.code === 'book_busy' && typeof parsed.error === 'string' ? parsed.error : null;
+    return parsed.code === code && typeof parsed.error === 'string' ? parsed.error : null;
   } catch {
     return null;
   }

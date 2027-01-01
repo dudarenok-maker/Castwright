@@ -16,8 +16,9 @@
 
 import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { BOOKS_ROOT, bookBackupsDir, stateJsonPath } from './paths.js';
+import { basename, dirname, join } from 'node:path';
+import { BOOKS_ROOT, bookBackupsDir, makeBookId, stateJsonPath } from './paths.js';
+import { noteAfterSwap } from './voices-waiting.js';
 import { readEditsForHintsCheck } from './hints-proof-io.js';
 import { swapLeavesStaleEvidence } from './stale-evidence.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
@@ -232,8 +233,19 @@ async function enumerateBooks(): Promise<Array<{ bookId: string; bookDir: string
         else if (typeof parsed.bookId === 'string' && parsed.bookId) {
           out.push({ bookId: parsed.bookId, bookDir });
         }
-      } catch {
-        /* corrupt state.json — the in-place .bak chain guards it; skip here */
+      } catch (err) {
+        /* corrupt state.json — the in-place .bak chain guards it; skip here. Any
+           other failure (another program holds the file) is said, by folder id:
+           the raw error names the path. A thrown folder is not asked again, so
+           this is one line per book and round. */
+        if (!(err instanceof SyntaxError)) {
+          const id = makeBookId(
+            basename(dirname(dirname(bookDir))),
+            basename(dirname(bookDir)),
+            basename(bookDir),
+          );
+          console.warn(`[backup] skipped ${id}: its state.json could not be read.`);
+        }
       }
     }
     pending = missed;
@@ -380,6 +392,13 @@ export async function restoreBackup(handle: BookHandle, file: string): Promise<v
           /* Never the snapshot's own marker: only the rule above decides
              (undefined is not serialised). */
           sentencesPredateChapters: stale ? true : undefined,
+          /* #7007 -- a restore swaps state.json only, so the cast files on disk and the
+             book's own note decide, not the snapshot's (unless the current state cannot be
+             read). */
+          voicesWaiting: await noteAfterSwap(
+            bookDir,
+            ((current ?? parsed) as BookStateJson).voicesWaiting === true,
+          ),
           language: parsed.language ?? null,
           /* Plan 289 Invariant 4 — a restore is a wipe-class event: the snapshot's
              own epoch must not come back, or a save based on a read taken under

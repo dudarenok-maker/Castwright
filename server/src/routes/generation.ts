@@ -31,11 +31,14 @@ import {
 } from '../workspace/paths.js';
 import { readQueueFile, writeQueueFile } from '../workspace/queue-migrate.js';
 import { serializeQueueMutation } from '../workspace/queue-mutex.js';
+import { setQueueEntryRenderingReader } from '../workspace/rendering-queue-entry-gate.js';
 import {
   completeEntry,
   markAwaitingConfirm,
+  markInProgress,
   resetEntryToQueued,
   setPaused,
+  type QueueFile,
 } from '../workspace/queue-io.js';
 import { computeQwenKokoroFallbackSet, type QwenFallbackChar } from '../tts/qwen-fallback-set.js';
 import { preventSleep, allowSleep } from '../system/prevent-sleep.js';
@@ -45,6 +48,7 @@ import {
   isLockAcquisitionTimeout,
   withStateJsonLock,
 } from '../workspace/file-lock.js';
+import { BookStateUnreadableError } from '../workspace/book-state-unreadable.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { busySentence } from './book-state.js';
 import { runBookJob } from '../workspace/book-jobs.js';
@@ -1065,6 +1069,25 @@ async function markQueueEntryAwaitingConfirmOnDisk(
   });
 }
 
+/* #6598 — queue entries whose request passed the pause check and has not registered its job yet. */
+const startingQueueEntries = new Map<Response, string>();
+
+/* #6598 — true while a job renders this queue entry, or is about to. An aborted job is not rendering. */
+function isQueueEntryRendering(entryId: string): boolean {
+  for (const id of startingQueueEntries.values()) if (id === entryId) return true;
+  for (const job of inFlightByChapter.values()) {
+    if (job.queueEntryId === entryId && !job.controller.signal.aborted) return true;
+  }
+  return false;
+}
+setQueueEntryRenderingReader(isQueueEntryRendering);
+
+/* #6598 — a refused render has no job, so nothing else puts its `in_progress` entry back if the page's
+   `/complete` never arrives. An entry another job renders is left alone. */
+function requeueRefusedEntry(file: QueueFile, entryId: string): QueueFile {
+  return isQueueEntryRendering(entryId) ? file : resetEntryToQueued(file, entryId);
+}
+
 /* #4075 — monotonic count of registrations, so the gate's quiet-poll rule can
    see a render chapter that registered and released between two polls. */
 let jobEpoch = 0;
@@ -1298,6 +1321,44 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   }
   const review: ReviewRequest | null = parsedReview ?? null;
 
+  /* #6598 — a paused queue starts no render, whichever tab asks. Only the queue dispatcher sends a
+     `queueEntryId`. Read inside the serializer so a pause still being written counts. Before the SSE
+     headers, and before anything that could abort a running job. The same span settles the entry:
+     back to `queued` when refused, `in_progress` when not (`/start` marks no entry that is not
+     rendering). */
+  const entryIdToCheck = body.queueEntryId;
+  if (typeof entryIdToCheck === 'string') {
+    let paused: boolean | null = null;
+    try {
+      await serializeQueueMutation(async () => {
+        const before = await readQueueFile(queueJsonPath());
+        paused = before.paused;
+        if (!paused && !res.destroyed) {
+          startingQueueEntries.set(res, entryIdToCheck);
+          res.once('close', () => startingQueueEntries.delete(res));
+        }
+        const after = paused
+          ? requeueRefusedEntry(before, entryIdToCheck)
+          : markInProgress(before, entryIdToCheck);
+        if (after !== before) await writeQueueFile(queueJsonPath(), after);
+      });
+    } catch (e) {
+      console.warn(
+        paused === null
+          ? '[generation] queue file unreadable, rendering without the pause check:'
+          : `[generation] failed to update queue entry ${entryIdToCheck} at the pause check:`,
+        (e as Error).message,
+      );
+    }
+    if (paused) {
+      return res.status(409).json({
+        error:
+          'The queue is paused, so this chapter was not started. Resume the queue to render it.',
+        code: 'queue_paused',
+      });
+    }
+  }
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -1327,6 +1388,17 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      and stamped on every broadcast tick + the resume_from ack. */
   const queueEntryId = typeof body.queueEntryId === 'string' ? body.queueEntryId : null;
   const fallbackConfirmed = body.fallbackConfirmed === true;
+  /* #6919 -- the frame of a run that could not go on. It names the chapter a one-chapter request
+     is for, and says so when the reason is that the book's file is held. */
+  const couldNotStart = (e: unknown) => ({
+    type: 'chapter_failed' as const,
+    ...(requestedIds?.length === 1 ? { chapterId: requestedIds[0] } : {}),
+    errorReason: isLockAcquisitionTimeout(e)
+      ? LOCK_CONTENTION_REQUEST_ERROR
+      : e instanceof BookStateUnreadableError
+        ? e.message
+        : 'Could not start the render.',
+  });
 
   let provider;
   try {
@@ -1940,6 +2012,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      run's own job. The run-start reconcile (just before the chapter loop) reuses this value. */
   const anotherGenerationActiveAtStart = isAnyGenerationActive();
   registerJob(key, job);
+  startingQueueEntries.delete(res);
   /* #3711 — from here on the job can own children, so the wait for them lives in the
      `finally` that closes this `try` (an early return above has no job to drain). */
   try {
@@ -3297,10 +3370,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
        a terminal frame. Give them the curated failure frame (never the raw message) and
        `idle`, then rethrow so the caller still logs it. */
     deregisterJob(key, job);
-    broadcast(job, {
-      type: 'chapter_failed',
-      errorReason: isLockAcquisitionTimeout(e) ? LOCK_CONTENTION_REQUEST_ERROR : 'Could not start the render.',
-    });
+    broadcast(job, couldNotStart(e));
     endAllSubscribers(job, { type: 'idle' });
     throw e;
   } finally {
@@ -3314,10 +3384,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     }, { refuseIfLive: 'analysis' });
   } catch (e) {
     console.error('[generation] job registration failed', e);
-    send({
-      type: 'chapter_failed',
-      errorReason: isLockAcquisitionTimeout(e) ? LOCK_CONTENTION_REQUEST_ERROR : 'Could not start the render.',
-    });
+    send(couldNotStart(e));
     send({ type: 'idle' });
     return res.end();
   }
@@ -3331,6 +3398,19 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      flushed yet (the job's first statement does), so this is a plain JSON 409 -- the
      `Content-Type` pre-set to SSE for the pre-registration frames is dropped first. */
   if ('busy' in registered) {
+    startingQueueEntries.delete(res);
+    if (queueEntryId != null) {
+      await serializeQueueMutation(async () => {
+        const before = await readQueueFile(queueJsonPath());
+        const after = requeueRefusedEntry(before, queueEntryId);
+        if (after !== before) await writeQueueFile(queueJsonPath(), after);
+      }).catch((e: unknown) => {
+        console.warn(
+          `[generation] failed to requeue queue entry ${queueEntryId} after book_busy:`,
+          (e as Error).message,
+        );
+      });
+    }
     res.removeHeader('Content-Type');
     return res
       .status(409)
@@ -3344,10 +3424,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
        the raw message, and only if the stream is not already ended. */
     console.error('[generation] render job failed', e);
     if (!res.writableEnded) {
-      send({
-        type: 'chapter_failed',
-        errorReason: isLockAcquisitionTimeout(e) ? LOCK_CONTENTION_REQUEST_ERROR : 'Could not start the render.',
-      });
+      send(couldNotStart(e));
       send({ type: 'idle' });
       res.end();
     }

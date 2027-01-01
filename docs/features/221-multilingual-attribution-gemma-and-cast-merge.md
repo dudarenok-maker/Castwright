@@ -241,36 +241,84 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > unlinked survivor takes the other's link and voice as one set (`takeSeriesVoice`), never a
 > declined one.
 > After a stopped run or a failed chapter the unlinked survivor is already on disk, so the finishing
-> run gives it the set only when a run added it, it holds no voice of its own (`voiceId`,
-> `voiceUuid`, `ttsEngine`, `voiceStyle`, a voice slot or a locked voice; `voiceState: 'tuned'`
-> alone is not one, every profile save writes it), no "Don't reuse" and no "not the same person"
-> mark for that entry, and the other row is untouched or still holds the same link and voice. Other
-> edits on the survivor do not stop it, and they stay. If the other entry's voice was changed in
+> run gives it the set only when a run added it, it holds no picked voice (`voiceId`, `voiceUuid`, a
+> voice slot), no "Don't reuse" and no "not the same person" mark for that entry, and the other row
+> is untouched or still holds the same link and voice (`giveSeriesVoice`). Other edits on the
+> survivor do not stop it, and they stay: an engine, a lock or a persona the user set is kept beside
+> the voice it takes (#6889). That holds only when the linked entry has the same name: next to a
+> linked entry under another name ("Pell" and "Pell Arden" may be two people) an engine, a lock or a
+> persona keeps the voice away, as before. If the other entry's voice was changed in
 > between, the survivor has no voice only until the next one or two analyses, which put all lines
 > on the changed row.
-> Known limits, all after a stopped run or a failed chapter:
-> - The linked row was found first and the user edits the other one: the run-start clean-up keeps the
->   edited row (every profile save writes `voiceState: 'tuned'`) and drops the linked one, so a
->   later analysis ends with no link and no voice.
-> - The user corrects the gender on the second row: the finishing run merges on the analyzer's
->   genders, so the first row keeps the lines and the corrected one stays with none. Setting the
->   gender on the row with the lines and analysing again merges them.
-> - An engine choice, a locked voice or a persona on the unlinked row counts as a voice of its own:
->   it takes nothing, and the linked row is dropped.
+> **Edits after a stopped run or a failed chapter, as of #6889:**
+> - The run-start clean-up can keep the edited row and drop the linked one (every profile save writes
+>   `voiceState: 'tuned'`). The row that stays then takes the dropped row's link and voice, by the
+>   same `giveSeriesVoice` rule. A refusal on any unlinked row of the group stops it.
+> - A gender the user corrected on either row goes to the row that has the lines, and to the other
+>   one if that stays on disk, so the next clean-up can join the two. Two different corrections leave
+>   both rows as they are. Only when the name has exactly two entries (owner decision, 2027-01-01):
+>   every row of that name on disk counts, also one this analysis did not find, and so does an
+>   analyzer row of that name that is not on disk. With three or more, two of them may be a man and a
+>   woman, and the correction does not say who is who, so no other row takes it. Known limit: after
+>   an interrupted run the corrected gender can then stay on a row without lines, as before #6889.
+>   No other row takes the gender either when the clean-up would then join the two and lose a voice
+>   (picked, old format or from the series), an engine or a persona that only the dropped row holds,
+>   or when the rows are linked to different earlier entries (`joinLosesVoice`): they stay as they
+>   are. A voice on only one row does not stop the join when the clean-up would keep that row. It
+>   does when the clean-up would keep the other one, for example when the user edited both and the
+>   voice is on the one without lines. Only between rows of one name (`normaliseNameKey`): a short and a full name
+>   that an analysis joined may be two people, and no clean-up joins those rows. Corrected means: the gender on disk is not the one the app last wrote,
+>   which the row's ledger entry records (`LedgerEntry.gender`, `genderCorrected`). What the analyzer
+>   says now does not count, because it can change by itself. A row without that record (no run added
+>   it, or an older version did) is not corrected.
 > A `neutral` and a known-gender row linked to different earlier entries were merged silently by the
 > run-start heal at the second analysis before #6853, dropping one voice. They now stay two entries,
 > both voices kept, with one merge suggestion until the user answers (owner decision, 2026-12-31).
-> This includes a link to an id that an earlier book has since merged away. It holds for a pair the
-> dedup raises the question for; the heal itself does not read links, so a pair already on disk
-> without a suggestion is still merged by it.
-> Known limit: while that question is open, an analysis that finds both again under new ids adds two
-> more entries with questions (2, 4, 6 entries with 1, 6, 15 questions). Merging the pair stops it.
-> Dismissing the question does not.
+> This includes a link to an id that an earlier book has since merged away. The heal reads the links
+> too (#6889): rows linked to different earlier entries stay apart, and the heal adds the suggestion
+> when none is open and the pair is not answered. If the suggestions cannot be read, nothing is
+> merged and nothing is written to them. The question points at the row with a designed voice, then at
+> one with a link or a `voiceId`, then at the better voice, then at the one with more lines.
+> Known limit: while that question is open, an analysis that finds both again under new ids adds one
+> more entry, for the `neutral` one, with questions against both. Later analyses add no more (2, 3, 3
+> entries with 1, 3, 3 questions; before #6893 it was 2, 4, 6 entries with 1, 6, 15 questions).
+> **A known gender picks the entry, as of #6893:** when a new analysis finds a character under a new id
+> and several entries on disk have that name, a `male` or `female` one takes the only entry of its
+> gender, with its id, voice and audio, and no question. The rule and its exceptions are in
+> [plan 291](archive/291-reanalysis-single-matcher.md), *Global Constraints*. Known limits:
+> - Two entries of that gender stay a question, also when an earlier analysis added the second one for
+>   the same person. Once the user merged the extra entries, a full analysis adds no more; dismissing
+>   the questions does not stop it.
+> - A chapter analysed again on its own can still add entries, also after such a merge: when the
+>   analyzer gives new ids there while other chapters keep the earlier ids, those chapters' rows
+>   already have the entries. With a man and a woman: 4, then 6 entries with 4, then 12 questions
+>   (before #6893: 6, then 8 entries with 12, then 24 questions).
+> - Two characters of that gender found in one analysis both stay a question. When exactly one entry
+>   has the open question, they go to that entry.
+> - The open-question entry ignores gender, so a woman's lines can land on a man's question entry.
+>   The rule is older than #6893, but now that fewer entries have a question, it also does this in
+>   some books where the two stayed apart before. Overall a man and a woman share an entry less often.
+> - A gender the analyzer got wrong can pick the other person's entry.
+> - Another man of that name takes the old man's entry and voice when the old man is not found in that
+>   analysis (the same for two women). A single entry of the name already worked this way.
+> - A `neutral` and a `male` or `female` find of one person beside a man and a woman on disk: the known
+>   one takes its entry, the `neutral` one becomes an entry of its own with a question. Before #6893
+>   the two became one new entry when the other person was not found in that analysis, and two new
+>   entries when she was.
 > The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
 > holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
-> A `neutral` and a known-gender row are still merged there, and the survivor keeps the gender it
-> holds, so it can stay `neutral`: changing it raises `Gender` drift on rendered chapters, and
-> what to do about that is not decided.
+> A `neutral` and a known-gender row are still merged there.
+> **A known gender over `neutral` on a row that is already on disk (#6889):** the heal, a merge the
+> user makes or accepts (`performCastMerge`) and a run-added row take it only while there is no audio
+> of any of the merged rows (`takesKnownGender`), because the change would raise `Gender` drift on
+> the rendered chapters. Audio means any take in the book's `audio/` folder that names the character,
+> kept earlier takes included; what cannot be read counts as audio (`readCharacterAudio`). A gender
+> corrected between two runs follows the same rule. Never the narrator, and never from or to
+> `unknown-male` / `unknown-female`, which also hold people whose gender is not known.
+> Known limits: a merge the user makes replaces a `neutral` the user chose too. The heal keeps one
+> only when the row's ledger entry shows that the user set it. After a correction to `neutral` on
+> the second row, the next analysis can write the analyzer's gender on the row with the lines once
+> more; the heal after it joins the two as `neutral`.
 >
 > **Shipped fix** (subagent-driven TDD, 12 tasks, 3× adversarially reviewed spec +
 > opus whole-branch review): a finalization `dedupeRosterByName` pass — **Tier-1**

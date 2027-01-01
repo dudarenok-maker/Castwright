@@ -284,3 +284,15 @@ describe('samples router — load waits on the state lock (#3625)', () => {
     expect(existsSync(statePath)).toBe(true);
   });
 });
+
+/* #7007 -- a sample comes with its cast, so nothing waits in it. */
+describe('a loaded sample and the voices-waiting note (#7007)', () => {
+  it('has no note and no waiting file', async () => {
+    const res = await request(app).post(`/api/samples/${SLUG}/load`);
+    expect(res.status).toBe(200);
+    const dir = join(workspaceRoot, 'books', 'Castwright', 'Standalones', 'The Coalfall Commission');
+    const state = JSON.parse(readFileSync(join(dir, '.audiobook', 'state.json'), 'utf8'));
+    expect(state).not.toHaveProperty('voicesWaiting');
+    expect(existsSync(join(dir, '.audiobook', 'cast-reuse-carryover.json'))).toBe(false);
+  });
+});

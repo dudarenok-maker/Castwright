@@ -17,6 +17,8 @@ export interface FreshRow {
   id: string;
   name: string;
   aliases?: string[];
+  /** #6893 - as the analyzer gave it. */
+  gender?: string;
 }
 export type PriorRow = { id: string } & Record<string, unknown>;
 /** A same-book "not the same person" record. `a` < `b`. */
@@ -66,11 +68,15 @@ export interface MatchInput {
   reservedIds: ReadonlySet<string>;
   runToken: string;
   currentBookId?: string;
+  /** #6893, `extendPlan` only - the cast ids that other rows of this run already have. */
+  landed?: ReadonlySet<string>;
 }
 /** Rule-11 ledger. `fp` = fingerprint of the job's LAST write of the row; disk ≠ fp before a write → `added-once` (sticky). */
 /* `by: 'subset'` (R35b, #4031): a run-owned entry a subset job wrote. Absent = a main run's.
    It is not part of any fingerprint (those hash rows, not entries). */
-export type LedgerEntry = { state: 'run-owned'; fp: string; by?: 'subset' } | { state: 'added-once' };
+/* `gender` (#6889): the gender the app last wrote on the row, kept through `added-once`, so another
+   one on disk is the user's. An entry without it (an older cache) tells nothing. */
+export type LedgerEntry = ({ state: 'run-owned'; fp: string; by?: 'subset' } | { state: 'added-once' }) & { gender?: string };
 export type RunAddedLedger = Record<string, LedgerEntry>;
 export type PlannedRowInfo =
   | { kind: 'join'; priorId: string }

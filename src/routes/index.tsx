@@ -846,6 +846,7 @@ function useBookNotFound(bookId: string, enabled: boolean): boolean {
    404s a "Not set up" or unreadable row, which has no state to open. */
 function BookNotLoaded({ notFound = false, listed = false }: { notFound?: boolean; listed?: boolean }) {
   const navigate = useNavigate();
+  const inUse = useOutletContext<LayoutContext | undefined>()?.bookInUse;
   if (notFound) {
     return (
       <div role="alert" className="p-10 text-center text-sm text-ink/70 space-y-3">
@@ -864,6 +865,8 @@ function BookNotLoaded({ notFound = false, listed = false }: { notFound?: boolea
       </div>
     );
   }
+  /* #6919 -- Layout shows why, above. */
+  if (inUse) return null;
   return (
     <div role="status" className="p-10 text-center text-sm text-ink/60">
       Loading this book…
