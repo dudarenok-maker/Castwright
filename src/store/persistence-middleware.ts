@@ -544,6 +544,21 @@ export const noteDroppedMerge = (
   bookId: string,
   answer: 'unanswered' | 'mayHaveMerged' | 'notMerged',
 ) => ({ type: DROPPED_MERGE, payload: { bookId, answer } });
+/* #7044 — a chapter change of the book failed on this page. The server may still finish it (its
+   next start, an export, another change), and then the page's chapter numbers are old. While
+   marked, every manuscript send carries the tokens the page read, the first one included. Ends
+   only with a read that replaces the sentences on screen, stamped after the failure: Layout's
+   full read does it through `learnSliceRevisions`, other re-reads say `noteSentencesReread`.
+   Not reducer actions. */
+const FAILED_CHANGE = 'persistence/failedChapterChange';
+export const noteFailedChapterChange = (bookId: string) => ({ type: FAILED_CHANGE, payload: bookId });
+const HAS_FAILED_CHANGE = 'persistence/hasFailedChapterChange';
+export const hasFailedChapterChange = (bookId: string) => ({ type: HAS_FAILED_CHANGE, payload: bookId });
+const SENTENCES_REREAD = 'persistence/sentencesReread';
+export const noteSentencesReread = (bookId: string, readSeq: number) => ({
+  type: SENTENCES_REREAD,
+  payload: { bookId, readSeq },
+});
 const LEARNED_SLICES: StateSlice[] = ['state', 'cast', 'manuscript', 'changeLog'];
 
 /* #4013 — the `state` fields drawn on a designed cover. */
@@ -599,6 +614,16 @@ export const persistenceMiddleware: Middleware = (store) => {
   const dropped = new Map<string, { open: number; since: number }>();
   const mayPredateMerge = (bookId: string, slice: StateSlice) =>
     dropped.has(bookId) && (slice === 'cast' || slice === 'manuscript');
+  /* #7044 — per book, the `clock` reading of the latest failed chapter change. */
+  const failedChange = new Map<string, number>();
+  const endFailedChange = (bookId: string, readSeq: number) => {
+    const since = failedChange.get(bookId);
+    if (since === undefined || readSeq <= since) return;
+    failedChange.delete(bookId);
+    /* A save queued before this read was built from the sentences it replaces. */
+    const key = flushKey(bookId, 'manuscript');
+    for (const e of outbox.get(key)?.values() ?? []) e.base ??= { ...known.get(key) };
+  };
 
   /* The token fields a unit's value carries: its own name on `state`, the
      build's defined fields on a whole-slice unit. An undefined value is not
@@ -772,7 +797,8 @@ export const persistenceMiddleware: Middleware = (store) => {
         ok = false;
         break;
       }
-      const doubted = mayPredateMerge(bookId, slice);
+      const doubted =
+        mayPredateMerge(bookId, slice) || (slice === 'manuscript' && failedChange.has(bookId));
       const sent = new Map(Array.from(box, ([u, e]) => [u, { value: e.value, based: doubted || !!e.base, handler: e.handler }]));
       const knownAtSend = { ...known.get(key) };
       const base: SliceRevision = Object.assign(
@@ -849,8 +875,9 @@ export const persistenceMiddleware: Middleware = (store) => {
           const hit = based.filter(
             (u) => Array.isArray(named) && fieldsOf(u, sent.get(u)!.value).some((f) => named.includes(f)),
           );
-          /* No unit carried a base (the server cannot send this): the refusal is
-             final for the whole send, or the same send would repeat forever. */
+          /* No unit carried a base: the server can refuse that too, when it first
+             had to finish a stopped chapter change (#7044). The refusal is final
+             for the whole send, or the same send would repeat forever. */
           const dropped = (hit.length > 0 ? hit : based.length > 0 ? based : Array.from(sent.keys())).filter(holds);
           if (dropped.length > 0) {
             const handler = dropped.map((u) => box.get(u)!.handler).find(Boolean);
@@ -1034,6 +1061,19 @@ export const persistenceMiddleware: Middleware = (store) => {
 
     if (type === BEGIN_FULL_READ) return ++clock;
 
+    if (type === FAILED_CHANGE) {
+      failedChange.set(a.payload as string, ++clock);
+      return result;
+    }
+
+    if (type === HAS_FAILED_CHANGE) return failedChange.has(a.payload as string);
+
+    if (type === SENTENCES_REREAD) {
+      const { bookId: readBook, readSeq } = a.payload as { bookId: string; readSeq: number };
+      endFailedChange(readBook, readSeq);
+      return result;
+    }
+
     if (type === KNOWN_REVISION) {
       const { bookId: readBook, slice } = a.payload as { bookId: string; slice: StateSlice };
       return { ...known.get(flushKey(readBook, slice)) };
@@ -1067,7 +1107,10 @@ export const persistenceMiddleware: Middleware = (store) => {
       };
       /* C4 — every field the read covers, except one a PUT landed on since the
          read was stamped. */
+      if (!only) endFailedChange(readBook, readSeq);
       for (const slice of only ?? LEARNED_SLICES) {
+        /* #7044 — a token-only read must not hand a marked book's save a newer base. */
+        if (slice === 'manuscript' && failedChange.has(readBook)) continue;
         const key = flushKey(readBook, slice);
         /* #6866 — a save queued before this read was built from the rows it replaces. */
         if (!only && mayPredateMerge(readBook, slice)) {

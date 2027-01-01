@@ -47,6 +47,7 @@ import {
   flushBookPersistence,
   releaseMergeSaves,
   noteDroppedMerge,
+  noteSentencesReread,
   learnSliceRevisions,
   learnMergeRevisions,
   type BookFlushOutcome,
@@ -161,6 +162,7 @@ export function rehydrateCastAfterAnalysis(bookId: string): GateThunk<Promise<vo
               mergedAwayKeys: res.manuscriptEdits?.mergedAwayKeys,
             }),
           );
+          dispatch(noteSentencesReread(bookId, readSeq));
         }
         if (epoch !== undefined) dispatch(castActions.clearAnalysisEra({ bookId, epoch }));
         return;

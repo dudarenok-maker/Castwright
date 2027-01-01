@@ -14,6 +14,7 @@ import {
   dropRetainedSaves,
   beginFullRead,
   learnSliceRevisions,
+  noteFailedChapterChange,
   landedFieldsSince,
   castWrittenSince,
   savedTitleOf,
@@ -3356,5 +3357,155 @@ describe('a save the server cannot take yet is kept and explained (#7044)', () =
     expect(toasts(store)).toEqual([]);
     expect(flush(store)).toBeNull();
     restore();
+  });
+});
+
+/* #7044 — after a chapter change failed on this page, every sentence send carries the
+   tokens the page read, the first one included, until the sentences are read again. */
+describe('a failed chapter change bases every sentence save (#7044)', () => {
+  const tok = (rev: string) => ({ sentences: rev, mergedAwayKeys: `${rev}-m` });
+  const stale = () =>
+    Object.assign(new Error('Book state PUT failed (409): stale'), {
+      code: 'stale_revision',
+      fields: ['sentences'],
+    });
+
+  function setup() {
+    const store = configureStore({
+      reducer: {
+        manuscript: manuscriptSlice.reducer,
+        ui: uiSlice.reducer,
+        notifications: notificationsSlice.reducer,
+        cast: (s: unknown = { characters: [] }) => s,
+        changeLog: (s: unknown = { events: [] }) => s,
+        bookMeta: bookMetaSlice.reducer,
+      } as never,
+      preloadedState: {
+        ui: { stage: { kind: 'ready', bookId: 'b1', view: 'cast', currentChapterId: 3, openProfileId: null } },
+        manuscript: {
+          ...manuscriptSlice.getInitialState(),
+          sentences: [{ id: 1, chapterId: 3, text: 'Hello.', characterId: 'narrator' }],
+        },
+        bookMeta: { draft: null, saved: { b1: { title: 'The Northern Star' } }, prosodyEnabled: {} },
+      } as never,
+      middleware: (gDM) => gDM().concat(persistenceMiddleware),
+    });
+    return store;
+  }
+  type S = ReturnType<typeof setup>;
+  const edit = (store: S, text = 'Hello there.') =>
+    store.dispatch(manuscriptActions.setSentenceText({ chapterId: 3, sentenceId: 1, text }));
+  const stamp = (store: S) => store.dispatch(beginFullRead('b1')) as unknown as number;
+  const read = (store: S, rev: string, readSeq = stamp(store), only?: 'manuscript'[]) =>
+    store.dispatch(learnSliceRevisions('b1', { manuscript: tok(rev) }, readSeq, only));
+  const fail = (store: S) => store.dispatch(noteFailedChapterChange('b1'));
+  const base = (call: number) => putBookState.mock.calls[call][1].baseRevision;
+
+  it('the first send carries the tokens the page had', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    fail(store);
+    edit(store);
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+  });
+
+  it('a save already queued carries them too', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    edit(store);
+    fail(store);
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+  });
+
+  it('so does a newer edit that replaces a kept save', async () => {
+    const store = setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    read(store, 'rev1');
+    fail(store);
+    rejectCapped(new Error('Book state PUT failed (503): down'));
+    edit(store);
+    await advance(500 + 7000);
+    putBookState.mockReset().mockResolvedValue(undefined);
+    edit(store, 'Newer.');
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+    err.mockRestore();
+  });
+
+  it('stale_revision: one toast, the book is marked to be read again, nothing stays queued', async () => {
+    const store = setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    read(store, 'rev1');
+    fail(store);
+    putBookState.mockRejectedValueOnce(stale());
+    edit(store);
+    await advance(500 + 7000);
+    const state = store.getState() as {
+      notifications: { toasts: unknown[] };
+      bookMeta: { needsFullRead?: Record<string, number> };
+    };
+    expect(putBookState).toHaveBeenCalledTimes(1);
+    expect(state.notifications.toasts).toHaveLength(1);
+    expect(state.bookMeta.needsFullRead?.b1).toBeGreaterThan(0);
+    expect(store.dispatch(flushBookPersistence('b1') as never)).toBeNull();
+    err.mockRestore();
+  });
+
+  it('after a full read the next first send carries no base', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    fail(store);
+    read(store, 'rev2');
+    edit(store);
+    await advance(500);
+    expect(putBookState).toHaveBeenCalledTimes(1);
+    expect(base(0)).toBeUndefined();
+  });
+
+  it('a save queued before that full read keeps the old base', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    fail(store);
+    edit(store);
+    read(store, 'rev2');
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+  });
+
+  it('a token-only read changes neither the mark nor the base', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    fail(store);
+    edit(store);
+    read(store, 'rev2', stamp(store), ['manuscript']);
+    putBookState.mockResolvedValue({ revision: tok('saved') });
+    await advance(500);
+    edit(store, 'Again.');
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+    /* The mark stands: the next save is based on what the first one wrote. */
+    expect(base(1)).toEqual(tok('saved'));
+  });
+
+  it('a full read issued before the failure does not end the mark', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    const early = stamp(store);
+    fail(store);
+    read(store, 'rev1', early);
+    edit(store);
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+  });
+
+  it("another book's failed change leaves this book's save as it was", async () => {
+    const store = setup();
+    read(store, 'rev1');
+    store.dispatch(noteFailedChapterChange('b2'));
+    edit(store);
+    await advance(500);
+    expect(Object.keys(putBookState.mock.calls[0][1]).sort()).toEqual(['patch', 'slice']);
   });
 });

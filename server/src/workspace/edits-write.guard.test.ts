@@ -12,9 +12,9 @@
    a variable built from one of those in the same file. Keyed on file and count,
    in both directions.
 
-   BLIND SPOTS: a path handed in as a parameter or read from a list is invisible
-   (the bundle import's rename loop, which replaces the book), as are writers
-   behind another function name. */
+   BLIND SPOTS: a path handed to a helper or taken from a list is invisible (the
+   bundle import's rename loop, which replaces the book), as are a variable
+   assigned after its declaration and writers behind another function name. */
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -41,6 +41,7 @@ const WRITERS: Record<string, number> = {
   copyFile: 1,
   copyFileSync: 1,
   cp: 1,
+  createWriteStream: 0,
 };
 
 const NAMES_THE_FILE = /manuscriptEditsJsonPath\(|manuscript-edits\.json|\bPORTABLE_EDITS_FILE\b/;
@@ -117,8 +118,15 @@ function scanEditsWrites(content: string): number[] {
 
   const lines: number[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const at = WRITERS[node.expression.text];
+    if (ts.isCallExpression(node)) {
+      /* `writeFile(…)` and `fsp.writeFile(…)` alike. */
+      const callee = ts.isPropertyAccessExpression(node.expression)
+        ? node.expression.name
+        : node.expression;
+      const at =
+        ts.isIdentifier(callee) && Object.hasOwn(WRITERS, callee.text)
+          ? WRITERS[callee.text]
+          : undefined;
       const target = at === undefined ? undefined : node.arguments[at];
       if (target && refers(target)) {
         lines.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1);
@@ -161,5 +169,16 @@ describe('every write of manuscript-edits.json is listed (#7044)', () => {
       async function ok() { const e = await readJson(manuscriptEditsJsonPath(d)); await writeFile(other, e); }
     `;
     expect(scanEditsWrites(src)).toEqual([2, 3, 4]);
+  });
+
+  it('self-test: finds property-access calls and write streams', () => {
+    const src = `
+      async function a() { await fsp.writeFile(manuscriptEditsJsonPath(d), x); }
+      async function b() { await fs.promises.rename(tmp, manuscriptEditsJsonPath(d)); }
+      function c() { createWriteStream(manuscriptEditsJsonPath(d)); }
+      function e() { fs.createWriteStream(join(d, 'manuscript-edits.json')); }
+      async function ok() { await fsp.readFile(manuscriptEditsJsonPath(d)); }
+    `;
+    expect(scanEditsWrites(src)).toEqual([2, 3, 4, 5]);
   });
 });

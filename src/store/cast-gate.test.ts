@@ -20,7 +20,12 @@ import {
   rehydrateCastAfterAnalysis,
   handleCastIdentityBusy,
 } from './cast-gate';
-import { persistenceMiddleware } from './persistence-middleware';
+import {
+  persistenceMiddleware,
+  beginFullRead,
+  learnSliceRevisions,
+  noteFailedChapterChange,
+} from './persistence-middleware';
 import { castSlice, castActions } from './cast-slice';
 import { bookBusySlice } from './book-busy-slice';
 import { analysisSlice, analysisActions, type AnalysisStreamSnapshot } from './analysis-slice';
@@ -466,6 +471,26 @@ describe('the release is state-driven (B2)', () => {
     const m = store.getState().manuscript;
     expect(m.bookId).toBe('B');
     expect(m.sentences).toEqual([]);
+  });
+
+  /* #7044 — this re-read replaces the sentences on screen, so it ends the mark a
+     failed chapter change left; kept, the next save would be refused as out of date. */
+  it('#7044 — after the re-read a sentence save carries no base from a failed chapter change', async () => {
+    disk.seed('A', { state: {}, cast: { characters: [char('wren')] } });
+    const store = makeStore();
+    open(store, 'A', [char('wren')]);
+    const readSeq = store.dispatch(beginFullRead('A') as never) as unknown as number;
+    store.dispatch(learnSliceRevisions('A', { manuscript: { sentences: 'rev1' } }, readSeq));
+    store.dispatch(noteFailedChapterChange('A'));
+    api.getBookState.mockImplementationOnce(async () => manuscriptRead('A', 'persisted by the run') as never);
+    store.dispatch(castActions.latchAnalysisEra({ bookId: 'A' }));
+    busy = { A: [] };
+    await vi.advanceTimersByTimeAsync(5_000);
+    api.putBookState.mockReset().mockResolvedValue(undefined);
+    store.dispatch(manuscriptActions.setSentenceText({ chapterId: 1, sentenceId: 1, text: 'after' }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(api.putBookState).toHaveBeenCalledTimes(1);
+    expect(api.putBookState.mock.calls[0][1].baseRevision).toBeUndefined();
   });
 
   it('G4 — while busy still lists analysis the manuscript is not re-read and the era stands', async () => {
