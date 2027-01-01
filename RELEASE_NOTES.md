@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Voice files are now read as data only.** A Qwen voice file that asks to run code when it is opened is refused. Your own voices work as before. (#428)
 - **A book restored from a backup made by an older version no longer stops you deleting a voice from My voices.** Castwright said that book's cast was missing, although nothing was wrong with it. And when Castwright can tell that a book was analysed but cannot find its cast, it deletes nothing and tells you the way out. (#7027)
 - **Kindle books (.mobi, .azw3) are now treated like other books.** One whose book details were lost disappeared from the library with its files still on your disk, and deleting a half-deleted one could report success and leave them there. A Kindle book is no longer shown as having lost its manuscript. Replacing a manuscript with an .azw3 file now keeps it as .azw3, so a later re-parse reads it correctly. (#7030)
 - **A voice you design is now shared only with books of the series in the same language.** A voice speaks one language, so an English design could end up reading the same character in a Russian book. Each language now has its own voice for a character. If two languages share one today, designing the character again in one of them leaves the other as it is. A character that got a voice in the wrong language needs a new design in that book. (#7011)
