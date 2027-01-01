@@ -15,6 +15,8 @@
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { scriptReviewLedgerJsonPath } from './paths.js';
 import { withKeyLock } from './file-lock.js';
+import { onRecheck } from './rename-optional.js';
+import type { RestructureSentence, SentenceRemap } from './restructure.js';
 
 export interface LedgerEntry {
   manuscriptId: string;
@@ -73,6 +75,150 @@ export async function readLedger(bookDir: string, manuscriptId: string): Promise
     if (entry.manuscriptId === manuscriptId) entries[chapterId] = entry;
   }
   return { nextVersion: ledger.nextVersion, entries };
+}
+
+/** Hold the book's ledger lock across `fn`, for a chapter change (#7120): no other writer may
+    come between `planLedgerCarry`'s read and its last write. Nests under book-op; taken outside
+    the `state-json` leaf. */
+export function withLedgerLock<T>(bookId: string, fn: () => Promise<T>): Promise<T> {
+  return withKeyLock(`script-review-ledger:${bookId}`, fn);
+}
+
+export interface LedgerCarry {
+  /** Suggestions with no new place. */
+  dropped: number;
+  /** Every suggestion `hold` takes out. */
+  held: number;
+  /** Before the chapter list changes: take out the suggestions of every changed chapter, so a
+      change that stops anywhere leaves none pointing at another line. */
+  hold(): Promise<void>;
+  /** The change did not happen: the ledger as it was. */
+  restore(): Promise<void>;
+  /** The change is on disk: put them back under their new chapter and line numbers. */
+  land(): Promise<void>;
+}
+
+interface SavedOp {
+  id: number;
+  op: string;
+  mergeIds?: number[];
+}
+
+/* Unlike `loadRaw`, a ledger that cannot be read throws: going on would leave its suggestions on
+   the old numbers once it can be read again. A file that does not parse is empty everywhere. */
+async function loadForCarry(bookDir: string): Promise<LedgerFile | null> {
+  try {
+    const raw = await onRecheck(() => readJson<LedgerFile>(scriptReviewLedgerJsonPath(bookDir)));
+    return raw && typeof raw === 'object' && raw.entries ? raw : null;
+  } catch (err) {
+    if (err instanceof SyntaxError) return null;
+    throw err;
+  }
+}
+
+/** How the saved suggestions follow a chapter change, or `null` when none is in a changed
+    chapter. The caller holds `withLedgerLock`; nothing here takes a lock. A suggestion follows
+    when every line it names has one new place, all in one chapter, with the same text. */
+export async function planLedgerCarry(
+  bookDir: string,
+  change: {
+    manuscriptId: string;
+    /** Old chapter id -> new chapter id, by uuid. */
+    idMap: ReadonlyMap<number, number>;
+    remap: readonly SentenceRemap[];
+    oldSentences: readonly RestructureSentence[];
+    newSentences: readonly RestructureSentence[];
+  },
+): Promise<LedgerCarry | null> {
+  const moved = new Set<number>();
+  const targets = new Map<string, SentenceRemap[]>();
+  for (const r of change.remap) {
+    if (r.oldChapterId !== r.newChapterId || r.oldSentenceId !== r.newSentenceId) {
+      moved.add(r.oldChapterId).add(r.newChapterId);
+    }
+    const key = `${r.oldChapterId}:${r.oldSentenceId}`;
+    targets.set(key, [...(targets.get(key) ?? []), r]);
+  }
+  const textsOf = (list: readonly RestructureSentence[]) =>
+    new Map(list.map((s) => [`${s.chapterId}:${s.id}`, s.text]));
+  const oldTexts = textsOf(change.oldSentences);
+  const newTexts = textsOf(change.newSentences);
+
+  const raw = await loadForCarry(bookDir);
+  if (!raw) return null;
+  const changed = Object.entries(raw.entries)
+    .filter(([key, entry]) => {
+      const id = Number(key);
+      return (
+        entry.manuscriptId === change.manuscriptId &&
+        (change.idMap.get(id) !== id || moved.has(id))
+      );
+    })
+    .sort(([a], [b]) => Number(a) - Number(b));
+  if (changed.length === 0) return null;
+
+  /** The line's new place, when it has exactly one and still says the same. */
+  const placeOf = (chapterId: number, lineId: number): SentenceRemap | undefined => {
+    const found = targets.get(`${chapterId}:${lineId}`);
+    if (found?.length !== 1) return undefined;
+    const to = found[0]!;
+    const text = oldTexts.get(`${chapterId}:${lineId}`);
+    return newTexts.get(`${to.newChapterId}:${to.newSentenceId}`) === text ? to : undefined;
+  };
+
+  const kept = { ...raw.entries };
+  for (const [key] of changed) delete kept[key];
+  const carried = new Map<number, Pick<LedgerEntry, 'ops' | 'selected' | 'completedAt'>>();
+  let dropped = 0;
+  let held = 0;
+  for (const [key, entry] of changed) {
+    for (const op of entry.ops as SavedOp[]) {
+      held += 1;
+      const mergeIds = Array.isArray(op.mergeIds) ? op.mergeIds : undefined;
+      const places = [op.id, ...(mergeIds ?? [])].map((line) => placeOf(Number(key), line));
+      const to = places[0];
+      if (!to || places.some((p) => p?.newChapterId !== to.newChapterId)) {
+        dropped += 1;
+        continue;
+      }
+      let dest = carried.get(to.newChapterId);
+      if (!dest) {
+        dest = { ops: [], selected: {}, completedAt: entry.completedAt };
+        carried.set(to.newChapterId, dest);
+      }
+      dest.ops.push({
+        ...op,
+        id: to.newSentenceId,
+        ...(mergeIds ? { mergeIds: places.slice(1).map((p) => p!.newSentenceId) } : {}),
+      });
+      const selected = entry.selected[`${key}:${op.id}:${op.op}`];
+      if (selected !== undefined) {
+        dest.selected[`${to.newChapterId}:${to.newSentenceId}:${op.op}`] = selected;
+      }
+      if (entry.completedAt > dest.completedAt) dest.completedAt = entry.completedAt;
+    }
+  }
+
+  const write = (file: LedgerFile) => writeJsonAtomic(scriptReviewLedgerJsonPath(bookDir), file);
+  return {
+    dropped,
+    held,
+    hold: () => write({ nextVersion: raw.nextVersion, entries: kept }),
+    restore: () => write(raw),
+    land: () => {
+      let nextVersion = raw.nextVersion;
+      const entries = { ...kept };
+      for (const [chapterId, entry] of [...carried].sort(([a], [b]) => a - b)) {
+        /* A new version, so another tab's late write against the old entry is refused. */
+        entries[String(chapterId)] = {
+          ...entry,
+          manuscriptId: change.manuscriptId,
+          version: nextVersion++,
+        };
+      }
+      return write({ nextVersion, entries });
+    },
+  };
 }
 
 export async function upsertChapterEntry(

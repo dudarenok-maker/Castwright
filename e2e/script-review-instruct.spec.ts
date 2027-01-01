@@ -7,7 +7,7 @@
  *     fixture sentences ship with zero instruct fields).
  *  3. Click the per-chapter "Review Script" button.
  *  4. The ScriptReviewDiff modal opens (collapsed summary) with the mock
- *     validate_instruct suggestion; expanding chapter 3 reveals its "Instruct"
+ *     validate_instruct suggestion; expanding chapter 1 reveals its "Instruct"
  *     type row.
  *  5. Accept (Apply) — that line's instruct becomes "a calm tone" via
  *     dispatchAcceptedOps → setSentenceInstruct; chapter 3's line 1 keeps none.
@@ -37,8 +37,8 @@ type Store = {
 test.describe('fs-58 — validate_instruct per-chapter accept flow (#1041)', () => {
   test('modal opens → Instruct row → accept → sentence instruct updated', async ({ page }) => {
     /* Navigate directly to the Solway Bay fixture book manuscript view.
-       The URL names chapter 3, so the "per-chapter" review targets
-       chapter 3 — where sentence id:1 lives (initialSentences[0]). */
+       The URL names chapter 3, so the "per-chapter" review button is the one
+       shown for it; the mock's suggestion is tagged chapter 1. */
     await page.goto('/#/books/sb/manuscript?chapter=3');
 
     /* Hydration signal: the chapter heading for chapter 3. */

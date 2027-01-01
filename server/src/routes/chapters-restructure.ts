@@ -74,6 +74,7 @@ import { withBookLock } from '../workspace/book-lock.js';
 import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
 import { beginRestructure, endRestructure } from '../workspace/restructure-gate.js';
 import { reconcilePendingAfterRestructure } from '../workspace/revisions-store.js';
+import { planLedgerCarry, withLedgerLock, type LedgerCarry } from '../workspace/script-review-ledger.js';
 import {
   manuscriptFingerprint,
   sameFingerprint,
@@ -878,7 +879,8 @@ async function applyRestructureClaimed(
      sibling chapter render's stamp can't be reverted by the renumbered state. */
   /* The rollback window's journal, once written; `restored` when its hints are back. */
   let windowJournal: { path: string; restored: boolean } | null = null;
-  const outcome = await withStateJsonLock(stateJsonPath(bookDir), async () => {
+  /* #7120 -- the ledger lock is held around the leaf, never taken inside it. */
+  const outcome = await withLedgerLock(book.bookId, () => withStateJsonLock(stateJsonPath(bookDir), async () => {
     // Legacy book: chapters imported before titleSynthesized existed carry no
     // flag. Recognise the app-made ones against a fresh parse (#3628) so every
     // operation below renumbers them like a freshly imported book's.
@@ -1154,6 +1156,10 @@ async function applyRestructureClaimed(
     // #3507 — the edits carry no `[]` take, so a no-text chapter's key follows its chapter (by uuid).
     const carryNoText = restructureIdMapByUuid(oldChapters, result.state.chapters, result.mergedSources);
     let stateLanded = false;
+    /* #7120 -- the saved script-review suggestions of the chapters that change. */
+    let carry: LedgerCarry | null = null;
+    let suggestionsHeld = false;
+    let suggestionsRemoved = 0;
     /* The state whose copy to `.bak.1` failed and is owed one more try (#6929). */
     let missedCopy: Parameters<typeof saveMatchingStateCopy>[1] | null = null;
     try {
@@ -1196,6 +1202,17 @@ async function applyRestructureClaimed(
         language: result.state.language ?? null,
         ...(relabelJournal ? { relabelJid: relabelJournal.jid } : {}),
       };
+      carry = await planLedgerCarry(bookDir, {
+        manuscriptId,
+        idMap,
+        remap: result.remap,
+        oldSentences: sentences,
+        newSentences: result.sentences,
+      });
+      if (carry) {
+        await carry.hold();
+        suggestionsHeld = true;
+      }
       await writeStateJsonAtomic(stateJsonPath(bookDir), landed);
       stateLanded = true;
       /* #6929 -- before the sentences: a stop between the two must not leave `.bak.1` on the
@@ -1207,6 +1224,11 @@ async function applyRestructureClaimed(
          `book`, which this `state-json` leaf must not (book -> state-json is the order), so it
          runs after the span, in the `.catch` below. A hints restore that fails leaves both, and
          the next `reconcileBook` re-runs the rollback. */
+      if (suggestionsHeld && !stateLanded) {
+        await carry!.restore().catch((restoreErr) => {
+          console.error('[chapters-restructure] the script-review suggestions could not be put back', restoreErr);
+        });
+      }
       if (windowJournal && !stateLanded) {
         try {
           if (relabelJournal?.hintsPrior) await restoreHintsPrior(bookDir, relabelJournal.hintsPrior);
@@ -1252,6 +1274,17 @@ async function applyRestructureClaimed(
       console.error('[chapters-restructure] the edits write failed after state landed; the edits journal stays', e);
       editsParked = { error: e };
     }
+    /* #7120 -- only beside sentences that carry the new numbers. A parked edits write leaves the
+       held suggestions out: its replay may never run, and they would then name other lines. */
+    if (carry && !editsParked) {
+      try {
+        await carry.land();
+        suggestionsRemoved = carry.dropped;
+      } catch (e) {
+        console.error('[chapters-restructure] the script-review suggestions were not carried over', e);
+        suggestionsRemoved = carry.held;
+      }
+    }
     /* #6929 -- after a parked edits write too: the new list is what the replay needs. */
     if (missedCopy) {
       await saveMatchingStateCopy(stateJsonPath(bookDir), missedCopy, { retry: false });
@@ -1270,8 +1303,9 @@ async function applyRestructureClaimed(
       remapNonce,
       carryNoText,
       relabelJournal,
+      suggestionsRemoved,
     };
-  }).catch(async (err: unknown) => {
+  })).catch(async (err: unknown) => {
     /* A failed state write: with the hints back, the journal goes, here under `book` (held by the
        caller; outside the `state-json` leaf, so no lock is taken out of order). Last, so a crash
        before it re-runs the rollback. */
@@ -1296,6 +1330,7 @@ async function applyRestructureClaimed(
     remapNonce,
     carryNoText,
     relabelJournal,
+    suggestionsRemoved,
   } = outcome;
 
   // Update in-memory ManuscriptRecord so the next analysis/generation
@@ -1418,7 +1453,13 @@ async function applyRestructureClaimed(
       audioSummary, // { lost, unreadable }; not part of OpenAPI envelope — debug aid only
       // Non-fatal advisories: orphan recovery counts, prune-empty
       // counts, generic-title renumber counts. Empty array on clean ops.
-      warnings: result.warnings,
+      warnings:
+        suggestionsRemoved === 0
+          ? result.warnings
+          : [
+              ...result.warnings,
+              `Removed ${suggestionsRemoved} script-review suggestion${suggestionsRemoved === 1 ? '' : 's'} that could not follow the chapter change.`,
+            ],
     },
   };
 }

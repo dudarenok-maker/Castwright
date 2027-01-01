@@ -161,6 +161,12 @@ function lineIndex<T extends { id: number; chapterId: number }>(live: T[]) {
   return { lines, keyOf };
 }
 
+/* Refusals that mean another suggestion in the same Apply splits or joins the line, so the
+   line this one was made for is gone after it (#7122). */
+const CONSUMED = 'id consumed by a structural op';
+const SECOND_STRUCTURAL = 'second structural op on the same id';
+export const SUPERSEDED_REASONS: ReadonlySet<string> = new Set([CONSUMED, SECOND_STRUCTURAL]);
+
 export function planApply(
   ops: ReviewOp[],
   live: Array<{ id: number; chapterId: number; text: string; characterId: string; instruct?: string; vocalization?: boolean }>,
@@ -180,7 +186,7 @@ export function planApply(
       // "malformed op must be unappliable, never crash" contract as the arity
       // guard a few lines down.
       const ids = [...(Array.isArray(op.mergeIds) ? op.mergeIds : [])].sort((a, b) => a - b);
-      if (ids.some((id) => structTargets.has(keyOf(op, id)))) { unappliable.push({ op, reason: 'second structural op on the same id' }); continue; }
+      if (ids.some((id) => structTargets.has(keyOf(op, id)))) { unappliable.push({ op, reason: SECOND_STRUCTURAL }); continue; }
       const members = ids.map((id) => lines.get(keyOf(op, id)));
       // A `merge` the analyzer emitted with missing/empty/single mergeIds must
       // be rejected here: `[].some(m => !m)` is vacuously false, so an empty
@@ -197,7 +203,7 @@ export function planApply(
       ids.forEach((id) => { consumed.add(keyOf(op, id)); structTargets.add(keyOf(op, id)); });
       appliable.push(op);
     } else {
-      if (structTargets.has(keyOf(op))) { unappliable.push({ op, reason: 'second structural op on the same id' }); continue; }
+      if (structTargets.has(keyOf(op))) { unappliable.push({ op, reason: SECOND_STRUCTURAL }); continue; }
       const s = lines.get(keyOf(op));
       if (!s) { unappliable.push({ op, reason: 'target id missing' }); continue; }
       if (resolveAnchorOffset(s.text, op.anchor ?? '') === null) { unappliable.push({ op, reason: 'anchor not found or not unique' }); continue; }
@@ -216,7 +222,7 @@ export function planApply(
   ];
 
   for (const op of ordered) {
-    if (consumed.has(keyOf(op))) { unappliable.push({ op, reason: 'id consumed by a structural op' }); continue; }
+    if (consumed.has(keyOf(op))) { unappliable.push({ op, reason: CONSUMED }); continue; }
     const s = lines.get(keyOf(op));
     if (!s) { unappliable.push({ op, reason: 'target id missing' }); continue; }
 
