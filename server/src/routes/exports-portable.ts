@@ -5,6 +5,8 @@
         → Content-Disposition: attachment; filename="<book-title>.portable.zip"
         → X-Backup-Missing-Cast (#6714): only when the cast was confirmed but
           the bundle has no cast.json: `older-copy-kept` | `no-older-copy`.
+        → 409 with { error: 'state_unreadable', message } when state.json is
+          hidden, gone or locked and no chapter change is pending (#6928).
 
    POST /api/import/portable
         → multipart/form-data with `file` carrying the bundle.
@@ -57,11 +59,9 @@ import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-tak
 import {
   bookExportsDir,
   slug as slugify,
-  stateJsonPath,
 } from '../workspace/paths.js';
 import {
   readCurrentStateJson,
-  readStateJsonOnRecheck,
   StateFileHiddenError,
 } from '../workspace/state-migrate.js';
 import { existsOnRecheck } from '../workspace/rename-optional.js';
@@ -73,6 +73,14 @@ import { pathForClient } from '../lan-paths.js';
 export const MAX_BUNDLE_BYTES = 4 * 1024 ** 3;
 
 export const portableExportRouter = Router();
+
+/** #6928 -- a state.json that is hidden or locked: 409 with the error's own
+ *  path-free sentence. False for any other error. */
+function answerUnreadState(res: Response, e: unknown): boolean {
+  if (!(e instanceof StateFileHiddenError || e instanceof BookStateUnreadableError)) return false;
+  res.status(409).json({ error: 'state_unreadable', message: e.message });
+  return true;
+}
 
 /** GET /api/books/:bookId/export/portable — stream the bundle. */
 portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: Response) => {
@@ -89,9 +97,19 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
       try {
         const moment = await withBookOpRetry(located.bookId, async (book) => {
           /* #6714 -- not `book.state` alone: the resolve answers a main it
-             misses from the older `.bak.1`. */
-          const statePath = stateJsonPath(book.bookDir);
-          let state = (await readStateJsonOnRecheck(statePath)) ?? book.state;
+             misses from the older `.bak.1`. #6928 -- a hidden main is refused
+             below, unless a pending chapter change is finished first. */
+          let hidden: StateFileHiddenError | undefined;
+          const read = await readBookStateOrThrow(book.bookDir, readCurrentStateJson).catch(
+            (err: unknown) => {
+              if (!(err instanceof StateFileHiddenError)) throw err;
+              hidden = err;
+              return null;
+            },
+          );
+          /* `null` without a refusal means no older copy either, so the state
+             found a moment ago under this lock came from the main file. */
+          let state = read ?? book.state;
           let files = await readPortableSnapshot(book.bookDir, state.chapters);
           /* Replaying under another job would rewrite the files that job uses.
              This export's own registration is one of the kinds. */
@@ -115,6 +133,8 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
             if (!files.portableFiles.some((f) => f.name === PORTABLE_EDITS_FILE)) {
               throw new PendingRestructureJournalError();
             }
+          } else if (hidden) {
+            throw hidden;
           }
           return { bookDir: book.bookDir, state, files };
         });
@@ -160,6 +180,7 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
           res.status(409).json({ error: 'restructure_pending', message: e.message });
           return;
         }
+        if (answerUnreadState(res, e)) return;
         console.error('[portable-export] build failed', e);
         res.status(500).json({
           error: 'portable_export_failed',
@@ -171,6 +192,7 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
     });
   } catch (e) {
     console.error('[portable-export] registration failed', e);
+    if (answerUnreadState(res, e)) return;
     return res.status(500).json({ error: requestFailureMessage(e, 'Could not start the export.') });
   }
   if (registered === BOOK_GONE) return res.status(404).json({ error: 'book_not_found' });
