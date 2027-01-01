@@ -3401,6 +3401,7 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
     const fillIn = screen.queryByTestId('rebaseline-fill-in-wren')?.textContent;
     if (s.fillIn) expect(fillIn).toContain(s.fillIn);
     else expect(fillIn).toBeUndefined();
+    expect(screen.queryByTestId('rebaseline-follows-wren')?.textContent).toBe(s.followsText);
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('rebaseline-approve'));

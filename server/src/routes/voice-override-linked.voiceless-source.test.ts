@@ -2160,6 +2160,12 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
     }
   };
 
+  /* #7100 - the voice a character is heard in, by what the screens are sent. */
+  const playedIn = async (title: string): Promise<string> => {
+    const [shown] = (await castAsRendered(readRows(title) as never[])) as Row[];
+    return `${shown.ttsEngine}:${shown.overrideTtsVoices?.[shown.ttsEngine]?.name}`;
+  };
+
   it.each(approveStates().map((s) => s.name))('%s', async (stateName) => {
     const s = stateNamed(stateName);
     if (s.carried === 'qwen-lib-1') {
@@ -2170,6 +2176,8 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
     if (s.carried === 'qwen-lib-1') writePt('qwen-lib-1', 'LIB-VOICE');
     await expectShownAs(s.books);
     const title = titles[s.opened];
+    const linked = [0, 1, 2].filter((i) => !s.writes.includes(i));
+    const played = await Promise.all(linked.map((i) => playedIn(titles[i])));
     const name = s.carried ?? (await windowDesign(title, 'wren')).body.voiceId;
 
     const res = await windowApprove(title, 'wren', name);
@@ -2180,6 +2188,9 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
       if (!s.writes.includes(i)) expect(readFileSync(castPath(titles[i]), 'utf8')).toBe(before[i]);
       else expect(readRow(titles[i]).overrideTtsVoices.qwen.name).toBe(name);
     }
+    /* #7100 - the window names a linked character exactly when her voice changed. */
+    const after = await Promise.all(linked.map((i) => playedIn(titles[i])));
+    expect(linked.filter((_, j) => after[j] !== played[j])).toEqual(s.follows ?? []);
     /* #7100 - a design for one book leaves the file the other one plays. */
     if (!s.carried) expect(readPt('qwen-one-uuid')).toBe('ONE-VOICE');
   });

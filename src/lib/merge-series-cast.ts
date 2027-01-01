@@ -37,6 +37,9 @@
      - `designReaches`: those whose voice a new design for the row changes, at once: it writes
        the file they play. The window designs nothing for either kind of row on its own.
      - `members`: the characters the row stands for, its first one first.
+     - `linkedFollow`, `linkedFollowNewDesign`: #7100 - members a design leaves out for their
+       language that play another voice afterwards all the same, through their link. One list for the
+       carried voice and one for a new design, which can be for other books.
 
    #7053 - a design speaks one language: its own book's, or for a book with none, that of the other
    rows on the voice (`languagesOf`). It is carried only to a row of that language, and books of
@@ -439,6 +442,29 @@ export function mergeSeriesCast(
       if (!rep.voiceStyle && c.voiceStyle) rep.voiceStyle = c.voiceStyle;
     }
     carryVoice(rep, row, hasVoice, anchorBookId, nodes);
+    /* #7100 - who of the row is not written for `languages`, but follows a character who is, and so
+       plays another voice than before. Without `voice`, it is a new design: new to everybody. */
+    const followers = (languages: string[] | undefined, voice?: string): Character[] | undefined => {
+      const written = nodes.filter(
+        (n) =>
+          !hasClone(n.c) &&
+          (n === first || reaches(first, n)) &&
+          inLanguages(n.language, languages),
+      );
+      const changed = withFollowers(new Set(written));
+      const out = row.filter(
+        (n) =>
+          changed.has(n) &&
+          !inLanguages(n.language, languages) &&
+          /* An engine of her own stays hers; the link lends only what she lacks. */
+          (n.row.ttsEngine ?? 'qwen') === 'qwen' &&
+          (!voice || n.c.ttsEngine !== 'qwen' || qwenVoiceName(n.c) !== voice),
+      );
+      return out.length > 0 ? out.map((n) => n.c) : undefined;
+    };
+    const carried = qwenVoiceName(rep);
+    if (carried) rep.linkedFollow = followers(rep.designLanguages, carried);
+    rep.linkedFollowNewDesign = followers([primaryLanguage(first.language) ?? []].flat());
     const others = (
       changed: (n: Node) => boolean,
       design: boolean,
