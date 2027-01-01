@@ -27,7 +27,8 @@ import { readStateJsonWithRecovery } from './state-migrate.js';
 import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError } from './scan-blind.js';
 import { OR_DELETE_IF_IMPORTED, REPLACE_DAMAGED_BOOK } from '../routes/failure-remediations.js';
 import { SavedVoicesDamagedError } from './saved-voices.js';
-import { readHeldCast } from './voice-uuid-fork.js';
+import { readHeldCast, wasAnalysed } from './voice-uuid-fork.js';
+import { findManuscriptFile } from './scan.js';
 import { castLeftProof } from './had-cast.js';
 import { hasSlot, withoutDeadSlots, withoutQwenSlot } from './borrowed-voice-link.js';
 import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
@@ -57,8 +58,10 @@ interface CastJson {
 /* Why a book could not be read, as the DELETE route answers it. The way out differs:
    a re-parse drops a damaged cast.json but leaves the waiting file, which only stops
    counting once the user let an analysis write a cast without the voices in it (#6868). */
+const UNREADABLE_NOW = (t: string) =>
+  `"${t}" could not be read just now, so this voice was not deleted. Try again in a moment.`;
 const UNREADABLE = {
-  busy: (t: string) => `"${t}" could not be read just now, so this voice was not deleted. Try again in a moment.`,
+  busy: UNREADABLE_NOW,
   cast: (t: string) =>
     `The cast of "${t}" is damaged, so this voice was not deleted. Re-parse that book, ${OR_DELETE_IF_IMPORTED}, then try again.`,
   missing: (t: string) =>
@@ -67,6 +70,8 @@ const UNREADABLE = {
     `The saved voices of "${t}" are damaged, so this voice was not deleted. Analyse that book without the saved voices, ${OR_DELETE_IF_IMPORTED}, then try once more.`,
   state: (t: string) =>
     `The details of "${t}" are damaged, so this voice was not deleted. ${REPLACE_DAMAGED_BOOK}`,
+  stateless: (t: string) =>
+    `${UNREADABLE_NOW(t)} If the library keeps showing it as "Not set up", delete it there (add its manuscript as a new book first if you want to keep it).`,
 };
 
 /** A book that may use the voice could not be read. `sentence` names it and carries
@@ -142,6 +147,26 @@ async function readRows(bookDir: string, state: BookStateJson, recheck = true, s
   return held;
 }
 
+/* #7037 -- a listed folder with no state.json at either look. With no manuscript the library
+   lists, it is no book, or what a delete left behind: it blocks nothing. Else its cast is read
+   anyway and refuses when it uses the voice. A cast that cannot be read, or is not there,
+   refuses only a folder shown to have been analysed. */
+async function refuseIfStatelessUses(bookDir: string, voiceUuid: string): Promise<void> {
+  if (!findManuscriptFile(bookDir)) return;
+  let rows: Row[] | undefined;
+  try {
+    const { cast } = await readHeldCast<CastJson>(bookDir);
+    if (Array.isArray(cast?.characters)) rows = cast.characters;
+  } catch {
+    /* unreadable: the proof decides */
+  }
+  const blocks = rows
+    ? rows.some((c) => withoutLibraryVoice(c, voiceUuid) !== null)
+    : wasAnalysed(bookDir) || (await castLeftProof(bookDir));
+  if (!blocks) return;
+  throw new BookUnreadableError('stateless', bookDir, basename(bookDir));
+}
+
 /* `run` over `items`, a few at a time, answers in order. */
 async function fewAtATime<T, R>(items: T[], run: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
@@ -172,8 +197,9 @@ async function fewAtATime<T, R>(items: T[], run: (item: T) => Promise<R>): Promi
    a duplicate-bookId twin refuses on any epoch rise (#5552).
 
    A file is missing, or unreadable, only at two looks (#6665). The books that need
-   the second one get it together after the others, so they share one wait. */
-async function* walkCasts(track?: WalkTrack): AsyncGenerator<{
+   the second one get it together after the others, so they share one wait. A folder
+   with no state.json at both is not yielded: it only refuses (`refuseIfStatelessUses`). */
+async function* walkCasts(voiceUuid: string, track?: WalkTrack): AsyncGenerator<{
   bookDir: string;
   state: BookStateJson;
   cast: CastJson;
@@ -203,6 +229,7 @@ async function* walkCasts(track?: WalkTrack): AsyncGenerator<{
   if (again.length > 0) await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
   const late = await fewAtATime(again, async (b) => {
     const state = b.state ?? (await readState(b.bookDir));
+    if (!state) await refuseIfStatelessUses(b.bookDir, voiceUuid);
     const cast = state && (await readRows(b.bookDir, state, false, b.seen)).cast;
     return state && cast?.characters?.length ? { bookDir: b.bookDir, state, cast } : null;
   });
@@ -244,7 +271,7 @@ function withoutLibraryVoice(row: Row, voiceUuid: string): Row | null {
     usage report — 409s with this list unless the caller confirms it. */
 export async function scanLibraryVoiceUsage(voiceUuid: string): Promise<LibraryVoiceUsage[]> {
   const books: Array<{ state: BookStateJson; rows: Row[] }> = [];
-  for await (const { state, cast } of walkCasts()) books.push({ state, rows: cast.characters ?? [] });
+  for await (const { state, cast } of walkCasts(voiceUuid)) books.push({ state, rows: cast.characters ?? [] });
   const uses = (row: Row): boolean => withoutLibraryVoice(row, voiceUuid) !== null;
   if (!books.some((b) => b.rows.some(uses))) return []; // nor does a link lead to it
 
@@ -344,7 +371,7 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
      its step is reached and cleared again -- harmless, the clear is idempotent. */
   const seen = new Map<string, string>();
   const track = newWalkTrack();
-  for await (const { bookDir, state } of walkCasts(track)) {
+  for await (const { bookDir, state } of walkCasts(voiceUuid, track)) {
     if (!state.bookId) {
       /* No bookId: the resolver can never match this book, so no route can move
          it -- it still gets the write, under its cast lock alone. */

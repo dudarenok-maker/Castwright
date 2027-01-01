@@ -161,6 +161,23 @@ describe('#7027 — a confirmed book left with only its waiting file', () => {
     expect(listed.body.usage.map((u: { characterId: string }) => u.characterId)).toEqual(['wren']);
   });
 
+  it('a folder whose book details are gone: delete that row, then the voice goes', async () => {
+    const book = await analysedBook('Lost Details');
+    for (const file of [paths.stateJsonPath(book.dir), `${paths.stateJsonPath(book.dir)}.bak.1`]) {
+      rmSync(file, { force: true });
+    }
+
+    const refused = await remove(book.used);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(refused.body.error).toContain(`"${book.title}" could not be read just now`);
+    expect(refused.body.error).toContain('delete it there');
+
+    /* The row the library shows as "Not set up" has this id, made from the folder names. */
+    expect((await request(app).delete(`/api/books/${book.bookId}`)).status).toBe(204);
+    expect(existsSync(book.dir)).toBe(false);
+    expect((await remove(book.used)).body).toEqual({ deleted: true });
+  });
+
   it('a book imported from a 1.18.0 backup, and opened, does not block a delete', async () => {
     const book = await analysedBook('Old Backup');
     const zip = await fullBackup(book, true);
