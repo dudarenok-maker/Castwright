@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A book with a Russian title can be backed up again.** “Full backup” failed for any title in Cyrillic or another non-Latin script, and making a share clip from such a chapter could stop Castwright. Downloaded files also keep the book’s name instead of a row of codes. (#7075)
 - **A character’s profile that you close now stays closed.** On a slow computer it could open again by itself, most often right after the page was reloaded. In the same way, a quick click on another tab, or a quick Back, could be lost while a page was still loading. (#7025)
 - **Voice files are now read as data only.** A Qwen voice file that asks to run code when it is opened is refused. Your own voices work as before. (#428)
 - **A book restored from a backup made by an older version no longer stops you deleting a voice from My voices.** Castwright said that book's cast was missing, although nothing was wrong with it. And when Castwright can tell that a book was analysed but cannot find its cast, it deletes nothing and tells you the way out. (#7027)

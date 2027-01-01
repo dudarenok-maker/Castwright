@@ -68,6 +68,7 @@ import { existsOnRecheck } from '../workspace/rename-optional.js';
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { makeStagingDir } from '../workspace/portable-staging.js';
 import { pathForClient } from '../lan-paths.js';
+import { attachmentDisposition } from '../util/content-disposition.js';
 
 /** #6462: the largest backup the import accepts. */
 export const MAX_BUNDLE_BYTES = 4 * 1024 ** 3;
@@ -167,7 +168,7 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
         }
 
         res.setHeader('Content-Type', 'application/zip');
-        res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+        res.setHeader('Content-Disposition', attachmentDisposition(downloadName));
         res.setHeader('Content-Length', result.buffer.length.toString());
         res.setHeader('Cache-Control', 'no-cache');
         res.status(200);

@@ -11,7 +11,15 @@
    validation + 404 cases are independent of ffmpeg and always run. */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  mkdirSync,
+  writeFileSync,
+  existsSync,
+  readFileSync,
+  copyFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -225,4 +233,34 @@ describe('share-clip route', () => {
       expect(res.text).not.toContain(TITLE);
     });
   });
+});
+
+/* #7075 -- the header is set inside ffmpeg's stdout handler, where a throw is uncaught. */
+(HAS_FFMPEG ? describe : describe.skip)('the download name of a clip (#7075)', () => {
+  const statePath = (): string => join(bookDir, '.audiobook', 'state.json');
+  let stateBefore: string;
+  beforeAll(() => {
+    stateBefore = readFileSync(statePath(), 'utf8');
+  });
+  afterAll(() => writeFileSync(statePath(), stateBefore));
+
+  async function clip(slug: string) {
+    const state = JSON.parse(stateBefore);
+    state.chapters[0].slug = slug;
+    writeFileSync(statePath(), JSON.stringify(state));
+    expect(writeRealMp3()).toBe(true);
+    copyFileSync(join(audioRoot, `${SLUG}.mp3`), join(audioRoot, `${slug}.mp3`));
+    return request(app)
+      .get(`/api/books/${bookId}/chapters/1/clip?start=0&duration=0.5`)
+      .timeout(10_000)
+      .buffer(true);
+  }
+
+  it('answers 200 with both names for a Russian chapter', async () => {
+    const res = await clip('01-глава-первая');
+    expect(res.status).toBe(200);
+    expect(res.headers['content-disposition']).toBe(
+      `attachment; filename="01-_____-______-clip-0s.mp3"; filename*=UTF-8''01-${encodeURIComponent('глава-первая')}-clip-0s.mp3`,
+    );
+  }, 20_000);
 });
