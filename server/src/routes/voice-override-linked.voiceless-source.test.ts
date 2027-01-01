@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
+import { languageStates } from '../test-utils/language-states.js';
 import { linkedSeries, revoiceStates, sharedFileStates, type RevoiceRow, type RevoiceState } from '../test-utils/revoice-states.js';
 
 vi.mock('undici', async (importOriginal) => {
@@ -1967,4 +1968,146 @@ describe('a series write that names no Qwen voice (#6798)', () => {
       if (override) expect([await onQwen(ONE), await onQwen(THREE)]).toEqual(['ONE-VOICE', 'THREE-VOICE']);
     },
   );
+});
+
+/* #7053 -- a design taken from a holder row speaks the holder's language, so it reaches no book of
+   another one. In the library's order Book Three comes before Book Two. */
+describe('a design another book holds, sent for real (#7053)', () => {
+  const setLanguage = (t: string, language: string | undefined) => {
+    const path = join(bookDir(t), '.audiobook', 'state.json');
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), language }));
+  };
+  const threeBytes = () => readFileSync(castPath(THREE), 'utf8');
+  /** Book One (Russian) has no voice, Book Two (Russian) a design, Book Three (English) `three`. */
+  const setUp = (three: Row, two: Row = designed('two-uuid'), threeLanguage: string | undefined = 'en') => {
+    writePt('qwen-two-uuid', 'TWO-VOICE');
+    writePt('qwen-en-uuid', 'EN-VOICE');
+    writeBook(ONE, 1, [row('wren')]);
+    writeBook(TWO, 2, [two]);
+    writeBook(THREE, 3, [three]);
+    setLanguage(ONE, 'ru');
+    setLanguage(TWO, 'ru');
+    setLanguage(THREE, threeLanguage);
+  };
+  const written = async (name = 'qwen-two-uuid') => {
+    const res = await revoice(name);
+    expect(res.status).toBe(200);
+    return res.body.updated.map((u: Row) => u.bookTitle).sort();
+  };
+
+  it('1: leaves a book of another language its own design', async () => {
+    setUp(designed('en-uuid'));
+    const before = threeBytes();
+    expect(await written()).toEqual([ONE, TWO]);
+    expect(threeBytes()).toBe(before);
+    expect([heard(ONE), heard(TWO), heard(THREE)]).toEqual(['TWO-VOICE', 'TWO-VOICE', 'EN-VOICE']);
+  });
+
+  it('2: gives a book of another language with no voice none', async () => {
+    setUp(row('wren'));
+    const before = threeBytes();
+    expect(await written()).toEqual([ONE, TWO]);
+    expect(threeBytes()).toBe(before);
+  });
+
+  it('3: writes a book with no language set, as before', async () => {
+    setUp(row('wren'), designed('two-uuid'), '');
+    expect(await written()).toEqual([ONE, THREE, TWO]);
+    expect(heard(THREE)).toBe('TWO-VOICE');
+  });
+
+  it('4: hands a My voice to every book', async () => {
+    writePt('qwen-lib-1', 'LIBRARY-VOICE');
+    await libraryEntry();
+    onTestFinished(() => removeEntryDir('lib-1'));
+    setUp(designed('en-uuid'), row('wren', { ttsEngine: 'qwen', overrideTtsVoices: { qwen: mySlot() } }));
+    expect(await written('qwen-lib-1')).toEqual([ONE, THREE, TWO]);
+    expect(heard(THREE)).toBe('LIBRARY-VOICE');
+  });
+
+  it('5: takes the holder in the source\'s language before an earlier one in another', async () => {
+    setUp(designed('two-uuid'));
+    const before = threeBytes();
+    expect(await written()).toEqual([ONE, TWO]);
+    expect(threeBytes()).toBe(before);
+    expect([heard(ONE), heard(TWO)]).toEqual(['TWO-VOICE', 'TWO-VOICE']);
+    expect(readRow(ONE).voiceUuid).toBe(readRow(TWO).voiceUuid);
+  });
+});
+
+/* #7053 -- the window's marks for these are asserted in src/lib/merge-series-cast.test.ts. */
+describe('the re-voice window over books of two languages, sent for real (#7053)', () => {
+  const titles = [ONE, TWO, THREE];
+  const states = () => languageStates(titles.map((t) => bookId(t)));
+  const setUp = (name: string) => {
+    const state = states().find((s) => s.name === name)!;
+    for (const v of ['en-uuid', 'ru-uuid', 'shared', 'lib-1']) writePt(`qwen-${v}`, `VOICE-${v}`);
+    state.books.forEach((b, i) => {
+      writeBook(titles[i], i + 1, [b.row]);
+      const path = join(bookDir(titles[i]), '.audiobook', 'state.json');
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), language: b.language }));
+    });
+    const casts = () => state.books.map((_, i) => readFileSync(castPath(titles[i]), 'utf8'));
+    return { state, casts, before: casts() };
+  };
+  const changed = (before: string[], now: string[]) => now.flatMap((c, i) => (c === before[i] ? [] : [i]));
+
+  const saved = [
+    'opened in English, Russian has a voice of its own',
+    'opened in English, Russian has none',
+    'a My voices voice',
+    'a design from a book with no language set',
+    'two Russian books and an English one',
+    'an English row an approve would reach',
+  ];
+  it.each(saved)('writes the books the marks count and no other: %s', async (name) => {
+    if (name === 'a My voices voice') {
+      await libraryEntry();
+      onTestFinished(() => removeEntryDir('lib-1'));
+    }
+    const { state, casts, before } = setUp(name);
+    const res = await revoice(state.carried!);
+    expect(res.status).toBe(200);
+    expect(res.body.updated.map((u: Row) => u.bookId).sort()).toEqual(state.writes.map((i) => bookId(titles[i])).sort());
+    /* A save of the voice a book is on already may leave its file as it was. */
+    for (const i of changed(before, casts())) expect(state.writes).toContain(i);
+  });
+
+  it('leaves a cloned voice of another book as it is', async () => {
+    await libraryEntry({ ...cloned });
+    onTestFinished(() => removeEntryDir('lib-1'));
+    const { state, casts, before } = setUp('a cloned voice');
+    await revoice(state.carried!);
+    expect(casts()[1]).toBe(before[1]);
+  });
+
+  it('hands a ready-made voice to every book', async () => {
+    setUp('opened in English, Russian has none');
+    writeBook(ONE, 1, [row('wren', { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bf_emma' } } })]);
+    const res = await request(app)
+      .post(`/api/books/${bookId(ONE)}/cast/wren/voice-override-linked`)
+      .send({ override: { engine: 'kokoro', name: 'bf_emma' } });
+    expect(res.status).toBe(200);
+    expect(readRow(TWO).overrideTtsVoices.kokoro.name).toBe('bf_emma');
+  });
+
+  it('designs one for the Russian book and leaves the English design', async () => {
+    designsDiffer();
+    const { casts, before } = setUp('opened in Russian with no voice, designed in English');
+    const made = await windowDesign(ONE, 'wren');
+    expect(made.status).toBe(200);
+    expect((await windowApprove(ONE, 'wren', made.body.voiceId)).status).toBe(200);
+    expect(changed(before, casts())).toEqual([0]);
+    expect(heard(TWO)).toBe('VOICE-en-uuid');
+  });
+
+  it('a new design changes nothing an English row plays', async () => {
+    designsDiffer();
+    setUp('an English row on the file a design would write');
+    const made = await windowDesign(ONE, 'wren');
+    expect(made.status).toBe(200);
+    expect(heard(THREE)).toBe('VOICE-shared');
+    expect((await windowApprove(ONE, 'wren', made.body.voiceId)).status).toBe(200);
+    expect(heard(THREE)).toBe('VOICE-shared');
+  });
 });

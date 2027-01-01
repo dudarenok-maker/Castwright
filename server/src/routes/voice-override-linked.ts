@@ -31,7 +31,9 @@
    the own id of the topmost character of the source's link chain instead (`seriesGroupKey`).
 
    A source with no Qwen voice may name one that a group row plays in any book (#6604); the rows
-   on disk prove it, and a cloned voice never counts. A voice with no uuid, the source's own
+   on disk prove it, and a cloned voice never counts. A design taken from such a row is for the
+   books of that row's language (#7053): a book of another one is not written, and a row in a book
+   of the source's language is taken first. A voice with no uuid, the source's own
    included (#6792), reaches the group as a copy of its file, as others may play that file too.
 
    A voice of another engine, or a clear, says nothing about the Qwen voices of the group (#6798):
@@ -391,10 +393,6 @@ voiceOverrideLinkedRouter.post(
         byBook.set(rec.bookId, entry);
       }
 
-      /* #3713 -- a matched mate that is a repaired book, on a request without the current epoch: refuse
-         the whole fan-out before the source (or any mate) is written. */
-      if (await refuseUnreadRepairedBooks([...byBook.keys()], req, res)) return res;
-
       /* #6604 -- a source with no Qwen voice may name one the same person has in the group. The
          rows on disk prove the name, never the request: the source's book first, then the others.
          The source's own key is looked for too: with no uuid it can be the other row's key.
@@ -403,7 +401,10 @@ voiceOverrideLinkedRouter.post(
       const wanted = override?.engine === 'qwen' ? override.name.toLowerCase() : undefined;
       const ownLibrary = !!source.overrideTtsVoices?.qwen?.libraryUuid;
       if (wanted && (!hasSlot(source) || ownLibrary)) {
-        holder = findHolder(wanted, [
+        /* #7053 -- the same name can be on a row of each language, as an old shared voice is. */
+        const foreign = await booksOfOtherLanguage(sourceLocated.bookDir, siblingDirs);
+        const inForeign = ({ bookDir }: Holder): number => Number(foreign.has(resolve(bookDir)));
+        const candidates: Holder[] = [
           ...sourceCast.characters
             .filter((c) => sourceIds.includes(c.id))
             .map((row) => ({ row, bookDir: sourceLocated.bookDir, rows: sourceCast.characters })),
@@ -414,7 +415,8 @@ voiceOverrideLinkedRouter.post(
               bookDir: rec.bookDir,
               rows: bookRows.get(rec.bookId) ?? [],
             })),
-        ].filter(({ row }) => !ownLibrary || row === source));
+        ].filter(({ row }) => !ownLibrary || row === source);
+        holder = findHolder(wanted, candidates.sort((a, b) => inForeign(a) - inForeign(b)));
       }
       let handOn: HandedSlot | undefined;
       const held = holder?.row.overrideTtsVoices?.qwen;
@@ -427,6 +429,17 @@ voiceOverrideLinkedRouter.post(
       }
       /* #6792 -- a file that is gone is no voice to take another row's for. */
       if (holder && (await voiceFileGone(qwenStorageKey(holder.row, holder.row.id)))) holder = undefined;
+
+      /* #7053 -- the holder's own design speaks its book's language. Before anything counts, copies
+         or writes a book. */
+      if (holder && !(await isLibraryVoiceUuidOnRecheck(holder.row.voiceUuid))) {
+        const apart = await booksOfOtherLanguage(holder.bookDir, siblingDirs);
+        for (const rec of siblings) if (apart.has(resolve(rec.bookDir))) byBook.delete(rec.bookId);
+      }
+
+      /* #3713 -- a matched mate that is a repaired book, on a request without the current epoch: refuse
+         the whole fan-out before the source (or any mate) is written. */
+      if (await refuseUnreadRepairedBooks([...byBook.keys()], req, res)) return res;
 
       /* #6585 -- the rows this write leaves on one voice must not leave it on a uuid somebody
          else holds too, or the next design of one overwrites the other's. Then they take
