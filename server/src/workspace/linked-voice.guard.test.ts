@@ -288,6 +288,10 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     writes: 3,
     why: 'merges description, gender, age, tone and aliases of two rows; each keeps its own voice.',
   },
+  'routes/prepare-link.ts': {
+    writes: 2,
+    why: 'a uuid that came through the link is dropped, and a voice never saved gets its slot as her own.',
+  },
   'routes/qwen-voice.ts': {
     writes: 66,
     why: 'designs, Keep, uuid mints, separations, "Don\'t reuse" and emotions: lent values go through keepLent, lendDesign, ownValue, asDesigned or lentCopy; the rest are request values and answers. Steps 25-30 (saves) change the design writes. FINDING: takeUnfinishedUuid adds a voiceUuid to a row without keepLent.',

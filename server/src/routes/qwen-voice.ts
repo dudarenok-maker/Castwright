@@ -1306,7 +1306,7 @@ async function keepLinkedVoices(
 }
 
 /* #6429 -- `row` with its Qwen voice on `copy`: each variant it had that the copy carries. */
-function onCopy(
+export function onCopy(
   row: CastCharacter,
   slot: { variants?: Partial<Record<Exclude<Emotion, 'neutral'>, unknown>> } | undefined,
   copy: Pick<VoiceCopy, 'voiceUuid' | 'key' | 'emotions'>,
