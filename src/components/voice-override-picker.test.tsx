@@ -5,8 +5,10 @@
    pick passes null to onChange. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, renderHook, screen, fireEvent, waitFor } from '@testing-library/react';
 import { VoiceOverridePicker } from './voice-override-picker';
+import { useKeyBinding } from '../lib/keybindings';
+import userEvent from '@testing-library/user-event';
 import { playBaseVoiceSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import type { BaseVoice } from '../lib/types';
 
@@ -156,6 +158,18 @@ describe('VoiceOverridePicker', () => {
       'Asya Anara',
     );
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('after a mouse click on the row Play button, Space plays/pauses the player (#7005)', async () => {
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
+    render(<VoiceOverridePicker {...defaultProps({ onChange })} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Model voice override/i }));
+    await user.click(screen.getByRole('button', { name: /Play sample for Asya Anara/i }));
+    await user.keyboard(' ');
+    expect(playPause).toHaveBeenCalledTimes(1);
+    expect(playBaseVoiceSampleWithAutoLoad).toHaveBeenCalledTimes(1);
   });
 
   it('uses the attribute-driven label when the tab differs from the auto-resolved engine', () => {
