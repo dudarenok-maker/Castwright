@@ -717,9 +717,14 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
         if (cachedSentences.length > 0) {
           const cacheIds = new Set<number>();
           let maxCacheId = 0;
+          /* #7044 -- a chapter with no line in the edits (excluded, then a re-analysis) sets no
+             limit: the page cannot number a new piece above what it cannot see. */
+          const inEdits = new Set(
+            (edits.sentences as Array<{ chapterId?: number }>).map((s) => s?.chapterId),
+          );
           for (const s of cachedSentences) {
             cacheIds.add(s.id);
-            if (s.id > maxCacheId) maxCacheId = s.id;
+            if (inEdits.has(s.chapterId) && s.id > maxCacheId) maxCacheId = s.id;
           }
           const filtered = (edits.sentences as Array<{ id?: number }>).filter((s) => {
             if (typeof s?.id !== 'number') return true; // malformed entries pass through; toolchain can deal

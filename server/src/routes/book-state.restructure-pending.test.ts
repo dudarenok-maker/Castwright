@@ -366,12 +366,15 @@ describe('a sentence save after a stopped chapter change (#7044)', () => {
     expect((await save(await pageBase())).status).toBe(200);
   });
 
-  /* A render refuses every sentence save while a journal is pending, so a change that moves no
-     line is finished before the render registers. */
-  it.each([
-    ['exclude', 200, false],
-    ['reorder', 409, true],
-  ] as const)('a render registering over a stopped %s: a save during it answers %i', async (op, status, kept) => {
+  /* Every sentence save is refused while a journal is pending and a long job is registered, so a
+     change that moves no line is finished before the job registers. An analysis registration
+     finishes any change. */
+  it.each(
+    (['render', 'audio-fix', 'scoring', 'design', 'script-review', 'export'] as const).flatMap((kind) => [
+      [kind, 'exclude', 200, false] as const,
+      [kind, 'reorder', 409, true] as const,
+    ]),
+  )('a %s job registering over a stopped %s: a save during it answers %i', async (kind, op, status, kept) => {
     await pageBase();
     spy.holdWrite = true;
     const path = op === 'exclude' ? 'exclude' : 'reorder';
@@ -381,7 +384,7 @@ describe('a sentence save after a stopped chapter change (#7044)', () => {
     const { runBookJob } = await import('../workspace/book-jobs.js');
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const job = (await runBookJob(bookId, 'render', () => held)) as { done: Promise<void> };
+    const job = (await runBookJob(bookId, kind, () => held)) as { done: Promise<void> };
 
     const res = await save();
     release();

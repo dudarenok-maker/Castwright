@@ -17,7 +17,7 @@
 
    NEVER call `runBookJob` while holding book-op -- it takes book-op itself.
 
-   #7044 -- a `render` registration first finishes a pending journal that moves no line.
+   #7044 -- every other registration first finishes a pending journal that moves no line.
 
    #3506 pass 3 -- an `analysis` registration first consumes the book's pending
    restructure edits journal, in the same book-op span as the token add
@@ -78,11 +78,12 @@ export async function runBookJob<T, R extends BookJobKind | undefined = undefine
     async (book) => {
       const live = bookJobKinds(bookId);
       if (refuseIfLive && live.includes(refuseIfLive)) return { busy: live };
-      /* #6856 -- the way out of a kept journal: a run writes new edits. */
-      if (kind === 'analysis') await consumeRestructureEditsJournal(book, { discardMissing: true });
-      /* #7044 -- every sentence save is refused while a journal is pending, and a render is long.
-         A change that moves no line is finished first; otherwise the render starts as before. */
-      if (kind === 'render') {
+      if (kind === 'analysis') {
+        /* #6856 -- the way out of a kept journal: a run writes new edits. */
+        await consumeRestructureEditsJournal(book, { discardMissing: true });
+      } else {
+        /* #7044 -- every sentence save is refused while a journal is pending, and these jobs are
+           long. A change that moves no line is finished first; otherwise the job starts as before. */
         await finishPendingRestructure(book, { onlyUnmoved: true }).catch((e) =>
           console.warn('[book-jobs] a pending chapter change stays for later:', e),
         );

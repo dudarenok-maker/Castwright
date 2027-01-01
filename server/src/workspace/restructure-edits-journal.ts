@@ -65,8 +65,8 @@
    children of #4227), the registration of an analysis run (#3506 pass 3), and
    an export or a sentence save (`finishPendingRestructure`, #7044). The page
    re-sends a sentence save answered `restructure_pending`, so that trigger
-   comes round again. A render registering finishes only a change that moves
-   no line (#7044). Reads never replay a journal.
+   comes round again. Any other long job registering finishes only a change
+   that moves no line (#7044). Reads never replay a journal.
 
    A replay that passes guard c also writes that state to `state.json.bak.1`
    before it reads the sentences, as the route does (#6929). If that fails, it is
