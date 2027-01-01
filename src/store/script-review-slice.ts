@@ -4,9 +4,9 @@
    response, and would wipe active suggestions). Each book's bucket is independent so concurrent
    multi-book workflows coexist without collision.
 
-   Op key shape: `${chapterId}:${id}:${op}` — chapterId is not on the base
-   ReviewOp (it lives on the SSE envelope), so we define ReviewOpWithChapter
-   which extends ReviewOp with the chapter context. setReview expects
+   Op key shape: `${chapterId}:${id}:${op}` — the model does not send a
+   chapterId (it lives on the SSE envelope), so ReviewOpWithChapter is the
+   ReviewOp that has been given one. setReview expects
    `ops: ReviewOpWithChapter[]` already tagged by the SSE consumer.
 
    The activeStreams progress map IS broadcast cross-tab via sync:substage;

@@ -1,7 +1,7 @@
 /* fs-58 (#1041) — browser-level proof of the validate_instruct apply path:
  *
  *  1. Open the Solway Bay fixture book to the manuscript view.
- *  2. Inject an `instruct` onto sentence id:1 (chapter 3) via window.__store__ so
+ *  2. Add chapter 1's line 1 with an `instruct` via window.__store__ so
  *     the validate_instruct REPAIR has an existing instruct to act on — without
  *     it, T7's apply guard drops the repair and the diff row never renders (the
  *     fixture sentences ship with zero instruct fields).
@@ -9,15 +9,16 @@
  *  4. The ScriptReviewDiff modal opens (collapsed summary) with the mock
  *     validate_instruct suggestion; expanding chapter 3 reveals its "Instruct"
  *     type row.
- *  5. Accept (Apply) — sentence id:1's instruct becomes "a calm tone" via
- *     dispatchAcceptedOps → setSentenceInstruct.
+ *  5. Accept (Apply) — that line's instruct becomes "a calm tone" via
+ *     dispatchAcceptedOps → setSentenceInstruct; chapter 3's line 1 keeps none.
  *
  * Mock contract: `mockReviewScript` returns a deterministic op envelope including
  *   { id: 1, op: 'validate_instruct', newInstruct: 'a calm tone', rationale: '…' }
- * resolving against sentence id:1 in chapter 3 (initialSentences[0]).
+ * tagged chapter 1, so it resolves against chapter 1's line 1.
  */
 
 import { test, expect } from '@playwright/test';
+import { seedChapterOneLine } from './helpers';
 
 /* Serial mode: store-injection + apply assertion depend on a specific chapter
    state; run sequentially so parallel workers can't collide on the shared
@@ -45,16 +46,10 @@ test.describe('fs-58 — validate_instruct per-chapter accept flow (#1041)', () 
       timeout: 10_000,
     });
 
-    /* Seed an instruct on sentence id:1 (chapter 3). The validate_instruct REPAIR
-       op only applies to a sentence that ALREADY has an instruct; without this the
-       apply guard drops it and no diff row renders. */
-    await page.evaluate(() => {
-      const store = (window as unknown as { __store__: Store }).__store__;
-      store.dispatch({
-        type: 'manuscript/setSentenceInstruct',
-        payload: { chapterId: 3, sentenceId: 1, instruct: 'shouting' },
-      });
-    });
+    /* Chapter 1's line 1, with an instruct: the validate_instruct REPAIR op only
+       applies to a sentence that ALREADY has one; without this the apply guard
+       drops it and no diff row renders. */
+    await seedChapterOneLine(page, { instruct: 'shouting' });
 
     /* Click the per-chapter "Review Script" button; wait for the modal. */
     const reviewBtn = page.getByTestId('review-script-chapter');
@@ -82,8 +77,8 @@ test.describe('fs-58 — validate_instruct per-chapter accept flow (#1041)', () 
     const applyBtn = page.getByTestId('apply-button');
     await expect(applyBtn).toBeVisible();
 
-    /* Accept: dispatchAcceptedOps fires setSentenceInstruct on sentence id:1
-       (chapter 3) with instruct: 'a calm tone'. */
+    /* Accept: dispatchAcceptedOps fires setSentenceInstruct on chapter 1's
+       line 1 with instruct: 'a calm tone'. */
     await applyBtn.click();
 
     /* Modal closes after Apply. */
@@ -92,13 +87,14 @@ test.describe('fs-58 — validate_instruct per-chapter accept flow (#1041)', () 
     ).toBeHidden({ timeout: 5_000 });
 
     /* Assert the instruct was updated to 'a calm tone'. */
-    const instructApplied = await page.evaluate(() => {
+    const instructs = await page.evaluate(() => {
       const store = (window as unknown as { __store__: Store }).__store__;
-      const s = store
-        .getState()
-        .manuscript.sentences.find((x) => x.id === 1 && x.chapterId === 3);
-      return s?.instruct;
+      return [1, 3].map(
+        (chapterId) =>
+          store.getState().manuscript.sentences.find((x) => x.id === 1 && x.chapterId === chapterId)
+            ?.instruct ?? null,
+      );
     });
-    expect(instructApplied, "sentence id:1 instruct should be 'a calm tone'").toBe('a calm tone');
+    expect(instructs, "only chapter 1's line 1 gets the instruct").toEqual(['a calm tone', null]);
   });
 });

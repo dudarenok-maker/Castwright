@@ -14,6 +14,7 @@
  * script-review.spec.ts contract), so no new fixture is needed. */
 
 import { test, expect } from '@playwright/test';
+import { seedChapterOneLine } from './helpers';
 
 /* Serial: the mock review state is shared in-memory on the Vite dev server;
    run sequentially so parallel workers can't collide on it. */
@@ -26,6 +27,8 @@ test.describe('fs-58 — script-review whole-book summary', () => {
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });
+
+    await seedChapterOneLine(page);
 
     /* Run the per-chapter review — the mock returns ops across ch3 + ch1. */
     const reviewBtn = page.getByTestId('review-script-chapter');
