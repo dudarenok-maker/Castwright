@@ -282,6 +282,19 @@ async function refuseIfNoBaseVoice(stored: CastCharacter, row: CastCharacter): P
   throw new RetryableForkError(await noLinkedVoiceRefusal(row));
 }
 
+/* #6919 -- a borrowed voice is still read beside a held linked book, so `refuseIfNoBaseVoice`
+   passes. Name the character and what to do, as for a link that gives no voice. */
+async function refuseIfLinkedBookHeld(stored: CastCharacter, row: CastCharacter): Promise<void> {
+  const from = (stored as BorrowableRow).matchedFrom as { bookId?: string } | null | undefined;
+  const own = stored.overrideTtsVoices?.qwen;
+  if (!from?.bookId || own?.name || own?.libraryUuid) return;
+  const held = await findBookByBookId(from.bookId).then(
+    () => false,
+    (e: unknown) => e instanceof BookLookupHeldError,
+  );
+  if (held) throw new RetryableForkError(await noLinkedVoiceRefusal(row));
+}
+
 /* #6821 -- why the link of `row` gives it no Qwen voice, and what to do. */
 async function noLinkedVoiceRefusal(row: CastCharacter): Promise<string> {
   const name = row.name ?? row.id;
@@ -4362,6 +4375,7 @@ qwenVoiceRouter.post(
         (await seriesClonedOnRowsVoice(character, located.state?.castConfirmed === true ? (seriesInfo ?? undefined) : undefined, bookDir).catch(
           async (e) => {
             await refuseIfNoBaseVoice(stored, character); // #6821 -- the book in the way may be the linked one
+            await refuseIfLinkedBookHeld(stored, character);
             return nameUnreadableSeriesBook({ bookId, bookDir, characterId, emotion }, e);
           },
         )));

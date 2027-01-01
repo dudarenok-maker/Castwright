@@ -1250,7 +1250,6 @@ async function findBookByOnce(predicate: (state: BookStateJson) => boolean): Pro
   await recheckWait();
   let maybe = false;
   let known: string | undefined;
-  let byPath: string | undefined;
   for (const folder of held) {
     const raw = await readStateJsonWithRecovery(stateJsonPath(folder.dir)).catch((err: unknown) => {
       if (err instanceof SyntaxError) return null;
@@ -1263,17 +1262,16 @@ async function findBookByOnce(predicate: (state: BookStateJson) => boolean): Pro
         if (predicate(before)) known = folder.dir;
         maybe ||= predicate(before);
       } else {
-        /* Never read: it may be any book. An id made from the path says which, most of the time. */
+        /* Never read: it may be any book. Its name does not say which: another book may have
+           been renamed into it, and a held folder's cast is used for a voice. */
         maybe = true;
-        const bookId = makeBookId(folder.author, folder.series, folder.title);
-        if (predicate({ bookId } as BookStateJson)) byPath = folder.dir;
       }
       return null;
     });
     if (raw) remember(folder.dir, raw);
     if (raw && predicate(raw)) return located(folder, raw);
   }
-  if (maybe) throw new BookLookupHeldError(known ?? byPath);
+  if (maybe) throw new BookLookupHeldError(known);
   return null;
 }
 

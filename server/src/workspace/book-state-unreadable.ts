@@ -13,8 +13,8 @@ export class BookStateUnreadableError extends Error {
 /** Thrown by the lookup by id (`findBookBy`): no folder matched and one that
  *  could not be read may be the book. The only case a route answers 503 "in use";
  *  a read that fails after the book was found keeps that route's own answer.
- *  `bookDir` is the held folder that is the book, when one is known to be: by what
- *  it last held, or by an id made from its path. */
+ *  `bookDir` is the held folder that is the book, when one is known to be by what
+ *  it last held. */
 export class BookLookupHeldError extends BookStateUnreadableError {
   constructor(readonly bookDir?: string) {
     super();

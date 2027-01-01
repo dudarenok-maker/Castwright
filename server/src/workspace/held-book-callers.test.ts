@@ -79,6 +79,7 @@ beforeAll(async () => {
   app.use('/api/books', (await import('../routes/chapters-restructure.js')).chaptersRestructureRouter);
   app.use('/api/books', (await import('../routes/generation.js')).generationRouter);
   app.use('/api/books', (await import('../routes/voice-override-linked.js')).voiceOverrideLinkedRouter);
+  app.use('/api/books', (await import('../routes/qwen-voice.js')).qwenVoiceRouter);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -327,13 +328,13 @@ describe('a voice from a held book', () => {
     expect(await loader.hydrateCastReusedVoices([linkedRow()])).toEqual([linkedRow()]);
   });
 
-  it('a linked book held since before it was ever read -> found by its folder name', async () => {
-    const unread = seed('Never Seen', 5, [{ ...WREN, voiceId: 'wren', overrideTtsVoices: { qwen: { name: 'qwen-n' } } }]);
-    hold(unread);
-    const [row] = await loader.hydrateCastReusedVoices([
-      { ...linkedRow(), matchedFrom: { bookId: unread.bookId, characterId: 'wren' } },
-    ]);
-    expect(row).toMatchObject({ overrideTtsVoices: { qwen: { name: 'qwen-n' } } });
+  it("a never-read folder that only has the linked book's name gives the row nothing", async () => {
+    /* Another book, renamed into the folder the linked book once had. */
+    const other = seed('Old Name', 5, [{ ...WREN, voiceId: 'wren', overrideTtsVoices: { qwen: { name: 'qwen-other' } } }]);
+    writeFileSync(other.state, JSON.stringify({ ...JSON.parse(readFileSync(other.state, 'utf8')), bookId: 'a__s__renamed' }));
+    hold(other);
+    const row = { ...linkedRow(), matchedFrom: { bookId: other.bookId, characterId: 'wren' } };
+    expect(await loader.hydrateCastReusedVoices([row])).toEqual([row]);
   });
 
   it('a link to a deleted book, while another folder cannot be read -> the row as it is', async () => {
@@ -392,6 +393,20 @@ describe('a voice from a held book', () => {
       .send({ override: { engine: 'qwen', name: 'qwen-k' } });
     rmSync(paths.qwenVoicesDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     expect([res.status, res.body.error]).toEqual([207, undefined]);
+  });
+
+  it('an emotion for the linked character: the linked book held -> says which character and what to do', async () => {
+    hold(source);
+    const before = bytes(book);
+    const res = await request(app)
+      .post(`/api/books/${book.bookId}/cast/wren/design-voice`)
+      .send({ emotion: 'angry', persona: 'A dry voice.', sampleVoiceId: 'wren', modelKey: 'qwen3-tts-0.6b' });
+    expect([res.status, res.body.error]).toEqual([
+      500,
+      '"Wren" is linked to a character whose voice cannot be found right now, so the emotion was not saved. ' +
+        'Try again when the linked book is ready, or design a voice for this character first.',
+    ]);
+    expect(bytes(book)).toEqual(before);
   });
 
   it('a render: held at the first look only -> goes on', async () => {
