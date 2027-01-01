@@ -66,6 +66,32 @@ describe('manuscriptSlice — splitSentence', () => {
     expect(next.sentences[1].vocalization).toBeUndefined();
   });
 
+  /* The analysis cache can still hold a joined-away number, and a reload drops a line whose
+     number the cache lacks unless it is above every cached one (#7044). */
+  it('numbers a new piece above the joined-away lines, and the next split above that', () => {
+    const start = {
+      ...baseState(
+        sentences([
+          { id: 1, text: 'abcdef', characterId: 'narrator' },
+          { id: 4, text: 'kept', characterId: 'narrator' },
+        ]),
+      ),
+      mergedAwayKeys: ['1:5', '2:6'],
+    };
+    const split = (state: typeof start, offset: number) =>
+      manuscriptSlice.reducer(
+        state,
+        manuscriptActions.splitSentence({
+          chapterId: 1,
+          sentenceId: 1,
+          offsets: [offset],
+          characterIds: ['narrator', 'eliza'],
+        }),
+      ) as typeof start;
+    const twice = split(split(start, 4), 2);
+    expect(twice.sentences.map((s) => s.id)).toEqual([1, 8, 7, 4]);
+  });
+
   it('splits at multiple offsets into N+1 pieces with new sequential ids', () => {
     const start = baseState(
       sentences([

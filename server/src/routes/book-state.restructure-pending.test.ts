@@ -366,6 +366,78 @@ describe('a sentence save after a stopped chapter change (#7044)', () => {
     expect((await save(await pageBase())).status).toBe(200);
   });
 
+  /* A render refuses every sentence save while a journal is pending, so a change that moves no
+     line is finished before the render registers. */
+  it.each([
+    ['exclude', 200, false],
+    ['reorder', 409, true],
+  ] as const)('a render registering over a stopped %s: a save during it answers %i', async (op, status, kept) => {
+    await pageBase();
+    spy.holdWrite = true;
+    const path = op === 'exclude' ? 'exclude' : 'reorder';
+    const body = op === 'exclude' ? { chapterIds: [2], excluded: true } : { order: [3, 1, 2] };
+    await request(app).post(`/api/books/${bookId}/chapters/${path}`).send(body);
+    spy.holdWrite = false;
+    const { runBookJob } = await import('../workspace/book-jobs.js');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const job = (await runBookJob(bookId, 'render', () => held)) as { done: Promise<void> };
+
+    const res = await save();
+    release();
+    await job.done;
+
+    expect(res.status).toBe(status);
+    expect(existsSync(journalPath())).toBe(kept);
+  });
+
+  /* A chapter with marks and no lines left: a finished exclude moves nothing, so the marks stay. */
+  it('keeps the joined-line marks when finishing an exclude that moves no line', async () => {
+    const lines = SENTENCES.filter((s) => s.chapterId !== 3);
+    const marks = ['3:1', '3:2'];
+    writeFileSync(
+      inBook('manuscript-edits.json'),
+      JSON.stringify({ sentences: lines, mergedAwayKeys: marks }),
+    );
+    const base = await pageBase();
+    spy.holdWrite = true;
+    await request(app)
+      .post(`/api/books/${bookId}/chapters/exclude`)
+      .send({ chapterIds: [2], excluded: true });
+    spy.holdWrite = false;
+
+    const res = await request(app)
+      .put(`/api/books/${bookId}/state`)
+      .send({ slice: 'manuscript', patch: { sentences: lines, mergedAwayKeys: marks }, baseRevision: base });
+
+    expect(res.status).toBe(200);
+    expect(JSON.parse(readFileSync(inBook('manuscript-edits.json'), 'utf8')).mergedAwayKeys).toEqual(marks);
+  });
+
+  /* Chapters two and three have no lines, so no line moves when they change places; a mark of
+     chapter two must not end up on the chapter that took its number. */
+  it('drops the marks of chapters without lines that changed places', async () => {
+    const lines = SENTENCES.filter((s) => s.chapterId === 1);
+    writeFileSync(
+      inBook('manuscript-edits.json'),
+      JSON.stringify({ sentences: lines, mergedAwayKeys: ['2:1'] }),
+    );
+    await pageBase();
+    spy.holdWrite = true;
+    await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [1, 3, 2] });
+    spy.holdWrite = false;
+    expect(existsSync(journalPath())).toBe(true);
+
+    /* The server's start finishes it, so what is read is the replay's own write. */
+    const { replayAllRestructureEditsJournals } = await import(
+      '../workspace/restructure-edits-journal.js'
+    );
+    await replayAllRestructureEditsJournals();
+
+    expect(existsSync(journalPath())).toBe(false);
+    expect(JSON.parse(readFileSync(inBook('manuscript-edits.json'), 'utf8')).mergedAwayKeys).toEqual([]);
+  });
+
   it('accepts the save when the change never landed in state.json', async () => {
     await stopped('reorder');
     writeFileSync(inBook('state.json'), JSON.stringify(initialState()));

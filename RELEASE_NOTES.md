@@ -3,6 +3,7 @@
 **What's new in 1.19.0**
 
 - **If a reorder, merge, split or exclude of chapters is interrupted, editing a line on that page afterwards no longer mixes up the chapters.** While Castwright cannot finish the change yet, it keeps your edit, tells you why and tries again. If the change has since been finished, it says your edit was not saved and reads the book again. (#7044)
+- **A line you split no longer vanishes after a reload.** In a book where lines had been joined, the new half could be missing after reloading the page, and the next change wrote the book without it.
 - **A paused queue now stays paused, also with a second tab open.** A chapter the other tab tries to start waits in the queue until you resume, and is not marked as failed. A chapter that was cut off by a lost connection is picked up again by itself when the connection is back. (#6598)
 - **More of Castwright works from the keyboard.** The Help menu now starts on its first entry. Enter and Space now work on the character names in “Assign selection to” and on the tag suggestions in a book’s details. Tab no longer stops on a queue entry’s drag handle; “Move up” and “Move down” do that job. With the mouse, a right or middle click on one of those names or tags no longer does anything, a double click on a name assigns once, and the list of names no longer runs off the window. (#7051, #7057)
 - **A share link now gives the audiobook.** Opening one answered that no M4B was built, also right after you had built it. (#7080)
