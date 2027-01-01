@@ -105,9 +105,7 @@ export async function captureSilverCorpus(opts: {
     const hint = record.chapterHints.find((c) => c.id === chapterId);
     if (!hint) throw new Error(`Chapter ${chapterId} not found in manuscript ${state.manuscriptId}`);
     const chapterText = stripFrontMatterBoilerplate(hint.body, { author, title });
-    const chapterSentences = edits.sentences
-      .filter((sen) => sen.chapterId === chapterId)
-      .sort((a, b) => a.id - b.id);
+    const chapterSentences = edits.sentences.filter((sen) => sen.chapterId === chapterId);
 
     // No exclusion tracking at capture time — the eval harness isn't wired to
     // the script-review ledger's excludeFromSynthesis-chapter bookkeeping, so
@@ -116,7 +114,7 @@ export async function captureSilverCorpus(opts: {
     const priorId = priorChapterIdFor(chapterId, allChapterIds, new Set());
     const priorChapterSentences =
       priorId !== null
-        ? edits.sentences.filter((sen) => sen.chapterId === priorId).sort((a, b) => a.id - b.id)
+        ? edits.sentences.filter((sen) => sen.chapterId === priorId)
         : undefined;
 
     const silver = buildSilverSkeleton(chapterText, chapterSentences, roster, priorChapterSentences);

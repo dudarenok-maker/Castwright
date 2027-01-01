@@ -8,12 +8,12 @@ const s = (id: number, chapterId: number, characterId: string, text: string): Se
 });
 
 describe('buildLabelledChapter', () => {
-  it('filters to the chapter, orders by id, maps characterId→speakerId', () => {
+  it('filters to the chapter, keeps the stored order (#7092), maps characterId→speakerId', () => {
     const sentences = [
-      s(3, 44, 'valkyrie', 'Line C'),
       s(1, 44, 'narrator', 'Line A'),
+      s(9, 44, 'skulduggery', 'Line B'),
       s(2, 45, 'skulduggery', 'other chapter'),
-      s(2, 44, 'skulduggery', 'Line B'),
+      s(2, 44, 'valkyrie', 'Line C'),
     ];
     const out = buildLabelledChapter('CHAPTER BODY', sentences, 44);
     expect(out.chapterText).toBe('CHAPTER BODY');
@@ -46,14 +46,14 @@ describe('buildSilverSkeleton (Task 8)', () => {
 
   it('seeds lines from current attribution and schema-parses without priorExchange when none is supplied', () => {
     const sentences = [
+      s(9, 44, 'narrator', 'Line A'),
       s(2, 44, 'skulduggery', 'Line B'),
-      s(1, 44, 'narrator', 'Line A'),
     ];
     const out = buildSilverSkeleton('CHAPTER BODY', sentences, roster);
 
     expect(() => LabelledChapterSchema.parse(out)).not.toThrow();
     expect(out.chapterText).toBe('CHAPTER BODY');
-    // seeded from current attribution, ordered by sentence id — no label
+    // seeded from current attribution, in the stored order — no label
     // corrections invented here, just the characterId→speakerId adapter map.
     expect(out.lines).toEqual([
       { text: 'Line A', speakerId: 'narrator' },

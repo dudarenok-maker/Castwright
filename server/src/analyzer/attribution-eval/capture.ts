@@ -11,7 +11,6 @@ export function buildLabelledChapter(
 ): LabelledChapter {
   const lines = sentences
     .filter((s) => s.chapterId === chapterId)
-    .sort((a, b) => a.id - b.id)
     .map((s) => ({ text: s.text, speakerId: s.characterId }));
   return { chapterText, lines };
 }
@@ -21,7 +20,7 @@ export function buildLabelledChapter(
    map as buildLabelledChapter) — the corrected speakerId labels are authored
    later by a human labelling pass; this just marks the file silver and gives
    it a starting point. `sentences` is expected pre-filtered to the target
-   chapter and sorted by id (the caller already has that per-chapter slice;
+   chapter and in the stored order (the caller already has that per-chapter slice;
    unlike buildLabelledChapter there's no chapterId param here to filter by).
    When `priorChapterSentences` is supplied (the prior chapter's raw
    sentences, oldest last-N), the prior chapter's final two-speaker exchange
@@ -45,10 +44,7 @@ export function buildSilverSkeleton(
   // error (multi-sentence speeches whose continuations defaulted to narrator) so
   // the silver seed isn't circular for the reattribute path — see #1769 and
   // `inheritQuoteContinuations`.
-  const seeded = sentences
-    .slice()
-    .sort((a, b) => a.id - b.id)
-    .map((s) => ({ text: s.text, speakerId: s.characterId }));
+  const seeded = sentences.map((s) => ({ text: s.text, speakerId: s.characterId }));
   const lines = inheritQuoteContinuations(seeded);
   const priorExchange = priorChapterSentences
     ? priorChapterBoundaryExchange(priorChapterSentences, roster) ?? undefined
