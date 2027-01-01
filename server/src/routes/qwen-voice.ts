@@ -1099,7 +1099,9 @@ async function keepLinkedVoices(
     const home = { dir: resolve(writer.bookDir), bookId: writer.bookId, language: scan.language, rows };
     const books = [home, ...scan.books, ...scan.waiting];
     const byId = new Map(books.map((b) => [b.bookId, b]));
-    const load = async (id: string) => (byId.get(id)?.rows ?? null) as ReuseHydratable[] | null;
+    /* A link to a book that waits to be analysed again gives no voice, so there is none to keep. */
+    const load = async (id: string) =>
+      (scan.waiting.some((b) => b.bookId === id) ? null : (byId.get(id)?.rows ?? null)) as ReuseHydratable[] | null;
     const differs = (b: { language?: string }): boolean => differentLanguage(scan.language, b.language);
     type Speaker = { book: (typeof books)[number]; row: CastCharacter & ReuseHydratable };
     const sourceOf = ({ row }: Speaker): Speaker | undefined => {
@@ -1383,6 +1385,10 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
       if (group.departed && isDeclineSeparatedVoiceSync(uuid, false)) {
         const left = isLanguageGroup(group) ? undefined : [group.key, ...readSplitFromSync(uuid)];
         await markDeclineSeparatedVoice(copy.voiceUuid, left);
+      } else if (!keep && isLanguageGroup(group) && !(await onRecheck(() => isSeparatedVoice(uuid)))) {
+        /* #7011 -- the rows of a language are kept apart from nobody else: their copy is an ordinary
+           voice when the one they leave is. Before any row is on it, so no mark of a user is lost. */
+        await forgetSeparatedVoice(copy.voiceUuid);
       }
     } catch (e) {
       if (!(e instanceof VoiceFilesMissingError)) {

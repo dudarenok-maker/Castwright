@@ -643,9 +643,7 @@ export async function voiceFileRenderedOutside(
   writes: ReadonlyMap<string, readonly string[]>,
 ): Promise<boolean> {
   const key = qwenStorageKey(row, row.id);
-  /* A row holds it by its uuid whether or not it has a slot: its next design writes that file. */
-  const holds: VoiceHolds = (y) =>
-    (!!y.voiceUuid || hasSlot(y as never)) && rendersStorageKey(y) && qwenStorageKey(y, y.id) === key;
+  const holds: VoiceHolds = (y) => isOnStorageKey(y) && qwenStorageKey(y, y.id) === key;
   let scan: VoiceScan;
   try {
     scan = await scanVoiceHolders(bookDir, row, holds);
@@ -701,6 +699,10 @@ export interface VoiceGroups {
 /* Does `row` render the file under its own storage key? A library slot with no uuid does not. */
 const rendersStorageKey = (row: CastRow): boolean =>
   !(row.overrideTtsVoices?.qwen?.libraryUuid && !row.voiceUuid);
+
+/* Is `row` on the file under its own storage key? By its uuid whether or not it has a slot: its next
+   design writes that file. With neither, the key is only its id, which rows of any book can have. */
+const isOnStorageKey = (row: CastRow): boolean => (!!row.voiceUuid || hasSlot(row as never)) && rendersStorageKey(row);
 
 export const hasOwnMark = (row: CastRow): boolean =>
   !!row.ownVoiceId && row.ownVoiceId === row.voiceId && hasSlot(row as never) && rendersStorageKey(row);
@@ -1177,7 +1179,7 @@ export async function planVoiceGroups(
       for (const row of book.rows) {
         /* On the file, or on the copy that a move which stopped half way made of it. */
         const moved = copyGroupOf(key)(keyOf(row)) === departed;
-        if (!rendersStorageKey(row) || !(moved || keyOf(row) === key)) continue;
+        if (!isOnStorageKey(row) || !(moved || keyOf(row) === key)) continue;
         if (taken.some((g) => has(g, book.dir, row.id))) continue;
         const group = groups.get(departed) ?? { key, departed, members: [] };
         group.members.push({ dir: book.dir, bookId: book.bookId!, characterId: row.id, unlinked: true });
@@ -1300,7 +1302,8 @@ export async function unmovableHolderBook(
   for (const book of unnamed) {
     for (const row of book.rows) {
       if (!holds(row)) continue;
-      if (!differentLanguage(language, book.language) && !(await isKeptApart({ book, row }))) continue;
+      const keepsIt = differentLanguage(language, book.language) && isOnStorageKey(row);
+      if (!keepsIt && !(await isKeptApart({ book, row }))) continue;
       /* #6665 -- renamed mid-scan, it only looked unnamed: refuse as a scan that could not see it. */
       assertBookDirStillThere(book.dir);
       const state = await readBookState(book.dir);

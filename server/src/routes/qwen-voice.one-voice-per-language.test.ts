@@ -1,305 +1,49 @@
 /* #7011 (owner decision) -- one voice per language: a designed voice has one language in its file, so
    a design is shared only with the books of the series in the same language. Rows of two languages
    that are on one file from before are parted when one of them is designed again, and nobody loses
-   the voice she has. */
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+   the voice she has. Moods and linked characters are in
+   qwen-voice.one-voice-per-language.links.test.ts. */
 import {
-  mkdtempSync,
-  rmSync,
-  mkdirSync,
-  writeFileSync,
-  readFileSync,
-  existsSync,
-  readdirSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import express, { type Express } from 'express';
-import request from 'supertest';
+  save,
+  lookup,
+  hidden,
+  ONE,
+  TWO,
+  THREE,
+  FOUR,
+  FIVE,
+  SIX,
+  RU,
+  OLD,
+  bookDir,
+  bookId,
+  castPath,
+  readRows,
+  readRow,
+  readPt,
+  voiceFiles,
+  writeBook,
+  writePt,
+  row,
+  slot,
+  sharedFile,
+  heard,
+  design,
+  keep,
+  drawerSave,
+  linkedSave,
+  designed,
+  routes,
+  setupOneVoicePerLanguageApp,
+  expectShared,
+  type Row,
+} from './__test-helpers__/one-voice-per-language.js';
+import { describe, it, expect, vi } from 'vitest';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type request from 'supertest';
 
-/* The sidecar writes the staged .pt it was given, each design other bytes. */
-const save = vi.hoisted(() => ({
-  renders: 0,
-  /* Runs once, while the next design renders. */
-  meanwhile: null as null | (() => void),
-  /* While set, each render waits until its release is called. */
-  held: null as null | Array<() => void>,
-  ptPath: null as null | ((n: string) => string),
-}));
-vi.mock('undici', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('undici')>()),
-  fetch: async (url: unknown, init?: { body?: string }) => {
-    if (/design-voice|mint-variant/.test(String(url))) {
-      const { writeFileSync: write, mkdirSync: mkdir } = await import('node:fs');
-      const body = JSON.parse(init?.body ?? '{}');
-      const pt = save.ptPath!(body.variantVoiceId ?? body.voiceId);
-      mkdir(dirname(pt), { recursive: true });
-      write(pt, `DESIGN-${++save.renders}`);
-      if (save.held) await new Promise<void>((go) => save.held!.push(go));
-      save.meanwhile?.();
-      save.meanwhile = null;
-    }
-    return {
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      headers: new Headers({ 'Content-Type': 'audio/L16', 'X-Sample-Rate': '24000' }),
-      arrayBuffer: async () => new Uint8Array(24_000 * 2 * 0.3).buffer,
-      json: async () => ({}),
-    };
-  },
-}));
-/* No test here listens to an audition, and each one would start ffmpeg. */
-vi.mock('../tts/mp3.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../tts/mp3.js')>()),
-  encodePcmToAudio: async () => Buffer.from('an audition'),
-}));
-vi.mock('../analyzer/voice-style.js', () => ({
-  generateVoiceStylePersona: vi.fn().mockResolvedValue('a bright voice'),
-  personaSharesGpu: vi.fn().mockReturnValue(false),
-  resolvePersonaSelection: () => ({ engine: 'gemini', model: 'test-model' }),
-}));
-vi.mock('../tts/persona-gpu-plan.js', () => ({
-  preparePersonaBatch: vi.fn().mockResolvedValue({ onCpu: false, keepAlive: 0 }),
-  resolvePersonaGpuPlan: vi.fn().mockReturnValue({ onCpu: false, evict: false, keepAlive: 0 }),
-}));
-vi.mock('../gpu/gpu-load.js', () => ({
-  withGpuLoad: async (fn: () => Promise<unknown>) => fn(),
-  GpuBusyError: class GpuBusyError extends Error {
-    code = 'GPU_BUSY';
-  },
-}));
-
-/* Makes the look for an unfinished id fail (#6901): the mint then goes on without one. */
-const lookup = vi.hoisted(() => ({ fails: false }));
-vi.mock('../workspace/voice-uuid-fork.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../workspace/voice-uuid-fork.js')>();
-  return {
-    ...actual,
-    voiceUuidHolderBooks: async (...args: Parameters<typeof actual.voiceUuidHolderBooks>) => {
-      if (lookup.fails) throw new Error('the series could not be read');
-      return actual.voiceUuidHolderBooks(...args);
-    },
-  };
-});
-
-/* While armed, a state.json is hidden at the first look of the group plan, and back at the second. */
-const hidden = vi.hoisted(() => ({ dir: '', looks: 0, last: 0 }));
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>();
-  const readFile = (async (...args: Parameters<typeof actual.readFile>) => {
-    const path = String(args[0]);
-    if (hidden.dir && path.startsWith(hidden.dir) && path.endsWith('state.json')) {
-      const stack = new Error().stack ?? '';
-      if (stack.includes('voice-uuid-fork') && Date.now() - hidden.last > 25) {
-        hidden.last = Date.now();
-        hidden.looks++;
-        throw Object.assign(new Error('ENOENT: hidden'), { code: 'ENOENT' });
-      }
-    }
-    return actual.readFile(...args);
-  }) as typeof actual.readFile;
-  return { ...actual, default: { ...actual, readFile }, readFile };
-});
-
-const AUTHOR = 'Della Renwick';
-const SERIES = 'The Hollow Tide';
-const ONE = 'Book One';
-const TWO = 'Book Two';
-const THREE = 'Book Three';
-const FOUR = 'Book Four';
-const RU = { language: 'ru' };
-const OLD = 'unfinished';
-
-type Row = Record<string, any>;
-
-let workspaceRoot: string;
-let app: Express;
-let makeBookId: (a: string, s: string, t: string) => string;
-let qwenVoicePtPath: (name: string) => string;
-
-const bookDir = (t: string) => join(workspaceRoot, 'books', AUTHOR, SERIES, t);
-const bookId = (t: string) => makeBookId(AUTHOR, SERIES, t);
-const castPath = (t: string) => join(bookDir(t), '.audiobook', 'cast.json');
-const readRows = (t: string): Row[] => JSON.parse(readFileSync(castPath(t), 'utf8')).characters;
-const readRow = (t: string, id = 'wren'): Row => readRows(t).find((c) => c.id === id)!;
-const readPt = (name: string) => readFileSync(qwenVoicePtPath(name), 'utf8');
-const voiceFiles = () =>
-  existsSync(dirname(qwenVoicePtPath('x')))
-    ? readdirSync(dirname(qwenVoicePtPath('x')))
-        .filter((f) => f.endsWith('.pt'))
-        .sort()
-    : [];
-
-function writeBook(t: string, position: number, rows: Row[], state: Row = {}) {
-  mkdirSync(join(bookDir(t), '.audiobook'), { recursive: true });
-  writeFileSync(
-    join(bookDir(t), '.audiobook', 'state.json'),
-    JSON.stringify({
-      bookId: bookId(t),
-      manuscriptId: `m_${position}`,
-      title: t,
-      author: AUTHOR,
-      series: SERIES,
-      seriesPosition: position,
-      isStandalone: false,
-      manuscriptFile: 'manuscript.txt',
-      castConfirmed: true,
-      chapters: [],
-      language: 'en',
-      coverGradient: ['#000', '#fff'],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      ...state,
-    }),
-  );
-  writeFileSync(join(bookDir(t), 'manuscript.txt'), 'placeholder');
-  writeFileSync(castPath(t), JSON.stringify({ characters: rows }));
-}
-
-function writePt(name: string, bytes: string) {
-  mkdirSync(dirname(qwenVoicePtPath(name)), { recursive: true });
-  writeFileSync(qwenVoicePtPath(name), bytes);
-}
-
-const row = (id: string, extra: Row = {}): Row => ({
-  id,
-  name: 'Wren',
-  role: 'supporting',
-  color: 'sky',
-  voiceStyle: 'a bright voice',
-  evidence: [{ quote: '"Hello there."' }],
-  ...extra,
-});
-const slot = (uuid: string, extra: Row = {}): Row => ({
-  ttsEngine: 'qwen',
-  overrideTtsVoices: { qwen: { name: `qwen-${uuid}`, ...extra } },
-});
-
-/* A library from before: books One and Four are English, Two and Three Russian, all on one file. */
-function sharedFile() {
-  writePt('qwen-shared', 'OLD-VOICE');
-  writePt('qwen-shared__angry', 'OLD-ANGRY');
-  const wren = () =>
-    row('wren', {
-      voiceUuid: 'shared',
-      ...slot('shared', { variants: { angry: { name: 'qwen-shared__angry' } } }),
-    });
-  writeBook(ONE, 1, [wren()]);
-  writeBook(TWO, 2, [wren()], RU);
-  writeBook(THREE, 3, [wren()], RU);
-  writeBook(FOUR, 4, [wren()]);
-}
-
-/** What a render plays for the row: the bytes of its voice file, or of a mood's. Null: no voice. */
-async function heard(t: string, emotion?: string, id = 'wren'): Promise<string | null> {
-  const { castAsRendered } = await import('../tts/cast-as-rendered.js');
-  const { qwenStorageKey } = await import('../tts/voice-mapping.js');
-  const shown = (await castAsRendered(readRows(t) as never)) as Row[];
-  const c = shown.find((r) => r.id === id)!;
-  const qwen = c.overrideTtsVoices?.qwen;
-  if (!qwen || (emotion && !qwen.variants?.[emotion])) return null;
-  return readPt(qwenStorageKey(c, id) + (emotion ? `__${emotion}` : ''));
-}
-
-const design = (t: string, extra: Row = {}, id = 'wren') =>
-  request(app)
-    .post(`/api/books/${bookId(t)}/cast/${id}/design-voice`)
-    .send({ modelKey: 'qwen3-tts-0.6b', sampleVoiceId: id, ...extra });
-const keep = (t: string, previewVoiceId: string) =>
-  request(app)
-    .post(`/api/books/${bookId(t)}/cast/wren/promote-voice`)
-    .send({ previewVoiceId, modelKey: 'qwen3-tts-0.6b', sampleVoiceId: 'wren' });
-const drawerSave = (t: string, name: string, engine = 'qwen', id = 'wren') =>
-  request(app)
-    .put(`/api/voices/${readRow(t, id).voiceId ?? id}/override`)
-    .send({ override: { engine, name }, scope: 'series', bookId: bookId(t), characterId: id });
-const linkedSave = (t: string, name: string, engine = 'qwen') =>
-  request(app)
-    .post(`/api/books/${bookId(t)}/cast/wren/voice-override-linked`)
-    .send({ override: { engine, name } });
-/** A design and the drawer's Save after it. Answers the voice's name. */
-async function designed(t: string, id = 'wren'): Promise<string> {
-  const res = await design(t, {}, id);
-  expect(res.status, JSON.stringify(res.body)).toBe(200);
-  const saved = await drawerSave(t, res.body.voiceId, 'qwen', id);
-  expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
-  return res.body.voiceId;
-}
-const designJob = (t: string) =>
-  request(app)
-    .post(`/api/books/${bookId(t)}/cast/design`)
-    .send({ characterIds: ['wren'], modelKey: 'qwen3-tts-0.6b' });
-
-const routes: Array<[string, (t: string) => Promise<void>]> = [
-  [
-    'the design route',
-    async (t) => void (await designed(t)),
-  ],
-  [
-    'the full-cast design',
-    async (t) => {
-      const res = await designJob(t);
-      expect(res.text).not.toContain('character_failed');
-      /* Designed, or skipped because the job had already given this row the series voice. */
-      expect(readRow(t).overrideTtsVoices?.qwen?.name).toBe(`qwen-${readRow(t).voiceUuid}`);
-    },
-  ],
-];
-
-beforeAll(async () => {
-  process.env.CASTWRIGHT_VRAM_SAMPLE = '0';
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-one-voice-per-language-'));
-  process.env.WORKSPACE_DIR = workspaceRoot;
-  process.env.VOICE_SAMPLE_AUDIO_DIR = join(workspaceRoot, 'samples');
-  process.env.USER_SETTINGS_FILE = join(workspaceRoot, 'user-settings.json');
-  const { qwenVoiceRouter } = await import('./qwen-voice.js');
-  const { castDesignRouter } = await import('./cast-design.js');
-  const { voiceOverrideLinkedRouter } = await import('./voice-override-linked.js');
-  const { voicesRouter } = await import('./voices.js');
-  ({ makeBookId, qwenVoicePtPath } = await import('../workspace/paths.js'));
-  save.ptPath = qwenVoicePtPath;
-  app = express();
-  app.use(express.json());
-  app.use('/api/books', castDesignRouter);
-  app.use('/api/books', qwenVoiceRouter);
-  app.use('/api/books', voiceOverrideLinkedRouter);
-  app.use('/api/voices', voicesRouter);
-});
-
-beforeEach(async () => {
-  /* The My voices entry one test makes; it does not live in the folders below. */
-  await (await import('../workspace/voice-library.js')).removeEntryDir(OLD);
-  for (const dir of ['books', 'voices']) {
-    rmSync(join(workspaceRoot, dir), {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 100,
-    });
-  }
-  save.renders = 0;
-  save.meanwhile = null;
-  save.held = null;
-  lookup.fails = false;
-  Object.assign(hidden, { dir: '', looks: 0, last: 0 });
-  vi.spyOn(console, 'log').mockImplementation(() => {});
-  vi.spyOn(console, 'warn').mockImplementation(() => {});
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-});
-
-afterAll(() => {
-  rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  delete process.env.WORKSPACE_DIR;
-  delete process.env.VOICE_SAMPLE_AUDIO_DIR;
-  delete process.env.USER_SETTINGS_FILE;
-});
-
-/** Two books of one language on one voice id. */
-function expectShared(a: string, b: string) {
-  expect(readRow(a).voiceUuid, a).toBeTruthy();
-  expect(readRow(b).voiceUuid, b).toBe(readRow(a).voiceUuid);
-}
+setupOneVoicePerLanguageApp();
 
 describe('a voice is shared only within its language (#7011)', () => {
   describe.each(routes)('through %s', (_name, run) => {
@@ -546,197 +290,6 @@ describe('a voice is shared only within its language (#7011)', () => {
     });
   });
 
-  describe('a mood', () => {
-    it('is added to the rows of its language alone, and the others keep theirs', async () => {
-      sharedFile();
-      const res = await design(ONE, { emotion: 'angry' });
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-      expect(await heard(ONE, 'angry')).toBe('DESIGN-1');
-      expect(await heard(FOUR, 'angry')).toBe('DESIGN-1');
-      expect(await heard(TWO)).toBe('OLD-VOICE');
-      expect(await heard(TWO, 'angry')).toBe('OLD-ANGRY');
-      expect(await heard(THREE, 'angry')).toBe('OLD-ANGRY');
-      expectShared(TWO, THREE);
-    });
-
-    it('is written to no row of another language that came onto the file since', async () => {
-      const { persistEmotionVariant } = await import('./qwen-voice.js');
-      sharedFile();
-      writePt('qwen-shared__sad', 'NEW-SAD');
-      const before = readRows(TWO);
-      const series = { author: AUTHOR, series: SERIES };
-      expect(await persistEmotionVariant(bookDir(ONE), 'wren', 'sad', 'qwen-shared__sad', series)).toBe('applied');
-      expect(readRow(FOUR).overrideTtsVoices.qwen.variants.sad).toBeTruthy();
-      expect(readRows(TWO)).toEqual(before);
-    });
-  });
-
-  describe('a character linked by hand to one of another language', () => {
-    const linkTo = (t: string): Row => ({ matchedFrom: { bookId: bookId(t), characterId: 'wren' } });
-    const mood = { variants: { angry: { name: 'qwen-shared__angry' } } };
-    beforeEach(() => {
-      writePt('qwen-shared', 'OLD-VOICE');
-      writePt('qwen-shared__angry', 'OLD-ANGRY');
-    });
-    /* [her own row, before her link gave her a voice] */
-    const kinds: Array<[string, () => Row]> = [
-      ['with a slot of her own', () => row('wren', { voiceUuid: 'shared', ...slot('shared', mood) })],
-      ['with no slot', () => row('wren')],
-      ['with no slot and the id of the voice', () => row('wren', { voiceUuid: 'shared' })],
-      ['with no slot, under another name', () => row('ren', { name: 'Рен' })],
-    ];
-
-    it.each(kinds)('%s keeps her voice when the other is designed again', async (_what, hers) => {
-      const { id } = hers();
-      writeBook(ONE, 1, [row('wren', { voiceUuid: 'shared', ...slot('shared', mood) })]);
-      writeBook(TWO, 2, [{ ...hers(), ...linkTo(ONE) }], RU);
-      expect(await heard(TWO, undefined, id)).toBe('OLD-VOICE');
-      await designed(ONE);
-      expect(await heard(ONE)).toBe('DESIGN-1');
-      expect(await heard(TWO, undefined, id)).toBe('OLD-VOICE');
-      expect(await heard(TWO, 'angry', id)).toBe('OLD-ANGRY');
-      expect(readRow(TWO, id).matchedFrom).toEqual(linkTo(ONE).matchedFrom);
-    });
-
-    it.each(kinds)('%s is designed without a change to the other', async (_what, hers) => {
-      const { id } = hers();
-      writeBook(ONE, 1, [row('wren', { voiceUuid: 'shared', ...slot('shared', mood) })]);
-      writeBook(TWO, 2, [{ ...hers(), ...linkTo(ONE) }], RU);
-      await designed(TWO, id);
-      expect(await heard(TWO, undefined, id)).toBe('DESIGN-1');
-      expect(await heard(ONE)).toBe('OLD-VOICE');
-      expect(await heard(ONE, 'angry')).toBe('OLD-ANGRY');
-    });
-
-    it('keeps her voice when a mood of the other is designed', async () => {
-      writeBook(ONE, 1, [row('wren', { voiceUuid: 'shared', ...slot('shared', mood) })]);
-      writeBook(TWO, 2, [{ ...row('wren'), ...linkTo(ONE) }], RU);
-      expect((await design(ONE, { emotion: 'angry' })).status).toBe(200);
-      expect(await heard(TWO, 'angry')).toBe('OLD-ANGRY');
-    });
-
-    it('keeps her voice when a preview of the other is kept', async () => {
-      writeBook(ONE, 1, [row('wren', { voiceUuid: 'shared', ...slot('shared', mood) })]);
-      writeBook(TWO, 2, [{ ...row('wren'), ...linkTo(ONE) }], RU);
-      const preview = await design(ONE, { preview: true });
-      expect((await keep(ONE, preview.body.voiceId)).status).toBe(200);
-      expect(await heard(ONE)).toBe('DESIGN-1');
-      expect(await heard(TWO)).toBe('OLD-VOICE');
-    });
-
-    it('does not part a row of one language from the voice she follows through her', async () => {
-      /* No Save: it writes a slot on her row. */
-      writeBook(ONE, 1, [row('wren', { voiceUuid: 'shared', ...slot('shared', mood) })]);
-      writeBook(TWO, 2, [{ ...row('wren'), ...linkTo(ONE) }], RU);
-      writeBook(FOUR, 4, [{ ...row('wren'), ...linkTo(TWO) }]);
-      expect((await design(ONE)).status).toBe(200);
-      expect(await heard(FOUR)).toBe('DESIGN-1');
-      expect(await heard(TWO)).toBe('OLD-VOICE');
-    });
-
-    it.each([
-      ['no voice of its own', {}],
-      ['a voice of its own', { voiceId: 'v_old', ownVoiceId: 'v_old' }],
-      ['a voice of its own under its own id', { voiceId: 'wren', ownVoiceId: 'wren' }],
-    ])('keeps one voice for a language linked through the other, on a voice with %s', async (_what, mark) => {
-      const wren = () => row('wren', { voiceUuid: 'shared', ...slot('shared', mood) });
-      const link = 'voiceId' in mark ? { voiceId: mark.voiceId } : {};
-      writeBook(ONE, 1, [{ ...wren(), ...mark }]);
-      writeBook(TWO, 2, [{ ...wren(), ...link, ...linkTo(ONE) }], RU);
-      writeBook(FOUR, 4, [{ ...wren(), ...link, ...linkTo(TWO) }]);
-      await designed(ONE);
-      expect(await Promise.all([ONE, TWO, FOUR].map((t) => heard(t)))).toEqual(['DESIGN-1', 'OLD-VOICE', 'DESIGN-1']);
-      await designed(TWO);
-      const english = readRow(ONE).voiceUuid;
-      await designed(FOUR);
-      expect(await Promise.all([ONE, TWO, FOUR].map((t) => heard(t)))).toEqual(['DESIGN-3', 'DESIGN-2', 'DESIGN-3']);
-      await designed(ONE);
-      expect(await Promise.all([ONE, TWO, FOUR].map((t) => heard(t)))).toEqual(['DESIGN-4', 'DESIGN-2', 'DESIGN-4']);
-      /* One voice all along: nobody was moved to a copy. */
-      expect([readRow(ONE).voiceUuid, readRow(FOUR).voiceUuid]).toEqual([english, english]);
-    });
-
-    it.each([
-      ['the row with the voice', ONE],
-      ['the row linked through her', FOUR],
-    ])('keeps one voice for a language linked through one already on a file of her own, by a design of %s', async (_what, first) => {
-      const wren = (uuid: string) => row('wren', { voiceUuid: uuid, voiceId: 'wren', ...slot(uuid) });
-      writePt('qwen-russian', 'RUSSIAN-VOICE');
-      writeBook(ONE, 1, [{ ...wren('shared'), ownVoiceId: 'wren' }]);
-      writeBook(TWO, 2, [{ ...wren('russian'), ...linkTo(ONE) }], RU);
-      writeBook(FOUR, 4, [{ ...wren('shared'), ...linkTo(TWO) }]);
-      expect((await design(first)).status).toBe(200);
-      expect(await Promise.all([ONE, TWO, FOUR].map((t) => heard(t)))).toEqual(['DESIGN-1', 'RUSSIAN-VOICE', 'DESIGN-1']);
-      /* Nobody else is on the file, so nobody moves to a copy. */
-      expect([ONE, FOUR].map((t) => readRow(t).voiceUuid)).toEqual(['shared', 'shared']);
-    });
-
-    it('keeps the voice of a row that speaks through her, when hers is designed', async () => {
-      writeBook(ONE, 1, [row('wren', { voiceUuid: 'shared', ...slot('shared', mood) })]);
-      writeBook(TWO, 2, [{ ...row('wren'), ...linkTo(ONE) }], RU);
-      writeBook(THREE, 3, [{ ...row('wren'), ...linkTo(TWO) }], RU);
-      writeBook(FOUR, 4, [{ ...row('wren'), ...linkTo(TWO) }]);
-      await designed(TWO);
-      expect(await Promise.all([ONE, TWO, THREE, FOUR].map((t) => heard(t)))).toEqual([
-        'OLD-VOICE',
-        'DESIGN-1',
-        'DESIGN-1',
-        'OLD-VOICE',
-      ]);
-    });
-
-    it('leaves a row of the same language with no slot as it is', async () => {
-      writeBook(ONE, 1, [row('wren', { voiceUuid: 'shared', ...slot('shared', mood) })]);
-      writeBook(TWO, 2, [{ ...row('wren'), ...linkTo(ONE) }]);
-      const before = readRows(TWO);
-      expect((await design(ONE)).status).toBe(200);
-      expect(readRows(TWO)).toEqual(before);
-      expect(await heard(TWO)).toBe('DESIGN-1');
-    });
-
-    it('keeps the voice of a group whose books have two languages apart by language', async () => {
-      const marked = { voiceUuid: 'shared', voiceId: 'v_old', ownVoiceId: 'v_old', ...slot('shared', mood) };
-      const follower = { voiceUuid: 'shared', voiceId: 'v_old', ...slot('shared', mood) };
-      const books = () => {
-        writeBook(ONE, 1, [row('wren', marked)]);
-        writeBook(TWO, 2, [{ ...row('wren', follower), ...linkTo(ONE) }], RU);
-        writeBook(THREE, 3, [{ ...row('wren', follower), ...linkTo(TWO) }], RU);
-      };
-      books();
-      await designed(ONE);
-      expect(await Promise.all([ONE, TWO, THREE].map((t) => heard(t)))).toEqual([
-        'DESIGN-1',
-        'OLD-VOICE',
-        'OLD-VOICE',
-      ]);
-      books();
-      writePt('qwen-shared', 'OLD-VOICE');
-      await designed(TWO);
-      expect(await Promise.all([ONE, TWO, THREE].map((t) => heard(t)))).toEqual([
-        'OLD-VOICE',
-        'DESIGN-2',
-        'DESIGN-2',
-      ]);
-    });
-
-    it.each([false, true])('is not overwritten by one that only gives up a borrowed link (while it renders: %s)', async (late) => {
-      /* Somebody else on the voice puts the link off until the design lands; she is gone by then. */
-      if (late) {
-        const zed = (extra: Row) => writeBook(THREE, 3, [row('zed', { name: 'Zed', ...extra })]);
-        zed({ voiceUuid: 'shared', ...slot('shared') });
-        save.meanwhile = () => zed({});
-      }
-      writeBook(ONE, 1, [
-        row('wren', { voiceUuid: 'shared', voiceId: 'bob', ...slot('shared', mood) }),
-        row('bob', { name: 'Bob', voiceUuid: 'bobs', ...slot('bobs') }),
-      ]);
-      writeBook(TWO, 2, [{ ...row('wren', { voiceUuid: 'shared', ...slot('shared', mood) }), ...linkTo(ONE) }], RU);
-      await designed(ONE);
-      expect(await heard(ONE)).toBe('DESIGN-1');
-      expect(await heard(TWO)).toBe('OLD-VOICE');
-    });
-  });
-
   it('keeps the other language off a copy that a re-voice makes because of a broken book', async () => {
     sharedFile();
     writeFileSync(castPath(FOUR), '{ not json');
@@ -779,6 +332,51 @@ describe('a voice is shared only within its language (#7011)', () => {
     expect(await heard(TWO)).toBe('OLD-VOICE');
     expect(isDeclineSeparatedVoiceSync(voiceUuid, false)).toBe(true);
     expect(readSplitFromSync(voiceUuid)).toEqual([]);
+  });
+
+  it('shares a later design of the language that moved with a book added since', async () => {
+    sharedFile();
+    await designed(TWO);
+    writeBook(FIVE, 5, [row('wren')]);
+    writeBook(SIX, 6, [row('wren')], RU);
+    await designed(ONE);
+    expectShared(ONE, FIVE);
+    expect(await heard(FIVE)).toBe(await heard(ONE));
+    expect(await heard(FIVE)).toBe('DESIGN-2');
+    expect(await heard(SIX)).toBeNull();
+  });
+
+  it('leaves no two languages on one voice id, a row with no voice included', async () => {
+    writePt('qwen-shared', 'OLD-VOICE');
+    writeBook(ONE, 1, [row('wren', { voiceUuid: 'shared', ...slot('shared') })]);
+    writeBook(TWO, 2, [row('wren', { voiceUuid: 'shared' })], RU);
+    await designed(ONE);
+    expect(readRow(TWO).voiceUuid).toBeTruthy();
+    expect(readRow(TWO).voiceUuid).not.toBe(readRow(ONE).voiceUuid);
+  });
+
+  it('still records the copy of a row that another character of her language left behind', async () => {
+    const { isSeparatedVoice } = await import('../workspace/separated-voices.js');
+    writePt('qwen-shared', 'OLD-VOICE');
+    writePt('qwen-moved', 'MOVED-VOICE');
+    writeBook(THREE, 3, [row('wren', { voiceUuid: 'moved', ...slot('moved') })]);
+    const link = { matchedFrom: { bookId: bookId(THREE), characterId: 'wren' } };
+    writeBook(ONE, 1, [row('wren', { voiceUuid: 'shared', ...slot('shared'), ...link })]);
+    writeBook(FOUR, 4, [row('zed', { name: 'Zed', voiceUuid: 'shared', ...slot('shared') })]);
+    await designed(FOUR, 'zed');
+    expect(await heard(ONE)).toBe('OLD-VOICE');
+    expect(await isSeparatedVoice(readRow(ONE).voiceUuid)).toBe(true);
+  });
+
+  it('keeps the copy of a voice kept apart out of a book added since', async () => {
+    const { recordSeparatedVoice, UNNAMED_OWN_STAMP } = await import('../workspace/separated-voices.js');
+    sharedFile();
+    await recordSeparatedVoice('shared', UNNAMED_OWN_STAMP);
+    await designed(TWO);
+    writeBook(FIVE, 5, [row('wren')]);
+    await designed(ONE);
+    expect(await heard(ONE)).toBe('DESIGN-2');
+    expect(await heard(FIVE)).toBeNull();
   });
 
   it('refuses rather than overwrite a voice in a book of another language with no id', async () => {
