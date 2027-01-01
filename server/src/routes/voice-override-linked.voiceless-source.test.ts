@@ -2141,6 +2141,7 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
     designsDiffer();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     writePt('qwen-one-uuid', 'ONE-VOICE');
+    writePt('qwen-two-uuid', 'TWO-VOICE');
     books.forEach((b, i) => {
       writeBook(titles[i], i + 1, [b.row as Row]);
       const path = join(bookDir(titles[i]), '.audiobook', 'state.json');
@@ -2161,7 +2162,12 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
 
   it.each(approveStates().map((s) => s.name))('%s', async (stateName) => {
     const s = stateNamed(stateName);
+    if (s.carried === 'qwen-lib-1') {
+      await libraryEntry();
+      onTestFinished(() => removeEntryDir('lib-1'));
+    }
     const before = arrange(s.books);
+    if (s.carried === 'qwen-lib-1') writePt('qwen-lib-1', 'LIB-VOICE');
     await expectShownAs(s.books);
     const title = titles[s.opened];
     const name = s.carried ?? (await windowDesign(title, 'wren')).body.voiceId;
@@ -2174,12 +2180,18 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
       if (!s.writes.includes(i)) expect(readFileSync(castPath(titles[i]), 'utf8')).toBe(before[i]);
       else expect(readRow(titles[i]).overrideTtsVoices.qwen.name).toBe(name);
     }
+    /* #7100 - a design for one book leaves the file the other one plays. */
+    if (!s.carried) expect(readPt('qwen-one-uuid')).toBe('ONE-VOICE');
   });
 
   it.each(approveStates().filter((s) => s.carried).map((s) => s.name))(
     'writes no other book when the reopened window approves again: %s',
     async (stateName) => {
       const s = stateNamed(stateName);
+      if (s.carried === 'qwen-lib-1') {
+        await libraryEntry();
+        onTestFinished(() => removeEntryDir('lib-1'));
+      }
       const before = arrange(approved(s));
 
       await windowApprove(titles[s.opened], 'wren', s.carried!);

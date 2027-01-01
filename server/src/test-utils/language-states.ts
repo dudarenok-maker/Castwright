@@ -147,6 +147,10 @@ export interface ApproveState {
   fillIn?: string;
   /** What the message says after "Rebaselined 1 character". */
   said: string;
+  /** The row starts unticked: the user ticks it. */
+  tick?: true;
+  /** What a written book holds of the voice afterwards, when it is not `one-uuid`'s design. */
+  after?: Row;
 }
 
 const readyMade = (name: string): Row =>
@@ -167,6 +171,33 @@ const lentDesign = (engine = 'qwen', slots: Row = {}): Row => ({
   ttsEngine: engine,
   voiceUuid: 'one-uuid',
   overrideTtsVoices: { qwen: { name: 'qwen-one-uuid' }, ...slots },
+});
+
+/* #7100 - a row on a ready-made voice of its own, linked to Wren of `bookId` and reading its design. */
+const linkedOnReadyMade = (language: string, bookId: string): ApproveBook => {
+  const own = { kokoro: { name: 'bf_alice' } };
+  const lent = {
+    voiceUuid: 'one-uuid',
+    overrideTtsVoices: { qwen: { name: 'qwen-one-uuid' } },
+    ownMap: true,
+  };
+  const row = none({
+    ...linkedRow(language, bookId, {}).row,
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: own,
+  });
+  const shown = {
+    ...row,
+    voiceUuid: 'one-uuid',
+    overrideTtsVoices: { ...own, ...lent.overrideTtsVoices },
+    borrowedVoice: lent,
+  };
+  return { language, row, shown };
+};
+const wrote = (uuid: string, slot: Row = {}): Row => ({
+  voiceUuid: uuid,
+  ttsEngine: 'qwen',
+  overrideTtsVoices: { qwen: { name: `qwen-${uuid}`, ...slot } },
 });
 
 export function approveStates(ids = ['book-1', 'book-2', 'book-3']): ApproveState[] {
@@ -264,12 +295,48 @@ export function approveStates(ids = ['book-1', 'book-2', 'book-3']): ApproveStat
       /* The Russian book keeps what it reads through its link. */
       said: KEPT,
     },
+    /* #7100 - the design she reads through her link is not for her language. */
+    {
+      name: 'opened in English on a ready-made voice, linked to a Russian design',
+      books: [ru(design('one-uuid')), linkedOnReadyMade('en', ids[0]), ru(readyMade('bf_emma'))],
+      opened: 1,
+      writes: [1],
+      replaces: 'Approve replaces bf_alice in this book.',
+      said: KEPT.replace('2 books', '1 book'),
+      after: wrote('new-uuid'),
+    },
+    {
+      name: 'linked to a Russian design, a second English book with a design',
+      books: [ru(design('one-uuid')), linkedOnReadyMade('en', ids[0]), en(design('two-uuid'))],
+      opened: 1,
+      carried: 'qwen-two-uuid',
+      writes: [1, 2],
+      replaces: 'Approve replaces bf_alice in this book.',
+      fillIn: ITS_LANGUAGE,
+      said: KEPT,
+      after: wrote('two-uuid'),
+    },
+    {
+      name: 'linked to a Russian design, a My voices voice in a third book',
+      books: [ru(design('one-uuid')), linkedOnReadyMade('en', ids[0]), ru(library('designed'))],
+      opened: 1,
+      carried: 'qwen-lib-1',
+      writes: [0, 1, 2],
+      replaces: 'Approve replaces bf_alice in this book and qwen-one-uuid in "Book One".',
+      said: ' across the series',
+      tick: true,
+      after: wrote('lib-1', { libraryUuid: 'lib-1', provenance: 'designed' }),
+    },
   ];
 }
 
 /** The books of a state as an approve of the carried voice leaves them. */
 export const approved = (s: ApproveState): ApproveState['books'] =>
-  s.books.map((b, i) => (s.writes.includes(i) ? { language: b.language, row: design('one-uuid') } : b));
+  s.books.map((b, i) =>
+    s.writes.includes(i)
+      ? { language: b.language, row: s.after ? { ...b.row, ...s.after } : design('one-uuid') }
+      : b,
+  );
 
 /** A design with no language set that an English book plays too: it is not for a Russian book. */
 export const sharedWithEnglish = (): ApproveState['books'] => [

@@ -3393,6 +3393,7 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
 
   it.each(approveStates().map((s) => [s.name, s] as const))('%s', async (_name, s) => {
     const store = await open(s);
+    if (s.tick) fireEvent.click(screen.getByTestId('rebaseline-include-wren'));
     await waitFor(() => expect(screen.getByTestId('rebaseline-approve')).not.toBeDisabled());
 
     expect(designQwenVoice).toHaveBeenCalledTimes(s.carried ? 0 : 1);
@@ -3410,7 +3411,7 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
     );
   });
 
-  it.each(approveStates().filter((s) => s.carried).map((s) => [s.name, s] as const))(
+  it.each(approveStates().filter((s) => s.carried || s.after).map((s) => [s.name, s] as const))(
     'shows the character as done when reopened: %s',
     async (_name, s) => {
       await open(s, approved(s));
@@ -3430,10 +3431,100 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
   it('nor one it only reads through its link to that design', async () => {
     await open({ ...approveStates()[0], opened: 0, carried: undefined }, linkedToSharedWithEnglish());
 
-    /* Only the link brings the voice: the row is kept, and nothing is sent for it. */
-    expect(screen.queryByTestId('rebaseline-include-wren')).not.toBeInTheDocument();
+    /* #7100 - the design is not for her language, so she has no voice: a new one is designed. */
+    await waitFor(() => expect(designQwenVoice).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('rebaseline-no-offer-wren')).not.toBeInTheDocument();
+  });
+
+  /* #7100 - a linked voice she may have stays as it was. Book Two's row is linked to Book One's. */
+  const linkedTo = (language: string, engine: string, bookId = 'book-1'): ApproveState['books'][number] => {
+    const base = approveStates().find((s) => s.name.startsWith('opened in English on a ready-made'))!.books[1];
+    const matchedFrom = { bookId, characterId: 'wren', bookTitle: 'the linked book', confidence: 1 };
+    return {
+      language,
+      row: { ...base.row, matchedFrom },
+      shown: { ...base.shown!, matchedFrom, ttsEngine: engine },
+    };
+  };
+  const heldIn = (language: string) => {
+    const [ruDesign, , ruReadyMade] = approveStates().find((s) =>
+      s.name.startsWith('opened in English on a ready-made'),
+    )!.books;
+    return [{ ...ruDesign, language }, ruReadyMade];
+  };
+  const openLinked = (holderLanguage: string, linked: ApproveState['books'][number]) => {
+    const [holder, third] = heldIn(holderLanguage);
+    return open({ ...approveStates()[0], opened: 1, carried: 'qwen-one-uuid' }, [holder, linked, third]);
+  };
+
+  it('offers a linked design of her own language, as before', async () => {
+    await openLinked('en', linkedTo('en', 'kokoro'));
+
     expect(designQwenVoice).not.toHaveBeenCalled();
-    expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+    expect(screen.getByTestId('rebaseline-proposal-wren')).toHaveTextContent('qwen-one-uuid');
+    expect(screen.queryByTestId('rebaseline-fill-in-wren')).not.toBeInTheDocument();
+  });
+
+  it('keeps a linked design of another language that the row plays it on qwen', async () => {
+    await openLinked('ru', linkedTo('en', 'qwen'));
+
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    expect(screen.getByText('Already on Qwen — kept')).toBeInTheDocument();
+  });
+
+  it('still says so when the book of the linked voice is not listed', async () => {
+    const [, third] = heldIn('ru');
+    await open({ ...approveStates()[0], opened: 1, carried: undefined }, [
+      third,
+      linkedTo('en', 'kokoro', 'book-9'),
+      third,
+    ]);
+
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    expect(screen.getByTestId('rebaseline-no-offer-wren')).toHaveTextContent(
+      'through a link to a book that is not listed here',
+    );
+  });
+
+  /* #7100 - the books that tell the language of a design held with none are all counted. The two
+     that tell are kept apart from the opened row, so only the book with no language is on it. */
+  it.each([
+    ['en', 'ru'],
+    ['ru', 'en'],
+  ])('offers a design with no language set that books of both languages play, opened in %s', async (opened, other) => {
+    const [held] = heldIn('ru');
+    const rowOf = (extra: object = {}) => ({ ...held.row, ...extra, lines: 80 }) as unknown as Character;
+    const anchor = [
+      {
+        ...rowOf(),
+        voiceUuid: undefined,
+        ttsEngine: undefined,
+        overrideTtsVoices: undefined,
+        notLinkedTo: ['book-3', 'book-4'].map((bookId) => ({ bookId, characterId: 'wren' })),
+      },
+    ];
+    getBookState.mockResolvedValue({ state: { language: opened }, cast: { characters: anchor } });
+    getSeriesCast.mockResolvedValue({
+      characters: [undefined, other, opened].map((language, i) => ({
+        ...rowOf(),
+        sourceBookId: `book-${i + 2}`,
+        sourceBookTitle: `Book ${i + 2}`,
+        sourceBookLanguage: language,
+      })),
+    });
+    render(
+      <Provider store={makeStore(anchor, [], { openBookId: null })}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+
+    const [first] = await screen.findAllByTestId('rebaseline-proposal-wren');
+    expect(first).toHaveTextContent('qwen-one-uuid');
+    expect(designQwenVoice).not.toHaveBeenCalled();
   });
 
   it('does not promise a designed voice to the books of another language when they are not loaded', async () => {
