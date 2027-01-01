@@ -105,6 +105,12 @@ LAN (#1). *Direction:* confirm the path resolves under an expected root or at
 least document the trust boundary (`srv-22`).
 
 **#5 — Sidecar `torch.load(..., weights_only=False)` on cached voice `.pt`.**
+> **UPDATE (2027-01-01): FIXED in PR #7049 (#428).** Both voice loads, the voice
+> `.pt` and the derived `__1.7b.pt`, now use `weights_only=True` with one
+> registered class, `VoiceClonePromptItem`, so a file that asks to run code is
+> refused. The severity-matrix row and the text below describe the code before
+> that fix and are retained for history.
+
 `server/tts-sidecar/main.py:1251` loads pickled voice prompts from
 `QWEN_VOICES_DIR`. The code correctly notes the file is app-written, and the
 **sidecar binds `127.0.0.1`** (verified, `server/tts-sidecar/start.ps1:94`), so
