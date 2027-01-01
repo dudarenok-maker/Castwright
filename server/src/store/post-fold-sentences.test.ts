@@ -34,10 +34,7 @@ function newBook(): void {
 }
 
 function writeEdits(sentences: unknown[]): void {
-  writeFileSync(
-    join(bookDir, '.audiobook', 'manuscript-edits.json'),
-    JSON.stringify({ sentences }),
-  );
+  writeFileSync(join(bookDir, '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences }));
 }
 
 afterEach(async () => {
@@ -95,9 +92,7 @@ describe('loadPostFoldSentencesByChapter', () => {
   it('reconciles edits against the cache: keeps ids still in cache, drops stale ids', async () => {
     newBook();
     // maxCacheId = 50, so a stale id must be ≤ 50 to be dropped (above it = split offspring).
-    await saveAnalysisCache(manuscriptId, {
-      chapters: { 1: [sent(1, 1), sent(2, 1), sent(50, 1)] },
-    });
+    await saveAnalysisCache(manuscriptId, { chapters: { 1: [sent(1, 1), sent(2, 1), sent(50, 1)] } });
     // id 1 survives (in cache); id 30 is stale (not in cache, ≤ maxCacheId) → dropped.
     writeEdits([sent(1, 1, 'edited'), sent(30, 1)]);
 
