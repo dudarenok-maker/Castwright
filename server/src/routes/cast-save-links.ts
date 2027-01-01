@@ -3,11 +3,25 @@
 
    Decision 15: a cast save that moves a link to a different character (the automatic match) moves
    only the link. The row keeps the voice it plays, as its own, and the voice values in the save are
-   not used. A link made by hand never gets here (`keepHandLinks`).
+   not used. A link made by hand never gets here (`keepHandLinks`). A first link by the match keeps
+   what the row holds in the same way. A move within one person who has the same voice there is not a
+   move: what was lent stays lent, under the new link.
 
    `judgeDroppedLinks` and `judgeMovedLinks` are the slow halves and run with no cast lock held. */
 import { borrowsVoiceLink } from '../workspace/borrowed-voice-link.js';
-import { dropLink, hasAnyVoice, takeFromLink, withLinkId } from '../workspace/linked-voice.js';
+import {
+  dropLink,
+  hasAnyVoice,
+  lentOf,
+  markedForItsLink,
+  markFilled,
+  ownValue,
+  playingEngine,
+  takeFromLink,
+  withLinkId,
+  type LinkedVoice,
+  type RenderContext,
+} from '../workspace/linked-voice.js';
 import { castJsonPath, castReuseCarryoverJsonPath } from '../workspace/paths.js';
 import { findBookByBookId } from '../workspace/scan.js';
 import { linksNameOnePerson } from '../workspace/series-voice-group.js';
@@ -19,9 +33,16 @@ import {
   linkVoiceFields,
   type LinkableCharacter,
   type SaveRemoval,
+  type VoiceCopyMade,
 } from '../workspace/series-reuse-link.js';
 import { castAsRendered, normaliseCastCharacter } from '../tts/cast-as-rendered.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
+import { hasClonedProvenance } from '../tts/clone-engines.js';
+import { voiceFileThere } from '../tts/hydrate-reused-voice-workspace.js';
+import { engineForModelKey } from '../tts/model-keys.js';
+import type { TtsEngine } from '../tts/model-keys.js';
+import { qwenStorageKey } from '../tts/voice-mapping.js';
+import { getResolvedTtsModelKey } from '../workspace/user-settings.js';
 import { prepareLink, rowIn, type Prepared, type Row as LinkRow } from './prepare-link.js';
 import { mintVoiceCopy } from './qwen-voice.js';
 
@@ -192,16 +213,20 @@ const fullLink = (row: Row | undefined): Link | undefined => {
   return bookId && characterId ? { bookId, characterId } : undefined;
 };
 
-/* The stored rows whose link this save moves to another row. */
-function moving(existing: unknown, patch: unknown): Array<{ old: Row; from: Link; to: Link }> {
+/* The stored rows whose link this save moves to another row, and those that get their first one
+   from the match (`from` absent; a hand link's route has written the disk before its page saves). */
+function moving(existing: unknown, patch: unknown): Array<{ old: Row; from?: Link; to: Link }> {
   const incoming = new Map(rowsOf(patch).map((r) => [r?.id, r]));
   return rowsOf(existing).flatMap((old) => {
+    const next = incoming.get(old.id);
+    const to = fullLink(next);
+    if (!to) return [];
+    if (!old.matchedFrom) {
+      return (next!.matchedFrom as { byHand?: boolean }).byHand ? [] : [{ old, to }];
+    }
     const from = fullLink(old);
-    const to = fullLink(incoming.get(old.id));
-    if (!from || !to) return [];
-    return from.bookId === to.bookId && from.characterId === to.characterId
-      ? []
-      : [{ old, from, to }];
+    if (!from || (from.bookId === to.bookId && from.characterId === to.characterId)) return [];
+    return [{ old, from, to }];
   });
 }
 
@@ -218,41 +243,155 @@ interface Move {
 }
 
 export interface MovedLinks {
-  /** `'today'`: a move within one person, which is saved as any changed link. */
-  rows: Map<string, Move | 'today'>;
+  rows: Map<string, Move>;
   discard: (written: ReadonlyArray<object>) => Promise<void>;
 }
 
-/* The row `old` under the link `to`: first all it plays through the old link is stored as its own
-   (as when a link is removed), then the new link fills the gaps. */
-async function judgeMove(
-  old: Row,
-  disk: Row[],
-  to: Link,
-  language: string,
-  move: Move,
-): Promise<void> {
-  const copyVoice = (key: string, withVariants: boolean) => mintVoiceCopy(key, withVariants, true);
-  const removal = await judgeSaveRemoval(old, disk, copyVoice);
-  if (!removal) return;
-  move.removal = removal;
-  const him = await rowIn(to.bookId, to.characterId);
-  const book = await findBookByBookId(to.bookId);
-  if (!him || !book) return;
+interface Judging {
+  disk: Row[];
+  to: Link;
+  /** Of the book being saved. */
+  language: string;
+  move: Move;
+}
+
+const castOf = async (bookId: string): Promise<LinkRow[] | undefined> => {
+  const book = await findBookByBookId(bookId);
+  if (!book) return undefined;
   const cast =
     (await readJson<{ characters?: LinkRow[] }>(castJsonPath(book.bookDir))) ??
     (await readJson<{ characters?: LinkRow[] }>(castReuseCarryoverJsonPath(book.bookDir)));
+  return cast?.characters ?? [];
+};
+
+/* `row`, with everything it keeps already on it, under the new link. `allOwn`: nothing on it is
+   lent; otherwise its mark, which names the new link, says what is. */
+async function take(row: Row, allOwn: boolean, j: Judging): Promise<void> {
+  const { disk, to, language, move } = j;
+  const him = await rowIn(to.bookId, to.characterId);
+  const cast = await castOf(to.bookId);
+  if (!him || !cast) return;
   const prepared = await prepareLink({
-    rows: disk.map((r) => (r.id === old.id ? removal.next : r)) as unknown as LinkRow[],
-    characterId: old.id,
+    rows: disk.map((r) => (r.id === row.id ? row : r)) as unknown as LinkRow[],
+    characterId: row.id,
     language,
-    target: { bookId: to.bookId, characterId: him.id, rows: cast?.characters ?? [] },
+    target: { bookId: to.bookId, characterId: him.id, rows: cast },
     byHand: false,
-    allOwn: true,
+    allOwn,
   });
   move.prepared = prepared;
+  const ready = prepared.row as unknown as Row;
+  const qwen = ready.overrideTtsVoices?.qwen;
+  /* A designed voice whose file is missing could not be given a uuid. Its file goes by `voiceId`,
+     which the link changes, so the row stays. */
+  if (allOwn && qwen?.name && !qwen.libraryUuid && !hasClonedProvenance(ready, 'qwen') && !ready.voiceUuid) {
+    return;
+  }
   const taken = takeFromLink(prepared.row, prepared.voice, to, prepared.context);
   move.voiced = withLinkId(prepared.row, taken, prepared.voiceId) as unknown as Row;
+}
+
+/* The row `old` under another character: first all it plays through the old link is stored as its
+   own (as when a link is removed), then the new link fills the gaps. */
+async function judgeMove(old: Row, j: Judging): Promise<void> {
+  const copyVoice = (key: string, withVariants: boolean) => mintVoiceCopy(key, withVariants, true);
+  const removal = await judgeSaveRemoval(old, j.disk, copyVoice);
+  if (!removal) return;
+  j.move.removal = removal;
+  await take(removal.next as Row, true, j);
+}
+
+/* A first link: what the row holds is its own. A Qwen voice gets the own-voice mark, which
+   `withLinkId` moves to the new id. */
+async function judgeFirstLink(old: Row, j: Judging): Promise<void> {
+  const slot = normaliseCastCharacter(old).overrideTtsVoices?.qwen;
+  /* Decision 14: a voice never saved whose file is missing is left alone. */
+  if (old.voiceUuid && !slot && !(await voiceFileThere(`qwen-${old.voiceUuid}`))) return;
+  const voiceId = old.voiceId ?? old.id;
+  await take(slot || old.voiceUuid ? { ...old, voiceId, ownVoiceId: voiceId } : old, true, j);
+}
+
+const sameSlot = (a: Slot | undefined, b: Slot | undefined): boolean =>
+  !!a && !!b && a.name === b.name && a.libraryUuid === b.libraryUuid;
+
+const qwenFile = (row: Row): string => {
+  const entry = row.overrideTtsVoices?.qwen?.libraryUuid;
+  return entry ? `qwen-${entry}` : qwenStorageKey(row, row.id);
+};
+
+/* Her row and his as a render shows them. Is the voice she plays, and her Qwen file if she has one,
+   the same on his row? A clone is never lent. */
+function sameVoiceThere(
+  hers: Row,
+  his: Row,
+  context: Pick<RenderContext, 'engine' | 'language'>,
+): boolean {
+  const qwen = hers.overrideTtsVoices?.qwen;
+  if (qwen && (!his.overrideTtsVoices?.qwen || qwenFile(hers) !== qwenFile(his))) return false;
+  const engine = playingEngine(hers, context);
+  if (!engine || engine !== playingEngine(his, context)) return false;
+  if (hasClonedProvenance(hers, engine) || hasClonedProvenance(his, engine)) return false;
+  return engine === 'qwen' || sameSlot(hers.overrideTtsVoices?.[engine], his.overrideTtsVoices?.[engine]);
+}
+
+/* A readability check copies nothing: the row it judges is never written. */
+const noCopy = async (): Promise<VoiceCopyMade> => ({
+  voiceUuid: 'unused',
+  key: 'qwen-unused',
+  emotions: [],
+  undo: async () => {},
+});
+
+/* `old` with what it plays only through its link stored on it, marked under the link `to`: lent
+   where `his` row has the same value, its own elsewhere. */
+async function lentUnder(old: Row, hers: Row, his: Row, from: Link, to: Link): Promise<Row> {
+  const held = normaliseCastCharacter(old);
+  const slots: Record<string, Slot> = { ...held.overrideTtsVoices };
+  for (const [engine, slot] of Object.entries(hers.overrideTtsVoices ?? {}) as [TtsEngine, Slot][]) {
+    if (!slots[engine] && !hasClonedProvenance(hers, engine)) slots[engine] = slot;
+  }
+  const before: Row = {
+    ...old,
+    matchedFrom: { ...old.matchedFrom, ...to },
+    linkedVoice: markedForItsLink(old) ? { ...old.linkedVoice!, from: to } : { from: to },
+  };
+  const filled: Row = {
+    ...before,
+    overrideTtsVoices: slots as Row['overrideTtsVoices'],
+    voiceUuid: old.voiceUuid ?? (held.overrideTtsVoices?.qwen ? undefined : hers.voiceUuid),
+    ttsEngine: old.ttsEngine ?? hers.ttsEngine,
+    voiceStyle: old.voiceStyle ?? hers.voiceStyle,
+  };
+  const lender = await rowIn(from.bookId, from.characterId);
+  let next = markFilled(before, dropEmpty(filled), lender?.voiceUuid);
+  for (const engine of lentOf(next).slots) {
+    if (engine === 'qwen') continue;
+    if (!sameSlot(next.overrideTtsVoices?.[engine], his.overrideTtsVoices?.[engine])) {
+      next = ownValue(next, engine);
+    }
+  }
+  const mark: LinkedVoice = structuredClone(next.linkedVoice ?? { from: to });
+  if (next.ttsEngine !== his.ttsEngine) delete mark.ttsEngine;
+  if (next.voiceStyle !== his.voiceStyle) delete mark.voiceStyle;
+  return { ...next, linkedVoice: mark };
+}
+
+/* A move between two rows of one person who has the same voice there is not a move (decision 5):
+   what was lent stays lent, with no copy. `false`: it is a move. */
+async function judgeSamePerson(old: Row, from: Link, j: Judging): Promise<boolean> {
+  const { disk, to, language } = j;
+  if (!(await linksNameOnePerson(from, to))) return false;
+  /* The old linked row or a My voices entry cannot be read: the row stays. */
+  if (!(await judgeSaveRemoval(old, disk, noCopy))) return true;
+  const him = await rowIn(to.bookId, to.characterId);
+  const cast = await castOf(to.bookId);
+  if (!him || !cast) return true;
+  const hers = (await castAsRendered(disk)).find((r) => r.id === old.id) as Row;
+  const his = (await castAsRendered(cast as unknown as Row[])).find((r) => r.id === him.id) as Row;
+  const context = { engine: engineForModelKey(getResolvedTtsModelKey()), language };
+  if (!sameVoiceThere(hers, his, context)) return false;
+  await take(await lentUnder(old, hers, his, from, to), false, j);
+  return true;
 }
 
 /** `language`: of the book being saved. */
@@ -266,15 +405,16 @@ export async function judgeMovedLinks(
   for (const { old, from, to } of moving(existing, patch)) {
     const move: Move = { judged: linkVoiceFields(old) };
     rows.set(old.id, move);
+    const judging: Judging = { disk, to, language, move };
     try {
-      if (await linksNameOnePerson(from, to)) rows.set(old.id, 'today');
-      else await judgeMove(old, disk, to, language, move);
+      if (!from) await judgeFirstLink(old, judging);
+      else if (!(await judgeSamePerson(old, from, judging))) await judgeMove(old, judging);
     } catch (e) {
       console.warn(`[cast-save-links] could not move the link of ${old.id}; it stays`, e);
     }
   }
   const discard = async (written: ReadonlyArray<object>): Promise<void> => {
-    const moves = [...rows].flatMap(([id, m]) => (m === 'today' ? [] : [[id, m] as const]));
+    const moves = [...rows];
     await discardUnusedVoiceCopies(
       new Map(moves.flatMap(([id, m]) => (m.removal ? [[id, m.removal] as const] : []))),
       written,
@@ -312,22 +452,18 @@ function withFields(row: Row, source: Row, fields: readonly string[]): Row {
   return next as unknown as Row;
 }
 
-/* Under the cast lock: each row that moves, but for one within one person, through `change`. */
+/* Under the cast lock: each row that moves, through `change`. */
 function onMoved(
   patch: unknown,
   existing: unknown,
   links: MovedLinks | undefined,
   change: (row: Row, old: Row, move: Move | undefined) => Row,
 ): unknown {
-  const old = new Map(
-    moving(existing, patch)
-      .filter((m) => links?.rows.get(m.old.id) !== 'today')
-      .map((m) => [m.old.id, m.old]),
-  );
+  const old = new Map(moving(existing, patch).map((m) => [m.old.id, m.old]));
   if (!old.size) return patch;
   const characters = rowsOf(patch).map((row) => {
     const was = old.get(row.id);
-    return was ? change(row, was, links?.rows.get(row.id) as Move | undefined) : row;
+    return was ? change(row, was, links?.rows.get(row.id)) : row;
   });
   return { ...(patch as object), characters };
 }
@@ -354,16 +490,12 @@ export function applyMovedLinks(
   existing: unknown,
   links: MovedLinks | undefined,
 ): unknown {
-  const moved = new Map(
-    moving(existing, patch)
-      .filter((m) => links?.rows.get(m.old.id) !== 'today')
-      .map((m) => [m.old.id, m]),
-  );
+  const moved = new Map(moving(existing, patch).map((m) => [m.old.id, m]));
   if (!moved.size) return saved;
   const characters = rowsOf(saved).map((row) => {
     const { old, to } = moved.get(row.id) ?? {};
     if (!old || !to) return row;
-    const move = links?.rows.get(row.id) as Move | undefined;
+    const move = links?.rows.get(row.id);
     if (!move?.voiced || move.judged !== linkVoiceFields(old)) {
       return withFields(row, old, [...VOICE_FIELDS, 'matchedFrom', 'matchFactors', 'voiceState']);
     }

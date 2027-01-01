@@ -261,8 +261,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'writes "Not the same character" marks; no voice value changes.',
   },
   'routes/cast-save-links.ts': {
-    writes: 13,
-    why: 'the cast save puts back what an unlink or a move of a link must not lose, and keeps lent values apart from her own. A moved link takes its voice from takeFromLink; the rest copies fields from the row on disk or from that result. Step 18b (first links, moves within one person) changes it again.',
+    writes: 21,
+    why: 'the cast save puts back what an unlink or a move of a link must not lose, and keeps lent values apart from her own. A moved link takes its voice from takeFromLink; the rest copies fields from the row on disk or from that result. A move within one person stores what came through the old link and marks it with markFilled and ownValue.',
   },
   'routes/cast-save-marks.ts': {
     writes: 8,

@@ -1237,3 +1237,262 @@ describe('the automatic match moves the link, not the voice', () => {
     expect(readRow(THREE, 'wren')).toEqual(before);
   });
 });
+
+/* Plan 317, "The automatic match": a first link, and a move within one person (step 18b). The save
+   is sent as the page sends a match: the new link and id, and no voice of the new character. */
+const matchOnConfirm = async (title: string, id: string) => {
+  const got = await request(app).get(`/api/books/${bookId(THREE)}/state`);
+  expect(got.status).toBe(200);
+  const characters = (got.body.cast.characters as Row[]).map((r) => ({
+    ...r,
+    voiceId: id,
+    voiceState: 'reused',
+    matchedFrom: { ...from(title, id), bookTitle: title, confidence: 0.9 },
+  }));
+  const put = await request(app)
+    .put(`/api/books/${bookId(THREE)}/state`)
+    .send({ slice: 'cast', patch: { characters } });
+  expect(put.status, JSON.stringify(put.body)).toBe(200);
+  return put;
+};
+
+describe('the first link of the automatic match', () => {
+  const wrenRow = (extra: Row) => row('wren', { name: 'Wren', ...extra });
+
+  interface First {
+    wren: () => Row;
+    sound: string;
+    qwen: boolean;
+  }
+  const OWN: Record<string, First> = {
+    'a designed voice': {
+      wren: () => designed('wren', 'u-uuid', { name: 'Wren' }),
+      sound: 'U-VOICE',
+      qwen: true,
+    },
+    'a designed voice never saved': {
+      wren: () => wrenRow({ voiceUuid: 'u-uuid', ttsEngine: 'qwen' }),
+      sound: 'U-VOICE',
+      qwen: true,
+    },
+    'a designed voice without a uuid': {
+      wren: () =>
+        wrenRow({
+          voiceId: 'v_wren',
+          ttsEngine: 'qwen',
+          overrideTtsVoices: { qwen: { name: 'qwen-v_wren' } },
+        }),
+      sound: 'V-VOICE',
+      qwen: true,
+    },
+    'a My voice': { wren: () => wrenRow({ ...libSlot }), sound: 'LIB-VOICE', qwen: true },
+    'a Kokoro voice': {
+      wren: () =>
+        wrenRow({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_old' } } }),
+      sound: 'af_old',
+      qwen: false,
+    },
+    'a designed voice on the file Bob plays': {
+      wren: () => designed('wren', 'b-uuid', { name: 'Wren' }),
+      sound: 'B-VOICE',
+      qwen: true,
+    },
+  };
+  const BOBS: Record<string, () => Row> = {
+    'a Bob with a voice': () => bob(),
+    'a Bob without a voice': () => silentBob(),
+  };
+
+  beforeEach(async () => {
+    writePt('qwen-v_wren', 'V-VOICE');
+    writePt('qwen-lib-1', 'LIB-VOICE');
+    await libraryEntry();
+  });
+
+  describe.each(Object.entries(OWN))('with %s', (_name, first) => {
+    it.each(Object.entries(BOBS))('linked to %s, she keeps it', async (bobName, theBob) => {
+      library(first.wren(), theBob(), oldWren(), 't-uuid');
+
+      const res = await matchOnConfirm(TWO, 'bob');
+
+      expect(await plays(THREE, 'wren')).toBe(first.sound);
+      const r = readRow(THREE, 'wren');
+      expect(r.matchedFrom).toMatchObject(from(TWO, 'bob'));
+      expect(r.matchedFrom.byHand).toBeUndefined();
+      expect(r.voiceId).toBe('bob');
+      expect(r.linkedVoice.from).toEqual(from(TWO, 'bob'));
+      expect(markedSlots(r)).toEqual(
+        !first.qwen && bobName === 'a Bob with a voice' ? ['qwen'] : [],
+      );
+      expect(r.ownVoiceId).toBe(first.qwen ? 'bob' : undefined);
+      const answered = res.body.castVoices.find((v: Row) => v.id === 'wren');
+      expect(answered.overrideTtsVoices).toEqual(r.overrideTtsVoices);
+    });
+
+    it('a design of Bob afterwards leaves her voice', async () => {
+      library(first.wren(), bob(), oldWren(), 't-uuid');
+      await matchOnConfirm(TWO, 'bob');
+
+      await designAndSave(TWO, 'bob');
+
+      expect(await plays(THREE, 'wren')).toBe(first.sound);
+    });
+  });
+
+  it('with no voice of her own she takes the linked one, lent', async () => {
+    library(wrenRow({}), bob(), oldWren(), 't-uuid');
+
+    await matchOnConfirm(TWO, 'bob');
+
+    expect(await plays(THREE, 'wren')).toBe('B-VOICE');
+    const r = readRow(THREE, 'wren');
+    expect(markedSlots(r)).toEqual(['qwen']);
+    expect(r.ownVoiceId).toBeUndefined();
+  });
+
+  /* She kept her voice after a removed link: her own id and the own-voice mark. Bob has her id. */
+  const kept = () =>
+    designed('wren', 'a-uuid', { name: 'Wren', voiceId: 'wren', ownVoiceId: 'wren' });
+  const NAMESAKES: Record<string, () => Row> = {
+    'a voice': () => designed('wren', 'b-uuid', { name: 'Bob' }),
+    'no voice': () => row('wren', { name: 'Bob' }),
+  };
+  const AFTER: Record<string, () => Promise<void>> = {
+    'a design of Bob': () => designAndSave(TWO, 'wren'),
+    'a Kokoro pick on Bob': () =>
+      save('wren', TWO, { engine: 'kokoro', name: 'bm_george' }, { scope: 'book' }),
+    'Auto on Bob': () => save('wren', TWO, null, { scope: 'book' }),
+    'a design of her old source': () => designAndSave(ONE, 'wren'),
+  };
+
+  describe.each(Object.entries(NAMESAKES))('a kept voice, and a Bob with %s', (_name, theBob) => {
+    it.each(Object.entries(AFTER))('stays hers after %s', async (_a, act) => {
+      library(kept(), theBob(), oldWren(), 't-uuid');
+      await matchOnConfirm(TWO, 'wren');
+      expect(readRow(THREE, 'wren').matchedFrom).toMatchObject(from(TWO, 'wren'));
+      expect(await plays(THREE, 'wren')).toBe('A-VOICE');
+
+      await act();
+
+      expect(await plays(THREE, 'wren')).toBe('A-VOICE');
+    });
+  });
+
+  const castOf = (title: string) => join(bookDir(title), '.audiobook', 'cast.json');
+  it.each<[string, () => void]>([
+    ['the new character cannot be read', () => writeFileSync(castOf(TWO), '{ not json')],
+    [
+      'her never saved voice has no file',
+      () => writeBook(THREE, 3, [wrenRow({ voiceUuid: 'u-gone', ttsEngine: 'qwen' })]),
+    ],
+  ])('the row stays as it is when %s', async (_name, break_) => {
+    library(designed('wren', 'u-uuid', { name: 'Wren' }), bob(), oldWren(), 't-uuid');
+    break_();
+    const before = readRow(THREE, 'wren');
+
+    await matchOnConfirm(TWO, 'bob');
+
+    /* `lines` is what the page's copy of the row adds. */
+    expect(readRow(THREE, 'wren')).toEqual({ ...before, lines: 0 });
+  });
+});
+
+describe('the automatic match moves a link within one person', () => {
+  /** Wren in Book Two, on the file `uuid`. */
+  const wrenTwo = (uuid: string, extra: Row = {}) => designed('wren', uuid, { name: 'Wren', ...extra });
+  const oneFile = () => library(lentA(), wrenTwo('a-uuid'), oldWren(), 't-uuid');
+
+  it('on one file, Wren in two books: the voice stays lent, with no copy', async () => {
+    oneFile();
+    const files = voiceFiles();
+
+    await matchOnConfirm(TWO, 'wren');
+
+    const r = readRow(THREE, 'wren');
+    expect(r.matchedFrom).toMatchObject(from(TWO, 'wren'));
+    expect(r.linkedVoice.from).toEqual(from(TWO, 'wren'));
+    expect(markedSlots(r)).toEqual(['qwen']);
+    expect(r.voiceUuid).toBe('a-uuid');
+    expect(r.ownVoiceId).toBeUndefined();
+    expect(voiceFiles()).toEqual(files);
+  });
+
+  it.each<[string, string, string]>([
+    ['the old source', ONE, 'wren'],
+    ['the new one', TWO, 'wren'],
+  ])('on one file, Wren in two books: a design of %s changes her too', async (_n, title, id) => {
+    oneFile();
+    await matchOnConfirm(TWO, 'wren');
+
+    await designAndSave(title, id);
+
+    expect(await plays(THREE, 'wren')).toBe(NEW);
+  });
+
+  it('a voice she only has through the link stays lent', async () => {
+    library(
+      row('wren', {
+        name: 'Wren',
+        voiceId: 'wren',
+        linkedVoice: { from: from(ONE) },
+        ...linkedTo(ONE),
+      }),
+      wrenTwo('a-uuid'),
+      oldWren(),
+      't-uuid',
+    );
+
+    await matchOnConfirm(TWO, 'wren');
+
+    expect(await plays(THREE, 'wren')).toBe('A-VOICE');
+    const r = readRow(THREE, 'wren');
+    expect(markedSlots(r)).toContain('qwen');
+    expect(r.ownVoiceId).toBeUndefined();
+  });
+
+  it('a voice without a uuid on one file stays lent, with no copy', async () => {
+    writePt('qwen-v_wren', 'V-VOICE');
+    const noUuid = {
+      name: 'Wren',
+      voiceId: 'v_wren',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-v_wren' } },
+    };
+    library(
+      row('wren', {
+        ...noUuid,
+        linkedVoice: { from: from(ONE), slots: noUuid.overrideTtsVoices, ttsEngine: 'qwen' },
+        ...linkedTo(ONE),
+      }),
+      row('wren', noUuid),
+      row('wren', noUuid),
+      't-uuid',
+    );
+    const files = voiceFiles();
+
+    await matchOnConfirm(TWO, 'wren');
+
+    const r = readRow(THREE, 'wren');
+    expect(r.matchedFrom).toMatchObject(from(TWO, 'wren'));
+    expect(markedSlots(r)).toEqual(['qwen']);
+    expect(r.voiceUuid).toBeUndefined();
+    expect(await plays(THREE, 'wren')).toBe('V-VOICE');
+    expect(voiceFiles()).toEqual(files);
+  });
+
+  it('with another voice in Book Two she keeps hers, as her own', async () => {
+    library(lentA(), wrenTwo('b-uuid'), oldWren(), 't-uuid');
+
+    await matchOnConfirm(TWO, 'wren');
+
+    const r = readRow(THREE, 'wren');
+    expect(r.matchedFrom).toMatchObject(from(TWO, 'wren'));
+    expect(markedSlots(r)).toEqual([]);
+    expect(r.ownVoiceId).toBe('wren');
+    expect(await plays(THREE, 'wren')).toBe('A-VOICE');
+
+    await designAndSave(TWO, 'wren');
+
+    expect(await plays(THREE, 'wren')).toBe('A-VOICE');
+  });
+});

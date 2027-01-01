@@ -2606,3 +2606,50 @@ describe('castSlice — applyVoiceMatches and a link made by hand', () => {
     expect(visit(added).characters).toEqual(added.characters);
   });
 });
+
+/* Plan 317 (step 18b) — a match changes the link in the page and no voice: the server decides what
+   the row plays, and the answer of the save brings it. */
+describe('castSlice — applyVoiceMatches changes the link and no voice', () => {
+  const held = {
+    voiceUuid: 'a-uuid',
+    ttsEngine: 'qwen' as const,
+    voiceStyle: 'a bright voice',
+    overrideTtsVoices: { qwen: { name: 'qwen-a-uuid' } },
+  };
+  const wren = makeChar('wren', { voiceState: 'generated', ...held });
+  const matched = castSlice.reducer(
+    baseState([wren]),
+    castActions.applyVoiceMatches(
+      matchResponse([
+        {
+          characterId: 'wren',
+          candidates: [
+            { voiceId: 'bob', fromBookId: 'two', fromBookTitle: 'Two', fromCharacterId: 'bob', score: 0.9 },
+          ],
+        },
+      ]),
+    ),
+  ).characters;
+
+  it('the row has the new link and the voice values it had', () => {
+    expect(matched[0].matchedFrom).toMatchObject({ bookId: 'two', characterId: 'bob' });
+    expect(matched[0].voiceId).toBe('bob');
+    expect(matched[0]).toMatchObject(held);
+    expect(matched[0].overrideTtsVoices).toEqual(held.overrideTtsVoices);
+  });
+
+  it('the answer of the save then brings what she plays', () => {
+    const answer: CastVoice = {
+      id: 'wren',
+      voiceId: 'bob',
+      voiceUuid: 'b-uuid',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-b-uuid' } },
+    };
+
+    const [row] = withSavedVoices(matched, matched, [answer]);
+
+    expect(row.overrideTtsVoices).toEqual(answer.overrideTtsVoices);
+    expect(row.voiceUuid).toBe('b-uuid');
+  });
+});
