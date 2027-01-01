@@ -3477,30 +3477,11 @@ export interface paths {
          * @description The user declares that a character in this book is the same person as one
          *     in another book of the same series (same author and series, neither
          *     standalone). The source character's name and aliases are added to the
-         *     target's aliases, the source takes the target's `voiceId` (unless its voice
-         *     is locked or tuned), the target's designed qwen voice is copied onto a
-         *     source with none, and the target's profile fills the source's gaps.
-         *
-         *     A first link of a source with no qwen voice moves it onto the target's voice
-         *     with that copy: it takes the target's `voiceUuid` (none when the target has
-         *     none, so a leftover one is removed), except with a My voices slot, and the
-         *     target's slots for other engines under its own.
-         *
-         *     A link to a book the character had declined ("Don't reuse") clears that
-         *     decline. #4095 / review passes 1-3 — when it clears a decline, or links a
-         *     character to the book it already links to (the same character, or another
-         *     one of that book; designed before its book's cast was confirmed), the
-         *     character moves onto the target's voice: its `voiceUuid` (none when the
-         *     target has none) and its qwen slot, variants included. Clearing a decline
-         *     also moves the same-book characters on its voice and the characters in other
-         *     books that follow it. A re-point to a character of the book it already links
-         *     to always adopts the new target's voice, whoever else holds the old one, and
-         *     writes that character only: never a follower, a same-book sibling still
-         *     linked to the old character, or a character of the target book. Not for a
-         *     locked or tuned character, nor across a cloned voice on either side. If the
-         *     followers of a cleared decline changed between the plan and the locked step,
-         *     or a book that may hold one cannot be read, the request answers 500 with a
-         *     retry sentence and writes nothing.
+         *     target's aliases, the target's profile fills the source's gaps, and the
+         *     source is linked by hand: it takes the target's `voiceId` and voice,
+         *     while a voice of its own stays. A locked character is not linked and
+         *     keeps everything it has. The answer says what every character of this
+         *     book has now (`castVoices`). Refused while this book is analysed.
          */
         post: operations["linkPriorCharacter"];
         delete?: never;
@@ -15702,6 +15683,8 @@ export interface operations {
                             characterId: string;
                             bookTitle: string;
                             confidence: number;
+                            /** @description Set when the link was saved. Absent on a locked character */
+                            byHand?: boolean;
                         };
                         /** @description The voiceId the character keeps (its own when locked or tuned). */
                         voiceId?: string;
@@ -15714,34 +15697,8 @@ export interface operations {
                             gender?: components["schemas"]["Character"]["gender"];
                             ageRange?: components["schemas"]["Character"]["ageRange"];
                         };
-                        /** @description Present only when the link moved the character onto the target's voice (#4095, #6304), on a relink or on a first link of a character with no qwen voice. The client mirrors it onto the character and onto `movedCharacterIds`. */
-                        voice?: {
-                            /** @description The target's voiceUuid; null when it has none (the character then renders the target's legacy key). */
-                            voiceUuid: string | null;
-                            /** @description The target's qwen slot (the shape of a `Character.overrideTtsVoices` slot), variants included; null when it has none. */
-                            qwen: {
-                                name: string;
-                                libraryUuid?: string;
-                                /** @enum {string} */
-                                provenance?: "designed" | "cloned" | "imported";
-                                variants?: {
-                                    [key: string]: {
-                                        name: string;
-                                    };
-                                };
-                            } | null;
-                            /** @description The target's `overrideTtsVoices` slots for engines other than qwen, when the link copied them onto the character. The client merges them under the character's own slots, not onto `movedCharacterIds`. */
-                            otherSlots?: {
-                                [key: string]: {
-                                    name: string;
-                                    libraryUuid?: string;
-                                    /** @enum {string} */
-                                    provenance?: "designed" | "cloned" | "imported";
-                                };
-                            };
-                            /** @description Other characters in the same book that were on the character's voice and moved with it. */
-                            movedCharacterIds: string[];
-                        };
+                        /** @description The voices of this book's characters after the link. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                     };
                 };
             };
@@ -15759,15 +15716,22 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A book has no cast on disk yet */
+            /** @description A book has no cast on disk yet, or this book is being analysed (`book_busy`) */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description The followers changed or a book could not be read while the link was being saved; a retry can work */
+            /** @description The link was not saved (the followers changed, a book could not be read, or a write failed); the body is a sentence and a retry can work */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The linked voice could not be read; a retry can work */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

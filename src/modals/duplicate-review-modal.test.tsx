@@ -290,10 +290,33 @@ describe('DuplicateReviewModal — link path', () => {
 
 describe('DuplicateReviewModal — link mirror only into the book it was made in (review pass 1)', () => {
   const linked = {
-    matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1 },
+    matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1, byHand: true },
     voiceId: 'v_eliza',
-    voice: { voiceUuid: 'u_ns', qwen: { name: 'qwen-u_ns' }, movedCharacterIds: [] },
+    castVoices: [{ id: 'v_eliza_sb', voiceId: 'v_eliza', voiceUuid: 'u_ns', ttsEngine: 'qwen' as const, overrideTtsVoices: { qwen: { name: 'qwen-u_ns' } } }],
   };
+  it.each(['generated', 'tuned', 'locked'] as const)('takes the answer over for a %s row', async (voiceState) => {
+    const saved = voiceState !== 'locked';
+    linkSpy.mockResolvedValue(
+      saved
+        ? linked
+        : {
+            matchedFrom: { ...linked.matchedFrom, byHand: undefined },
+            voiceId: 'v_own',
+            castVoices: [{ id: 'v_eliza_sb', voiceId: 'v_own' }],
+          },
+    );
+    const pair = buildPair();
+    const onClose = vi.fn();
+    const row0 = { ...(pair.b.character as Character), voiceId: 'v_own', voiceState, ttsEngine: null };
+    const { store } = renderModal(pair, onClose, { openBookId: 'sb', castCharacters: [row0] });
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    const row = store.getState().cast.characters.find((c) => c.id === 'v_eliza_sb');
+    expect(row?.voiceId).toBe(saved ? 'v_eliza' : 'v_own');
+    expect(row?.ttsEngine ?? null).toBe(saved ? 'qwen' : null);
+    expect(row?.matchedFrom?.bookId).toBe(saved ? 'ns' : undefined);
+  });
+
   it('the loser\'s book is open: its row takes the link and the voice', async () => {
     linkSpy.mockResolvedValue(linked);
     const pair = buildPair();

@@ -374,7 +374,12 @@ describe('the rows a voice route answers with (#6259)', () => {
       .send({ fromBookId: idOf('decline', 'Source') });
     expect(res.status).toBe(200);
     const [row] = client.withSavedVoices(before, before, res.body.castVoices);
-    expect(row.overrideTtsVoices).toBeUndefined();
+    /* Plan 317, "Don't reuse": she keeps the voice she played, on a file of her own. */
+    const own = `qwen-${res.body.voiceUuid}`;
+    expect(own).not.toBe('qwen-u-src');
+    expect(row.overrideTtsVoices.qwen.name).toBe(own);
+    const [stored] = JSON.parse(readFileSync(castFile('decline', 'Later'), 'utf8')).characters;
+    expect(row.overrideTtsVoices.qwen).toEqual(stored.overrideTtsVoices.qwen);
     await voicesOf('decline', 'Later', [{ ...row, matchedFrom: undefined }], 'kokoro');
   });
 

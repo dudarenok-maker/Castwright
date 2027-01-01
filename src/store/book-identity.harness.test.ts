@@ -737,7 +737,7 @@ const smallViewRows: Row[] = [
       await called('linkPriorCharacter');
       return () =>
         answer({
-          matchedFrom: { bookId: 'other', characterId: 'p-other', bookTitle: 'Other', confidence: 1 },
+          matchedFrom: { bookId: 'other', characterId: 'p-other', bookTitle: 'Other', confidence: 1, byHand: true },
           voiceId: 'v-linked',
         });
     },
@@ -968,7 +968,7 @@ const layoutRows: Row[] = [
     'linkPriorCharacter',
     (p) => p.onLinkPrior('wren', 'prior', 'p-wren'),
     () => ({
-      matchedFrom: { bookId: 'prior', characterId: 'p-wren', bookTitle: 'Prior', confidence: 1 },
+      matchedFrom: { bookId: 'prior', characterId: 'p-wren', bookTitle: 'Prior', confidence: 1, byHand: true },
       voiceId: 'v-linked',
     }),
     (h) => expect(row(h, 'wren').voiceId).toBe('v-linked'),

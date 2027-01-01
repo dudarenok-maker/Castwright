@@ -664,3 +664,112 @@ describe('an untouched "Don\'t reuse" copy', () => {
     expect(markedSlots(readRow(THREE, 'wren'))).toEqual([]);
   });
 });
+
+/* Step 16: the answer says what every character of her book has now, and the page takes it. */
+
+/* The page's own functions, loaded by path as borrowed-voice-saves.test.ts does. */
+const clientModule = (file: string) =>
+  import(/* @vite-ignore */ new URL(`../../../src/${file}`, import.meta.url).href);
+
+const castBytes = () =>
+  [ONE, TWO, THREE, FOUR].map((t) => readFileSync(join(bookDir(t), '.audiobook', 'cast.json'), 'utf8'));
+
+describe('the answer of a link', () => {
+  it('says what every character of her book has now, and that the link is by hand', async () => {
+    library(lentAK(), bobWithKokoro());
+
+    const res = await linked();
+
+    expect(res.body.matchedFrom).toEqual({
+      ...from(TWO, 'bob'),
+      bookTitle: TWO,
+      confidence: 1,
+      byHand: true,
+    });
+    expect(res.body.voice).toBeUndefined();
+    expect(res.body.castVoices).toHaveLength(readRows(THREE).length);
+    expect(res.body.castVoices[0]).toMatchObject({
+      id: 'wren',
+      voiceId: 'bob',
+      voiceUuid: 'b-uuid',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: slot('b-uuid'), kokoro: { name: 'bm_bob' } },
+    });
+  });
+
+  it('says that no link was saved on a locked row', async () => {
+    library(lentA({ voiceState: 'locked' }), bob());
+
+    const res = await linked();
+
+    expect(res.body.matchedFrom.byHand).toBeUndefined();
+    expect(res.body.castVoices[0]).toMatchObject({ id: 'wren', voiceUuid: 'a-uuid' });
+  });
+
+  it('is a 409 while her book is analysed, and nothing is written', async () => {
+    library(lentA(), bob());
+    const before = castBytes();
+    const { runBookJob } = await import('../workspace/book-jobs.js');
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => (finish = r));
+    const job = await runBookJob(bookId(THREE), 'analysis', () => gate);
+
+    const res = await link();
+
+    finish();
+    await (job as { done: Promise<unknown> }).done;
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.code).toBe('book_busy');
+    expect(castBytes()).toEqual(before);
+  });
+
+  it('a write error answers a sentence without a path', async () => {
+    library(lentA(), bob());
+    renameFault.dest = join(bookDir(THREE), '.audiobook', 'cast.json');
+
+    const res = await link();
+
+    renameFault.dest = '';
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/^[A-Z].*\.$/);
+    expect(res.body.error).not.toMatch(/[\\/]|cast\.json|EPERM|EBUSY|EACCES/);
+  });
+});
+
+describe('the cast save after the link', () => {
+  it.each(['tuned', 'generated'])(
+    'keeps the link, the voice and the engine of a %s row',
+    async (voiceState) => {
+      const { withSavedVoices } = await clientModule('lib/saved-voices.ts');
+      const { castSlice } = await clientModule('store/cast-slice.ts');
+      library(
+        row('wren', { name: 'Wren', voiceId: 'v_mine', voiceState, ttsEngine: null }),
+        bob(),
+      );
+      const state = await request(app).get(`/api/books/${bookId(THREE)}/state`);
+      const held = state.body.cast.characters as Row[];
+      const res = await linked();
+
+      /* As the page does it: the voices of the answer, then the link. */
+      const characters = castSlice.reducer(
+        { characters: withSavedVoices(held, held, res.body.castVoices) },
+        castSlice.actions.applyManualMatch({ characterId: 'wren', ...res.body }),
+      ).characters as Row[];
+      expect(characters[0].matchedFrom).toMatchObject({ ...from(TWO, 'bob'), byHand: true });
+
+      const put = await request(app)
+        .put(`/api/books/${bookId(THREE)}/state`)
+        .send({ slice: 'cast', patch: { characters } });
+      expect(put.status, JSON.stringify(put.body)).toBe(200);
+
+      expect(readRow(THREE, 'wren')).toMatchObject({
+        voiceId: 'bob',
+        voiceUuid: 'b-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: slot('b-uuid') },
+        matchedFrom: { ...from(TWO, 'bob'), byHand: true },
+      });
+      expect(await plays(THREE, 'wren')).toBe('B-VOICE');
+    },
+  );
+});

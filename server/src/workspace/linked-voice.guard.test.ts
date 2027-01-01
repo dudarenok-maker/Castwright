@@ -245,7 +245,7 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'the generated persona, through withGeneratedPersona (linked-voice.ts).',
   },
   'routes/cast-link-prior.ts': {
-    writes: 9,
+    writes: 8,
     why: 'the hand link: the voice comes from takeFromLink (linked-voice.ts); here are the link itself, the casts written, the answer, and the rows that move back after a "Don\'t reuse". Steps 19a-24 replace that follower move.',
   },
   'routes/cast-merge-suggestions.ts': {

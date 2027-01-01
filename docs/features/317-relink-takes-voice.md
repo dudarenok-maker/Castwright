@@ -435,7 +435,7 @@ A base voice file is never deleted by any of these. What is lost is the way to i
 | The five arms in `cast-link-prior.ts` (`shouldDenormaliseVoice`, `takesTargetUuid`, `copiedOtherSlots`, `linkedToTarget`, `rejoins`), `keepSourceVoice` for `tuned`, and `planRelinkFollowers` with its rollback | `takeFromLink`, `followChange` |
 | `myVoiceLinkOf`, `isLentMyVoiceSlot` (`qwen-voice.ts`) with their two known gaps | Nothing: already removed by #6867, a My voice takes no emotion, lent or not |
 | The `copied` and `sameLink` slots in `dropBorrowedVoices` (`cast-as-rendered.ts`) | the mark |
-| `dropLentVoice` (`cast-slice.ts`) | the route's `castVoices` |
+| the browser's own removal of lent voices on a link (`cast-slice.ts`) | the route's `castVoices` |
 
 ## State table
 

@@ -333,8 +333,14 @@ describe('a linked row whose voice comes from My voices (#6259)', () => {
 const reduce = (characters: Row[], action: unknown): Row[] =>
   castSlice.reducer({ characters }, action).characters;
 
-describe('a changed link takes the voice of the new link (#6259)', () => {
-  const books = (S: string) => {
+/** What the page does with a link's answer: the voices first, then the link. */
+const takeLink = (rows: Row[], body: { castVoices?: Row[] }): Row[] =>
+  reduce(
+    withSavedVoices(rows, rows, body.castVoices),
+    castSlice.actions.applyManualMatch({ characterId: 'eliza', ...body }),
+  );
+
+describe('a changed link takes the voice of the new link (#6259)', () => {  const books = (S: string) => {
     writeBook(S, 'Source', [eliza({ voiceId: 'eliza', ...SOURCES['a design'] })]);
     writeBook(S, 'Other', [eliza({ voiceId: 'eliza', ...OTHER })]);
     writeBook(S, 'Later', [eliza(link(S, 'Source'))]);
@@ -370,7 +376,7 @@ describe('a changed link takes the voice of the new link (#6259)', () => {
       .send({ sourceCharacterId: 'eliza', targetBookId: idOf(S, 'Other'), targetCharacterId: 'eliza' });
     expect(res.status).toBe(200);
     const [linked] = onDisk(S, 'Later');
-    const rows = reduce(before, castSlice.actions.applyManualMatch({ characterId: 'eliza', ...res.body }));
+    const rows = takeLink(before, res.body);
     await save(S, 'Later', rows);
     /* The save after the link leaves the voice the route wrote. */
     const [saved] = onDisk(S, 'Later');
@@ -417,7 +423,7 @@ describe('a changed link takes the voice of the new link (#6259)', () => {
       .send({ sourceCharacterId: 'eliza', targetBookId: idOf(S, 'Other'), targetCharacterId: 'eliza' });
     expect(res.status).toBe(200);
     const [linked] = onDisk(S, 'Later');
-    await save(S, 'Later', reduce(before, castSlice.actions.applyManualMatch({ characterId: 'eliza', ...res.body })));
+    await save(S, 'Later', takeLink(before, res.body));
     const [saved] = onDisk(S, 'Later');
     for (const key of ['ttsEngine', 'overrideTtsVoices', 'voiceUuid']) expect(saved[key]).toEqual(linked[key]);
     expect(await renderVoice(saved, 'kokoro')).toBe('am_onyx');
@@ -832,7 +838,7 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
       .post(`/api/books/${idOf(S, 'Later')}/cast/link-prior`)
       .send({ sourceCharacterId: 'eliza', targetBookId: idOf(S, title), targetCharacterId: 'eliza' });
     expect(res.status).toBe(200);
-    rows = reduce(rows, castSlice.actions.applyManualMatch({ characterId: 'eliza', ...res.body }));
+    rows = takeLink(rows, res.body);
     await rename(S, rows, 2);
   };
 

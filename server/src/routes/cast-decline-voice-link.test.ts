@@ -824,7 +824,8 @@ describe('cast/link-prior clears the marker for the book it links to', () => {
     expect(two.overrideTtsVoices.qwen).toEqual(readRows('Book One')[0].overrideTtsVoices.qwen);
     expect('declinedVoiceFrom' in two).toBe(false);
     expect('declinedVoiceUuids' in two).toBe(false);
-    expect(res.body.voice).toEqual({ voiceUuid: 'u_shared', qwen: readRows('Book One')[0].overrideTtsVoices.qwen, movedCharacterIds: [] });
+    expect(res.body.castVoices[0].voiceUuid).toBe('u_shared');
+    expect(res.body.castVoices[0].overrideTtsVoices.qwen).toEqual(readRows('Book One')[0].overrideTtsVoices.qwen);
     expect(voiceFiles()).toEqual(files); // the copy Two was on is not deleted
     familyIntact();
   });
@@ -852,10 +853,11 @@ describe('cast/link-prior clears the marker for the book it links to', () => {
     const two = readRows('Book Two')[0];
     expect('voiceUuid' in two).toBe(false);
     expect(two.overrideTtsVoices.qwen).toEqual({ name: 'qwen-v_wren' });
-    expect(res.body.voice).toEqual({ voiceUuid: null, qwen: { name: 'qwen-v_wren' }, movedCharacterIds: [] });
+    expect(res.body.castVoices[0].voiceUuid).toBeUndefined();
+    expect(res.body.castVoices[0].overrideTtsVoices.qwen).toEqual({ name: 'qwen-v_wren' });
   });
 
-  it("review pass 1: the decline's same-book rows on its voice move back with it, and the response names them", async () => {
+  it("review pass 1: the decline's same-book rows on its voice move back with it, and the response has their voices", async () => {
     seedShared();
     const rows = readRows('Book Two');
     writeFileSync(castFile('Book Two'), JSON.stringify({ characters: [rows[0], { ...rows[0], id: 'wren_b', matchedFrom: undefined }] }));
@@ -868,7 +870,10 @@ describe('cast/link-prior clears the marker for the book it links to', () => {
       expect(r.voiceUuid, r.id).toBe('u_shared');
       expect(r.overrideTtsVoices.qwen.name, r.id).toBe('qwen-u_shared');
     }
-    expect(res.body.voice.movedCharacterIds).toEqual(['wren_b']);
+    expect(res.body.castVoices.map((v: { id: string; voiceUuid?: string }) => [v.id, v.voiceUuid])).toEqual([
+      ['wren', 'u_shared'],
+      ['wren_b', 'u_shared'],
+    ]);
   });
 
   it('review pass 1: a refused relink (its follower set changed) writes nothing, not even the target\'s aliases', async () => {
@@ -902,7 +907,7 @@ describe('cast/link-prior clears the marker for the book it links to', () => {
     let res = await link();
     expect(res.status).toBe(200);
     expect(readRows('Book Two')[0].voiceUuid).toBe('u_two');
-    expect(res.body.voice).toBeUndefined();
+    expect(res.body.castVoices[0].voiceUuid).toBe('u_two');
     book('Book Two', [wren({ voiceUuid: 'u_two', ...slot('u_two'), voiceState: 'locked', declinedVoiceFrom: [oneId] })]);
     res = await link();
     expect(res.status).toBe(200);
@@ -953,7 +958,7 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
     expect(two.voiceUuid).toBe('u_ash');
     expect(two.overrideTtsVoices.qwen).toEqual(oneAsh.overrideTtsVoices.qwen);
     expect(res.body.matchedFrom.characterId).toBe('ash');
-    expect(res.body.voice.voiceUuid).toBe('u_ash');
+    expect(res.body.castVoices[0].voiceUuid).toBe('u_ash');
   });
 
   it('a row that designed its own voice and is re-pointed to another character of the book keeps its own voice (plan 317)', async () => {
@@ -976,7 +981,7 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
     const res = await linkAsh();
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(rowOf('Book Two', 'wren').voiceUuid).toBe('u_ash');
-    expect(res.body.voice.voiceUuid).toBe('u_ash');
+    expect(res.body.castVoices[0].voiceUuid).toBe('u_ash');
     expect(readFileSync(castFile('Book Four'), 'utf8')).toBe(four);
     expect(rowOf('Book One', 'wren')).toEqual(oneWren);
   });
@@ -1015,7 +1020,7 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(rowOf('Book Two', 'wren_h').voiceUuid).toBe('u_ash');
     expect(rowOf('Book Two', 'wren')).toEqual(sibling);
-    expect(res.body.voice.movedCharacterIds).toEqual([]);
+    expect(res.body.castVoices.find((v: { id: string }) => v.id === 'wren').voiceUuid).toBe('u_wren');
   });
 
   it('a library-assigned slot is a deliberate pick: a relink to the book it links to keeps it', async () => {
@@ -1026,7 +1031,7 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(rowOf('Book Two', 'wren').voiceUuid).toBe('u_two');
     expect(rowOf('Book Two', 'wren').overrideTtsVoices).toEqual(lib.overrideTtsVoices);
-    expect(res.body.voice).toBeUndefined();
+    expect(res.body.castVoices[0].overrideTtsVoices).toEqual(lib.overrideTtsVoices);
   });
 
   it('a relink that clears a decline refuses while a book of the chain cannot be read, and writes nothing', async () => {

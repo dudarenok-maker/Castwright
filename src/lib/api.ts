@@ -434,9 +434,9 @@ export interface LinkPriorCharacterArgs {
   targetBookId: string;
   targetCharacterId: string;
 }
-/* POST /api/books/:bookId/cast/link-prior — generated from openapi.yaml. `voice`
-   (F7 / #4095) is present when the link moved the row onto the target's voice;
-   the client mirrors it onto the row and `movedCharacterIds` via applyManualMatch. */
+/* POST /api/books/:bookId/cast/link-prior — generated from openapi.yaml.
+   `castVoices` is the voice of the book's rows after the link (takeCastVoices);
+   `matchedFrom.byHand` is set when the link was saved (applyManualMatch). */
 export type LinkPriorCharacterResponse =
   ApiPaths['/api/books/{bookId}/cast/link-prior']['post']['responses']['200']['content']['application/json'];
 /* Series roster — the union of confirmed casts across every prior book
@@ -6098,25 +6098,47 @@ export async function mockLinkPriorCharacter(
 ): Promise<LinkPriorCharacterResponse> {
   /* Echo the canonical prior-roster entry so the drawer can dispatch a
      valid applyManualMatch and the "Continuity preserved" footer surfaces
-     in the design environment. Like the real route, a locked or tuned
-     source echoes its OWN voiceId (it keeps its voice and gets no footer). */
+     in the design environment. Like the real route, a locked source is not
+     linked and echoes its OWN voiceId; any other row takes the target's voice,
+     which the mock book keeps over a reload. */
   await wait(120);
   const prior = MOCK_SERIES_ROSTER.find(
     (e) => e.bookId === args.targetBookId && e.id === args.targetCharacterId,
   );
-  const source = MOCK_BOOK_STATES.get(args.bookId)?.cast?.characters.find(
-    (c) => c.id === args.sourceCharacterId,
+  const book = MOCK_BOOK_STATES.get(args.bookId);
+  const source = book?.cast?.characters.find((c) => c.id === args.sourceCharacterId);
+  const target = MOCK_BOOK_STATES.get(args.targetBookId)?.cast?.characters.find(
+    (c) => c.id === args.targetCharacterId,
   );
-  const keepSourceVoice = source?.voiceState === 'locked' || source?.voiceState === 'tuned';
-  return {
-    matchedFrom: {
-      bookId: args.targetBookId,
-      characterId: args.targetCharacterId,
-      bookTitle: prior?.bookTitle ?? 'Solway Bay',
-      confidence: 1,
-    },
-    voiceId: keepSourceVoice ? source?.voiceId : prior?.voiceId,
+  const locked = source?.voiceState === 'locked';
+  const matchedFrom = {
+    bookId: args.targetBookId,
+    characterId: args.targetCharacterId,
+    bookTitle: prior?.bookTitle ?? 'Solway Bay',
+    confidence: 1,
+    ...(locked ? {} : { byHand: true }),
   };
+  const voiceId = locked ? source?.voiceId : (target?.voiceId ?? prior?.voiceId);
+  if (!book?.cast || !source) return { matchedFrom, voiceId };
+  const linked: Character = locked
+    ? source
+    : {
+        ...source,
+        matchedFrom,
+        voiceId,
+        voiceState: 'reused',
+        ...(target
+          ? {
+              ttsEngine: target.ttsEngine,
+              overrideTtsVoices: target.overrideTtsVoices,
+              voiceUuid: target.voiceUuid,
+              voiceStyle: target.voiceStyle,
+            }
+          : {}),
+      };
+  const characters = book.cast.characters.map((c) => (c === source ? linked : c));
+  MOCK_BOOK_STATES.set(args.bookId, { ...book, cast: { ...book.cast, characters } });
+  return { matchedFrom, voiceId, castVoices: characters };
 }
 
 /* Canned prior-series roster for The Northern Star. Two characters from

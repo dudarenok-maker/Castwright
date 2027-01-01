@@ -28,6 +28,7 @@ import { api } from '../lib/api';
 import { useStore } from 'react-redux';
 import { useAppDispatch, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
+import { takeCastVoices } from '../store/take-cast-voices';
 import { castActions } from '../store/cast-slice';
 import { CAST_EDITS_PAUSED_TOOLTIP, useCastReadOnly } from '../components/cast-edits-paused-banner';
 import { notificationsActions } from '../store/notifications-slice';
@@ -135,6 +136,7 @@ export function DuplicateReviewModal({
       const winnerBookId = survivor === 'a' ? sideA.voice.bookId : sideB.voice.bookId;
       const loserBookId = survivor === 'a' ? sideB.voice.bookId : sideA.voice.bookId;
       const winnerBookTitle = survivor === 'a' ? sideA.voice.bookTitle : sideB.voice.bookTitle;
+      const before = store.getState().cast.characters;
       const res = await api.linkPriorCharacter({
         bookId: loserBookId,
         sourceCharacterId: loserChar.id,
@@ -145,12 +147,12 @@ export function DuplicateReviewModal({
          book it was made in (the loser's), never into a same-id row of another
          open book, which the next autosave would then write. */
       if (selectHoldsBook(store.getState(), loserBookId)) {
+        dispatch(takeCastVoices(before, res.castVoices));
         dispatch(
           castActions.applyManualMatch({
             characterId: loserChar.id,
             matchedFrom: res.matchedFrom,
             voiceId: res.voiceId,
-            voice: res.voice,
           }),
         );
       }

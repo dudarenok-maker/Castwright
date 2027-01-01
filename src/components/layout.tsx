@@ -5,6 +5,7 @@ import { DelayedSpinner } from './delayed-spinner';
 import { BuildStamp } from './build-stamp';
 import { useAppDispatch, useAppSelector, useAppSelectorShallow, type RootState } from '../store';
 import { uiActions } from '../store/ui-slice';
+import { takeCastVoices } from '../store/take-cast-voices';
 import { castActions } from '../store/cast-slice';
 import { declineMatchFlow } from '../store/decline-match-flow';
 import { resetBookSlices } from '../store/reset-book-slices';
@@ -3041,6 +3042,7 @@ export function Layout() {
                       const openBook = {
                         manuscriptId: selectLoadedBook(store.getState()).loadedManuscriptId as string,
                       };
+                      const before = store.getState().cast.characters;
                       const res = await api.linkPriorCharacter({
                         bookId,
                         sourceCharacterId: sourceId,
@@ -3052,13 +3054,15 @@ export function Layout() {
                          is still the open one (else a same-id row of the book now
                          open would take it, and its next autosave would save it). */
                       if (!selectIsOpenBook(store.getState(), openBook)) return;
+                      /* The voices first: `takeCastVoices` leaves a row alone whose
+                         voice or link no longer is what the request was made from. */
+                      dispatch(takeCastVoices(before, res.castVoices));
                       dispatch(
                         castActions.applyManualMatch({
                           characterId: sourceId,
                           matchedFrom: res.matchedFrom,
                           voiceId: res.voiceId,
                           profile: res.profile,
-                          voice: res.voice,
                         }),
                       );
                       /* Close so the user lands back on the confirm card and can see

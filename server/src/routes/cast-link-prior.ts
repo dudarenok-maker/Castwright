@@ -18,12 +18,13 @@
    both surface forms.
 
    Response shape: { matchedFrom: { bookId, characterId, bookTitle,
-   confidence: 1 }, voiceId }. The frontend dispatches a single-row
-   castActions.applyManualMatch with this payload so the "Continuity
-   preserved" footer + "Sync profile" checkbox light up on the source
-   book's confirm card, identical to the auto-match flow. (Except on a
-   locked or tuned source: the reducer records no matchedFrom there, so no
-   footer, and voiceId is the source's own, #3842.)
+   confidence: 1, byHand: true }, voiceId, castVoices, profile? }.
+   `castVoices` is the voice of every character of the path book after the
+   write; the page takes it (takeCastVoices) and then records the link
+   (castActions.applyManualMatch), so the "Continuity preserved" footer +
+   "Sync profile" checkbox light up on the confirm card. A locked source is
+   not linked: `matchedFrom` then has no `byHand`, the page records no link,
+   and voiceId is the source's own (#3842).
 
    Guard: targetBookId must share (author, series) with the source book
    and neither side may be a standalone. Cross-series linking is out of
@@ -43,6 +44,9 @@ import type { CharacterOutput } from '../handoff/schemas.js';
 import type { TtsEngine } from '../tts/index.js';
 import { lentOf, takeFromLink, withLinkId } from '../workspace/linked-voice.js';
 import { bookStateLanguage } from '../workspace/scan.js';
+import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
+import { castIdentityBusyRefusal } from './book-state.js';
 import { LINK_VOICE_UNREADABLE, LinkVoiceUnreadableError, prepareLink, rowIn, type Prepared, type Row } from './prepare-link.js';
 import { bookUnreadRefusal, holdsUuid, RetryableForkError, scanVoiceHolders, voiceHeldBy, type LinkFollower } from '../workspace/voice-uuid-fork.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
@@ -78,346 +82,349 @@ interface LinkPriorBody {
 }
 
 castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: Response) => {
-  const sourceBookId = req.params.bookId;
-  const body = (req.body ?? {}) as LinkPriorBody;
-  const sourceCharacterId =
-    typeof body.sourceCharacterId === 'string' ? body.sourceCharacterId.trim() : '';
-  const targetBookId = typeof body.targetBookId === 'string' ? body.targetBookId.trim() : '';
-  const targetCharacterId =
-    typeof body.targetCharacterId === 'string' ? body.targetCharacterId.trim() : '';
+  try {
+    const sourceBookId = req.params.bookId;
+    const body = (req.body ?? {}) as LinkPriorBody;
+    const sourceCharacterId =
+      typeof body.sourceCharacterId === 'string' ? body.sourceCharacterId.trim() : '';
+    const targetBookId = typeof body.targetBookId === 'string' ? body.targetBookId.trim() : '';
+    const targetCharacterId =
+      typeof body.targetCharacterId === 'string' ? body.targetCharacterId.trim() : '';
 
-  if (!sourceBookId || !sourceCharacterId || !targetBookId || !targetCharacterId) {
-    return res.status(400).json({
-      error:
-        'bookId (path), sourceCharacterId, targetBookId, and targetCharacterId are all required.',
-    });
-  }
-  if (sourceBookId === targetBookId) {
-    return res.status(400).json({
-      error:
-        'targetBookId must differ from the path bookId — use POST /:bookId/cast/merge for in-book merges.',
-    });
-  }
-
-  /* #3713 -- the path book is gated by the app-level repairedBookGate; the TARGET is named in the
-     body (and its cast.json is written below), so the path gate cannot see it. */
-  if (await refuseUnreadRepairedBooks([targetBookId], req, res)) return;
-
-  /* F7 — a relink to a book the row declined moves its followers too: plan them
-     lock-free so their books are locked with the two (re-decided under the locks). */
-  const plannedFollowers = await planRelinkFollowers(sourceBookId, sourceCharacterId, targetBookId);
-
-  /* #3711 -- both books' book-op (sorted, so the opposite-role call cannot AB/BA),
-     then both cast locks; the handles are resolved UNDER the locks, so a rename
-     of either book queued behind this call lands after it. F7 -- plus the books
-     of the source's planned followers. */
-  const bookIds = [...new Set([sourceBookId, targetBookId, ...plannedFollowers.map((f) => f.bookId)])];
-  const outcome = await withBookOps(bookIds, async (books) => {
-    const sourceLocated = books.find((b) => b.bookId === sourceBookId)!;
-    const targetLocated = books.find((b) => b.bookId === targetBookId)!;
-
-    /* Series-scope guard: same author + series, neither standalone.
-       Mirrors the filter scanSeriesCharactersForBookId applies, so the
-       frontend's dropdown and the server's accept-set stay aligned. */
-    if (
-      sourceLocated.state.author !== targetLocated.state.author ||
-      sourceLocated.state.series !== targetLocated.state.series ||
-      sourceLocated.state.isStandalone === true ||
-      targetLocated.state.isStandalone === true
-    ) {
-      return res.status(404).json({
-        error: 'Target book is not a series-mate of the source book.',
+    if (!sourceBookId || !sourceCharacterId || !targetBookId || !targetCharacterId) {
+      return res.status(400).json({
+        error:
+          'bookId (path), sourceCharacterId, targetBookId, and targetCharacterId are all required.',
+      });
+    }
+    if (sourceBookId === targetBookId) {
+      return res.status(400).json({
+        error:
+          'targetBookId must differ from the path bookId — use POST /:bookId/cast/merge for in-book merges.',
       });
     }
 
-    /* #1981 (Task 8) -- this route touches TWO books' cast.json (target's
-       aliases write, source's profile/voice write). withCastLocks holds both
-       for the whole read-through-write span, sorted so a concurrent call with
-       the books in the opposite role (this book as someone else's target)
-       can't AB/BA against it. The read and every decision derived from it
-       (aliasesChanged, voiceIdChanged, shouldDenormaliseVoice, profileChanged)
-       live inside the lock, per rule 2. */
-    return withCastLocks(books.map((b) => b.bookDir), async () => {
-    const sourceCast = await readJson<CastFile>(castJsonPath(sourceLocated.bookDir));
-    const targetCast = await readJson<CastFile>(castJsonPath(targetLocated.bookDir));
-    if (!sourceCast?.characters?.length) {
-      return res
-        .status(409)
-        .json({ error: 'Source book has no cast on disk yet. Run analysis before linking.' });
-    }
-    if (!targetCast?.characters?.length) {
-      return res.status(409).json({ error: 'Target book has no cast on disk.' });
-    }
+    /* #3713 -- the path book is gated by the app-level repairedBookGate; the TARGET is named in the
+       body (and its cast.json is written below), so the path gate cannot see it. */
+    if (await refuseUnreadRepairedBooks([targetBookId], req, res)) return;
 
-    const source = sourceCast.characters.find((c) => c.id === sourceCharacterId);
-    if (!source)
-      return res
-        .status(404)
-        .json({ error: `Source character "${sourceCharacterId}" not found.` });
-    const targetRow = targetCast.characters.find((c) => c.id === targetCharacterId);
-    const target = targetRow && asLinkTarget(targetRow, targetCast.characters); // #6243
-    if (!targetRow || !target)
-      return res
-        .status(404)
-        .json({ error: `Target character "${targetCharacterId}" not found.` });
+    /* F7 — a relink to a book the row declined moves its followers too: plan them
+       lock-free so their books are locked with the two (re-decided under the locks). */
+    const plannedFollowers = await planRelinkFollowers(sourceBookId, sourceCharacterId, targetBookId);
 
-    /* Append source.name + source.aliases to target.aliases (case-insensitive
-       dedup, drop target.name itself). The matcher uses these on future
-       books to recognise either surface form. Skip the write entirely when
-       no new alias would land — keeps the call idempotent on the disk side. */
-    const nextAliases = appendAliases(target, source);
-    const aliasesChanged = !arraysShallowEqual(target.aliases ?? [], nextAliases ?? []);
-    /* Written below, after every check that can refuse the link (F7's follower
-       re-check): a refused link writes nothing (review pass 1). */
+    /* #3711 -- both books' book-op (sorted, so the opposite-role call cannot AB/BA),
+       then both cast locks; the handles are resolved UNDER the locks, so a rename
+       of either book queued behind this call lands after it. F7 -- plus the books
+       of the source's planned followers. */
+    const bookIds = [...new Set([sourceBookId, targetBookId, ...plannedFollowers.map((f) => f.bookId)])];
+    const outcome = await withBookOps(bookIds, async (books) => {
+      /* Refused while her book is analysed, like the other cast changes; asked under the book-op. */
+      const busy = castIdentityBusyRefusal(sourceBookId);
+      if (busy) return res.status(409).json(busy);
 
-    /* Plan 317 -- a locked row is not linked: it keeps its voice and gets no `matchedFrom`. */
-    const locked = source.voiceState === 'locked';
+      const sourceLocated = books.find((b) => b.bookId === sourceBookId)!;
+      const targetLocated = books.find((b) => b.bookId === targetBookId)!;
 
-    /* Carry the prior character's PROFILE content onto the source at link time.
-       A manual continuity link declares "these are the same person", so the
-       reused row should inherit the canonical character's representative quotes
-       and descriptors — not just its voice. Without this a roster-carried row
-       (e.g. The Floodmark "Dame Linnet" with zero of its own detected lines) stays
-       blank after linking, which reads as "the link did nothing". Merge rules
-       mirror the in-book merge (cast-merge.ts): union the list fields (evidence,
-       attributes) source-first so the current book's own quotes lead, and
-       fill-if-missing the scalar fields (description, tone, gender, ageRange) so
-       a richer local profile is never clobbered. */
-    const mergedEvidence = mergeEvidence(source.evidence, target.evidence);
-    const mergedAttributes = unionStrings(source.attributes, target.attributes);
-    const mergedDescription =
-      source.description && source.description.trim() ? source.description : target.description;
-    const mergedTone =
-      source.tone || target.tone ? { ...target.tone, ...source.tone } : undefined;
-    const mergedGender = source.gender ?? target.gender;
-    const mergedAgeRange = source.ageRange ?? target.ageRange;
-
-    const profileChanged =
-      !evidenceEqual(source.evidence, mergedEvidence) ||
-      !arraysShallowEqual(source.attributes ?? [], mergedAttributes ?? []) ||
-      source.description !== mergedDescription ||
-      source.gender !== mergedGender ||
-      source.ageRange !== mergedAgeRange ||
-      JSON.stringify(source.tone ?? null) !== JSON.stringify(mergedTone ?? null);
-
-    /* #3992 — an explicit manual link to a book supersedes an earlier "Don't
-       reuse" of it. The marker is server-owned (the cast PUT takes it from disk),
-       so this is the only place the client's re-link can clear it. */
-    const declinedFrom = (source as { declinedVoiceFrom?: string[] }).declinedVoiceFrom ?? [];
-    const declinedUuids = (source as { declinedVoiceUuids?: string[] }).declinedVoiceUuids ?? [];
-    const targetUuid = (target as { voiceUuid?: string | null }).voiceUuid;
-    const declineCleared =
-      declinedFrom.includes(targetBookId) || (!!targetUuid && declinedUuids.includes(targetUuid));
-    const remainingDeclined = declinedFrom.filter((b) => b !== targetBookId);
-    const remainingUuids = declinedUuids.filter((u) => u !== targetUuid);
-
-    const sourceUuid = source.voiceUuid ?? undefined;
-
-    let followers: LinkFollower[] = [];
-    /* Decided inside the locks, on a fresh scan that leaves the target book out. */
-    let scan: Awaited<ReturnType<typeof scanVoiceHolders>> | undefined;
-    try {
-      scan = !locked && declineCleared && sourceUuid ? await scanVoiceHolders(sourceLocated.bookDir, source, voiceHeldBy(source), targetBookId) : undefined;
-    } catch (e) {
-      /* #5426 — a library folder it cannot list hides books that may hold the voice: a retryable 409, nothing written. */
-      if (refuseIfScanBlind(e, res)) return;
-      throw e;
-    }
-
-    /* Plan 317 -- the voice: what came through her old link becomes the new character's, what she
-       chose stays. */
-    let prepared: Prepared | undefined;
-    let voiced: Row | undefined;
-    if (!locked) {
-      const link = (source as Row).matchedFrom;
-      const from = { bookId: targetBookId, characterId: targetCharacterId };
-      try {
-        prepared = await prepareLink({
-          rows: sourceCast.characters as Row[],
-          characterId: sourceCharacterId,
-          language: bookStateLanguage(sourceLocated.state),
-          linked: link?.bookId ? await rowIn(link.bookId, link.characterId ?? source.id) : undefined,
-          target: { ...from, rows: targetCast.characters as Row[] },
-          byHand: true,
-          declined: declineCleared,
+      /* Series-scope guard: same author + series, neither standalone.
+         Mirrors the filter scanSeriesCharactersForBookId applies, so the
+         frontend's dropdown and the server's accept-set stay aligned. */
+      if (
+        sourceLocated.state.author !== targetLocated.state.author ||
+        sourceLocated.state.series !== targetLocated.state.series ||
+        sourceLocated.state.isStandalone === true ||
+        targetLocated.state.isStandalone === true
+      ) {
+        return res.status(404).json({
+          error: 'Target book is not a series-mate of the source book.',
         });
+      }
+
+      /* #1981 (Task 8) -- this route touches TWO books' cast.json (target's
+         aliases write, source's profile/voice write). withCastLocks holds both
+         for the whole read-through-write span, sorted so a concurrent call with
+         the books in the opposite role (this book as someone else's target)
+         can't AB/BA against it. The read and every decision derived from it
+         (aliasesChanged, voiceIdChanged, shouldDenormaliseVoice, profileChanged)
+         live inside the lock, per rule 2. */
+      return withCastLocks(books.map((b) => b.bookDir), async () => {
+      const sourceCast = await readJson<CastFile>(castJsonPath(sourceLocated.bookDir));
+      const targetCast = await readJson<CastFile>(castJsonPath(targetLocated.bookDir));
+      if (!sourceCast?.characters?.length) {
+        return res
+          .status(409)
+          .json({ error: 'Source book has no cast on disk yet. Run analysis before linking.' });
+      }
+      if (!targetCast?.characters?.length) {
+        return res.status(409).json({ error: 'Target book has no cast on disk.' });
+      }
+
+      const source = sourceCast.characters.find((c) => c.id === sourceCharacterId);
+      if (!source)
+        return res
+          .status(404)
+          .json({ error: `Source character "${sourceCharacterId}" not found.` });
+      const targetRow = targetCast.characters.find((c) => c.id === targetCharacterId);
+      const target = targetRow && asLinkTarget(targetRow, targetCast.characters); // #6243
+      if (!targetRow || !target)
+        return res
+          .status(404)
+          .json({ error: `Target character "${targetCharacterId}" not found.` });
+
+      /* Append source.name + source.aliases to target.aliases (case-insensitive
+         dedup, drop target.name itself). The matcher uses these on future
+         books to recognise either surface form. Skip the write entirely when
+         no new alias would land — keeps the call idempotent on the disk side. */
+      const nextAliases = appendAliases(target, source);
+      const aliasesChanged = !arraysShallowEqual(target.aliases ?? [], nextAliases ?? []);
+      /* Written below, after every check that can refuse the link (F7's follower
+         re-check): a refused link writes nothing (review pass 1). */
+
+      /* Plan 317 -- a locked row is not linked: it keeps its voice and gets no `matchedFrom`. */
+      const locked = source.voiceState === 'locked';
+
+      /* Carry the prior character's PROFILE content onto the source at link time.
+         A manual continuity link declares "these are the same person", so the
+         reused row should inherit the canonical character's representative quotes
+         and descriptors — not just its voice. Without this a roster-carried row
+         (e.g. The Floodmark "Dame Linnet" with zero of its own detected lines) stays
+         blank after linking, which reads as "the link did nothing". Merge rules
+         mirror the in-book merge (cast-merge.ts): union the list fields (evidence,
+         attributes) source-first so the current book's own quotes lead, and
+         fill-if-missing the scalar fields (description, tone, gender, ageRange) so
+         a richer local profile is never clobbered. */
+      const mergedEvidence = mergeEvidence(source.evidence, target.evidence);
+      const mergedAttributes = unionStrings(source.attributes, target.attributes);
+      const mergedDescription =
+        source.description && source.description.trim() ? source.description : target.description;
+      const mergedTone =
+        source.tone || target.tone ? { ...target.tone, ...source.tone } : undefined;
+      const mergedGender = source.gender ?? target.gender;
+      const mergedAgeRange = source.ageRange ?? target.ageRange;
+
+      const profileChanged =
+        !evidenceEqual(source.evidence, mergedEvidence) ||
+        !arraysShallowEqual(source.attributes ?? [], mergedAttributes ?? []) ||
+        source.description !== mergedDescription ||
+        source.gender !== mergedGender ||
+        source.ageRange !== mergedAgeRange ||
+        JSON.stringify(source.tone ?? null) !== JSON.stringify(mergedTone ?? null);
+
+      /* #3992 — an explicit manual link to a book supersedes an earlier "Don't
+         reuse" of it. The marker is server-owned (the cast PUT takes it from disk),
+         so this is the only place the client's re-link can clear it. */
+      const declinedFrom = (source as { declinedVoiceFrom?: string[] }).declinedVoiceFrom ?? [];
+      const declinedUuids = (source as { declinedVoiceUuids?: string[] }).declinedVoiceUuids ?? [];
+      const targetUuid = (target as { voiceUuid?: string | null }).voiceUuid;
+      const declineCleared =
+        declinedFrom.includes(targetBookId) || (!!targetUuid && declinedUuids.includes(targetUuid));
+      const remainingDeclined = declinedFrom.filter((b) => b !== targetBookId);
+      const remainingUuids = declinedUuids.filter((u) => u !== targetUuid);
+
+      const sourceUuid = source.voiceUuid ?? undefined;
+
+      let followers: LinkFollower[] = [];
+      /* Decided inside the locks, on a fresh scan that leaves the target book out. */
+      let scan: Awaited<ReturnType<typeof scanVoiceHolders>> | undefined;
+      try {
+        scan = !locked && declineCleared && sourceUuid ? await scanVoiceHolders(sourceLocated.bookDir, source, voiceHeldBy(source), targetBookId) : undefined;
       } catch (e) {
-        if (e instanceof LinkVoiceUnreadableError) return res.status(503).json({ error: LINK_VOICE_UNREADABLE });
+        /* #5426 — a library folder it cannot list hides books that may hold the voice: a retryable 409, nothing written. */
+        if (refuseIfScanBlind(e, res)) return;
         throw e;
       }
-      const taken = takeFromLink(prepared.row, prepared.voice, from, prepared.context);
-      voiced = {
-        ...withLinkId(prepared.row, taken, prepared.voiceId),
-        matchedFrom: { ...from, bookTitle: targetLocated.state.title, confidence: 1, byHand: true },
-      } as Row;
-    }
-    const landed = (voiced ?? source) as PersistedCharacter;
-    /* The rows that moved with her on a "Don't reuse" follow her only when she takes his voice. */
-    const movesOthers =
-      !!voiced && declineCleared && !!sourceUuid && landed.voiceUuid !== sourceUuid && lentOf(voiced).slots.includes('qwen');
-    const qwenSlot = landed.overrideTtsVoices?.qwen;
-    const adoptVoice = <C extends PersistedCharacter>(c: C): C => {
-      const next: C = { ...c };
-      if (landed.voiceUuid) next.voiceUuid = landed.voiceUuid;
-      else delete next.voiceUuid;
-      const { qwen: _dropped, ...otherSlots } = c.overrideTtsVoices ?? {};
-      void _dropped;
-      next.overrideTtsVoices = qwenSlot ? { ...otherSlots, qwen: qwenSlot } : otherSlots;
-      return next;
-    };
-    if (movesOthers && scan) {
-      const key = (fs: LinkFollower[]) => fs.map((f) => `${f.bookId}|${f.characterId}`).sort().join('\n');
-      const lockedBooks = new Set(books.map((b) => b.bookId));
-      /* A follower set other than the planned one is not what the locks were taken
-         for, and a series book that cannot be read may hold one (F1's rule). */
-      const changed = key(scan.followers) !== key(plannedFollowers) || scan.followers.some((f) => !lockedBooks.has(f.bookId));
-      if (scan.chainUnreadable || changed) {
-        const refusal = scan.chainUnreadable
-          ? bookUnreadRefusal('The link was not saved', scan.chainUnreadable)
-          : new RetryableForkError('A book in this series changed while the link was being saved; try again.');
-        await prepared?.undo();
-        return res.status(500).json({ error: refusal.message });
-      }
-      followers = scan.followers;
-    }
 
-    /* Review pass 1 — the same-book rows on the row's own voice and link id (the
-       rows a decline moved with it, `movedSameBook`) move back with it. */
-    const sourceLinkId = source.voiceId ?? source.id;
-    const movedCharacterIds = movesOthers
-      ? sourceCast.characters
-          .filter((c) => c.id !== sourceCharacterId && c.voiceUuid === sourceUuid && (c.voiceId ?? c.id) === sourceLinkId)
-          .map((c) => c.id)
-      : [];
-    const mergedSource: PersistedCharacter = {
-      ...landed,
-      ...(declineCleared
-        ? {
-            declinedVoiceFrom: remainingDeclined.length ? remainingDeclined : undefined,
-            declinedVoiceUuids: remainingUuids.length ? remainingUuids : undefined,
-          }
-        : {}),
-      evidence: mergedEvidence,
-      attributes: mergedAttributes,
-      description: mergedDescription,
-      tone: mergedTone,
-      gender: mergedGender,
-      ageRange: mergedAgeRange,
-    };
-    /* Every cast written so far is put back when a later write fails. */
-    const written: Array<{ dir: string; before: CastFile }> = [];
-    const putBack = async () => {
-      for (const w of written.reverse()) {
-        await writeJsonAtomic(castJsonPath(w.dir), w.before).catch((err) =>
-          console.error('[cast-link-prior] could not roll a cast back', err),
-        );
-      }
-      await prepared?.undo();
-    };
-    if (aliasesChanged) {
-      const mergedTarget: CharacterOutput = { ...targetRow, aliases: nextAliases };
-      const nextTargetCharacters = targetCast.characters.map((c) =>
-        c.id === targetCharacterId ? mergedTarget : c,
-      );
-      try {
-        await writeJsonAtomic(castJsonPath(targetLocated.bookDir), {
-          characters: nextTargetCharacters,
-        });
-      } catch (e) {
-        await putBack();
-        throw e;
-      }
-      written.push({ dir: targetLocated.bookDir, before: targetCast });
-    }
-
-    /* Compared as it reads back, so that the same request again writes nothing. */
-    if (!isDeepStrictEqual(JSON.parse(JSON.stringify(mergedSource)), source)) {
-      const movedSet = new Set(movedCharacterIds);
-      const nextSourceCharacters = sourceCast.characters.map((c) =>
-        c.id === sourceCharacterId ? mergedSource : movedSet.has(c.id) ? adoptVoice(c) : c,
-      );
-      /* F7 — the followers first; a failed source write puts them back. */
-      try {
-        for (const dir of new Set(followers.map((f) => f.dir))) {
-          const cast = await readJson<CastFile>(castJsonPath(dir));
-          if (!cast?.characters) continue;
-          const ids = new Set(followers.filter((f) => f.dir === dir).map((f) => f.characterId));
-          const linkIds = new Set(cast.characters.filter((c) => ids.has(c.id)).map((c) => c.voiceId ?? c.id));
-          let changed = false;
-          const characters = cast.characters.map((c) => {
-            if (c.voiceUuid !== sourceUuid || !linkIds.has(c.voiceId ?? c.id)) return c;
-            changed = true;
-            return adoptVoice(c);
+      /* Plan 317 -- the voice: what came through her old link becomes the new character's, what she
+         chose stays. */
+      let prepared: Prepared | undefined;
+      let voiced: Row | undefined;
+      if (!locked) {
+        const link = (source as Row).matchedFrom;
+        const from = { bookId: targetBookId, characterId: targetCharacterId };
+        try {
+          prepared = await prepareLink({
+            rows: sourceCast.characters as Row[],
+            characterId: sourceCharacterId,
+            language: bookStateLanguage(sourceLocated.state),
+            linked: link?.bookId ? await rowIn(link.bookId, link.characterId ?? source.id) : undefined,
+            target: { ...from, rows: targetCast.characters as Row[] },
+            byHand: true,
+            declined: declineCleared,
           });
-          if (!changed) continue;
-          await writeJsonAtomic(castJsonPath(dir), { ...cast, characters });
-          written.push({ dir, before: cast });
+        } catch (e) {
+          if (e instanceof LinkVoiceUnreadableError) return res.status(503).json({ error: LINK_VOICE_UNREADABLE });
+          throw e;
         }
-        await writeJsonAtomic(castJsonPath(sourceLocated.bookDir), {
-          characters: nextSourceCharacters,
-        });
-      } catch (e) {
-        await putBack();
-        throw e;
+        const taken = takeFromLink(prepared.row, prepared.voice, from, prepared.context);
+        voiced = {
+          ...withLinkId(prepared.row, taken, prepared.voiceId),
+          matchedFrom: { ...from, bookTitle: targetLocated.state.title, confidence: 1, byHand: true },
+        } as Row;
       }
+      const landed = (voiced ?? source) as PersistedCharacter;
+      /* The rows that moved with her on a "Don't reuse" follow her only when she takes his voice. */
+      const movesOthers =
+        !!voiced && declineCleared && !!sourceUuid && landed.voiceUuid !== sourceUuid && lentOf(voiced).slots.includes('qwen');
+      const qwenSlot = landed.overrideTtsVoices?.qwen;
+      const adoptVoice = <C extends PersistedCharacter>(c: C): C => {
+        const next: C = { ...c };
+        if (landed.voiceUuid) next.voiceUuid = landed.voiceUuid;
+        else delete next.voiceUuid;
+        const { qwen: _dropped, ...otherSlots } = c.overrideTtsVoices ?? {};
+        void _dropped;
+        next.overrideTtsVoices = qwenSlot ? { ...otherSlots, qwen: qwenSlot } : otherSlots;
+        return next;
+      };
+      if (movesOthers && scan) {
+        const key = (fs: LinkFollower[]) => fs.map((f) => `${f.bookId}|${f.characterId}`).sort().join('\n');
+        const lockedBooks = new Set(books.map((b) => b.bookId));
+        /* A follower set other than the planned one is not what the locks were taken
+           for, and a series book that cannot be read may hold one (F1's rule). */
+        const changed = key(scan.followers) !== key(plannedFollowers) || scan.followers.some((f) => !lockedBooks.has(f.bookId));
+        if (scan.chainUnreadable || changed) {
+          const refusal = scan.chainUnreadable
+            ? bookUnreadRefusal('The link was not saved', scan.chainUnreadable)
+            : new RetryableForkError('A book in this series changed while the link was being saved; try again.');
+          await prepared?.undo();
+          return res.status(500).json({ error: refusal.message });
+        }
+        followers = scan.followers;
+      }
+
+      /* Review pass 1 — the same-book rows on the row's own voice and link id (the
+         rows a decline moved with it, `movedSameBook`) move back with it. */
+      const sourceLinkId = source.voiceId ?? source.id;
+      const movedCharacterIds = movesOthers
+        ? sourceCast.characters
+            .filter((c) => c.id !== sourceCharacterId && c.voiceUuid === sourceUuid && (c.voiceId ?? c.id) === sourceLinkId)
+            .map((c) => c.id)
+        : [];
+      const mergedSource: PersistedCharacter = {
+        ...landed,
+        ...(declineCleared
+          ? {
+              declinedVoiceFrom: remainingDeclined.length ? remainingDeclined : undefined,
+              declinedVoiceUuids: remainingUuids.length ? remainingUuids : undefined,
+            }
+          : {}),
+        evidence: mergedEvidence,
+        attributes: mergedAttributes,
+        description: mergedDescription,
+        tone: mergedTone,
+        gender: mergedGender,
+        ageRange: mergedAgeRange,
+      };
+      /* Every cast written so far is put back when a later write fails. */
+      const written: Array<{ dir: string; before: CastFile }> = [];
+      const putBack = async () => {
+        for (const w of written.reverse()) {
+          await writeJsonAtomic(castJsonPath(w.dir), w.before).catch((err) =>
+            console.error('[cast-link-prior] could not roll a cast back', err),
+          );
+        }
+        await prepared?.undo();
+      };
+      if (aliasesChanged) {
+        const mergedTarget: CharacterOutput = { ...targetRow, aliases: nextAliases };
+        const nextTargetCharacters = targetCast.characters.map((c) =>
+          c.id === targetCharacterId ? mergedTarget : c,
+        );
+        try {
+          await writeJsonAtomic(castJsonPath(targetLocated.bookDir), {
+            characters: nextTargetCharacters,
+          });
+        } catch (e) {
+          await putBack();
+          throw e;
+        }
+        written.push({ dir: targetLocated.bookDir, before: targetCast });
+      }
+
+      /* Compared as it reads back, so that the same request again writes nothing. */
+      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(mergedSource)), source)) {
+        const movedSet = new Set(movedCharacterIds);
+        const nextSourceCharacters = sourceCast.characters.map((c) =>
+          c.id === sourceCharacterId ? mergedSource : movedSet.has(c.id) ? adoptVoice(c) : c,
+        );
+        /* F7 — the followers first; a failed source write puts them back. */
+        try {
+          for (const dir of new Set(followers.map((f) => f.dir))) {
+            const cast = await readJson<CastFile>(castJsonPath(dir));
+            if (!cast?.characters) continue;
+            const ids = new Set(followers.filter((f) => f.dir === dir).map((f) => f.characterId));
+            const linkIds = new Set(cast.characters.filter((c) => ids.has(c.id)).map((c) => c.voiceId ?? c.id));
+            let changed = false;
+            const characters = cast.characters.map((c) => {
+              if (c.voiceUuid !== sourceUuid || !linkIds.has(c.voiceId ?? c.id)) return c;
+              changed = true;
+              return adoptVoice(c);
+            });
+            if (!changed) continue;
+            await writeJsonAtomic(castJsonPath(dir), { ...cast, characters });
+            written.push({ dir, before: cast });
+          }
+          await writeJsonAtomic(castJsonPath(sourceLocated.bookDir), {
+            characters: nextSourceCharacters,
+          });
+        } catch (e) {
+          await putBack();
+          throw e;
+        }
+      }
+
+      const voiceId = locked ? source.voiceId : prepared!.voiceId;
+
+      console.log(
+        `[cast-link-prior] ${sourceBookId}/${sourceCharacterId} → ${targetBookId}/${targetCharacterId}` +
+          (aliasesChanged ? ' (alias added)' : ' (no-op: alias already present)') +
+          (locked ? ' (locked: not linked)' : ` (voiceId → ${voiceId})`) +
+          (profileChanged ? ' (merged profile)' : ''),
+      );
+
+      return res.json({
+        matchedFrom: {
+          bookId: targetBookId,
+          characterId: targetCharacterId,
+          bookTitle: targetLocated.state.title,
+          confidence: 1,
+          /* Absent on a locked row: no link was saved, and the page records none. */
+          ...(locked ? {} : { byHand: true }),
+        },
+        /* The voice id the row KEEPS: a locked source keeps its own. */
+        voiceId,
+        /* What every character of her book has now, followers of a decline included. */
+        castVoices: await castVoicesAfterWrite(sourceLocated.bookDir),
+        /* Echo the merged profile so the frontend updates the open drawer +
+           redux without a reload. Only present when something changed. */
+        profile: profileChanged
+          ? {
+              evidence: mergedEvidence,
+              attributes: mergedAttributes,
+              description: mergedDescription,
+              tone: mergedTone,
+              gender: mergedGender,
+              ageRange: mergedAgeRange,
+            }
+          : undefined,
+      });
+      });
+    });
+    if (outcome === BOOK_GONE) {
+      /* Which side vanished only matters for the sentence; peekBook is read-only. */
+      const source = await peekBook(sourceBookId);
+      return res.status(404).json({
+        error: source ? `Target book "${targetBookId}" not found.` : `Source book "${sourceBookId}" not found.`,
+      });
     }
-
-    const voiceId = locked ? source.voiceId : prepared!.voiceId;
-    const { qwen: _qwen, ...otherSlots } = landed.overrideTtsVoices ?? {};
-    void _qwen;
-    const voiceChanged =
-      landed.voiceUuid !== source.voiceUuid ||
-      !isDeepStrictEqual(landed.overrideTtsVoices ?? {}, source.overrideTtsVoices ?? {});
-
-    console.log(
-      `[cast-link-prior] ${sourceBookId}/${sourceCharacterId} → ${targetBookId}/${targetCharacterId}` +
-        (aliasesChanged ? ' (alias added)' : ' (no-op: alias already present)') +
-        (locked ? ' (locked: not linked)' : ` (voiceId → ${voiceId})`) +
-        (profileChanged ? ' (merged profile)' : ''),
-    );
-
-    return res.json({
-      matchedFrom: {
-        bookId: targetBookId,
-        characterId: targetCharacterId,
-        bookTitle: targetLocated.state.title,
-        confidence: 1,
-      },
-      /* The voice the row KEEPS: a locked source keeps its own. */
-      voiceId,
-      /* F7, #6304 — present when the link changed a voice on the row: what is on disk now (a null
-         uuid or qwen slot: the row has none), for the page to mirror. */
-      voice: voiceChanged
-        ? {
-            voiceUuid: landed.voiceUuid ?? null,
-            qwen: landed.overrideTtsVoices?.qwen ?? null,
-            otherSlots: Object.keys(otherSlots).length ? otherSlots : undefined,
-            movedCharacterIds,
-          }
-        : undefined,
-      /* Echo the merged profile so the frontend updates the open drawer +
-         redux without a reload. Only present when something changed. */
-      profile: profileChanged
-        ? {
-            evidence: mergedEvidence,
-            attributes: mergedAttributes,
-            description: mergedDescription,
-            tone: mergedTone,
-            gender: mergedGender,
-            ageRange: mergedAgeRange,
-          }
-        : undefined,
-    });
-    });
-  });
-  if (outcome === BOOK_GONE) {
-    /* Which side vanished only matters for the sentence; peekBook is read-only. */
-    const source = await peekBook(sourceBookId);
-    return res.status(404).json({
-      error: source ? `Target book "${targetBookId}" not found.` : `Source book "${sourceBookId}" not found.`,
+    return outcome;
+  } catch (e) {
+    console.error('[cast-link-prior] failed', e);
+    return res.status(500).json({
+      error: requestFailureMessageFs(
+        e,
+        e instanceof RetryableForkError ? e.message : "The link wasn't saved. Try again.",
+      ),
     });
   }
-  return outcome;
 });
 
 /* F7 — the source row's followers on its own voice (rows whose link chain leads to
