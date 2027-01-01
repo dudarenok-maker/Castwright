@@ -5,7 +5,7 @@ import { DailyQuotaExhaustedError, type GeminiRateLimiter } from '../rate-limit.
 import { ApiError } from '@google/genai';
 import { GEMINI_RETRY_CLASSIFIER } from '../transports/gemini-transport.js';
 
-/* Many rounds of real work in one test: a stalled CI machine outlasts the 15 s default (#7101). */
+/* Two tests sit through the shipped retry waits, up to 9.4 s; a stalled CI machine outlasts the 15 s default (#7101). */
 vi.setConfig({ testTimeout: 60_000 });
 
 const tagged = (d: RetryDisposition, retryAfter: number | null = null) =>
