@@ -1267,27 +1267,35 @@ def test_two_voices_load_at_the_same_time(
 class _NoQwenTts:
     """A qwen_tts install that cannot be imported."""
 
+    cause = "DLL load failed while importing _soundfile"
+
     def find_spec(self, name: str, path: Any = None, target: Any = None) -> None:
         if name.split(".")[0] == "qwen_tts":
-            raise ImportError("DLL load failed while importing _soundfile")
+            raise ImportError(self.cause)
 
 
-def test_a_failing_qwen_tts_import_is_logged_once_with_its_cause(
+def test_a_failing_qwen_tts_import_is_logged_once_per_cause_with_its_traceback(
     monkeypatch, caplog
 ) -> None:
     """The safe loader then refuses every voice, and its error names the class,
     not why the class is missing. The log is where the cause can be seen."""
     for name in ("qwen_tts", "qwen_tts.inference", _PROMPT_MODULE):
         monkeypatch.delitem(sys.modules, name, raising=False)
-    monkeypatch.setattr(sys, "meta_path", [_NoQwenTts(), *sys.meta_path])
+    broken = _NoQwenTts()
+    monkeypatch.setattr(sys, "meta_path", [broken, *sys.meta_path])
     monkeypatch.setattr(main, "_QWEN_PROMPT_IMPORT_WARNED", set(), raising=False)
     torch = types.SimpleNamespace(load=lambda *_args, **_kwargs: "loaded")
 
-    for _line in range(2):
-        assert main._load_qwen_voice_pt(torch, "v1.pt") == "loaded"
+    causes = [broken.cause, "No module named 'sox'"]
+    for broken.cause in causes:
+        for _line in range(2):
+            assert main._load_qwen_voice_pt(torch, "v1.pt") == "loaded"
 
-    logged = [r for r in caplog.records if "DLL load failed" in r.getMessage()]
-    assert [r.levelname for r in logged] == ["WARNING"]
+    logged = [r for r in caplog.records if "qwen_tts" in r.getMessage()]
+    assert [r.levelname for r in logged] == ["WARNING", "WARNING"]
+    for record, cause in zip(logged, causes):
+        assert cause in record.getMessage()
+        assert record.exc_info is not None and str(record.exc_info[1]) == cause
 
 
 def _count_torch_loads(monkeypatch) -> dict[str, int]:
