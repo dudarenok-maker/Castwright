@@ -51,6 +51,7 @@
    A series whose matched mate is a repaired book (#3713) is refused whole (409 book_repaired_reload) on a
    request without the current repair epoch, before the source is written. */
 
+import { resolve } from 'node:path';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
@@ -60,6 +61,7 @@ import { withCastLock } from '../workspace/cast-lock.js';
 import { itemFailureReason, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import {
+  booksOfOtherLanguage,
   declinerUuidsOf,
   inGroup,
   seriesGroupKey,
@@ -373,9 +375,17 @@ voiceOverrideLinkedRouter.post(
         rows.push(rec.character as PersistedCharacter);
         bookRows.set(rec.bookId, rows);
       }
+      /* #7011 -- the voice designed for the source is for the books of its language; a row in another
+         one keeps what it has. Any other voice is handed to every book, as before. */
+      const savesDesign = override?.engine === 'qwen' && override.name === qwenStorageKey(source, source.id);
+      const siblingDirs = [...new Set(siblings.map((rec) => rec.bookDir))];
+      let otherLanguage: ReadonlySet<string> = new Set();
+      if (savesDesign) otherLanguage = await booksOfOtherLanguage(sourceLocated.bookDir, siblingDirs);
+      if (otherLanguage.size && (await isLibraryVoiceUuidOnRecheck(source.voiceUuid))) otherLanguage = new Set();
       for (const rec of siblings) {
         const cand = rec.character as PersistedCharacter;
         if (!inGroup(groupSource, cand, rec.bookId, bookRows.get(rec.bookId) ?? [])) continue;
+        if (otherLanguage.has(resolve(rec.bookDir))) continue;
         const entry = byBook.get(rec.bookId) ?? { bookTitle: rec.bookTitle, ids: [] };
         if (!entry.ids.includes(cand.id)) entry.ids.push(cand.id);
         byBook.set(rec.bookId, entry);
