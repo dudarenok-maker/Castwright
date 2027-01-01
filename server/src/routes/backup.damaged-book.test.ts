@@ -273,7 +273,7 @@ describe('GET /:bookId/backups?idFromFolder=1 — the snapshots of a damaged boo
     await importBook('Book');
     const own = await snapshot(dirOf('Book'));
     cpSync(dirOf('Book'), dirOf('Copy'), { recursive: true });
-    rmSync(dirOf('Book'), { recursive: true, force: true });
+    rmSync(dirOf('Book'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     cut(dirOf('Copy'));
 
     expect(await damagedFiles('two__saga__copy')).toEqual([own]);
@@ -372,7 +372,7 @@ describe('GET /:bookId/backups?idFromFolder=1 — the snapshots of a damaged boo
 
   /** A directory where a file belongs cannot be read, as a held file cannot. */
   function hold(path: string): void {
-    rmSync(path, { recursive: true, force: true });
+    rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     mkdirSync(path);
   }
 

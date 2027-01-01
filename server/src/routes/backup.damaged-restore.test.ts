@@ -425,7 +425,7 @@ describe('POST /:bookId/backups/restore?idFromFolder=1 — restoring a damaged b
     const file = await snapshot(dirOf('Book'));
     cpSync(dirOf('Book'), dirOf('Copy'), { recursive: true });
     const original = readFileSync(paths.stateJsonPath(dirOf('Book')));
-    rmSync(dirOf('Book'), { recursive: true, force: true });
+    rmSync(dirOf('Book'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     cut(dirOf('Copy'));
     const listed = await request(app)
       .get('/api/books/two__saga__copy/backups')
