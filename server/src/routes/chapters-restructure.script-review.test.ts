@@ -190,7 +190,7 @@ describe('#7120 -- a chapter change carries the saved script-review suggestions'
       const got = after.entries[chapter]!;
       expect(got.ops, `chapter ${chapter}`).toEqual(opsOf(entry.ops));
       expect(got.selected, `chapter ${chapter}`).toEqual(entry.selected);
-      if (c.unchanged.includes(chapter)) expect(got).toEqual(before.entries[chapter]);
+      if ((c.unchanged as string[]).includes(chapter)) expect(got).toEqual(before.entries[chapter]);
       /* A new version, so another tab's late write is refused. */
       else expect(got.version, `chapter ${chapter}`).toBeGreaterThanOrEqual(before.nextVersion);
     }
