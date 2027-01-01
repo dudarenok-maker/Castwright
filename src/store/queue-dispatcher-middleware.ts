@@ -19,9 +19,9 @@
  *      siblings.
  *   2. FILL TO N — claim up to (N − inFlight) queued entries from the flat
  *      queue across books, opening ONE stream per claimed entry (one chapter
- *      each, force:true). On claim, POST /start to flip the entry to
- *      in_progress so the modal renders it "In flight" (multiple can be in
- *      flight at once) and the persisted .queue.json survives a mid-run reload.
+ *      each, force:true). On claim, flip the entry to in_progress in this
+ *      page's queue so the modal renders it "In flight" (multiple can be in
+ *      flight at once); the accepted render marks the persisted .queue.json.
  *      Skip chapters already streaming. For the VIEWED book, flip its rows
  *      (regenerateChapterIds — every entry is a whole-chapter regen) so the
  *      Generate view reflects the run; cross-book opens are direct.
@@ -45,9 +45,9 @@
  *   the streak. */
 
 import type { Middleware, MiddlewareAPI } from '@reduxjs/toolkit';
-import { chaptersActions, type ChaptersState } from './chapters-slice';
-import { queueActions, type QueueState } from './queue-slice';
-import { completeQueueEntry, setQueuePaused, startQueueEntry } from './queue-thunks';
+import { chaptersActions, previewChapterComplete, type ChaptersState } from './chapters-slice';
+import { queueActions, type QueueEntry, type QueueState } from './queue-slice';
+import { completeQueueEntry, loadQueue, setQueuePaused } from './queue-thunks';
 import { selectAnalysisRunningForBook } from './analysis-substage-selectors';
 import { notificationsActions } from './notifications-slice';
 import { savedTitleOf } from './persistence-middleware';
@@ -56,6 +56,8 @@ import type { AppDispatch, RootState } from './index';
 import type { StreamRunner } from './generation-stream-runner';
 import type { Chapter } from '../lib/types';
 import { selectHoldsChapterRows, type LoadedBookState } from './loaded-book-slice';
+import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
+import { TAKE_DETAILS_PENDING, isNotAChapterFailure } from '../lib/take-details-pending';
 
 interface DispatcherRootState {
   ui: UiState;
@@ -84,6 +86,15 @@ const CONSECUTIVE_FAILURE_THRESHOLD = 3;
    entries are not re-claimed for this long. Without it the requeued entry would be re-claimed on
    the next tick and refused again, in a tight loop. */
 const BOOK_BUSY_HOLD_MS = 5000;
+
+/* #6598 -- when the requeue after a refusal fails, the page re-reads the queue after each of these
+   waits until one read succeeds, then stops: the server has put the entry back itself, but this page
+   still shows its old entries and the pause mark. */
+const REFUSAL_RELOAD_DELAYS_MS = [0, 2000, 10000];
+
+/* #6598 -- how long the page waits before it asks what became of a render whose connection was lost,
+   and between two such questions. */
+const LOST_RENDER_ASK_MS = 2000;
 
 export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middleware {
   return (storeApi: MiddlewareAPI) => {
@@ -114,10 +125,65 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
     const busyHoldUntil = new Map<string, number>();
 
     /* #3436 -- the viewed book's chapter row as it was BEFORE a claim flipped it to in_progress, so a
-       `book_busy` refusal can hand it back unchanged. Keyed by entry id. */
+       `book_busy` or `queue_paused` refusal can hand it back unchanged. Keyed by entry id. */
     const priorRows = new Map<string, { row: Chapter; lastError: string | null }>();
 
     const dispatch = storeApi.dispatch as AppDispatch;
+
+    const reloadAfterRefusal = async (): Promise<void> => {
+      for (const delay of REFUSAL_RELOAD_DELAYS_MS) {
+        if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+        try {
+          await dispatch(loadQueue());
+          return;
+        } catch {
+          /* server still unreachable: the next wait, or the queue panel's own read */
+        }
+      }
+    };
+
+    /* #6598 -- entries whose render request got no answer, and the server cannot be asked yet. While
+       there is one, nothing is claimed: the next request would most likely be lost too. */
+    const unanswered = new Set<string>();
+
+    /* #6598 -- the server may never have seen the request, or it renders the chapter, or has rendered
+       it. `requeued` puts the entry back only if nothing renders it, so ask until the entry is no
+       longer rendered: then it is `queued` and claimed again, or gone. */
+    const settleLostRender = async (
+      entryId: string,
+      bookId: string,
+      chapterId: number,
+      review: boolean,
+    ): Promise<void> => {
+      unanswered.add(entryId);
+      for (;;) {
+        await new Promise((r) => setTimeout(r, LOST_RENDER_ASK_MS));
+        /* claimed again meanwhile: the new stream reports */
+        if (inFlight.has(entryId)) return;
+        let entry: QueueEntry | undefined;
+        try {
+          const { entries } = await dispatch(completeQueueEntry(entryId, { outcome: 'requeued' }));
+          entry = entries.find((e) => e.id === entryId);
+        } catch {
+          continue; // still unreachable
+        }
+        if (unanswered.delete(entryId)) tick();
+        if (entry?.status === 'in_progress') continue;
+        /* Rendered, or removed by the user: only a chapter with audio is shown as done. */
+        if (!entry && (await dispatch(refreshChapterAfterPendingTake(bookId, chapterId)))) {
+          dispatch(
+            chaptersActions.applyGenerationTick({
+              type: 'chapter_failed',
+              chapterId,
+              code: TAKE_DETAILS_PENDING,
+            }),
+          );
+        }
+        /* A preview waits for a completion that was lost: look for its take, or end it. */
+        if (!entry && review) dispatch(previewChapterComplete({ bookId, chapterId }));
+        return;
+      }
+    };
 
     const tick = (): void => {
       const state = storeApi.getState() as DispatcherRootState;
@@ -160,6 +226,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
              permanently blacklisted the entry from STEP 2's re-claim once the
              user confirmed it back to `queued`. */
           if (runner.takeChapterAwaitingConfirm(bookId, chapterId)) {
+            dispatch(queueActions.forgetClaim(entryId));
             continue;
           }
           /* Did this chapter FAIL? If so, complete it as `failed` so the entry
@@ -172,23 +239,38 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
             /* #3436 -- a 409 `book_busy` refusal is not a failure of the chapter: the server
                requeues the entry (`outcome: 'requeued'`, in_progress -> queued in one atomic step, so
                `failed` is never written) and the book is held off for a while. It is exempt from the
-               streak below, so a race with an analysis can never pause the queue for every book. */
+               streak below, so a race with an analysis can never pause the queue for every book.
+               #6598 -- a 409 `queue_paused` is the same, without the hold-off: the runner has marked
+               the queue paused, and Resume must start the chapter at once.
+               #6598 -- nor is a lost connection, and there the page must ask what happened. */
             const bookBusy = failure.errorCode === 'book-busy';
+            const connectionLost = failure.errorCode === 'connection-lost';
+            const refused = isNotAChapterFailure(failure.errorCode);
+            if (refused && priorRow && selectHoldsChapterRows(storeApi.getState() as DispatcherRootState, bookId)) {
+              dispatch(chaptersActions.restoreChapterRow(priorRow));
+            }
             if (bookBusy) {
-              if (priorRow && selectHoldsChapterRows(storeApi.getState() as DispatcherRootState, bookId)) {
-                dispatch(chaptersActions.restoreChapterRow(priorRow));
-              }
               busyHoldUntil.set(bookId, Date.now() + BOOK_BUSY_HOLD_MS);
               setTimeout(tick, BOOK_BUSY_HOLD_MS + 50);
+            }
+            if (connectionLost) {
+              void settleLostRender(entryId, bookId, chapterId, review);
+              dispatch(queueActions.releaseClaim(entryId));
+              continue;
             }
             void dispatch(
               completeQueueEntry(
                 entryId,
-                bookBusy ? { outcome: 'requeued' } : { outcome: 'failed', errorReason: failure.reason },
+                refused ? { outcome: 'requeued' } : { outcome: 'failed', errorReason: failure.reason },
               ),
-            ).catch(() => {
-              /* Best-effort — the next snapshot reconciles. */
-            });
+            )
+              .catch(() => {
+                /* Best-effort — the next snapshot reconciles; after a refusal, ask for it. */
+                if (refused) void reloadAfterRefusal();
+              })
+              /* #6598 -- not before the server has `failed`: a render that never reached it is still
+                 `queued` there, and STEP 2 would start it again. */
+              .finally(() => dispatch(queueActions.releaseClaim(entryId)));
 
             /* srv-11 — track the consecutive-IDENTICAL-failure streak for this
                book. Only a repeated identical reason trips the breaker; a
@@ -208,7 +290,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
             /* #6420 -- recycle-storm is exempt too: the server has already paused the queue
                for it, so a trip would only raise a second "paused" toast. */
             if (
-              !bookBusy &&
+              !refused &&
               failure.errorCode !== 'recycle-storm' &&
               failure.errorCode !== 'voice-not-designed' &&
               failure.errorCode !== 'language-unset'
@@ -243,7 +325,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
             }
           } else {
             /* Completion removal, NOT a user cancel: the entry is in_progress
-               by now (we POSTed /start on claim), so DELETE would 409.
+               by now (the accepted render marked it), so DELETE would 409.
                /complete done-prunes it. Remember it as pending so STEP 2 can't
                re-claim it before the snapshot catches up. Idempotent for an
                already-gone id; the next /api/queue snapshot reconciles. */
@@ -276,7 +358,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
       /* Queue-global pause or sidecar-recycling stops NEW fills at the next
          boundary (in-flight streams finish via their own idle teardown /
          server readiness gate). */
-      if (queue.paused || queue.recycling) return;
+      if (queue.paused || queue.recycling || unanswered.size > 0) return;
 
       /* STEP 2 — fill up to N workers (chapters). Flat per-entry claim: one
          stream per claimed entry, one chapter each. Skip chapters already
@@ -306,15 +388,13 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
         inFlight.set(e.id, { bookId: e.bookId, chapterId: e.chapterId, review: e.review != null });
         slots--;
 
-        /* Flip the entry to in_progress at the moment of claim — one entry =
+        /* Show the entry in_progress at the moment of claim — one entry =
            one chapter actively starting, so claim == in_progress (no need to
            wait for the first progress tick). The modal then renders this row
-           as "In flight" instead of "Queued", and the persisted .queue.json
-           shows in_progress mid-run so a reload reflects accurate state.
-           Best-effort: a failed mark only affects the label, not the run. */
-        void dispatch(startQueueEntry(e.id)).catch(() => {
-          /* Status label only — the stream still runs. */
-        });
+           as "In flight" instead of "Queued". Only in this page: the server
+           marks the entry when it accepts the render (#6598), and the runner
+           reads that back with /start on the stream's first tick. */
+        dispatch(queueActions.markClaimed(e.id));
 
         /* VIEWED book — flip rows so the Generate view shows the run. This
            dispatch no longer triggers an open (the override is gone); it only
@@ -358,12 +438,14 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
       const type = a?.type;
       /* React to anything that could change the dispatcher's decision:
          - queue/setSnapshot — entries or paused flag changed.
+         - queue/releaseClaim — a claimed entry may be `queued` again (#6598).
          - chapters/setActiveStream + clearActiveStream — a stream opened/closed.
          - chapters/setCurrentBookId + hydrateFromBookState — the viewed book
            changed (affects which claims flip rows).
          - analysis/* — a run of a book started or ended (#3436). */
       if (
         type === queueActions.setSnapshot.type ||
+        type === queueActions.releaseClaim.type ||
         type === 'chapters/setActiveStream' ||
         type === 'chapters/clearActiveStream' ||
         type === 'chapters/setCurrentBookId' ||

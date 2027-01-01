@@ -1779,13 +1779,15 @@ export interface paths {
          * Mark a queue entry in_progress (no reorder)
          * @description Flips the entry's status to `in_progress` WITHOUT reordering. Under the
          *     queue-sole-concurrency model (one queue worker = one chapter) the
-         *     dispatcher fires this the instant it claims an entry and opens that
-         *     chapter's stream, so MULTIPLE entries can be `in_progress` at once —
+         *     dispatcher fires this when a claimed chapter's stream has started,
+         *     so MULTIPLE entries can be `in_progress` at once —
          *     unlike the legacy single-in-flight `startEntry` mutator, this does not
          *     pin the entry to order 0 nor enforce a single-in-flight invariant. The
          *     queue modal renders every `in_progress` entry as "In flight".
          *     Idempotent (already-in_progress / missing id both 200). Persists to
-         *     `<workspace>/.queue.json`.
+         *     `<workspace>/.queue.json`. Only an entry that is being rendered is
+         *     marked (#6598): without a render for it the entry is left as it is and the
+         *     current snapshot is returned. The render request itself marks its entry.
          *
          *     An entry for a repaired bookId (#3713) is changed only by a request
          *     carrying the current `X-Repair-Epoch` (#4029); otherwise 409
@@ -1824,7 +1826,8 @@ export interface paths {
          *     Body `outcome` (default `done`): `failed` keeps the entry as `failed` with `errorReason`.
          *     `requeued` (#3436) flips an `in_progress` entry straight back to `queued` in one step and
          *     writes no `failed` state, for a render the server refused 409 `book_busy` because its book is
-         *     analysing (nothing ran). A no-op for a missing or non-`in_progress` entry.
+         *     analysing, or 409 `queue_paused` (nothing ran). A no-op for a missing or non-`in_progress`
+         *     entry, and for one a job is rendering.
          */
         post: operations["completeQueueEntry"];
         delete?: never;
@@ -12450,6 +12453,13 @@ export interface operations {
                     /** @description Re-synthesise even if an audio file already exists on disk. */
                     force?: boolean;
                     /**
+                     * @description Id of the queue entry this render fulfils; sent only by the queue dispatcher.
+                     *     Stamped on every tick. An accepted render marks the entry `in_progress`.
+                     *     With it, the render is refused 409 `queue_paused` while
+                     *     the queue is paused (#6598).
+                     */
+                    queueEntryId?: string;
+                    /**
                      * @description Plan 285 — present only on a single-chapter A/B review render.
                      *     A request carrying `review` that does not name exactly one
                      *     chapter gets a 400 before any SSE header is sent. The chapter
@@ -12489,6 +12499,14 @@ export interface operations {
              *     Plain JSON, sent before any SSE header. Wait for the analysis to finish, then
              *     try again. Rendering audio rebuilds the analysis cache mid-run, which races the
              *     analysis's own persist. Any other job kind on the book does not refuse this.
+             *
+             *     `queue_paused` (#6598): the request carries a `queueEntryId` and the queue is paused,
+             *     so the chapter was not started and a running job was not stopped. Plain JSON, sent before
+             *     any SSE header. Keep the entry queued, not failed, and send the request again once the
+             *     queue is resumed. A request without `queueEntryId` is never refused this way.
+             *
+             *     With either code the server itself puts an `in_progress` entry named by `queueEntryId`
+             *     back to `queued`, unless another request is rendering that entry.
              */
             409: {
                 headers: {
@@ -12498,7 +12516,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code: "book_busy";
+                        code: "book_busy" | "queue_paused";
                     };
                 };
             };
