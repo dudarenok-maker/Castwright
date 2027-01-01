@@ -5,7 +5,7 @@ import { diminutiveCanonical } from './ru-diminutives.js';
 import { conventionsFor } from './dialogue-structure/lang/index.js';
 import type { DedupConstraints, NotLinkedEntry, StoredSuggestion } from '../store/reanalysis-types.js';
 import { pairKey } from '../store/cast-merge-suggestions.js';
-import { sameSeriesEntry, takeSeriesVoice } from '../store/cast-name-match.js';
+import { sameSeriesEntry, takeSeriesVoice, withCharacterId } from '../store/cast-name-match.js';
 
 const NARRATOR_ID = 'narrator';
 
@@ -88,12 +88,6 @@ const compareIds = (x: string, y: string): number =>
 
 const declineKey = (e: NotLinkedEntry): string =>
   typeof e === 'string' ? `\u0000${e}` : `${e.bookId ?? ''}\u0000${e.characterId}`;
-
-/** A link with no `characterId` means the row's own id. */
-function withCharacterId(link: unknown, rowId: string): unknown {
-  const l = link as { bookId?: unknown; characterId?: unknown } | null | undefined;
-  return typeof l?.bookId === 'string' && l.characterId === undefined ? { ...l, characterId: rowId } : link;
-}
 
 export function dedupeRosterByName(
   characters: CharacterOutput[],

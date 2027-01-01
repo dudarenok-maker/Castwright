@@ -33,6 +33,7 @@ import { findChapterAudio } from '../workspace/chapter-take.js';
 import { audioDir } from '../workspace/paths.js';
 import { ffmpegFailure } from '../tts/ffmpeg-failure.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { attachmentDisposition } from '../util/content-disposition.js';
 
 const MAX_DURATION_SEC = 60;
 
@@ -138,7 +139,7 @@ clipRouter.get(
       headersSent = true;
       res.status(200);
       res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Disposition', attachmentDisposition(filename));
       res.setHeader('Cache-Control', 'no-store');
       res.write(chunk);
       child.stdout.pipe(res, { end: false });

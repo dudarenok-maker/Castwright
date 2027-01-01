@@ -6,9 +6,13 @@
         id comparator; each is pinned to its exact per-comparator counts
         (`ALLOWED`). A comparator added anywhere on the list fails; one
         removed fails too until the table is updated (so the table cannot
-        drift above reality). `plan-overlay.ts` and `analysis-cast-io.ts` are
-        pinned at ZERO: the overlay and the persist seam apply a plan, they
-        never re-derive an identity. `routes/analysis.ts` is pinned to its
+        drift above reality). `analysis-cast-io.ts` is pinned at ZERO: the
+        overlay and the persist seam apply a plan, they never re-derive an
+        identity. `plan-overlay.ts` holds one name check (#6889): which rows
+        are of one name, among those the plan already merged, and how many
+        entries have that name. A gender the user
+        corrected, and a series voice for a row with an engine, a persona or a
+        lock, go only between those. It decides no id. `routes/analysis.ts` is pinned to its
         two quote normalisations (`normaliseForMatch` over evidence quotes),
         which compare quotes, not people.
      2. NARROWED READS-PRIOR RULE. Any file NOT on the list that imports or
@@ -82,7 +86,8 @@ const ALLOWED: Record<string, Record<string, number>> = {
   // The heal (`dedupePriorCastByName`) - the survivor's name key + alias union.
   'store/merge-analysis-cast.ts': { normaliseNameKey: 1, 'trim-toLowerCase': 2 },
   'analyzer/roster-dedup.ts': { normaliseNameKey: 8, safeId: 1 },
-  'store/plan-overlay.ts': {},
+  // One check (#6889): which rows are of one name, among the merged ones and on disk. No id.
+  'store/plan-overlay.ts': { normaliseNameKey: 2 },
   'workspace/analysis-cast-io.ts': {},
   // Only the two evidence-quote normalisations (`normaliseForMatch(e.quote)`).
   'routes/analysis.ts': { normaliseForMatch: 2 },

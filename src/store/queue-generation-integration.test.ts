@@ -139,7 +139,7 @@ const ch = (id: number, state: Chapter['state'] = 'queued'): Chapter =>
   }) as Chapter;
 
 async function flush(): Promise<void> {
-  /* Generous flush — the dispatcher fires /start on claim + /complete on
+  /* Generous flush — the first tick fires /start + /complete on
      reconcile, each a fetch → res.json() → setSnapshot chain that can re-tick. */
   for (let i = 0; i < 14; i++) await Promise.resolve();
 }
@@ -305,6 +305,8 @@ describe('queue-driven generation integration (plan 111)', () => {
     /* e2's /start is answered with the pre-pause snapshot, and late. */
     holdUrlSuffix = '/api/queue/e2/start';
     const store = await startThreeChapters(2);
+    send(1, { type: 'progress', chapterId: 2, characterId: 'narrator', progress: 0.1 } as GenerationTick);
+    await flush();
     serverPaused = true;
     send(0, stormFailure(1));
     releaseHeld!();

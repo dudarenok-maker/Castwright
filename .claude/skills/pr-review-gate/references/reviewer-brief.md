@@ -1410,6 +1410,12 @@ recite:
     green in CI only through retries). Checkable: slow the page's timers and
     run it without retries; wait for the read before the dispatch.
 
+109. **Something that opens in the middle of a gesture, in the path of that
+    gesture, while the tests set the end state by script** (PR #7070, #7051:
+    the name list opened under a selection still being dragged, and the drag ran
+    into it). Checkable: make the gesture with real pointer moves, in each
+    direction and at hand speed, and compare the result with `main`.
+
 ### Keeping the catalogue current
 
 A catalogue written once is a snapshot that decays, and the next new shape

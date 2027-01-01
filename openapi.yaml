@@ -2824,13 +2824,15 @@ paths:
       description: |
         Flips the entry's status to `in_progress` WITHOUT reordering. Under the
         queue-sole-concurrency model (one queue worker = one chapter) the
-        dispatcher fires this the instant it claims an entry and opens that
-        chapter's stream, so MULTIPLE entries can be `in_progress` at once —
+        dispatcher fires this when a claimed chapter's stream has started,
+        so MULTIPLE entries can be `in_progress` at once —
         unlike the legacy single-in-flight `startEntry` mutator, this does not
         pin the entry to order 0 nor enforce a single-in-flight invariant. The
         queue modal renders every `in_progress` entry as "In flight".
         Idempotent (already-in_progress / missing id both 200). Persists to
-        `<workspace>/.queue.json`.
+        `<workspace>/.queue.json`. Only an entry that is being rendered is
+        marked (#6598): without a render for it the entry is left as it is and the
+        current snapshot is returned. The render request itself marks its entry.
 
         An entry for a repaired bookId (#3713) is changed only by a request
         carrying the current `X-Repair-Epoch` (#4029); otherwise 409
@@ -2870,7 +2872,8 @@ paths:
         Body `outcome` (default `done`): `failed` keeps the entry as `failed` with `errorReason`.
         `requeued` (#3436) flips an `in_progress` entry straight back to `queued` in one step and
         writes no `failed` state, for a render the server refused 409 `book_busy` because its book is
-        analysing (nothing ran). A no-op for a missing or non-`in_progress` entry.
+        analysing, or 409 `queue_paused` (nothing ran). A no-op for a missing or non-`in_progress`
+        entry, and for one a job is rendering.
       requestBody:
         required: false
         content:
@@ -3012,6 +3015,13 @@ paths:
                 force:
                   type: boolean
                   description: Re-synthesise even if an audio file already exists on disk.
+                queueEntryId:
+                  type: string
+                  description: |
+                    Id of the queue entry this render fulfils; sent only by the queue dispatcher.
+                    Stamped on every tick. An accepted render marks the entry `in_progress`.
+                    With it, the render is refused 409 `queue_paused` while
+                    the queue is paused (#6598).
                 review:
                   allOf:
                     - $ref: '#/components/schemas/ReviewRequest'
@@ -3044,6 +3054,14 @@ paths:
             Plain JSON, sent before any SSE header. Wait for the analysis to finish, then
             try again. Rendering audio rebuilds the analysis cache mid-run, which races the
             analysis's own persist. Any other job kind on the book does not refuse this.
+
+            `queue_paused` (#6598): the request carries a `queueEntryId` and the queue is paused,
+            so the chapter was not started and a running job was not stopped. Plain JSON, sent before
+            any SSE header. Keep the entry queued, not failed, and send the request again once the
+            queue is resumed. A request without `queueEntryId` is never refused this way.
+
+            With either code the server itself puts an `in_progress` entry named by `queueEntryId`
+            back to `queued`, unless another request is rendering that entry.
           content:
             application/json:
               schema:
@@ -3051,7 +3069,7 @@ paths:
                 required: [error, code]
                 properties:
                   error: { type: string }
-                  code: { type: string, enum: [book_busy] }
+                  code: { type: string, enum: [book_busy, queue_paused] }
 
   /api/books/{bookId}/chapters/{chapterId}/splice:
     post:
@@ -3333,7 +3351,9 @@ paths:
         should download the whole chapter MP3.
 
         Response is `audio/mpeg` with `Content-Disposition: attachment;
-        filename="<chapter-slug>-clip-<start>s.mp3"`.
+        filename="<chapter-slug>-clip-<start>s.mp3"`. A name that is not
+        plain ASCII has a stand-in in `filename` and the real name in
+        `filename*=UTF-8''…` (RFC 6266).
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: chapterId, required: true, schema: { type: integer } }
@@ -4911,7 +4931,10 @@ paths:
           headers:
             Content-Disposition:
               schema: { type: string }
-              description: 'attachment; filename="<slug>.portable.zip"'
+              description: >-
+                attachment; filename="<slug>.portable.zip". A name that is not
+                plain ASCII has a stand-in in `filename` and the real name in
+                `filename*=UTF-8''…` (RFC 6266).
             X-Backup-Missing-Cast:
               schema: { type: string, enum: [older-copy-kept, no-older-copy] }
               description: >-
@@ -5127,8 +5150,8 @@ paths:
       summary: Public-facing M4B proxy for a share slug
       operationId: getBookShareDownload
       description: |
-        Plan 67 — resolves the slug to the book's most-recent
-        successful M4B export and streams the bytes. Mounted at the
+        Plan 67 — resolves the slug to the book's newest finished M4B
+        export whose file is still there, and streams the bytes. Mounted at the
         app root (not under `/api`) so the URL reads like a share link
         in a chat paste. Responses:
           - 200: streams `audio/mp4` (the M4B file) with a
@@ -5139,8 +5162,9 @@ paths:
           - 404 `book_not_found`: slug resolved but the book has
             been removed from the workspace.
           - 409 `no_m4b_ready`: book is on file but no M4B export
-            has finished yet. Surfaces "Build an M4B first" rather
-            than a misleading 404.
+            has finished yet, or its file was deleted since. Says to build
+            the M4B rather than a misleading 404.
+          - 503: an export record could not be read just now; try again.
       parameters:
         - { in: path, name: slug, required: true, schema: { type: string } }
       responses:
@@ -5153,6 +5177,8 @@ paths:
           description: Slug or book not found
         '409':
           description: No M4B export ready for this book
+        '503':
+          description: An export record could not be read just now
 
   /api/gpu/queue:
     get:

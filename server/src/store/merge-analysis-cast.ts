@@ -8,10 +8,20 @@
    same-normalised-name rows INSIDE the prior cast; it never compares a fresh
    row to a prior one. */
 
+import { isDeepStrictEqual } from 'node:util';
 import { normaliseNameKey } from '../util/safe-id.js';
 import { NARRATOR_CHARACTER_IDS } from '../analyzer/narrator-identity.js';
 import { notLinkedToId } from './not-linked-to-scope.js';
-import { declinesLinkOf, unionKeepingUserMarks } from './cast-name-match.js';
+import { pairKey } from './cast-merge-suggestions.js';
+import {
+  declinesLinkOf,
+  giveSeriesVoice,
+  hasPickedVoice,
+  sameSeriesEntry,
+  takesKnownGender,
+  unionKeepingUserMarks,
+  withCharacterId,
+} from './cast-name-match.js';
 import type { NotSamePersonRecord, StoredSuggestion } from './reanalysis-types.js';
 
 /** Per-character fields owned by voice design / reuse, not by the analyzer. */
@@ -161,6 +171,10 @@ export interface DedupeHealOpts {
   skipIds: ReadonlySet<string>;
   /** The suggestions could not be read: no group may be healed this run. */
   healDisabled?: boolean;
+  /** #6889 - is there audio of this character? Absent: not known, so taken as yes. */
+  hasAudio?: (id: string) => boolean;
+  /** #6889 - is this row's gender one the user set? Then a `neutral` stays. Absent: not known. */
+  userGender?: (row: CastRecord) => boolean;
 }
 const NO_HEAL_OPTS: DedupeHealOpts = { openSuggestions: [], notSamePerson: [], skipIds: new Set() };
 
@@ -175,11 +189,28 @@ function groupHasDismissal(group: ReadonlyArray<CastRecord>, dismissed: Readonly
   return false;
 }
 
+/** #6889 - the group split by the earlier book's entry its rows are linked to. One part, the whole
+    group, unless two rows are linked to different entries (as in the dedup, #6853); the rows with no
+    link are then a part of their own. */
+function partsByLink<T extends CastRecord>(group: ReadonlyArray<T>): T[][] {
+  const linkOf = (c: T): unknown => withCharacterId(c.matchedFrom, c.id) ?? null;
+  const parts: T[][] = [];
+  for (const c of group) {
+    const part = parts.find((p) => sameSeriesEntry(linkOf(p[0]), linkOf(c)));
+    if (part) part.push(c);
+    else parts.push([c]);
+  }
+  return parts.filter((p) => linkOf(p[0]) !== null).length > 1 ? parts : [[...group]];
+}
+
 /** Collapse same-normalised-name rows in a prior cast to one survivor each so
     the carryover merge cannot re-add a voiced duplicate. Bespoke voice beats a
     reuse link; narrator rows, notLinkedTo-separated pairs and groups holding both
     a male and a female row are never collapsed; the dropped rows' names/aliases fold onto the survivor (never the
-    survivor's own name). Returns a new array (original order, survivor at the
+    survivor's own name). Rows linked to different earlier entries stay apart and come back as
+    `questions` (#6889), unless the pair is answered. The survivor takes a dropped row's series link
+    and voice when it has none (`giveSeriesVoice`), and a known gender over `neutral` when none of
+    them has audio. Returns a new array (original order, survivor at the
     first member's slot) + a dropped-row log for the change-log + the id
     retirements this collapse performed (each dropped row's id, superseded by
     the survivor's id). Input is not mutated. */
@@ -191,9 +222,10 @@ export function dedupePriorCastByName<T extends CastRecord>(
   cast: T[];
   dropped: Array<{ id: string; name?: string; voiceState?: string }>;
   retirements: Retirement[];
+  questions: StoredSuggestion[];
 } {
   if (priorCast.length < 2 || opts.healDisabled)
-    return { cast: [...priorCast], dropped: [], retirements: [] };
+    return { cast: [...priorCast], dropped: [], retirements: [], questions: [] };
 
   const nameKeyOf = (c: CastRecord): string =>
     typeof c.name === 'string' ? normaliseNameKey(c.name) : '';
@@ -210,8 +242,9 @@ export function dedupePriorCastByName<T extends CastRecord>(
 
   const dropped: Array<{ id: string; name?: string; voiceState?: string }> = [];
   const retirements: Retirement[] = [];
-  const survivorByKey = new Map<string, T>();
-  const collapsedKeys = new Set<string>();
+  const questions: StoredSuggestion[] = [];
+  /* Every row of a collapsed group -> its survivor. */
+  const survivorOf = new Map<T, T>();
 
   // #4031 A11 — an open question about a row (to ANY other row, not only a
   // fellow group member) or a run-ledger row is not the heal's to settle.
@@ -225,24 +258,53 @@ export function dedupePriorCastByName<T extends CastRecord>(
     opts.notSamePerson.flatMap((r) => [`${r.a}\u0000${r.b}`, `${r.b}\u0000${r.a}`]),
   );
 
-  for (const [key, group] of groups) {
+  const linesOf = (c: CastRecord): number => (typeof c.lines === 'number' ? c.lines : -1);
+  /* The survivor order: the better voice, then more lines. */
+  const outranks = (a: CastRecord, b: CastRecord): boolean => {
+    const byVoice = priorVoiceRank(a) - priorVoiceRank(b);
+    return byVoice > 0 || (byVoice === 0 && linesOf(a) > linesOf(b));
+  };
+  /* A designed voice, then only a link or a voiceId, then nothing. */
+  const voiceOf = (c: CastRecord): number => (hasBespokeVoice(c) ? 2 : c.matchedFrom || c.voiceId ? 1 : 0);
+  const collapsible: T[][] = [];
+  for (const named of groups.values()) {
+    if (named.length < 2 || groupHoldsBothGenders(named)) continue;
+    const parts = partsByLink(named);
+    for (const [i, part] of parts.entries()) {
+      for (const [x, y] of part.flatMap((c) => parts.slice(i + 1).flat().map((o) => [c, o] as const))) {
+        const pair = [x, y];
+        if (
+          pair.some((c) => opts.skipIds.has(c.id)) ||
+          groupHasNotLinkedEdge(pair, currentBookId) ||
+          groupHasDismissal(pair, dismissed)
+        )
+          continue;
+        /* An accepted merge keeps the target's voice, so the one with less of a voice is the source,
+           also when a profile save made it `tuned`. */
+        const later = voiceOf(x) === voiceOf(y) ? outranks(y, x) : voiceOf(y) > voiceOf(x);
+        const [source, target] = later ? [x, y] : [y, x];
+        questions.push({
+          sourceId: source.id,
+          targetId: target.id,
+          ...pairKey(source.id, target.id),
+          reason: `Same name «${String(target.name)}»`,
+          origin: 'dedup',
+        });
+      }
+    }
     if (
-      group.length < 2 ||
-      groupHasNotLinkedEdge(group, currentBookId) ||
-      groupHoldsBothGenders(group) ||
-      group.some((c) => suggested.has(c.id) || opts.skipIds.has(c.id)) ||
-      groupHasDismissal(group, dismissed)
+      groupHasNotLinkedEdge(named, currentBookId) ||
+      named.some((c) => suggested.has(c.id) || opts.skipIds.has(c.id)) ||
+      groupHasDismissal(named, dismissed)
     )
       continue;
-    collapsedKeys.add(key);
+    collapsible.push(...parts.filter((p) => p.length > 1));
+  }
 
+  for (const group of collapsible) {
     let best = group[0];
     for (const row of group.slice(1)) {
-      const rr = priorVoiceRank(row);
-      const br = priorVoiceRank(best);
-      const rl = typeof row.lines === 'number' ? row.lines : -1;
-      const bl = typeof best.lines === 'number' ? best.lines : -1;
-      if (rr > br || (rr === br && rl > bl)) best = row;
+      if (outranks(row, best)) best = row;
     }
 
     const survivorName =
@@ -281,33 +343,55 @@ export function dedupePriorCastByName<T extends CastRecord>(
       });
       if (row.id !== best.id) retirements.push({ from: row.id, to: best.id });
     }
-    survivorByKey.set(
-      key,
-      aliases || notLinkedTo || declinedVoiceFrom?.length || declinedVoiceUuids?.length
-        ? ({
-            ...best,
-            ...(aliases ? { aliases } : {}),
-            ...(notLinkedTo ? { notLinkedTo } : {}),
-            ...(declinedVoiceFrom?.length ? { declinedVoiceFrom } : {}),
-            ...(declinedVoiceUuids?.length ? { declinedVoiceUuids } : {}),
-          } as T)
-        : best,
+    /* #6889 - checked on the row as it was: the unions below also hold the marks of the row that
+       gives the voice, which are not a refusal of it. */
+    const survivor: CastRecord = { ...best };
+    const linked = group
+      .filter((c) => typeof (c.matchedFrom as { bookId?: unknown } | null | undefined)?.bookId === 'string')
+      .sort((x, y) => priorVoiceRank(y) - priorVoiceRank(x));
+    if (linked.length) giveSeriesVoice(survivor, linked[0], group.filter((c) => !linked.includes(c)));
+    const known = group.find((c) => c.gender === 'male' || c.gender === 'female')?.gender;
+    const takes = takesKnownGender(best, known, group.map((c) => c.id), opts.hasAudio ?? (() => true));
+    if (takes && !opts.userGender?.(best)) survivor.gender = known;
+    if (aliases) survivor.aliases = aliases;
+    if (notLinkedTo) survivor.notLinkedTo = notLinkedTo;
+    if (declinedVoiceFrom?.length) survivor.declinedVoiceFrom = declinedVoiceFrom;
+    if (declinedVoiceUuids?.length) survivor.declinedVoiceUuids = declinedVoiceUuids;
+    for (const row of group) survivorOf.set(row, survivor as T);
+  }
+
+  const cast = [...new Set(priorCast.map((c) => survivorOf.get(c) ?? c))];
+  return { cast, dropped, retirements, questions };
+}
+
+/** #6889 - would the clean-up above join these two rows and lose a voice, an engine or a persona
+    that only the dropped one holds? On a row nobody edited (`untouched`) those fields are the
+    analyzer's own, unless they came with a series link; an engine or a persona from there may give
+    way to the user's. Also true for rows linked to different earlier entries, which it asks about.
+    The clean-up prefers the row with more lines. That is the one with lines now, but next to an
+    untouched row the clean-up waits, and by then it may be either. */
+export function joinLosesVoice(
+  rows: ReadonlyArray<CastRecord>,
+  currentBookId: string | undefined,
+  untouched: (id: string) => boolean,
+): boolean {
+  const withLines = rows.filter((r) => Number(r.lines) > 0);
+  const link = (c: CastRecord): unknown => withCharacterId(c.matchedFrom, c.id);
+  return (withLines.length === 1 && !rows.some((r) => untouched(r.id)) ? withLines : rows).some((lead) => {
+    const { cast, retirements, questions } = dedupePriorCastByName(
+      rows.map((r) => ({ ...r, lines: r === lead ? 1 : 0 })),
+      currentBookId,
     );
-  }
-
-  if (!collapsedKeys.size) return { cast: [...priorCast], dropped: [], retirements: [] };
-
-  const emitted = new Set<string>();
-  const out: T[] = [];
-  for (const c of priorCast) {
-    const key = nameKeyOf(c);
-    if (!key || isNarrator(c) || !collapsedKeys.has(key)) {
-      out.push(c);
-      continue;
-    }
-    if (emitted.has(key)) continue;
-    emitted.add(key);
-    out.push(survivorByKey.get(key)!);
-  }
-  return { cast: out, dropped, retirements };
+    if (!retirements.length) return questions.length > 0;
+    const gone = rows.find((r) => r.id === retirements[0].from) as CastRecord;
+    const kept: CastRecord = cast[0];
+    const own = !untouched(gone.id);
+    if (!own && !gone.matchedFrom) return false;
+    if (gone.matchedFrom && !sameSeriesEntry(link(gone), link(kept))) return true;
+    const lost = (k: string): boolean => !isDeepStrictEqual(gone[k], kept[k]);
+    return (
+      ['voiceId', 'voiceUuid', 'overrideTtsVoices', 'overrideTtsVoice'].some((k) => hasPickedVoice({ [k]: gone[k] }) && lost(k)) ||
+      (own && ['ttsEngine', 'voiceStyle'].some((k) => !!gone[k] && lost(k)))
+    );
+  });
 }

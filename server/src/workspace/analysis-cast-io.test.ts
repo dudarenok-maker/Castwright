@@ -302,6 +302,97 @@ describe('materialisePriorAtRunStart', () => {
     }
   });
 
+  describe('#6889: rows of different earlier entries, and a known gender', () => {
+    const linked = (id: string, from: string, over: Record<string, unknown> = {}): Row =>
+      row(id, 'Ann Lee', { matchedFrom: { bookId: from, characterId: id }, voiceUuid: `u-${id}`, ...over });
+    const start = () => materialisePriorAtRunStart({ bookDir, bookId: BOOK_ID, ...base });
+    const pairs = async () => (await loadStoredSuggestions(bookDir)).map((s) => [s.a, s.b]);
+
+    it('both rows keep their voices, and the book gets one question, however often it runs', async () => {
+      writeCast([linked('ann-1', 'A'), linked('ann-2', 'B')]);
+      for (let i = 0; i < 3; i++) {
+        expect((await start()).healRetirements).toEqual([]);
+        expect(readCast().map((c) => c.voiceUuid)).toEqual(['u-ann-1', 'u-ann-2']);
+        expect(await pairs()).toEqual([['ann-1', 'ann-2']]);
+      }
+    });
+
+    it.each([
+      ['the app wrote', 'neutral', 'male', 'male'],
+      ['the user set', 'female', 'neutral', 'female'],
+    ])('a `neutral` that %s: the ledger still tells the app\'s gender from the user\'s', async (_label, wrote, gender, written) => {
+      writeCast([row('ann-1', 'Ann Lee', { gender: 'neutral', lines: 9 }), row('ann-2', 'Ann Lee', { gender: 'male' })]);
+      const ledger: RunAddedLedger = { 'ann-1': { state: 'added-once', gender: wrote }, 'ann-2': { state: 'added-once', gender: 'male' } };
+      const out = await materialisePriorAtRunStart({ bookDir, bookId: BOOK_ID, ...base, ledger });
+      expect(readCast()).toMatchObject([{ id: 'ann-1', gender }]);
+      expect(out.ledger['ann-1']).toEqual({ state: 'added-once', gender: written });
+    });
+
+    it('a question that is open already stays as it is', async () => {
+      writeCast([linked('ann-1', 'A'), linked('ann-2', 'B')]);
+      const open = sug('ann-1', 'ann-2');
+      writeSuggestions([open]);
+      await start();
+      expect(await loadStoredSuggestions(bookDir)).toEqual([open]);
+    });
+
+    it('an answered pair is not asked about again', async () => {
+      writeCast([linked('ann-1', 'A'), linked('ann-2', 'B')]);
+      writeHistory({ notSamePerson: [{ a: 'ann-1', b: 'ann-2', at: '2026-11-01T00:00:00.000Z' }] });
+      await start();
+      expect(ids(readCast())).toEqual(['ann-1', 'ann-2']);
+      expect(await pairs()).toEqual([]);
+    });
+
+    it('an unreadable suggestions file: both rows stay, and the file is not replaced', async () => {
+      writeCast([linked('ann-1', 'A'), linked('ann-2', 'B')]);
+      writeFileSync(castMergeSuggestionsJsonPath(bookDir), '{ not json');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await start();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(ids(readCast())).toEqual(['ann-1', 'ann-2']);
+      expect(readFileSync(castMergeSuggestionsJsonPath(bookDir), 'utf8')).toBe('{ not json');
+    });
+
+    it('a write of the question that fails leaves the run and the cast as they are; the next run asks', async () => {
+      writeCast([linked('ann-1', 'A'), linked('ann-2', 'B')]);
+      hooks.renameFault = castMergeSuggestionsJsonPath(bookDir);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await start();
+        expect(warn).toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+        hooks.renameFault = null;
+      }
+      expect(ids(readCast())).toEqual(['ann-1', 'ann-2']);
+      expect(await pairs()).toEqual([]);
+      await start();
+      expect(await pairs()).toEqual([['ann-1', 'ann-2']]);
+    });
+
+    it.each([
+      ['no audio', 'female', null],
+      ['audio of the dropped row', 'neutral', { chapterId: 1, segments: [{ characterId: 'ann-2', sentenceIds: [1] }] }],
+      ['a segments file that cannot be read', 'neutral', '{ not json'],
+      ['audio of somebody else', 'female', { chapterId: 1, segments: [{ characterId: 'bo', sentenceIds: [1] }] }],
+    ])('with %s the joined row ends up %s', async (_label, gender, segments) => {
+      writeCast([row('ann-1', 'Ann Lee', { gender: 'neutral', lines: 9 }), row('ann-2', 'Ann Lee', { gender: 'female' })]);
+      if (segments) {
+        mkdirSync(pathJoin(bookDir, 'audio'));
+        writeFileSync(
+          pathJoin(bookDir, 'audio', '01-one.segments.json'),
+          typeof segments === 'string' ? segments : JSON.stringify(segments),
+        );
+      }
+      await start();
+      expect(readCast().map((c) => [c.id, c.gender])).toEqual([['ann-1', gender]]);
+    });
+  });
+
   it('writes nothing when there is nothing to change', async () => {
     writeCast([row('alice', 'Alice')]);
     const before = readFileSync(castJsonPath(bookDir), 'utf8');
@@ -508,6 +599,30 @@ describe('writePlanSnapshot', () => {
       mainLedger,
     });
     expect(out.mainLedger?.alice).toEqual({ state: 'added-once' });
+  });
+
+  it.each([
+    ['no audio', 'female', null],
+    ['audio of the character', 'neutral', 'alice'],
+  ])('#6889: a run-added `neutral` row, with %s, is written as %s', async (_label, gender, heard) => {
+    const neutral = { ...alice, gender: 'neutral' };
+    writeCast([neutral]);
+    if (heard) {
+      mkdirSync(pathJoin(bookDir, 'audio'));
+      writeFileSync(
+        pathJoin(bookDir, 'audio', '01-one.segments.json'),
+        JSON.stringify({ chapterId: 1, segments: [{ characterId: heard, sentenceIds: [1] }] }),
+      );
+    }
+    await writePlanSnapshot({
+      bookDir,
+      bookId: BOOK_ID,
+      roster: roster({ ...alice, gender: 'female' }),
+      plan: planOf(fresh('alice')),
+      ledger: { alice: { state: 'run-owned', fp: userOwnedFingerprint(neutral) } },
+      runSuggestions: [],
+    });
+    expect(readCast().map((c) => [c.id, c.gender])).toEqual([['alice', gender]]);
   });
 
   it('without a mainLedger it returns none', async () => {
