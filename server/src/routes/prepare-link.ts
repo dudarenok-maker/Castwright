@@ -17,6 +17,7 @@ import { normaliseCastCharacter } from '../tts/normalise-cast-character.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { asLinkTarget, hasSlot, withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import {
+  lendCopy,
   lendDeclined,
   lentOf,
   oldLent,
@@ -26,6 +27,7 @@ import {
 } from '../workspace/linked-voice.js';
 import { castJsonPath, castReuseCarryoverJsonPath } from '../workspace/paths.js';
 import { findBookByBookId } from '../workspace/scan.js';
+import { readUntouchedCopy } from '../workspace/separated-voices.js';
 import { readJson } from '../workspace/state-io.js';
 import { getResolvedTtsModelKey } from '../workspace/user-settings.js';
 import { CharacterGoneError } from '../workspace/voice-uuid-fork.js';
@@ -195,7 +197,14 @@ export async function prepareLink(input: PrepareLinkInput): Promise<Prepared> {
 
   /* 3. No slot that names a voice it only borrowed and whose file is gone. */
   row = (await withoutDeadSlots(rows.map((c, i) => (i === at ? row : c))))[at];
-  if (input.declined) row = lendDeclined(row, { bookId: target.bookId, characterId: target.characterId });
+  const newLink = { bookId: target.bookId, characterId: target.characterId };
+  if (input.declined) {
+    row = lendDeclined(row, newLink);
+  } else if (byHand && !row.matchedFrom && row.voiceUuid) {
+    /* Decision 19: an untouched "Don't reuse" copy is lent. A linked copy of a clone is not. */
+    const copy = await readUntouchedCopy(row.voiceUuid);
+    if (copy) row = lendCopy(row, newLink, linkedCopy ? { ...copy, designed: false } : copy);
+  }
 
   const undos: Array<() => Promise<void>> = [];
   const undo = async (): Promise<void> => {

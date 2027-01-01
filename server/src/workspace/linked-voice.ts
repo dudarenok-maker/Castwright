@@ -336,22 +336,70 @@ const designedQwen = (row: Row): Slot | undefined => {
   return slot?.name && !slot.libraryUuid && !hasClonedProvenance(row, 'qwen') ? slot : undefined;
 };
 
-/** Plan 317 decision 18: a hand link back to the book the row declined. Her designed Qwen voice
-    counts as lent, also one designed after "Don't reuse". A My voice and a clone stay hers. The
-    mark needs a link to hang on: a declined row has none, so `from` stands in until the caller
-    writes the new one. */
-export function lendDeclined<T extends Row>(row: T, from: Source): T {
-  const slot = designedQwen(row);
-  if (!slot) return row;
+/** The row with the slots of `engines` lent, for a hand link about to be made. The mark needs a
+    link to hang on: a declined row has none, so `from` stands in until the caller writes the new
+    one. */
+function lend<T extends Row>(row: T, from: Source, engines: TtsEngine[]): T {
   const linked = row.matchedFrom?.bookId && row.matchedFrom.characterId;
   const next: T = linked ? { ...row } : { ...row, matchedFrom: { ...from } };
   const mark: LinkedVoice = markedForItsLink(next)
     ? structuredClone(next.linkedVoice!)
     : { from: { bookId: next.matchedFrom!.bookId!, characterId: next.matchedFrom!.characterId! } };
-  if (next.voiceUuid) mark.voiceUuid = next.voiceUuid;
-  else delete mark.voiceUuid;
-  (mark.slots ??= {}).qwen = slotMark(slot);
+  const slots = normaliseCastCharacter(next).overrideTtsVoices ?? {};
+  for (const engine of engines) {
+    (mark.slots ??= {})[engine] = slotMark(slots[engine]!);
+    if (engine !== 'qwen') continue;
+    if (next.voiceUuid) mark.voiceUuid = next.voiceUuid;
+    else delete mark.voiceUuid;
+  }
   return { ...next, linkedVoice: mark };
+}
+
+/** Plan 317 decision 18: a hand link back to the book the row declined. Her designed Qwen voice
+    counts as lent, also one designed after "Don't reuse". A My voice and a clone stay hers. */
+export function lendDeclined<T extends Row>(row: T, from: Source): T {
+  return designedQwen(row) ? lend(row, from, ['qwen']) : row;
+}
+
+/** Plan 317 decision 19: a hand link of a row that still plays the untouched copy "Don't reuse"
+    made. `copy.designed`: the copied Qwen file is there, unchanged, so her designed Qwen voice is
+    lent. So is a ready-made or My voice that still has the name in `copy.slots`. A clone stays
+    hers. */
+export function lendCopy<T extends Row>(
+  row: T,
+  from: Source,
+  copy: { designed: boolean; slots: Partial<Record<string, string>> },
+): T {
+  const slots = normaliseCastCharacter(row).overrideTtsVoices ?? {};
+  const designedHere = !!designedQwen(normaliseCastCharacter(row));
+  const engines = (Object.keys(slots) as TtsEngine[]).filter((engine) => {
+    if (!hasVoice(slots[engine]) || hasClonedProvenance(row, engine)) return false;
+    if (engine === 'qwen' && designedHere) return copy.designed;
+    return !!slots[engine]!.name && slots[engine]!.name === copy.slots[engine];
+  });
+  return engines.length ? lend(row, from, engines) : row;
+}
+
+/** Plan 317 decision 19: the ready-made and My voice slots, by name, that a row being declined has
+    only through the link: lent by its mark, or by `oldLent` against `source` for a row with no
+    mark, or filled in from the link (on `filled`, not on the stored `row`). */
+export function linkOnlySlots(
+  row: Row,
+  filled: Row,
+  source?: Row,
+): Partial<Record<TtsEngine, string>> {
+  const stored = normaliseCastCharacter(row).overrideTtsVoices ?? {};
+  const held = normaliseCastCharacter(filled);
+  const old = source ? oldLent(row, source) : undefined;
+  const lent = old ? (Object.keys(old.slots ?? {}) as TtsEngine[]) : lentOf(row).slots;
+  const out: Partial<Record<TtsEngine, string>> = {};
+  for (const engine of Object.keys(held.overrideTtsVoices ?? {}) as TtsEngine[]) {
+    const slot = held.overrideTtsVoices![engine];
+    if (!hasVoice(slot) || !slot.name || hasClonedProvenance(held, engine)) continue;
+    if (engine === 'qwen' && !slot.libraryUuid) continue; // the copied file's hash covers it
+    if (!hasVoice(stored[engine]) || lent.includes(engine)) out[engine] = slot.name;
+  }
+  return out;
 }
 
 /** The mark for a row saved before the mark existed, or `undefined`. `source` is the row of the

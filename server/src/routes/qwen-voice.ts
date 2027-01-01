@@ -79,6 +79,7 @@ import {
   dropLink,
   lendDesign,
   lentOf,
+  linkOnlySlots,
   lentUuidOf,
   markFilled,
   ownValue,
@@ -93,6 +94,7 @@ import {
   isSeparatedVoiceSync,
   markDeclineSeparatedVoice,
   readSplitFromSync,
+  recordDeclineCopy,
   recordSeparatedVoice,
   UNNAMED_OWN_STAMP,
 } from '../workspace/separated-voices.js';
@@ -2151,6 +2153,21 @@ async function filledThroughLink(row: MarkedCharacter, fromBookId: string): Prom
   return filled;
 }
 
+/* Plan 317 decision 19 -- what `row` has only through the link "Don't reuse" is declining. `filled`
+   is the row after filledThroughLink; the linked row is read for a row saved without a mark. */
+async function onlyThroughLink(
+  row: MarkedCharacter,
+  filled: MarkedCharacter,
+  fromBookId: string,
+): Promise<ReturnType<typeof linkOnlySlots>> {
+  const link = row.matchedFrom as { bookId?: string; characterId?: string } | null | undefined;
+  if (link?.bookId !== fromBookId) return {};
+  const linked = (await createWorkspaceCastLoader()(fromBookId))?.find(
+    (c) => c.id === (link.characterId ?? row.id),
+  );
+  return linkOnlySlots(row, filled, linked);
+}
+
 /* Plan 317 -- after "Don't reuse", a designed voice is kept apart by the record of its new file. A
    My voice or a ready-made voice has none, so the row gets the own-voice mark under its own id. */
 function withKeptMark(row: MarkedCharacter, fromBookId: string | undefined): MarkedCharacter {
@@ -2528,6 +2545,11 @@ export async function separateVoiceLocked(
      row it links to is still on the old one. */
   const written: Array<{ dir: string; before: CastFile }> = [];
   try {
+    /* Decision 19: the record says what was copied, before any row moves onto it. */
+    if (decline) {
+      const slots = await onlyThroughLink(stored, x, decline.fromBookId);
+      await recordDeclineCopy(newUuid, copied.includes(newPt), slots);
+    }
     for (const dir of new Set(followers.map((f) => resolve(f.dir)))) {
       const cast = await readJson<CastFile>(castJsonPath(dir));
       if (!cast?.characters) continue;

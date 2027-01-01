@@ -7,7 +7,8 @@
    the decline marker; this record is what covers the rest.
 
    One file per uuid (paths.ts separatedVoicePath): a uuid is minted once, so a separation, an
-   isolation or an unconfirmed mint writes the file only as it mints the uuid. Later writers:
+   isolation or an unconfirmed mint writes the file only as it mints the uuid (a "Don't reuse"
+   separation then completes it with its copy, below, before any row moves). Later writers:
    markDeclineSeparatedVoice, which flags an existing record, or creates the empty one for a
    uuid that has none (any uuid a series mint made), and a design before Confirm by the uuid's
    only holder (clearSplitFrom). A decline of a row already on the uuid and that design each hold
@@ -16,8 +17,8 @@
    the new uuid it gives a "Don't reuse" voice. Nothing in a cast.json changes, so re-analysis and the analyzer grammar
    never see it. It survives a restart.
 
-   Review pass 4 (🟠1) -- WHO a record vouches for. The file is empty for a
-   "Don't reuse" separation (the uuid is shared with the followers that moved with it,
+   Review pass 4 (🟠1) -- WHO a record vouches for. The record of a
+   "Don't reuse" separation names no book (the uuid is shared with the followers that moved with it,
    so it proves nothing about any one row). A book-scoped mint or an isolation in an
    UNCONFIRMED book (a design before Confirm) writes an `OwnStamp` instead: the book that
    minted or isolated onto the uuid, and that book's `editEpoch` at the time. A series
@@ -30,8 +31,8 @@
    PR #4109 review pass 3 (owner decision 2026-11-13) -- WHICH records are "Don't reuse"
    voices. The rebaseline (voice-override-linked) keeps apart only a "Don't reuse" voice,
    never one first designed before Confirm, so it reads isDeclineSeparatedVoiceSync: an
-   empty record (every "Don't reuse" separation, then and now), or an OwnStamp carrying
-   `declined: true`. What sets the flag: a decline of a row already on an OwnStamp
+   empty record, or a record carrying `declined: true` (an OwnStamp, or the copy record of a
+   "Don't reuse" separation). What sets the flag: a decline of a row already on an OwnStamp
    uuid (markDeclineSeparatedVoice; that decline mints nothing, so it writes no
    record of its own); an unconfirmed mint of a row that carries the decline marker, and an
    isolation of one that does or that leaves a "Don't reuse" voice (PR #4109 review pass 4,
@@ -39,12 +40,19 @@
    OwnStamp without the flag held by a decline-marked row is one written before the flag
    existed, or one whose row got its marker without a decline (a legacy marker): it cannot say whether a decline followed it, so the caller answers that from
    the cast (a row on the uuid carrying the decline marker), and without one it is not a
-   "Don't reuse" voice, which is main's behaviour (the rebaseline unifies it). */
+   "Don't reuse" voice, which is main's behaviour (the rebaseline unifies it).
 
+   Plan 317 decision 19 -- WHAT a "Don't reuse" separation copied:
+   `{ declined: true, copy: { pt?, slots } }`: the SHA-256 of the copied `.pt` (none when no `.pt`
+   was copied) and, by engine, the name of each ready-made or My voice the declining row then had
+   only through the link. A hand link reads it (readUntouchedCopy). An empty record is a separation
+   made before this, or one whose decline needed no copy. */
+
+import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { separatedVoicePath } from './paths.js';
+import { qwenVoicePtPath, separatedVoicePath } from './paths.js';
 import { onRecheck } from './rename-optional.js';
 
 /** The book and generation that minted or isolated onto a uuid in an unconfirmed design. */
@@ -67,6 +75,47 @@ export async function recordSeparatedVoice(
   const p = separatedVoicePath(voiceUuid);
   await mkdir(dirname(p), { recursive: true });
   await writeFile(p, own ? JSON.stringify(own) : '');
+}
+
+const ptHash = async (voiceUuid: string): Promise<string> =>
+  createHash('sha256')
+    .update(await readFile(qwenVoicePtPath(`qwen-${voiceUuid}`)))
+    .digest('hex');
+
+/* Plan 317 decision 19 -- completes the record of the uuid a "Don't reuse" separation just copied
+   to. `copied`: its `.pt` was copied. Throws, so the caller takes the record and the copy back. */
+export async function recordDeclineCopy(
+  voiceUuid: string,
+  copied: boolean,
+  slots: Partial<Record<string, string>>,
+): Promise<void> {
+  const copy = { ...(copied ? { pt: await ptHash(voiceUuid) } : {}), slots };
+  await writeFile(separatedVoicePath(voiceUuid), JSON.stringify({ declined: true, copy }));
+}
+
+/* Plan 317 decision 19 -- the copy record of `voiceUuid` while its file is still as copied:
+   `designed` when a `.pt` was copied and has that hash; without one, only while there is still no
+   `.pt`. Undefined for a changed file, no record, no `copy` in it, and for a record or file that
+   cannot be read: the voice is then the row's own. */
+export async function readUntouchedCopy(
+  voiceUuid: string,
+): Promise<{ designed: boolean; slots: Partial<Record<string, string>> } | undefined> {
+  try {
+    const record = parseRecord(await readFile(separatedVoicePath(voiceUuid), 'utf8'));
+    const { pt, slots } = (record?.copy ?? {}) as { pt?: unknown; slots?: unknown };
+    if (!slots || typeof slots !== 'object') return undefined;
+    const held = slots as Partial<Record<string, string>>;
+    if (typeof pt === 'string') {
+      return (await ptHash(voiceUuid)) === pt ? { designed: true, slots: held } : undefined;
+    }
+    const absent = await stat(qwenVoicePtPath(`qwen-${voiceUuid}`)).then(
+      () => false,
+      (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
+    );
+    return absent ? { designed: false, slots: held } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /* Is `voiceUuid` recorded as THIS book's own, at this generation? Anything else (no
@@ -221,10 +270,14 @@ export async function clearSplitFrom(voiceUuid: string): Promise<void> {
 }
 
 /* A non-empty record's stamp, or null when it is not a JSON object. */
-function parseRecord(body: string): (Partial<OwnStamp> & { declined?: unknown }) | null {
+function parseRecord(
+  body: string,
+): (Partial<OwnStamp> & { declined?: unknown; copy?: unknown }) | null {
   try {
     const v: unknown = JSON.parse(body);
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Partial<OwnStamp> & { declined?: unknown }) : null;
+    return v && typeof v === 'object' && !Array.isArray(v)
+      ? (v as Partial<OwnStamp> & { declined?: unknown; copy?: unknown })
+      : null;
   } catch {
     return null;
   }

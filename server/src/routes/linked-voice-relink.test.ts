@@ -21,11 +21,18 @@ import {
   QWEN_KEY,
   type Row,
 } from './__test-helpers__/own-voice-write-paths.js';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 setupOwnVoiceApp();
+
+let separatedVoicePath: (uuid: string) => string;
+beforeEach(async () => {
+  ({ separatedVoicePath } = await import('../workspace/paths.js'));
+});
 
 const ONE = 'Book One'; // the old Wren, whom she follows
 const TWO = 'Book Two'; // Bob
@@ -474,5 +481,186 @@ describe('a kept voice stays kept', () => {
       }
       expect(readRows(THREE)).toHaveLength(1);
     });
+  });
+});
+
+/* Plan 317 decision 19: after "Don't reuse" she is on a copy of the declined character's voice.
+   An untouched copy counts as lent on a later hand link; a voice she got since stays hers. */
+describe('an untouched "Don\'t reuse" copy', () => {
+  /** "Don't reuse" of the old Wren, and the uuid of the copy it made. */
+  const decline = async () => {
+    const res = await post(THREE, 'wren/decline-voice-link', { fromBookId: bookId(ONE) });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.separated).toBe(true);
+    const uuid = readRow(THREE, 'wren').voiceUuid as string;
+    expect(uuid).not.toBe('a-uuid');
+    return uuid;
+  };
+  const record = (uuid: string) => JSON.parse(readFileSync(separatedVoicePath(uuid), 'utf8'));
+  const pickOnHer = (override: Row | null) =>
+    save('wren', THREE, override, { scope: 'book', characterId: 'wren' });
+  const lentWith = (extra: Record<string, { name: string; libraryUuid?: string }>) => () => {
+    const slots = { qwen: slot('a-uuid'), ...extra };
+    return lentA({
+      overrideTtsVoices: slots,
+      linkedVoice: { ...lentA().linkedVoice, slots },
+    });
+  };
+  const oldWrenWith = (extra: Row) => oldWren({ overrideTtsVoices: { qwen: slot('a-uuid'), ...extra } });
+
+  it('records the hash of the copy and the ready-made voice she only had through the link', async () => {
+    library(lentAK(), bob());
+
+    const uuid = await decline();
+
+    expect(record(uuid)).toEqual({
+      declined: true,
+      copy: {
+        pt: createHash('sha256').update('A-VOICE').digest('hex'),
+        slots: { kokoro: 'af_old' },
+      },
+    });
+  });
+
+  it('a row with no mark records what the old link gave it', async () => {
+    const { linkedVoice: _mark, ...unmarked } = lentAK();
+    library(unmarked, bob());
+
+    const uuid = await decline();
+
+    expect(record(uuid).copy.slots).toEqual({ kokoro: 'af_old' });
+  });
+
+  it('a hand link to Bob: she plays B, and follows what Bob plays afterwards', async () => {
+    library(lentA(), bob());
+    await decline();
+
+    await linked();
+
+    expect(await plays(THREE, 'wren')).toBe('B-VOICE');
+    expect(markedSlots(readRow(THREE, 'wren'))).toEqual(['qwen']);
+    await designAndSave(TWO, 'bob');
+    await saveEveryBook();
+    expect(await plays(THREE, 'wren')).toBe(await plays(TWO, 'bob'));
+    expect(await plays(THREE, 'wren')).toBe(NEW);
+  });
+
+  it('a voice designed and saved for her on the copy stays hers', async () => {
+    library(lentA(), bob());
+    await decline();
+    await designAndSave(THREE, 'wren');
+
+    await linked();
+
+    expect(await plays(THREE, 'wren')).toBe(NEW);
+    expect(markedSlots(readRow(THREE, 'wren'))).toEqual([]);
+  });
+
+  it('an emotion designed on the untouched copy: she takes B and the emotion file stays', async () => {
+    library(lentA(), bob());
+    const uuid = await decline();
+    const res = await post(THREE, 'wren/design-voice', {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: 'wren',
+      persona: 'a bright voice',
+      emotion: 'angry',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(voiceFiles()).toContain(`qwen-${uuid}__angry.pt`);
+
+    await linked();
+
+    expect(await plays(THREE, 'wren')).toBe('B-VOICE');
+    expect(voiceFiles()).toContain(`qwen-${uuid}__angry.pt`);
+    expect(voiceFiles()).toContain(`qwen-${uuid}.pt`);
+  });
+
+  it('Bob has no voice: the copy goes, and she gets his first design', async () => {
+    library(lentA(), silentBob());
+    await decline();
+
+    await linked();
+
+    expect(await plays(THREE, 'wren')).toBe('automatic');
+    await designAndSave(TWO, 'bob');
+    expect(await plays(THREE, 'wren')).toBe(NEW);
+  });
+
+  it('Bob has a clone: she keeps the copy as her own', async () => {
+    library(lentA(), CASES['row 5: Bob has a clone, so she keeps A as her own'].bob());
+    await decline();
+
+    await linked();
+
+    expect(await plays(THREE, 'wren')).toBe('A-VOICE');
+    expect(markedSlots(readRow(THREE, 'wren'))).toEqual([]);
+  });
+
+  it.each([
+    ['Kokoro voice', 'kokoro', { name: 'af_old' }],
+    ['My voice', 'coqui', { name: 'qwen-lib-1', libraryUuid: 'lib-1' }],
+  ])('a lent %s goes with the untouched copy', async (_n, engine, value) => {
+    library(lentWith({ [engine]: value })(), bob(), oldWrenWith({ [engine]: value }));
+    await decline();
+    expect(readRow(THREE, 'wren').overrideTtsVoices[engine].name).toBe(value.name);
+
+    await linked();
+
+    expect(await plays(THREE, 'wren')).toBe('B-VOICE');
+    expect(readRow(THREE, 'wren').overrideTtsVoices[engine]).toBeUndefined();
+  });
+
+  it.each(['lib-1', undefined])(
+    'a lent My voice on Qwen goes (her uuid before "Don\'t reuse": %s)',
+    async (uuid) => {
+      await libraryEntry();
+      writePt('qwen-lib-1', 'LIB-VOICE');
+      const mine = { name: 'qwen-lib-1', libraryUuid: 'lib-1', provenance: 'designed' };
+      const held = { ttsEngine: 'qwen', voiceUuid: uuid, overrideTtsVoices: { qwen: mine } };
+      library(
+        lentA({ ...held, linkedVoice: { from: from(ONE), voiceUuid: uuid, slots: { qwen: mine } } }),
+        bob(),
+        row('wren', { name: 'Wren', ...held }),
+      );
+      await decline();
+
+      await linked();
+
+      expect(await plays(THREE, 'wren')).toBe('B-VOICE');
+    },
+  );
+
+  it('a different Kokoro voice picked after "Don\'t reuse" stays', async () => {
+    library(lentAK(), bob(), oldWrenWith({ kokoro: { name: 'af_old' } }));
+    await decline();
+    await pickOnHer({ engine: 'kokoro', name: 'bm_george' });
+
+    await linked();
+
+    expect(readRow(THREE, 'wren').overrideTtsVoices.kokoro.name).toBe('bm_george');
+    expect(await plays(THREE, 'wren')).toBe('bm_george');
+    expect(markedSlots(readRow(THREE, 'wren'))).toEqual(['qwen']);
+  });
+
+  it.each([
+    ['an empty record', (p: string) => writeFileSync(p, '')],
+    ['a record without a copy', (p: string) => writeFileSync(p, '{"declined":true}')],
+    ['a record that is not JSON', (p: string) => writeFileSync(p, 'not json')],
+    [
+      'a record that cannot be read',
+      (p: string) => {
+        rmSync(p);
+        mkdirSync(p);
+      },
+    ],
+  ])('with %s she keeps her voice', async (_n, damage) => {
+    library(lentA(), bob());
+    const uuid = await decline();
+    damage(separatedVoicePath(uuid));
+
+    await linked();
+
+    expect(await plays(THREE, 'wren')).toBe('A-VOICE');
+    expect(markedSlots(readRow(THREE, 'wren'))).toEqual([]);
   });
 });
