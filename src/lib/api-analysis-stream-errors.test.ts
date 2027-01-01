@@ -321,6 +321,19 @@ describe('#3435 refusal codes map to AnalysisError(message, code)', () => {
     expect((hints as Error).message).toBe('Re-parse it.');
   });
 
+  /* #7044 — the Restructure view tells a refusal that changed nothing by this code. */
+  it("a restructure refusal keeps the server's code", async () => {
+    const { api } = await import('./api');
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: () => Promise.resolve({ error: 'Busy.', code: 'book_busy' }),
+    } as unknown as Response);
+    const err = await api.reorderChapters('b1', [2, 1]).catch((e: unknown) => e);
+    expect((err as Error).message).toBe('Busy.');
+    expect((err as { code?: unknown }).code).toBe('book_busy');
+  });
+
   /* #5145 - rename answers the same 409 (finding D); the chapter must reach the caller. */
   it('a rename 409 chapter_analysis_mismatch becomes an AnalysisError carrying chapterId; every other rename failure stays a plain Error', async () => {
     const { api, AnalysisError } = await import('./api');
@@ -472,5 +485,30 @@ describe('#5001 a 409 design_in_progress body maps to AnalysisError(server sente
     expect(err).toBeInstanceOf(AnalysisError);
     expect((err as Error).message).toBe(DESIGN_BUSY.error);
     expect((err as InstanceType<typeof AnalysisError>).code).toBe('design_in_progress');
+  });
+});
+
+/* #6919 -- a held book answers 503 before the stream opens, with a sentence to show. */
+describe.each([
+  ['realAnalyseManuscript', false],
+  ['realRunAnalysisForChapters', true],
+])('%s — a book that is in use', (_name, subset) => {
+  it("rejects with the server's sentence", async () => {
+    const { api, AnalysisError } = await import('./api');
+    const sentence = "The book's state file could not be read right now.";
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      statusText: 'Service Unavailable',
+      body: null,
+      text: () => Promise.resolve(JSON.stringify({ error: sentence })),
+    } as unknown as Response);
+    const run = subset ? api.runAnalysisForChapters('mns-1', [1], {}) : api.analyseManuscript('mns-1', {});
+    const err = await run.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(AnalysisError);
+    expect((err as Error).message).toBe(sentence);
   });
 });

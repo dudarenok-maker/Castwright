@@ -48,6 +48,7 @@ import {
   isLockAcquisitionTimeout,
   withStateJsonLock,
 } from '../workspace/file-lock.js';
+import { BookStateUnreadableError } from '../workspace/book-state-unreadable.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { busySentence } from './book-state.js';
 import { runBookJob } from '../workspace/book-jobs.js';
@@ -1387,6 +1388,17 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      and stamped on every broadcast tick + the resume_from ack. */
   const queueEntryId = typeof body.queueEntryId === 'string' ? body.queueEntryId : null;
   const fallbackConfirmed = body.fallbackConfirmed === true;
+  /* #6919 -- the frame of a run that could not go on. It names the chapter a one-chapter request
+     is for, and says so when the reason is that the book's file is held. */
+  const couldNotStart = (e: unknown) => ({
+    type: 'chapter_failed' as const,
+    ...(requestedIds?.length === 1 ? { chapterId: requestedIds[0] } : {}),
+    errorReason: isLockAcquisitionTimeout(e)
+      ? LOCK_CONTENTION_REQUEST_ERROR
+      : e instanceof BookStateUnreadableError
+        ? e.message
+        : 'Could not start the render.',
+  });
 
   let provider;
   try {
@@ -3358,10 +3370,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
        a terminal frame. Give them the curated failure frame (never the raw message) and
        `idle`, then rethrow so the caller still logs it. */
     deregisterJob(key, job);
-    broadcast(job, {
-      type: 'chapter_failed',
-      errorReason: isLockAcquisitionTimeout(e) ? LOCK_CONTENTION_REQUEST_ERROR : 'Could not start the render.',
-    });
+    broadcast(job, couldNotStart(e));
     endAllSubscribers(job, { type: 'idle' });
     throw e;
   } finally {
@@ -3375,10 +3384,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
     }, { refuseIfLive: 'analysis' });
   } catch (e) {
     console.error('[generation] job registration failed', e);
-    send({
-      type: 'chapter_failed',
-      errorReason: isLockAcquisitionTimeout(e) ? LOCK_CONTENTION_REQUEST_ERROR : 'Could not start the render.',
-    });
+    send(couldNotStart(e));
     send({ type: 'idle' });
     return res.end();
   }
@@ -3418,10 +3424,7 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
        the raw message, and only if the stream is not already ended. */
     console.error('[generation] render job failed', e);
     if (!res.writableEnded) {
-      send({
-        type: 'chapter_failed',
-        errorReason: isLockAcquisitionTimeout(e) ? LOCK_CONTENTION_REQUEST_ERROR : 'Could not start the render.',
-      });
+      send(couldNotStart(e));
       send({ type: 'idle' });
       res.end();
     }

@@ -13,8 +13,8 @@ import type { SentenceOutput } from '../handoff/schemas.js';
    same source synth + the manuscript view use. Prefers manuscript-edits.json
    (the folded, user-edited list) when present, falling back to the analysis
    cache. Mirrors the reconciliation in book-state.ts: keep an edit sentence
-   when its id still exists in the cache (or exceeds the max cache id, i.e. a
-   user-created split offspring). */
+   when its id still exists in the cache (or exceeds the highest cached id of
+   the chapters in the edits, i.e. a user-created split offspring). */
 export async function loadPostFoldSentencesByChapter(
   manuscriptId: string,
   bookDir: string,
@@ -28,9 +28,11 @@ export async function loadPostFoldSentencesByChapter(
     if (cachedSentences.length > 0) {
       const cacheIds = new Set<number>();
       let maxCacheId = 0;
+      /* #7044 -- a chapter with no line in the edits sets no limit: the page cannot number above it. */
+      const inEdits = new Set(edits.sentences.map((s) => s?.chapterId));
       for (const s of cachedSentences) {
         cacheIds.add(s.id);
-        if (s.id > maxCacheId) maxCacheId = s.id;
+        if (inEdits.has(s.chapterId) && s.id > maxCacheId) maxCacheId = s.id;
       }
       sentences = edits.sentences.filter(
         (s) => typeof s?.id !== 'number' || cacheIds.has(s.id) || s.id > maxCacheId,

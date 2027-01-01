@@ -145,6 +145,9 @@ function okResult() {
 let synthCalls = 0;
 
 beforeEach(async () => {
+  /* A render marks its queue entry done after its response can already have ended. Let that
+     write land first, or it removes the entry the next test seeds under the same id. */
+  await serializeQueueMutation(async () => undefined);
   synthCalls = 0;
   onRequest = () => {};
   completeAnswers500 = 0;
@@ -279,12 +282,16 @@ describe('#6598 a paused queue starts no render', () => {
     const running = await post();
     const body = running.text();
     await hasStarted;
-    await seedQueue(true);
+    try {
+      await seedQueue(true);
 
-    await expectRefused(await post());
+      await expectRefused(await post());
 
-    expect(signal?.aborted).toBe(false);
-    release();
+      expect(signal?.aborted).toBe(false);
+    } finally {
+      release();
+      await body;
+    }
     expect(await body).toContain('"type":"chapter_complete"');
     expect(synthCalls).toBe(1);
   }, 10_000);
@@ -400,12 +407,12 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
     const synth = holdSynthesis();
     await seedQueue(false, 'queued');
     const body = (await post()).text();
-    await synth.started;
-    await fetch(`${baseUrl}/api/books/${bookId}/generation/pause`, { method: 'POST' });
-    expect(synth.aborted()).toBe(true);
-    expect(isGenerationActive(bookId)).toBe(true);
-    await pause(true);
     try {
+      await synth.started;
+      await fetch(`${baseUrl}/api/books/${bookId}/generation/pause`, { method: 'POST' });
+      expect(synth.aborted()).toBe(true);
+      expect(isGenerationActive(bookId)).toBe(true);
+      await pause(true);
       await expectRefused(await post());
       expect(await entryStatus()).toBe('queued');
     } finally {
@@ -434,15 +441,20 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
     const page = new AbortController();
     const arrived = new Promise<void>((r) => (onRequest = r));
     /* an unknown model, so no job follows that would end the entry */
-    const gone = post({ queueEntryId: ENTRY_ID, modelKey: 'nope' }, page.signal).catch(() => 'gone');
-    await arrived;
-    const response = lastResponse;
-    onRequest = () => {};
-    page.abort();
-    expect(await gone).toBe('gone');
-    await vi.waitFor(() => expect(response.destroyed).toBe(true));
-    release();
-    await held;
+    const gone = post({ queueEntryId: ENTRY_ID, modelKey: 'nope' }, page.signal).catch(
+      () => 'gone',
+    );
+    try {
+      await arrived;
+      const response = lastResponse;
+      onRequest = () => {};
+      page.abort();
+      expect(await gone).toBe('gone');
+      await vi.waitFor(() => expect(response.destroyed).toBe(true));
+    } finally {
+      release(); // or the serializer stays held and every later beforeEach waits on it
+      await held;
+    }
     await pause(true);
 
     await expectRefused(await post());
@@ -462,6 +474,7 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
       expect(await entryStatus()).toBe('in_progress');
     } finally {
       synth.release();
+      await body;
     }
     expect(await body).toContain('"type":"chapter_complete"');
   }, 10_000);
@@ -471,17 +484,21 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
     await seedQueue(false, 'queued');
     await start();
     const body = (await post()).text();
-    await synth.started;
-    await pause(true);
+    try {
+      await synth.started;
+      await pause(true);
 
-    await start(); // the stale tab's whole sequence
-    await expectRefused(await post());
-    expect(await entryStatus()).toBe('in_progress');
-    await requeue();
-    expect(await entryStatus()).toBe('in_progress');
+      await start(); // the stale tab's whole sequence
+      await expectRefused(await post());
+      expect(await entryStatus()).toBe('in_progress');
+      await requeue();
+      expect(await entryStatus()).toBe('in_progress');
 
-    expect(synth.aborted()).toBe(false);
-    synth.release();
+      expect(synth.aborted()).toBe(false);
+    } finally {
+      synth.release();
+      await body;
+    }
     expect(await body).toContain('"type":"chapter_complete"');
     expect(synthCalls).toBe(1);
     expect(readdirSync(audioDir).some((f) => f.endsWith('.mp3'))).toBe(true);

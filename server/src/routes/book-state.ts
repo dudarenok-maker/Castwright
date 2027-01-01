@@ -32,6 +32,7 @@ import {
   listenProgressJsonPath,
   listenStatsJsonPath,
   manuscriptEditsJsonPath,
+  restructureEditsJournalPath,
   queueJsonPath,
   slug,
   stateJsonPath,
@@ -63,6 +64,10 @@ import {
 } from '../workspace/file-lock.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
+import {
+  PendingRestructureJournalError,
+  finishPendingRestructure,
+} from '../workspace/restructure-edits-journal.js';
 import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
 import { honouredEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import {
@@ -200,6 +205,8 @@ import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { castAsRendered, castVoicesAfterWrite, dropBorrowedVoices } from '../tts/cast-as-rendered.js';
 import { findClonedVoiceIdsAmongMatches } from './voices.js';
+import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 
 export const bookStateRouter = Router();
 
@@ -712,9 +719,14 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
         if (cachedSentences.length > 0) {
           const cacheIds = new Set<number>();
           let maxCacheId = 0;
+          /* #7044 -- a chapter with no line in the edits (excluded, then a re-analysis) sets no
+             limit: the page cannot number a new piece above what it cannot see. */
+          const inEdits = new Set(
+            (edits.sentences as Array<{ chapterId?: number }>).map((s) => s?.chapterId),
+          );
           for (const s of cachedSentences) {
             cacheIds.add(s.id);
-            if (s.id > maxCacheId) maxCacheId = s.id;
+            if (inEdits.has(s.chapterId) && s.id > maxCacheId) maxCacheId = s.id;
           }
           const filtered = (edits.sentences as Array<{ id?: number }>).filter((s) => {
             if (typeof s?.id !== 'number') return true; // malformed entries pass through; toolchain can deal
@@ -891,7 +903,12 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
        analyzer route also calls getOrHydrateManuscript, but it short-
        circuits on whatever is already in the store, so the poisoned record
        persisted through the analysis run. */
-    const rec = await getOrHydrateManuscript(state.manuscriptId);
+    /* #6919 -- the counts are a label: a held book leaves them out of this one answer. */
+    const rec = await getOrHydrateManuscript(state.manuscriptId).catch((err: unknown) => {
+      if (!(err instanceof BookLookupHeldError)) throw err;
+      console.warn(`[book-state] manuscript of ${JSON.stringify(state.bookId)} is in use; counts left out`);
+      return undefined;
+    });
     const manuscript = rec ? { wordCount: rec.wordCount, format: rec.format } : null;
 
     /* fe-16 — per-character render-time fallback engine, aggregated across the
@@ -1020,6 +1037,7 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
       },
     });
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[book-state] GET failed', e);
     /* #3711 (PR #3714 review pass 3) -- an fs error's message embeds the
        absolute workspace path (this app is served over LAN): the raw error goes
@@ -1085,6 +1103,7 @@ bookStateRouter.get('/:bookId/analysis/state', async (req: Request, res: Respons
 
     return res.status(404).json({ error: 'No analysis state.' });
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[book-state] analysis/state GET failed', e);
     res.status(500).json({
       error: requestFailureMessageFs(e, (e as Error).message || 'Failed to read analysis state.'),
@@ -1108,6 +1127,7 @@ bookStateRouter.get('/:bookId/dropped-quotes', async (req: Request, res: Respons
     const file = await loadDroppedQuotes(located.bookDir, located.state.manuscriptId ?? '');
     res.json(file);
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[book-state] dropped-quotes GET failed', e);
     res.status(500).json({
       error: requestFailureMessageFs(e, (e as Error).message || 'Failed to read dropped-quotes.'),
@@ -1327,6 +1347,21 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
         const parsed = manuscriptPatchSchema.safeParse(body.patch);
         if (!parsed.success) {
           return { status: 400, body: { error: `Malformed manuscript patch: ${parsed.error.message}` } };
+        }
+        /* #7044 -- a stopped chapter change is finished first: any write of the
+           sentences would make its replay drop the journal. Before the book lock,
+           as the replay takes it. A write failure that leaves the journal is the
+           same refusal as a file it could not read. */
+        const renumbered = await finishPendingRestructure(book).catch((err: unknown) => {
+          if (err instanceof PendingRestructureJournalError) throw err;
+          if (!existsSync(restructureEditsJournalPath(bookDir))) throw err;
+          console.warn('[book-state] the pending chapter change could not be finished', err);
+          throw new PendingRestructureJournalError();
+        });
+        /* The page's sentences may carry the old chapter numbers. With a base for them
+           the check below judges; without one nothing else would. */
+        if (renumbered && baseRevision?.sentences === undefined) {
+          throw new StaleRevisionError([...MANUSCRIPT_REVISION_FIELDS]);
         }
         const editsPath = manuscriptEditsJsonPath(bookDir);
         const refusal = await withBookLock(book.bookId, async () => {
@@ -1724,6 +1759,10 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
        path-free sentence; nothing written. */
     if (e instanceof TakeRepairPendingError) {
       return res.status(409).json({ error: e.message, code: e.code });
+    }
+    /* #7044 -- its sentence is fixed and path-free. */
+    if (e instanceof PendingRestructureJournalError) {
+      return res.status(409).json({ error: e.message, code: 'restructure_pending' });
     }
     /* Plan 289 -- a conditional write carrying a stale field. Fixed, path-free
        sentence; nothing was written. `fields` are names from the slice's fixed
@@ -3029,6 +3068,7 @@ bookStateRouter.get('/:bookId/listen-progress', async (req: Request, res: Respon
     }
     res.json(progress);
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[book-state] GET listen-progress failed', e);
     res.status(500).json({
       error: requestFailureMessageFs(e, (e as Error).message || 'Failed to read listen-progress.'),
@@ -3239,3 +3279,6 @@ bookStateRouter.put('/:bookId/listen-stats', async (req: Request, res: Response)
     });
   }
 });
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+bookStateRouter.use(bookInUseHandler());
