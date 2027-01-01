@@ -22,6 +22,10 @@ import {
   restoreBackup,
   BackupRestoreError,
 } from '../workspace/auto-backup.js';
+import {
+  findDamagedBookDir,
+  findSnapshotsOfDamagedBook,
+} from '../workspace/damaged-book-restore.js';
 import { getResolvedBackupConfig } from '../workspace/user-settings.js';
 import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
 import { busySentence } from './book-state.js';
@@ -29,8 +33,24 @@ import { bookInUseHandler } from './book-in-use.js';
 
 export const backupRouter = Router();
 
+/* #7012 — `?idFromFolder=1&folder=...` names a damaged library row, as for DELETE:
+   only damaged folders are looked at then. */
 backupRouter.get('/:bookId/backups', async (req: Request, res: Response) => {
   const { bookId } = req.params;
+  const target = req.query.idFromFolder;
+  if (target !== undefined && target !== '0' && target !== '1') {
+    return res.status(400).json({ error: 'idFromFolder must be 0 or 1.' });
+  }
+  const { folder } = req.query;
+  if (folder !== undefined && (typeof folder !== 'string' || target !== '1')) {
+    return res.status(400).json({ error: 'folder must be one name, sent with idFromFolder=1.' });
+  }
+  if (target === '1') {
+    const dir = await findDamagedBookDir(bookId, folder);
+    if (!dir) return res.status(404).json({ error: 'book not found' });
+    const damaged = await findSnapshotsOfDamagedBook(dir);
+    return res.json({ backups: damaged?.snapshots ?? [] });
+  }
   const found = await findBookByBookId(bookId);
   if (!found) return res.status(404).json({ error: 'book not found' });
   const snapshots = await listBackups(bookId);

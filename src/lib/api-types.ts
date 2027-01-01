@@ -324,6 +324,11 @@ export interface paths {
          *     per-book auto-backup on the user's configured cadence (see
          *     UserSettings.backupCadence / backupRetention) and by an explicit
          *     "Back up now" request. Empty array when no snapshots exist yet.
+         *
+         *     For a damaged library row (`state.json` and its rolling copies are there
+         *     and none parses) send `idFromFolder=1`. The snapshots are then found by
+         *     the book's `manuscriptId`, and the list is empty when it is not certain
+         *     that they are this book's.
          */
         get: operations["listBookBackups"];
         put?: never;
@@ -9326,7 +9331,19 @@ export interface operations {
     };
     listBookBackups: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description #7012 — the row's `LibraryBook.idFromFolder`: `1` looks only at damaged
+                 *     folders with this row id; `0`, or leaving it out, looks up the book
+                 *     whose `state.json` names the id.
+                 */
+                idFromFolder?: "0" | "1";
+                /**
+                 * @description #7012 — the row's `LibraryBook.folder`, only with `idFromFolder=1`. It
+                 *     is compared with the folder names on disk and never used as a path.
+                 */
+                folder?: string;
+            };
             header?: never;
             path: {
                 bookId: string;
@@ -9346,7 +9363,25 @@ export interface operations {
                     };
                 };
             };
-            /** @description The book's state file is held by another program. Retry. Body: `{ error }`. */
+            /** @description `idFromFolder` is neither `0` nor `1`, or `folder` is repeated or sent without `idFromFolder=1` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
+            /** @description No such book; with `idFromFolder=1`, not exactly one damaged folder for this row. Body: `{ error }`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A file that has to be read is held by another program. Retry. Body: `{ error }`. */
             503: {
                 headers: {
                     [name: string]: unknown;
