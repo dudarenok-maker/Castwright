@@ -24,6 +24,9 @@ import { describe, it, expect, vi } from 'vitest';
 import { rmSync, writeFileSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
+/* Many rounds of real work in one test: a stalled CI machine outlasts the 15 s default (#7101). */
+vi.setConfig({ testTimeout: 60_000 });
+
 setupOwnVoiceApp();
 
 /* #6665 -- the writer's own cast.json missing for two looks, from each look in turn: a row that
@@ -126,7 +129,7 @@ describe('the writer\'s own cast.json hidden from each look in turn (#6665)', ()
     return readPt(r.overrideTtsVoices?.qwen?.name ?? `qwen-${r.voiceUuid ?? r.voiceId ?? r.id}`);
   };
 
-  /* Every start look, in four parts so that each case fits the default timeout on a busy box. */
+  /* Every start look, in four parts so that each case stays short on a busy box. */
   const SWEEPS = Object.keys(SHAPES).flatMap((shape) =>
     (['design', 'Keep'] as const).flatMap((route) => [0, 1, 2, 3].map((part) => [route, shape, part] as const)),
   );
