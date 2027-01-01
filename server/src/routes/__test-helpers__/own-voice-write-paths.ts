@@ -369,6 +369,7 @@ function setupOwnVoiceApp() {
     const { castCopyVoiceRouter } = await import('../cast-copy-voice.js');
     const { castDeclineVoiceLinkRouter } = await import('../cast-decline-voice-link.js');
     const { castLinkPriorRouter } = await import('../cast-link-prior.js');
+    const { castAddFromRosterRouter } = await import('../cast-add-from-roster.js');
     const { castAliasesRouter } = await import('../cast-aliases.js');
     const { voiceLibraryRouter } = await import('../voice-library.js');
     const { bookStateRouter } = await import('../book-state.js');
@@ -388,6 +389,7 @@ function setupOwnVoiceApp() {
       castCopyVoiceRouter,
       castDeclineVoiceLinkRouter,
       castLinkPriorRouter,
+      castAddFromRosterRouter,
       castAliasesRouter,
       bookStateRouter,
       revisionsRouter,

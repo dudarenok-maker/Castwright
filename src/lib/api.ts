@@ -6039,6 +6039,7 @@ async function mockAddFromSeriesRoster(
         characterId: args.targetCharacterId,
         bookTitle: prior.bookTitle,
         confidence: 1,
+        byHand: true,
       },
     } as import('./types').Character,
   };

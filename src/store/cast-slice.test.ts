@@ -2549,3 +2549,64 @@ describe('castSlice — the linked-voice record (#6608)', () => {
     ).toEqual(next);
   });
 });
+
+/* Plan 317 — a link made by hand stays through the automatic match. */
+describe('castSlice — applyVoiceMatches and a link made by hand', () => {
+  const toBob = { bookId: 'book-two', characterId: 'bob', bookTitle: 'Two', confidence: 1 };
+  const toWren = matchResponse([
+    {
+      characterId: 'wren',
+      candidates: [
+        {
+          voiceId: 'v_wren',
+          fromBookId: 'book-one',
+          fromBookTitle: 'One',
+          fromCharacterId: 'wren_old',
+          score: 0.9,
+        },
+      ],
+    },
+  ]);
+  const visit = (s: ReturnType<typeof baseState>) =>
+    castSlice.reducer(s, castActions.applyVoiceMatches(toWren));
+  const linkedWren = (extra: Partial<Character>) =>
+    makeChar('wren', { voiceState: 'reused', voiceId: 'bob', matchedFrom: toBob, ...extra });
+  const mark = { from: { bookId: 'book-two', characterId: 'bob' } };
+
+  it.each<[string, Partial<Character>]>([
+    ['row 14: linked by hand', { matchedFrom: { ...toBob, byHand: true }, linkedVoice: mark }],
+    ['row 14: an old full link with no flag and no mark', {}],
+  ])('%s: the row is unchanged over three visits', (_name, extra) => {
+    const start = baseState([linkedWren(extra)]);
+
+    expect(visit(visit(visit(start))).characters).toEqual(start.characters);
+  });
+
+  it('moves a link that has a mark and no flag, which an analysis made', () => {
+    const next = visit(baseState([linkedWren({ linkedVoice: mark })]));
+
+    expect(next.characters[0].matchedFrom?.characterId).toBe('wren_old');
+  });
+
+  it('a hand link made in this session over an analysis link stays', () => {
+    const analysed = baseState([linkedWren({ linkedVoice: mark })]);
+    const byHand = castSlice.reducer(
+      analysed,
+      castActions.applyManualMatch({ characterId: 'wren', matchedFrom: toBob, voiceId: 'bob' }),
+    );
+
+    expect(visit(byHand).characters).toEqual(byHand.characters);
+  });
+
+  it('a character added from the roster keeps the flag of the answer, and her link', () => {
+    const added = castSlice.reducer(
+      baseState([]),
+      castActions.addCharacter(
+        linkedWren({ matchedFrom: { ...toBob, byHand: true }, linkedVoice: mark }),
+      ),
+    );
+
+    expect(added.characters[0].matchedFrom?.byHand).toBe(true);
+    expect(visit(added).characters).toEqual(added.characters);
+  });
+});

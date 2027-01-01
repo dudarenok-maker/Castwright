@@ -2264,7 +2264,7 @@ describe('byHand is the server’s', () => {
   });
 
   it('a save that changes the link does not carry it over', async () => {
-    books(bobDesigned(), linkedWren({}, { byHand: true }), [designed('ann', 'bob-uuid')]);
+    books(bobDesigned(), linkedWren(markOfBob({})), [designed('ann', 'bob-uuid')]);
 
     await saveWren({ matchedFrom: from(BOB, 'ann', { byHand: true }) });
 

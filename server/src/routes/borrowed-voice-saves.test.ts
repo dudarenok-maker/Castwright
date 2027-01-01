@@ -180,6 +180,12 @@ const link = (series: string, title: string) => ({
   matchedFrom: { bookId: idOf(series, title), characterId: 'eliza', bookTitle: title },
 });
 
+/** `link` with the mark of a link an analysis made, which may still move. */
+const analysisLink = (series: string, title: string) => ({
+  ...link(series, title),
+  linkedVoice: { from: { bookId: idOf(series, title), characterId: 'eliza' } },
+});
+
 /** What the earlier book's Eliza holds. */
 const SOURCES: Record<string, Row> = {
   'a design': {
@@ -337,7 +343,7 @@ describe('a changed link takes the voice of the new link (#6259)', () => {
   const books = (S: string) => {
     writeBook(S, 'Source', [eliza({ voiceId: 'eliza', ...SOURCES['a design'] })]);
     writeBook(S, 'Other', [eliza({ voiceId: 'eliza', ...OTHER })]);
-    writeBook(S, 'Later', [eliza(link(S, 'Source'))]);
+    writeBook(S, 'Later', [eliza(analysisLink(S, 'Source'))]);
   };
 
   it("on confirm's match", async () => {
@@ -676,7 +682,7 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
   const books = (S: string, source: Row, own: Row) => {
     writeBook(S, 'Source', [eliza({ voiceId: 'eliza', ...source })]);
     writeBook(S, 'Other', [eliza({ voiceId: 'eliza', ...OTHER })]);
-    writeBook(S, 'Later', [eliza({ ...link(S, 'Source'), ...own })]);
+    writeBook(S, 'Later', [eliza({ ...analysisLink(S, 'Source'), ...own })]);
   };
   const saved = (S: string) => onDisk(S, 'Later')[0];
   const rename = (S: string, rows: Row[], n: number) =>
