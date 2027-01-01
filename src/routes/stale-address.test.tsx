@@ -11,6 +11,8 @@ import { Provider } from 'react-redux';
 const gap = vi.hoisted(() => ({
   fire: null as null | (() => void),
   held: null as null | Promise<void>,
+  /* Which addresses `held` holds back. */
+  holds: (address: string) => address.includes('profile='),
   suspended: 0,
   /* One-shot, run half-way through a slow render of an open profile. */
   midRender: null as null | (() => void),
@@ -74,11 +76,9 @@ vi.mock('./prefetch', () => ({
   importUploadView: () => Promise.resolve({}),
 }));
 vi.mock('../modals/profile-drawer', () => ({ ProfileDrawer: () => null }));
-vi.mock('../views/manuscript', () => ({ ManuscriptView: () => <div /> }));
-vi.mock('../views/listen', () => ({ ListenView: () => <div /> }));
 
 async function standIn(testId: string) {
-  const { useSearchParams } = await import('react-router');
+  const { useLocation } = await import('react-router');
   const { useLayoutEffect, useRef } = await import('react');
   /* Slow enough, as 12 parts, for React to yield between them. */
   function Part({ i }: { i: number }) {
@@ -92,9 +92,8 @@ async function standIn(testId: string) {
     return null;
   }
   return function StandIn() {
-    const [params] = useSearchParams();
-    const search = params.toString();
-    if (gap.held && search.includes('profile=')) {
+    const { pathname, search } = useLocation();
+    if (gap.held && gap.holds(pathname + search)) {
       gap.suspended += 1;
       throw gap.held;
     }
@@ -118,6 +117,13 @@ vi.mock('../views/cast', async () => ({ CastView: await standIn('cast-view') }))
 vi.mock('../views/confirm-cast', async () => ({
   ConfirmCastView: await standIn('confirm-view'),
 }));
+vi.mock('../views/manuscript', async () => ({ ManuscriptView: await standIn('manuscript-view') }));
+vi.mock('../views/listen', async () => ({ ListenView: await standIn('listen-view') }));
+vi.mock('../views/voices', async () => ({ LibraryView: await standIn('voices-view') }));
+vi.mock('../views/help', async () => ({ HelpView: await standIn('help-view') }));
+vi.mock('../views/book-library', async () => ({
+  BookLibraryView: await standIn('library-view'),
+}));
 
 import { store } from '../store';
 import { uiActions } from '../store/ui-slice';
@@ -131,6 +137,15 @@ const stage = () =>
     openProfileId?: string | null;
   };
 const actEnv = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean };
+/* A plain link: like a typed address it has no key of its own, which
+   `router.navigate()` would give it. */
+function follow(hash: string) {
+  const link = document.createElement('a');
+  link.href = hash;
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
 const settle = () => new Promise((r) => setTimeout(r, 300));
 
 /* The router reads the address when './index' is first imported. */
@@ -185,6 +200,9 @@ async function reloadHeld() {
   const release = holdView();
   const { router } = await import('./index');
   const { RouterProvider } = await import('react-router/dom');
+  /* A real reload makes a new router. This one keeps its location, which the
+     hook has already handled, so give it a new one for the same address. */
+  await router.navigate(window.location.hash.slice(1), { replace: true });
   render(
     <Provider store={store}>
       <RouterProvider router={router} />
@@ -195,7 +213,9 @@ async function reloadHeld() {
 }
 
 describe('the address and the stage (#7025)', () => {
+  const holdsProfiles = gap.holds;
   beforeEach(() => {
+    gap.holds = holdsProfiles;
     gap.fire = null;
     gap.held = null;
     gap.suspended = 0;
@@ -417,5 +437,56 @@ describe('the address and the stage (#7025)', () => {
     await settle();
     expect(gap.fire).toBeNull();
     expect(stage()).toMatchObject({ kind: 'ready', view: 'manuscript' });
+  }, 60_000);
+
+  /* #7074: the page left is still on screen when its address returns. */
+  it.each([
+    {
+      what: 'Help, the library, Help again',
+      hash: '#/help',
+      away: [() => store.dispatch(uiActions.goHome())],
+      back: () => follow('#/help'),
+      at: { kind: 'help' },
+    },
+    {
+      what: 'a typed Cast address, a slow link, the Listen tab, Back',
+      hash: '#/books/b1/cast',
+      away: [
+        () => follow('#/books/b1/manuscript'),
+        () => store.dispatch(uiActions.changeView('listen')),
+      ],
+      back: () => window.history.back(),
+      at: { kind: 'ready', view: 'cast' },
+    },
+    {
+      what: 'a profile link, a close, the same link',
+      hash: '#/books/b1/cast?profile=eliza',
+      away: [() => store.dispatch(uiActions.setOpenProfileId(null))],
+      back: () => follow('#/books/b1/cast?profile=eliza'),
+      at: { kind: 'ready', view: 'cast', openProfileId: 'eliza' },
+    },
+  ])('follows an address that returns before its page was left: $what', async ({ hash, away, back, at }) => {
+    await go('/voices');
+    await mount('voices-view');
+    await expectAt('#/voices', { kind: 'voices' });
+    await act(async () => {
+      window.location.hash = hash;
+    });
+    await expectAt(hash, at);
+    const release = holdView();
+    gap.holds = (address) => `#${address}` !== hash;
+    actEnv.IS_REACT_ACT_ENVIRONMENT = false;
+    for (const step of away) {
+      step();
+      await settle();
+    }
+    expect(gap.suspended).toBeGreaterThan(0);
+    expect(stage()).not.toMatchObject(at);
+    back();
+    await settle();
+    await release();
+    await settle();
+    expect(window.location.hash).toBe(hash);
+    expect(stage()).toMatchObject(at);
   }, 60_000);
 });
