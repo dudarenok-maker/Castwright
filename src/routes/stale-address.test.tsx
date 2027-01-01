@@ -3,7 +3,7 @@
    and routes (address -> stage), with the two cast views stood in. */
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
 import { Provider } from 'react-redux';
 
 /* One-shot action, run in the gap between the next commit of an open profile
@@ -12,6 +12,8 @@ const gap = vi.hoisted(() => ({
   fire: null as null | (() => void),
   held: null as null | Promise<void>,
   suspended: 0,
+  /* One-shot, run half-way through a slow render of an open profile. */
+  midRender: null as null | (() => void),
 }));
 
 vi.mock('../lib/api', async (importOriginal) => {
@@ -77,7 +79,18 @@ vi.mock('../views/listen', () => ({ ListenView: () => <div /> }));
 
 async function standIn(testId: string) {
   const { useSearchParams } = await import('react-router');
-  const { useLayoutEffect } = await import('react');
+  const { useLayoutEffect, useRef } = await import('react');
+  /* Slow enough, as 12 parts, for React to yield between them. */
+  function Part({ i }: { i: number }) {
+    const end = performance.now() + 8;
+    while (performance.now() < end);
+    if (i === 6 && gap.midRender) {
+      const fire = gap.midRender;
+      gap.midRender = null;
+      setTimeout(fire, 0);
+    }
+    return null;
+  }
   return function StandIn() {
     const [params] = useSearchParams();
     const search = params.toString();
@@ -92,7 +105,13 @@ async function standIn(testId: string) {
         queueMicrotask(fire);
       }
     }, [search]);
-    return <div data-testid={testId} />;
+    const slow = useRef(false);
+    slow.current ||= gap.midRender !== null && search.includes('profile=');
+    return (
+      <div data-testid={testId}>
+        {slow.current && Array.from({ length: 12 }, (_, i) => <Part key={i} i={i} />)}
+      </div>
+    );
   };
 }
 vi.mock('../views/cast', async () => ({ CastView: await standIn('cast-view') }));
@@ -102,6 +121,7 @@ vi.mock('../views/confirm-cast', async () => ({
 
 import { store } from '../store';
 import { uiActions } from '../store/ui-slice';
+import { voicesActions } from '../store/voices-slice';
 
 const stage = () =>
   store.getState().ui.stage as {
@@ -143,11 +163,43 @@ async function expectAt(hash: string, part: Partial<ReturnType<typeof stage>>) {
   });
 }
 
+/* Holds back any render of an address with `?profile=`, as a view whose code
+   is still loading does. The release lets React retry on its own scheduler. */
+function holdView() {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  gap.held = held;
+  return () => {
+    actEnv.IS_REACT_ACT_ENVIRONMENT = false;
+    gap.held = null;
+    release();
+    return held;
+  };
+}
+
+/* A reload: a fresh tree whose very first render of the view is held back. */
+async function reloadHeld() {
+  cleanup();
+  const release = holdView();
+  const { router } = await import('./index');
+  const { RouterProvider } = await import('react-router/dom');
+  render(
+    <Provider store={store}>
+      <RouterProvider router={router} />
+    </Provider>,
+  );
+  await waitFor(() => expect(gap.suspended).toBeGreaterThan(0));
+  return release;
+}
+
 describe('the address and the stage (#7025)', () => {
   beforeEach(() => {
     gap.fire = null;
     gap.held = null;
     gap.suspended = 0;
+    gap.midRender = null;
   });
   afterEach(() => {
     actEnv.IS_REACT_ACT_ENVIRONMENT = true;
@@ -228,6 +280,40 @@ describe('the address and the stage (#7025)', () => {
       expect(window.location.hash).toBe(`#${path}?profile=eliza`);
     });
 
+    it('keeps a profile closed whose close also rendered the page again', async () => {
+      await start('?profile=eliza');
+      await expectAt(`#${path}?profile=eliza`, { openProfileId: 'eliza' });
+      actEnv.IS_REACT_ACT_ENVIRONMENT = false;
+      close();
+      /* The confirm route reads the voices, so this renders it again with the old address. */
+      store.dispatch(voicesActions.hydrate({ voices: [] }, 0));
+      await settle();
+      expect(stage().openProfileId).toBeNull();
+      expect(window.location.hash).toBe(`#${path}`);
+    });
+
+    it('opens again when the same link is followed after a close', async () => {
+      await start('?profile=eliza');
+      await act(async () => {
+        close();
+      });
+      await expectAt(`#${path}`, { openProfileId: null });
+      await go(`${path}?profile=eliza`);
+      await expectAt(`#${path}?profile=eliza`, { openProfileId: 'eliza' });
+    });
+
+    it('opens again when the same link is followed before the close has rendered', async () => {
+      await start('?profile=eliza');
+      const { router } = await import('./index');
+      actEnv.IS_REACT_ACT_ENVIRONMENT = false;
+      close();
+      await Promise.resolve();
+      await router.navigate(`${path}?profile=eliza`);
+      await settle();
+      expect(stage().openProfileId).toBe('eliza');
+      expect(window.location.hash).toBe(`#${path}?profile=eliza`);
+    });
+
     it('follows Back, Forward and a typed address', async () => {
       await start();
       await go(`${path}?profile=eliza`);
@@ -268,4 +354,68 @@ describe('the address and the stage (#7025)', () => {
     expect(stage().currentChapterId).toBe(3);
     expect(window.location.hash).toBe('#/books/b1/cast?chapter=3');
   });
+
+  it.each([
+    { what: 'its profile was closed', act: () => uiActions.setOpenProfileId(null), hash: '#/books/b2/cast' },
+    {
+      what: 'another view was picked',
+      act: () => uiActions.changeView('listen'),
+      hash: '#/books/b2/listen?profile=eliza',
+    },
+  ])('leaves the stage alone when the page code arrives after $what', async ({ act: pick, hash }) => {
+    await go('/books/b1/cast');
+    await mount('cast-view');
+    const release = holdView();
+    await go('/books/b2/cast?profile=eliza'); // not the loaded book: its view loads after the first commit
+    await waitFor(() => expect(gap.suspended).toBeGreaterThan(0));
+    await waitFor(() => expect(stage().openProfileId).toBe('eliza'));
+    await release();
+    store.dispatch(pick());
+    await settle();
+    expect(window.location.hash).toBe(hash);
+    expect(stage()).toMatchObject(
+      hash.includes('listen') ? { view: 'listen' } : { view: 'cast', openProfileId: null },
+    );
+  }, 60_000);
+
+  it('keeps a profile closed that was closed while a reload was still loading the view', async () => {
+    await go('/books/b1/cast?profile=eliza');
+    await mount('cast-view');
+    await expectAt('#/books/b1/cast?profile=eliza', { openProfileId: 'eliza' });
+    const release = await reloadHeld();
+    await release();
+    store.dispatch(uiActions.setOpenProfileId(null));
+    await settle();
+    expect(stage().openProfileId).toBeNull();
+    expect(window.location.hash).toBe('#/books/b1/cast');
+  }, 60_000);
+
+  it('follows an address that arrives while the one before it is still rendering', async () => {
+    await go('/books/b1/cast');
+    await mount('cast-view');
+    await expectAt('#/books/b1/cast', { kind: 'ready', view: 'cast', openProfileId: null });
+    const { router } = await import('./index');
+    actEnv.IS_REACT_ACT_ENVIRONMENT = false;
+    gap.midRender = () => void router.navigate('/books/b1/listen');
+    await router.navigate('/books/b1/cast?profile=eliza');
+    await settle();
+    await settle();
+    expect(gap.midRender).toBeNull();
+    expect(stage()).toMatchObject({ view: 'listen', openProfileId: null });
+    expect(window.location.hash).toBe('#/books/b1/listen');
+  }, 60_000);
+
+  it('keeps a click on a page that a link has just shown', async () => {
+    await go('/books/b1/cast');
+    await mount('cast-view');
+    await go('/voices');
+    await expectAt('#/voices', { kind: 'voices' });
+    actEnv.IS_REACT_ACT_ENVIRONMENT = false;
+    gap.fire = () => store.dispatch(uiActions.changeView('manuscript'));
+    const { router } = await import('./index');
+    await router.navigate('/books/b1/cast?profile=eliza');
+    await settle();
+    expect(gap.fire).toBeNull();
+    expect(stage()).toMatchObject({ kind: 'ready', view: 'manuscript' });
+  }, 60_000);
 });

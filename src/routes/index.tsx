@@ -3,14 +3,18 @@
    something different from the current redux state. The Layout component
    owns the reverse direction (Redux→URL sync). */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, type ReactNode } from 'react';
 import {
   createHashRouter,
+  createPath,
   Navigate,
+  UNSAFE_DataRouterContext,
+  useLocation,
   useOutletContext,
   useNavigate,
   useParams,
   useSearchParams,
+  type Location,
 } from 'react-router';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, useAppSelectorShallow, store } from '../store';
@@ -127,24 +131,34 @@ const VALID_VIEWS: View[] = [
   'restructure',
 ];
 
-/* Per-route URL → Redux sync. Reads the live redux stage via
-   store.getState() (not useAppSelector) so we don't add the stage as an
-   effect dependency — that would re-fire the effect whenever ui.stage
-   changes, including after our own dispatch. */
-function useHydrateStage(derived: Stage, deps: ReadonlyArray<unknown>) {
+/* Per address, the store's stage when it was first rendered; null once that
+   address has been handled. */
+const stageAtArrival = new WeakMap<Location, Stage | null>();
+
+/* Per-route URL → Redux sync (#7025). An address is written at most once, and
+   not at all when the stage has changed since it arrived (the store is then the
+   newer one, and Layout moves the address) or when the router has already gone
+   on to another address. React can run this late (a slow render, a view whose
+   code is still loading) or again (Suspense re-runs layout effects when it
+   shows its content again). A layout effect, so no click lands between the
+   commit and the write. */
+function useHydrateStage(derived: Stage) {
   const dispatch = useAppDispatch();
-  /* A layout effect (#7025): a click landing between the commit and a later
-     effect would be undone by this write of the older address. */
+  const location = useLocation();
+  /* Null under a plain MemoryRouter (tests). */
+  const appRouter = useContext(UNSAFE_DataRouterContext)?.router;
+  if (!stageAtArrival.has(location)) stageAtArrival.set(location, store.getState().ui.stage);
   useLayoutEffect(() => {
-    if (!stageEqual(store.getState().ui.stage, derived)) {
-      dispatch(uiActions.hydrateFromUrl(derived));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+    const { stage } = store.getState().ui;
+    if (stage !== stageAtArrival.get(location)) return;
+    if (appRouter && createPath(appRouter.state.location) !== createPath(location)) return;
+    stageAtArrival.set(location, null);
+    if (!stageEqual(stage, derived)) dispatch(uiActions.hydrateFromUrl(derived));
+  });
 }
 
 export function BooksRoute() {
-  useHydrateStage({ kind: 'books' }, []);
+  useHydrateStage({ kind: 'books' });
   const dispatch = useAppDispatch();
   const library = useAppSelector((s) => s.library);
   const bookId = useAppSelector((s) => (s.ui.stage as { bookId?: string }).bookId ?? null);
@@ -470,13 +484,13 @@ export function BooksRoute() {
 }
 
 function UploadRoute() {
-  useHydrateStage({ kind: 'upload' }, []);
+  useHydrateStage({ kind: 'upload' });
   const importCandidate = useAppSelector((s) => s.manuscript.importCandidate);
   return importCandidate ? <ConfirmMetadataView /> : <UploadView />;
 }
 
 function VoicesRoute() {
-  useHydrateStage({ kind: 'voices' }, []);
+  useHydrateStage({ kind: 'voices' });
   const voices = useAppSelector((s) => s.voices.voices);
   const navigate = useNavigate();
   /* Clicking a voice card from the global Voices view navigates to the
@@ -496,7 +510,7 @@ function VoicesRoute() {
 }
 
 function AccountRoute() {
-  useHydrateStage({ kind: 'account' }, []);
+  useHydrateStage({ kind: 'account' });
   return <AccountView />;
 }
 
@@ -504,7 +518,7 @@ function AccountRoute() {
    plan 86). The view is shown to everyone; the git-worktree list inside it
    stays gated behind import.meta.env.DEV. */
 function AdminRoute() {
-  useHydrateStage({ kind: 'admin' }, []);
+  useHydrateStage({ kind: 'admin' });
   return <AdminView />;
 }
 
@@ -513,7 +527,7 @@ function ModelManagerRoute() {
   const [searchParams] = useSearchParams();
   const endpointId = searchParams.get('endpoint') ?? undefined;
   const endpointField = searchParams.get('field') ?? undefined;
-  useHydrateStage({ kind: 'model-manager', endpointId, endpointField }, [endpointId, endpointField]);
+  useHydrateStage({ kind: 'model-manager', endpointId, endpointField });
   return <ModelManagerView />;
 }
 
@@ -523,7 +537,7 @@ const SETUP_POLL_MS = 3_000;
 /* fs-21 — first-run setup wizard. Fetches readiness on mount; Wave 2 adds
    re-fetch, guided/checklist mode, and onFinish navigation. */
 export function SetupRoute() {
-  useHydrateStage({ kind: 'setup' }, []);
+  useHydrateStage({ kind: 'setup' });
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const [readiness, setReadiness] = useState<Awaited<ReturnType<typeof api.getSetupReadiness>> | null>(null);
@@ -609,7 +623,7 @@ export function SetupRoute() {
 
 /* Wave 3 — /about brand page, reached from the Admin view. */
 function AboutRoute() {
-  useHydrateStage({ kind: 'about' }, []);
+  useHydrateStage({ kind: 'about' });
   return <AboutView />;
 }
 
@@ -629,19 +643,19 @@ export function AdvancedRoute() {
     (reasoningEngine === 'gemini' || reasoningEngine === 'ollama') && reasoningModel
       ? { engine: reasoningEngine, model: reasoningModel }
       : undefined;
-  useHydrateStage({ kind: 'advanced', focusKey, reasoningFocus }, [focusKey, reasoningEngine, reasoningModel]);
+  useHydrateStage({ kind: 'advanced', focusKey, reasoningFocus });
   return <AdvancedView />;
 }
 
 /* fe-37 — in-app release-notes history, reached from /about + Account. */
 function ReleaseNotesRoute() {
-  useHydrateStage({ kind: 'release-notes' }, []);
+  useHydrateStage({ kind: 'release-notes' });
   return <ReleaseNotesView />;
 }
 
 /* fs-16 — #/stats listening-stats dashboard */
 function StatsRoute() {
-  useHydrateStage({ kind: 'stats' }, []);
+  useHydrateStage({ kind: 'stats' });
   return <StatsView />;
 }
 
@@ -650,12 +664,12 @@ function StatsRoute() {
 function HelpRoute() {
   const [searchParams] = useSearchParams();
   const focusCode = searchParams.get('code') ?? undefined;
-  useHydrateStage({ kind: 'help', focusCode }, [focusCode]);
+  useHydrateStage({ kind: 'help', focusCode });
   return <HelpView />;
 }
 
 export function ChangelogRoute() {
-  useHydrateStage({ kind: 'changelog' }, []);
+  useHydrateStage({ kind: 'changelog' });
   const dispatch = useAppDispatch();
   const events = useAppSelector((s) => s.changeLog.workspaceEvents);
   const nextCursor = useAppSelector((s) => s.changeLog.workspaceNextCursor);
@@ -713,7 +727,7 @@ export function ChangelogRoute() {
 
 export function AnalysingRoute() {
   const { bookId = '' } = useParams<{ bookId: string }>();
-  useHydrateStage({ kind: 'analysing', bookId, manuscriptId: null }, [bookId]);
+  useHydrateStage({ kind: 'analysing', bookId, manuscriptId: null });
 
   const dispatch = useAppDispatch();
   const reduxStore = useStore<RootState>();
@@ -855,7 +869,7 @@ export function ConfirmRoute() {
   const { bookId = '' } = useParams<{ bookId: string }>();
   const [searchParams] = useSearchParams();
   const openProfileId = searchParams.get('profile');
-  useHydrateStage({ kind: 'confirm', bookId, openProfileId }, [bookId, openProfileId]);
+  useHydrateStage({ kind: 'confirm', bookId, openProfileId });
 
   const dispatch = useAppDispatch();
   const routeStore = useStore<RootState>();
@@ -1071,10 +1085,7 @@ export function ReadyRoute() {
   const currentChapterId = parseChapterParam(searchParams.get('chapter'));
   const openProfileId = searchParams.get('profile');
 
-  useHydrateStage(
-    { kind: 'ready', bookId, view, currentChapterId, openProfileId },
-    [bookId, view, currentChapterId, openProfileId],
-  );
+  useHydrateStage({ kind: 'ready', bookId, view, currentChapterId, openProfileId });
 
   return <ReadyViewSwitch view={view} bookId={bookId} currentChapterId={currentChapterId} />;
 }
