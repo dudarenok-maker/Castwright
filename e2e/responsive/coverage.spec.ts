@@ -51,6 +51,23 @@ test.describe('responsive coverage (all views × all viewports)', () => {
     await expectNoHorizontalScroll(page);
   });
 
+  test('damaged book: its restore button and snapshot list fit the screen (#7012)', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    const button = page.getByRole('button', { name: 'Restore a snapshot' });
+    await expect(button).toBeVisible({ timeout: 10_000 });
+    const touch = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+    const height = async (of: typeof button) => (await of.boundingBox())!.height;
+    if (touch) expect(await height(button)).toBeGreaterThanOrEqual(44);
+    await expectNoHorizontalScroll(page);
+    await button.click();
+    const row = page.getByRole('dialog').getByRole('listitem').first().getByRole('button');
+    await expect(row).toBeInViewport();
+    if (touch) expect(await height(row)).toBeGreaterThanOrEqual(44);
+    await expectNoHorizontalScroll(page);
+  });
+
   test('upload view', async ({ page }) => {
     await page.goto('/#/new');
     /* 10 s budget rather than 5 s — the upload view's mount runs through

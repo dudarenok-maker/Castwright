@@ -38,6 +38,7 @@ import { LibraryLanguageAffordance } from './library-language-affordance';
 import { computeCoverStyle } from '../../lib/cover-framing';
 import { safeImageSrc } from '../../lib/safe-url';
 import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types';
+import { DamagedBookActions } from './damaged-book-actions';
 import { STATUS_UI, cannotOpenNote, deleteAlsoLoses, libraryRowKey } from './library-status-ui';
 import { EmptyLibrary, LibrarySkeleton, NoFilterMatch } from './library-empty-states';
 import { SeriesMemoryChip } from '../series-memory/series-memory-chip';
@@ -361,7 +362,9 @@ function BookRow({
           </span>
           {/* Task 9 — the language badge (set) or "unset" affordance (missing).
               The affordance opens the edit modal in guard mode. */}
-          {lockedNote ? (
+          {book.status === 'unreadable' ? (
+            <DamagedBookActions book={book} />
+          ) : lockedNote ? (
             <p className="text-xs text-red-700 leading-relaxed max-w-md">{lockedNote}</p>
           ) : (
             <LibraryLanguageAffordance

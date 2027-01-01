@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { LibraryBook, LibraryBookStatus } from '../../lib/types';
-import { STATUS_UI, cannotOpenNote, deleteAlsoLoses, libraryRowKey } from './library-status-ui';
+import { DAMAGED_BOOK_NOTE, STATUS_UI, cannotOpenNote, deleteAlsoLoses, libraryRowKey } from './library-status-ui';
 
 const ALL_STATUSES: LibraryBookStatus[] = [
   'not_analysed',
@@ -48,17 +48,17 @@ describe('a row whose id came from its folder', () => {
   const row = (over: Partial<LibraryBook>) =>
     ({ bookId: 'b1', author: 'A', series: 'S', title: 'T', idFromFolder: true, status: 'unreadable', ...over }) as LibraryBook;
 
-  it('a book that cannot be read is not called damaged, and the note does not say to delete it', () => {
+  it('no note calls the book damaged or says to delete it', () => {
     for (const status of ALL_STATUSES.filter((s) => s !== 'not_analysed')) {
       expect(cannotOpenNote(row({ status }))).not.toMatch(/damaged|delete/i);
     }
   });
 
-  it('only a book that could not be read is told to reload', () => {
+  it('only a book that could not be read gets the damaged-book note', () => {
     for (const status of ALL_STATUSES) {
       const note = cannotOpenNote(row({ status }));
-      if (status === 'unreadable') expect(note).toMatch(/right now.*Reload/);
-      else expect(note).not.toMatch(/right now|reload/i);
+      if (status === 'unreadable') expect(note).toBe(DAMAGED_BOOK_NOTE);
+      else expect(note).not.toBe(DAMAGED_BOOK_NOTE);
     }
   });
 
