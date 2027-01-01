@@ -16,6 +16,8 @@ const spy = vi.hoisted(() => ({
   holdRead: false,
   /* Reads of state.json so far. */
   stateReads: 0,
+  /* The journal cannot be deleted: a change stops after the sentences. */
+  holdJournal: false,
 }));
 
 const busy = (): Error => Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
@@ -29,6 +31,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       if (String(args[0]).endsWith('state.json')) spy.stateReads++;
       return real.readFile(...args);
     }) as typeof real.readFile,
+    unlink: (async (...args: Parameters<typeof real.unlink>) => {
+      if (spy.holdJournal && String(args[0]).endsWith('restructure-edits-journal.json')) throw busy();
+      return real.unlink(...args);
+    }) as typeof real.unlink,
   };
 });
 vi.mock('../workspace/state-io.js', async (importOriginal) => {
@@ -131,7 +137,7 @@ const save = (baseRevision?: unknown) =>
     .send({ slice: 'manuscript', patch: { sentences: EDITED }, baseRevision });
 
 async function seedBook(): Promise<void> {
-  Object.assign(spy, { holdWrite: false, holdRead: false, stateReads: 0 });
+  Object.assign(spy, { holdWrite: false, holdRead: false, stateReads: 0, holdJournal: false });
   rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(join(bookDir, 'manuscript.md'), BODY);
@@ -198,17 +204,89 @@ describe('a sentence save after a stopped chapter change (#7044)', () => {
     },
   );
 
-  it('refuses a save without baseRevision too, after the replay rewrote the sentences', async () => {
+  it.each(['reorder', 'merge', 'split'] as const)(
+    '%s: refuses a save without baseRevision too, after the replay rewrote the sentences',
+    async (op) => {
+      const whole = await wholeAfter(op);
+      await pageBase();
+      await stopped(op);
+
+      const res = await save();
+
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('stale_revision');
+      expect(book()).toEqual(whole);
+    },
+  );
+
+  /* The replay then finds the sentences rewritten and writes nothing, yet the page's numbers are old. */
+  it.each(['reorder', 'merge', 'split'] as const)(
+    '%s: refuses that save when the change had already written the sentences',
+    async (op) => {
+      const whole = await wholeAfter(op);
+      await pageBase();
+      spy.holdJournal = true;
+      await run(op);
+      spy.holdJournal = false;
+      expect(existsSync(journalPath())).toBe(true);
+      expect(book()).toEqual(whole);
+
+      const res = await save();
+
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe('stale_revision');
+      expect(book()).toEqual(whole);
+      expect(existsSync(journalPath())).toBe(false);
+    },
+  );
+
+  it.each([
+    ['an empty baseRevision', {}],
+    ['only mergedAwayKeys', { mergedAwayKeys: 'x' }],
+  ])('refuses a save with %s as one without', async (_name, base) => {
     const whole = await wholeAfter('reorder');
     await pageBase();
     await stopped('reorder');
 
-    const res = await save();
+    const res = await save(base);
 
     expect(res.status).toBe(409);
     expect(res.body.code).toBe('stale_revision');
     expect(book()).toEqual(whole);
   });
+
+  /* A rename, an exclude and a title refresh leave every chapter number as it was. */
+  type Chapter = { id: number; title: string; excluded?: boolean };
+  const chapters = (): Chapter[] =>
+    (JSON.parse(readFileSync(inBook('state.json'), 'utf8')) as { chapters: Chapter[] }).chapters;
+
+  it.each([
+    ['rename', '2/rename', { title: 'Renamed' }, (c: Chapter) => c.title, 'Renamed'],
+    ['exclude', 'exclude', { chapterIds: [2], excluded: true }, (c: Chapter) => c.excluded, true],
+    ['refresh-titles', 'refresh-titles', {}, (c: Chapter) => c.title, 'Chapter Two'],
+  ] as const)(
+    '%s: finishes the change and takes the save, since no sentence moved',
+    async (name, path, body, read, value) => {
+      if (name === 'refresh-titles') {
+        const state = initialState() as { chapters: Chapter[] };
+        state.chapters[1]!.title = 'Chapter 2';
+        writeFileSync(inBook('state.json'), JSON.stringify(state));
+      }
+      await pageBase();
+      spy.holdWrite = true;
+      const stop = await request(app).post(`/api/books/${bookId}/chapters/${path}`).send(body);
+      spy.holdWrite = false;
+      expect(stop.status).toBeGreaterThanOrEqual(400);
+      expect(existsSync(journalPath())).toBe(true);
+
+      const res = await save();
+
+      expect(res.status).toBe(200);
+      expect(book().sentences).toEqual(EDITED.map((s) => [s.chapterId, s.id, s.characterId, s.text]));
+      expect(read(chapters()[1]!)).toBe(value);
+      expect(existsSync(journalPath())).toBe(false);
+    },
+  );
 
   it('refuses the save of a page left open over a restart', async () => {
     const whole = await wholeAfter('reorder');

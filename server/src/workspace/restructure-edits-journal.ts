@@ -216,7 +216,7 @@ type Outcome = 'none' | 'replayed' | 'discarded' | 'kept';
 export async function replayRestructureEditsJournal(
   bookDir: string,
   bookId: string,
-  opts: { discardMissing?: boolean } = {},
+  opts: { discardMissing?: boolean; onRenumbered?: () => void } = {},
 ): Promise<Outcome> {
   if (!existsSync(restructureEditsJournalPath(bookDir))) return 'none';
 
@@ -272,6 +272,16 @@ export async function replayRestructureEditsJournal(
           (c, i) => c.id === journal.chapters[i]!.id && c.uuid === journal.chapters[i]!.uuid,
         );
       if (!matches) return discard('state.json did not land or chapters changed');
+      /* #7044 -- the change has landed; say whether it moves a sentence to another number. Asked of
+         the remap, not of the file: a change stopped after the sentences has nothing left to write,
+         and a page that read before it is out of date all the same. */
+      if (
+        journal.remap.some(
+          (r) => r.oldChapterId !== r.newChapterId || r.oldSentenceId !== r.newSentenceId,
+        )
+      ) {
+        opts.onRenumbered?.();
+      }
       /* #6929 -- the stopped change may not have copied it; do so before the sentences move. */
       const copy = { ...state, language: state.language ?? null };
       const copied = await saveMatchingStateCopy(stateJsonPath(bookDir), copy);
@@ -372,7 +382,7 @@ export async function keptJournalError(bookDir: string): Promise<PendingRestruct
     registered and none can have been written since, so that is refused too. */
 export async function consumeRestructureEditsJournal(
   book: { bookId: string; bookDir: string; state: BookStateJson },
-  opts: { discardMissing?: boolean } = {},
+  opts: { discardMissing?: boolean; onRenumbered?: () => void } = {},
 ): Promise<Outcome> {
   if (!existsSync(restructureEditsJournalPath(book.bookDir))) return 'none';
   const { manuscriptId } = book.state;
@@ -393,7 +403,8 @@ export async function consumeRestructureEditsJournal(
     sentences: its replay needs them byte for byte. Without a journal this is one
     existence check. A job registered for the book may be using the files, so it
     refuses instead; `ownJobs` is how many of the registrations are the caller's.
-    Resolves to whether the sentences were rewritten. The caller holds book-op. */
+    Resolves to whether the finished change renumbered sentences (a rename, an
+    exclude toggle and a title refresh do not). The caller holds book-op. */
 export async function finishPendingRestructure(
   book: { bookId: string; bookDir: string; state: BookStateJson },
   opts: { ownJobs?: number } = {},
@@ -402,7 +413,9 @@ export async function finishPendingRestructure(
   if (bookJobKinds(book.bookId).length > (opts.ownJobs ?? 0)) {
     throw new PendingRestructureJournalError();
   }
-  return (await consumeRestructureEditsJournal(book)) === 'replayed';
+  let renumbered = false;
+  await consumeRestructureEditsJournal(book, { onRenumbered: () => (renumbered = true) });
+  return renumbered;
 }
 
 export interface ReplayAllResult {

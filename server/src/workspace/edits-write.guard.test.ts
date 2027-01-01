@@ -7,14 +7,17 @@
    A new writer either calls `finishPendingRestructure` first or says why not.
 
    WHAT IT CHECKS: parses every non-test `.ts` file and counts the calls that
-   write, move, copy over or remove a file whose DESTINATION is the sentences
-   file: `manuscriptEditsJsonPath(…)`, the literal name, `PORTABLE_EDITS_FILE`, or
-   a variable built from one of those in the same file. Keyed on file and count,
+   write, append to, truncate, move, copy over or remove a file whose DESTINATION
+   is the sentences file: `manuscriptEditsJsonPath(…)`, the literal name,
+   `PORTABLE_EDITS_FILE`, or a variable declared from one of those in the same
+   file (also by `join`, `path.join`, `+` or a template). Keyed on file and count,
    in both directions.
 
    BLIND SPOTS: a path handed to a helper or taken from a list is invisible (the
    bundle import's rename loop, which replaces the book), as are a variable
-   assigned after its declaration and writers behind another function name. */
+   assigned after its declaration, a path made by another call (`resolve`,
+   `concat`) or from a constant that holds only part of the name, and writers
+   behind another function name (a file handle's `truncate`, say). */
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -42,6 +45,10 @@ const WRITERS: Record<string, number> = {
   copyFileSync: 1,
   cp: 1,
   createWriteStream: 0,
+  appendFile: 0,
+  appendFileSync: 0,
+  truncate: 0,
+  truncateSync: 0,
 };
 
 const NAMES_THE_FILE = /manuscriptEditsJsonPath\(|manuscript-edits\.json|\bPORTABLE_EDITS_FILE\b/;
@@ -95,7 +102,10 @@ function scanEditsWrites(content: string): number[] {
     ts.isStringLiteralLike(e) ||
     ts.isIdentifier(e) ||
     ts.isArrayLiteralExpression(e) ||
-    (ts.isCallExpression(e) && /^(join|manuscriptEditsJsonPath)$/.test(e.expression.getText(sf)));
+    ts.isTemplateExpression(e) ||
+    ts.isBinaryExpression(e) ||
+    (ts.isCallExpression(e) &&
+      /^(join|path\.join|manuscriptEditsJsonPath)$/.test(e.expression.getText(sf)));
 
   /* Variables built from the name, until no new one turns up. */
   const bind = (node: ts.Node): void => {
@@ -169,6 +179,17 @@ describe('every write of manuscript-edits.json is listed (#7044)', () => {
       async function ok() { const e = await readJson(manuscriptEditsJsonPath(d)); await writeFile(other, e); }
     `;
     expect(scanEditsWrites(src)).toEqual([2, 3, 4]);
+  });
+
+  it('self-test: finds joined-up paths, appends and truncations', () => {
+    const src = `
+      async function a() { const p = dir + '/.audiobook/manuscript-edits.json'; await writeFile(p, x); }
+      async function b() { const p = \`\${dir}/manuscript-edits.json\`; await writeFile(p, x); }
+      async function c() { const p = path.join(dir, 'manuscript-edits.json'); await writeFile(p, x); }
+      async function e() { await appendFile(manuscriptEditsJsonPath(d), x); }
+      async function f() { await fsp.truncate(manuscriptEditsJsonPath(d)); }
+    `;
+    expect(scanEditsWrites(src)).toEqual([2, 3, 4, 5, 6]);
   });
 
   it('self-test: finds property-access calls and write streams', () => {

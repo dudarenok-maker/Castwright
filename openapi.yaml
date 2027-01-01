@@ -5574,9 +5574,12 @@ paths:
             `baseRevision` is refused this way only in the case below (#7044).
 
             #7044 — a `manuscript` write first finishes a chapter change that
-            stopped before the sentences. When that rewrote the sentences, the
-            write is out of date: `stale_revision`, with or without
-            `baseRevision`. `restructure_pending` — the change could not be
+            stopped before it was done. When that change renumbers sentences
+            (a reorder, a merge, a split, or a removal that renumbers) and
+            `baseRevision` does not name `sentences`, the write is refused as
+            `stale_revision`; one that names it is judged as usual. A rename,
+            an include/exclude toggle or a title refresh renumbers nothing and
+            refuses nothing. `restructure_pending` — the change could not be
             finished (a file is held by another program, or a job is registered
             for the book), so the sentences were not written; `error` is a
             fixed, path-free sentence to show as is.

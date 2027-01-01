@@ -1337,15 +1337,17 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
            sentences would make its replay drop the journal. Before the book lock,
            as the replay takes it. A write failure that leaves the journal is the
            same refusal as a file it could not read. */
-        const rewritten = await finishPendingRestructure(book).catch((err: unknown) => {
+        const renumbered = await finishPendingRestructure(book).catch((err: unknown) => {
           if (err instanceof PendingRestructureJournalError) throw err;
           if (!existsSync(restructureEditsJournalPath(bookDir))) throw err;
           console.warn('[book-state] the pending chapter change could not be finished', err);
           throw new PendingRestructureJournalError();
         });
-        /* The page's sentences still carry the old chapter numbers. With a base the
-           check below refuses them; without one nothing else would. */
-        if (rewritten && !baseRevision) throw new StaleRevisionError([...MANUSCRIPT_REVISION_FIELDS]);
+        /* The page's sentences may carry the old chapter numbers. With a base for them
+           the check below judges; without one nothing else would. */
+        if (renumbered && baseRevision?.sentences === undefined) {
+          throw new StaleRevisionError([...MANUSCRIPT_REVISION_FIELDS]);
+        }
         const editsPath = manuscriptEditsJsonPath(bookDir);
         const refusal = await withBookLock(book.bookId, async () => {
           /* readJson itself already returns null for a missing file — do NOT
