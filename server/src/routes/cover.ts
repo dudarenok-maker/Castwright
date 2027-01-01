@@ -62,6 +62,7 @@ import {
   validateUpload,
   type UploadMimeType,
 } from '../cover/upload.js';
+import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
 
 export const coverRouter = Router();
 
@@ -112,6 +113,7 @@ coverRouter.get('/:bookId/cover/candidates', async (req: Request, res: Response)
     const candidates = await aggregateCovers(located.state.title, located.state.author);
     res.json({ candidates });
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[cover] candidates failed', e);
     res.status(500).json({
       error: requestFailureMessageFs(e, (e as Error).message || 'Cover lookup failed.'),
@@ -194,6 +196,7 @@ coverRouter.get('/:bookId/cover', async (req: Request, res: Response) => {
       }
     });
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[cover] GET failed', e);
     if (!res.headersSent) {
       res.status(500).json({
@@ -302,6 +305,7 @@ coverRouter.get('/:bookId/cover/meta', async (req: Request, res: Response) => {
       searching: coverSearchesInFlight.has(req.params.bookId),
     });
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[cover] meta failed', e);
     res.status(500).json({ error: requestFailureMessageFs(e, 'Cover lookup failed.') });
   }
@@ -420,3 +424,6 @@ coverRouter.patch('/:bookId/cover/framing', async (req: Request, res: Response) 
     });
   }
 });
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+coverRouter.use(bookInUseHandler());

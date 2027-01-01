@@ -193,6 +193,8 @@ import type { DesignLivenessResult } from '../tts/design-voice-core.js';
 import { httpStatusForSidecarError } from './sidecar-error-status.js';
 import { refuseIfScanBlind, ScanBlindError } from '../workspace/scan-blind.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
+import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 export { SidecarDesignError, evaluateDesignLiveness };
 export type { DesignLivenessResult };
 
@@ -270,12 +272,29 @@ async function refuseIfNoBaseVoice(stored: CastCharacter, row: CastCharacter): P
   if (slot?.name || slot?.libraryUuid) return;
   if (row.ttsEngine === 'coqui' && libraryVoiceForEngine(row, 'coqui')) return;
   if (hasSlot(row)) {
-    const located = await findBookByBookId(from.bookId);
+    /* #6919 -- another book: held, it is treated as one that cannot be read. */
+    const located = await findBookByBookId(from.bookId).catch((e: unknown) => {
+      if (!(e instanceof BookLookupHeldError)) throw e;
+      return null;
+    });
     if (!located && !(await findStatelessBookDirByBookId(from.bookId))) return;
     const rows = located && (await readJson<CastFile>(castJsonPath(located.bookDir)).catch(() => null))?.characters;
     if (rows && !rows.some((r) => r.id === from.characterId)) return;
   }
   throw new RetryableForkError(await noLinkedVoiceRefusal(row));
+}
+
+/* #6919 -- a borrowed voice is still read beside a held linked book, so `refuseIfNoBaseVoice`
+   passes. Name the character and what to do, as for a link that gives no voice. */
+async function refuseIfLinkedBookHeld(stored: CastCharacter, row: CastCharacter): Promise<void> {
+  const from = (stored as BorrowableRow).matchedFrom as { bookId?: string } | null | undefined;
+  const own = stored.overrideTtsVoices?.qwen;
+  if (!from?.bookId || own?.name || own?.libraryUuid) return;
+  const held = await findBookByBookId(from.bookId).then(
+    () => false,
+    (e: unknown) => e instanceof BookLookupHeldError,
+  );
+  if (held) throw new RetryableForkError(await noLinkedVoiceRefusal(row));
 }
 
 /* #6821 -- why the link of `row` gives it no Qwen voice, and what to do. */
@@ -4306,6 +4325,7 @@ qwenVoiceRouter.post(
       persona = await resolveVariantPersona(character, characterId, personaFromBody, emotion);
       if (emotion && !persona) await refuseIfNoBaseVoice(stored, character); // the persona may be the linked one's
     } catch (e) {
+      if (answerBookInUse(res, e)) return;
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
       throw e;
     }
@@ -4388,10 +4408,12 @@ qwenVoiceRouter.post(
         (await seriesClonedOnRowsVoice(character, located.state?.castConfirmed === true ? (seriesInfo ?? undefined) : undefined, bookDir).catch(
           async (e) => {
             await refuseIfNoBaseVoice(stored, character); // #6821 -- the book in the way may be the linked one
+            await refuseIfLinkedBookHeld(stored, character);
             return nameUnreadableSeriesBook({ bookId, bookDir, characterId, emotion }, e);
           },
         )));
     } catch (e) {
+      if (answerBookInUse(res, e)) return;
       if (e instanceof RetryableForkError) return res.status(500).json({ error: requestFailureMessageFs(e, e.message) });
       throw e;
     }
@@ -4461,6 +4483,7 @@ qwenVoiceRouter.post(
       return res.status(200).json({ voiceId, url, voiceUuid, castVoices });
     } catch (e) {
       if (e instanceof CharacterGoneError) return res.status(404).json({ error: e.message });
+      if (answerBookInUse(res, e)) return;
       /* #5426 — the uuid step's series mint walk and persistEmotionVariant's series
          re-check and fan-out (and the landing's re-check, for a caller passing
          refuseIfSeriesCloned) can each find a library folder they cannot list: a
@@ -4997,3 +5020,6 @@ qwenVoiceRouter.delete(
     return outcome;
   },
 );
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+qwenVoiceRouter.use(bookInUseHandler());

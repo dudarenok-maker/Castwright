@@ -752,13 +752,14 @@ export async function persistPlannedCast(a: {
         );
       }
       plan = extendPlan(plan, {
-        fresh: uncovered.map((c) => ({ id: c.id, name: c.name, aliases: c.aliases })),
+        fresh: uncovered.map((c) => ({ id: c.id, name: c.name, aliases: c.aliases, gender: c.gender })),
         prior: current,
         history,
         openSuggestions,
         reservedIds: buildReservedIds({ prior: current, history, plan }),
         runToken: randomBytes(4).toString('hex'),
         currentBookId: a.bookId,
+        landed: new Set(re.roster.filter((c) => !uncoveredIds.has(c.id)).map((c) => c.id)),
       });
     }
 

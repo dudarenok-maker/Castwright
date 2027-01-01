@@ -33,6 +33,7 @@ import { findChapterAudio } from '../workspace/chapter-take.js';
 import { audioDir } from '../workspace/paths.js';
 import { ffmpegFailure } from '../tts/ffmpeg-failure.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { bookInUseHandler } from './book-in-use.js';
 import { attachmentDisposition } from '../util/content-disposition.js';
 
 const MAX_DURATION_SEC = 60;
@@ -181,3 +182,6 @@ clipRouter.get(
     });
   },
 );
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+clipRouter.use(bookInUseHandler('message'));

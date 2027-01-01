@@ -65,6 +65,7 @@ import {
   diskGuardMode,
   evaluateDiskGuard,
 } from '../workspace/disk-guard.js';
+import { bookInUseHandler } from './book-in-use.js';
 
 export type { BookExportJob };
 
@@ -1248,3 +1249,6 @@ export async function _awaitInFlightExportJobs(): Promise<void> {
   await Promise.allSettled([...pendingPostCreations]);
   await Promise.allSettled([...jobPromises.values()]);
 }
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+exportRouter.use(bookInUseHandler());

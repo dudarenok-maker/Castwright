@@ -18,6 +18,7 @@ import { BOOK_GONE, peekBook } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { isSpliceOrRepairActive } from './chapter-job-coordination.js';
 import { configValue } from '../config/resolver.js';
+import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
 
 export const qaReportRouter = Router();
 
@@ -48,6 +49,7 @@ qaReportRouter.get('/:bookId/qa-report', async (req: Request, res: Response) => 
       configDrift: { counts, events: drift },
     });
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[qa-report] GET failed', e);
     res.status(500).json({ error: requestFailureMessage(e, revisionsFailureText(e, 'Failed to build QA report.')) });
   }
@@ -109,3 +111,6 @@ qaReportRouter.post('/:bookId/resume-scoring', async (req: Request, res: Respons
     res.status(500).json({ error: requestFailureMessage(e, 'Failed to resume scoring.') });
   }
 });
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+qaReportRouter.use(bookInUseHandler());

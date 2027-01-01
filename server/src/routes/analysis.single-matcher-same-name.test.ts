@@ -20,6 +20,7 @@ import {
   phase0,
   phase1Script,
   putCast,
+  readCache,
   readCast,
   readEdits,
   readSuggestions,
@@ -995,6 +996,180 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         ['pell-x', 'pell-f'],
         ['pell-x', 'pell-m'],
       ]);
+    });
+  });
+
+  /* #6893 - new ids in every analysis: a known gender says which entry of the name is meant. */
+  describe.each(['main', 'subset'] as const)('#6893 (%s): a known gender picks the entry', (kind) => {
+    const siblings: string[] = [];
+    afterEach(() => {
+      for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    });
+    const found = (id: string, gender: string): typeof WREN_FRESH =>
+      ({ ...WREN_FRESH, id, name: 'Pell Arden', gender, evidence: [{ quote: 'The hall was quiet' }] }) as typeof WREN_FRESH;
+    const entry = (id: string, gender: string, v: string): Row => ({
+      id,
+      name: 'Pell Arden',
+      gender,
+      voiceState: 'tuned',
+      overrideTtsVoices: { qwen: { name: v } },
+    });
+    const both = () => seed([NARR as unknown as Row, entry('pell-m', 'male', 'mv'), entry('pell-f', 'female', 'fv')], undefined, 'The hall was quiet.\n\nNothing moved.');
+    /* The id the run gave a found row: the speaker step is shown those, never the analyzer's own. */
+    const given = (b: HarnessBook, id: string): string => {
+      const d = readCache(b.manuscriptId)?.matchPlan?.decisions[id];
+      return d?.kind === 'join' ? d.priorId : (d?.id ?? id);
+    };
+    /* Three lines per chapter, spoken in turn. */
+    const inTurn = (b: HarnessBook, rows: Array<typeof WREN_FRESH>) => ({
+      phase1: phase1Script((ch) => [0, 1, 2].map((k) => given(b, rows[(k + (ch - 1) * 3) % rows.length].id))),
+    });
+    const analyse = (b: HarnessBook, ...rows: Array<typeof WREN_FRESH>) =>
+      run(b.manuscriptId, b.bookDir, kind, { roster: [NARR, ...rows], speakerId: [] }, { requestedFresh: true, ...inTurn(b, rows) });
+    const entries = (b: HarnessBook) =>
+      readCast(b.bookDir)
+        .filter((c) => c.id !== 'narrator')
+        .map((c) => [c.id, c.gender, (c.overrideTtsVoices as { qwen?: { name: string } } | undefined)?.qwen?.name ?? null, c.lines]);
+    const speakers = (b: HarnessBook) => readEdits(b.bookDir).map((x) => x.characterId);
+
+    it('a man and a woman, three analyses: two entries, each with their own voice and lines, no question', async () => {
+      const b = both();
+      for (let i = 0; i < 3; i++) {
+        /* The man speaks first in one analysis and second in the next. */
+        const rows = [found(`man-${i}`, 'male'), found(`woman-${i}`, 'female')];
+        await analyse(b, ...(i % 2 ? rows.reverse() : rows));
+        expect(entries(b)).toEqual([
+          ['pell-m', 'male', 'mv', i % 2 ? 4 : 5],
+          ['pell-f', 'female', 'fv', i % 2 ? 5 : 4],
+        ]);
+        const [one, two] = i % 2 ? ['pell-f', 'pell-m'] : ['pell-m', 'pell-f'];
+        expect(speakers(b)).toEqual([one, two, one, two, one, two, one, two, one]);
+        expect(readSuggestions(b.bookDir)).toEqual([]);
+      }
+    });
+
+    it('two men and a woman found: the men stay apart from each other and from the old man', async () => {
+      const b = both();
+      await analyse(b, found('man-1', 'male'), found('man-2', 'male'), found('woman', 'female'));
+      expect(entries(b)).toEqual([
+        ['pell-m', 'male', 'mv', 0],
+        ['pell-f', 'female', 'fv', 3],
+        ['man-1', 'male', null, 3],
+        ['man-2', 'male', null, 3],
+      ]);
+      expect(readSuggestions(b.bookDir).filter((x) => x.sourceId === 'pell-f' || x.targetId === 'pell-f').length).toBeGreaterThan(0);
+    });
+
+    it('a neutral and a male entry linked to different earlier entries: one more entry, and then no more', async () => {
+      const b = seed([], undefined, 'The hall was quiet.\n\nNothing moved.');
+      const rows = [entry('pell-1', 'neutral', 'v1'), entry('pell-2', 'male', 'v2')].map((row, i) => {
+        const bookId = mkSibling(b, [row], siblings, { title: `Book ${i}`, position: 0.25 * (i + 1) });
+        return { ...row, matchedFrom: { bookId, characterId: row.id, bookTitle: 'B', confidence: 1 } };
+      });
+      writeFileSync(join(b.bookDir, '.audiobook', 'cast.json'), JSON.stringify({ characters: [NARR, ...rows] }));
+      for (let i = 0; i < 3; i++) {
+        await analyse(b, found(`n-${i}`, 'neutral'), found(`m-${i}`, 'male'));
+        expect(entries(b)).toEqual([
+          ['pell-1', 'neutral', 'v1', 0],
+          ['pell-2', 'male', 'v2', 4],
+          ['n-0', 'neutral', 'v1', 5], // the voice of the earlier entry it was linked to
+        ]);
+        expect(readSuggestions(b.bookDir)).toHaveLength(3);
+      }
+    });
+
+    it('a book that already has the extra entries grows no further once the user merged them', async () => {
+      const b = both();
+      const extra = [
+        { id: 'man-old', name: 'Pell Arden', gender: 'male' },
+        { id: 'woman-old', name: 'Pell Arden', gender: 'female' },
+      ];
+      expect((await putCast(mkApp(), b.bookId, [...readCast(b.bookDir), ...extra])).status).toBe(200);
+      for (const [sourceId, targetId] of [['man-old', 'pell-m'], ['woman-old', 'pell-f']]) {
+        const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge`).send({ sourceId, targetId });
+        expect(res.status).toBe(200);
+      }
+      for (let i = 0; i < 2; i++) {
+        await analyse(b, found(`man-${i}`, 'male'), found(`woman-${i}`, 'female'));
+        expect(entries(b)).toEqual([
+          ['pell-m', 'male', 'mv', 5],
+          ['pell-f', 'female', 'fv', 4],
+        ]);
+      }
+    });
+
+    it('a gender the user gave the old entry is the one that counts', async () => {
+      const b = seed(
+        [NARR as unknown as Row, entry('pell-1', 'neutral', 'v1'), entry('pell-2', 'male', 'v2')],
+        undefined,
+        'The hall was quiet.\n\nNothing moved.',
+      );
+      const cast = readCast(b.bookDir).map((c) => (c.id === 'pell-1' ? { ...c, gender: 'female' } : c));
+      expect((await putCast(mkApp(), b.bookId, cast)).status).toBe(200);
+      await analyse(b, found('x', 'female'));
+      expect(entries(b)).toEqual([
+        ['pell-1', 'female', 'v1', 9],
+        ['pell-2', 'male', 'v2', 0],
+      ]);
+    });
+
+    it('a chapter analysed again with new ids: the new row joins, unless the book still has the old one', async () => {
+      const b = both();
+      const cast = (ids: Record<number, string>) => ({
+        phase0: {
+          ...phase0([]),
+          runStage1Chapter: async (_m: string, ch: number) => ({ characters: [NARR, found(ids[ch], ch === 3 ? 'female' : 'male')] }),
+        },
+        phase1: phase1Script((ch) => Array.from({ length: 4 }, () => given(b, ids[ch]))),
+      });
+      const again = (chapters: number[] | undefined, ids: Record<number, string>) =>
+        run(b.manuscriptId, b.bookDir, chapters ? 'subset' : 'main', undefined, { seedCache: false, chapters, ...cast(ids) });
+      await again(undefined, { 1: 'm1', 2: 'm1', 3: 'w1' });
+      const own = [
+        ['pell-m', 'male', 'mv', 8],
+        ['pell-f', 'female', 'fv', 4],
+      ];
+      expect(entries(b)).toEqual(own);
+      /* Every chapter of the woman is new: nothing else has her entry. */
+      await again([3], { 3: 'w2' });
+      expect(entries(b)).toEqual(own);
+      /* The man is still in chapter one under his first id, so the second row may be another man. */
+      await again([2], { 2: 'm2' });
+      expect(entries(b)).toEqual([
+        ['pell-m', 'male', 'mv', 4],
+        ['pell-f', 'female', 'fv', 4],
+        ['m2', 'male', null, 4],
+      ]);
+      expect(readSuggestions(b.bookDir).map((x) => [x.sourceId, x.targetId]).sort()).toEqual(
+        expect.arrayContaining([['m2', 'pell-m']]),
+      );
+    });
+
+    it.each([
+      ['stopped', abortAtFirstPhase1],
+      [
+        'with a failed chapter',
+        () => {
+          let failed = false;
+          return async (ch: number) => {
+            if (ch !== 3 || failed) return;
+            failed = true;
+            throw new Error('chapter three failed');
+          };
+        },
+      ],
+    ])('a run %s, then its retry: two entries with their voices, no question', async (_label, hook) => {
+      const b = both();
+      const rows = [found('man', 'male'), found('woman', 'female')];
+      setPhase1Hook(hook());
+      await analyse(b, ...rows);
+      setPhase1Hook(undefined as never);
+      await runSubsetRetry(b, { roster: [NARR, ...rows], speakerId: [] }, inTurn(b, rows));
+      expect(entries(b)).toEqual([
+        ['pell-m', 'male', 'mv', 5],
+        ['pell-f', 'female', 'fv', 4],
+      ]);
+      expect(readSuggestions(b.bookDir)).toEqual([]);
     });
   });
 });

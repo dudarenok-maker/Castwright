@@ -33,6 +33,7 @@ import { peekBook } from '../workspace/book-op-lock.js';
 import { FS_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { WORKSPACE_ROOT } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
+import { bookInUseHandler } from './book-in-use.js';
 import {
   readExportRecords,
   resolveArtifactPath,
@@ -213,3 +214,6 @@ sharePublicRouter.get('/share/:slug', async (req: Request, res: Response) => {
 export async function _resetShareLinks(): Promise<void> {
   await writeShareLinks({ links: {} });
 }
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+sharePublicRouter.use(bookInUseHandler());
