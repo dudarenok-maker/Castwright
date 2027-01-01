@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
-import { languageStates } from '../test-utils/language-states.js';
+import { approved, approveStates, languageStates, sharedWithEnglish, type ApproveState } from '../test-utils/language-states.js';
 import { linkedSeries, revoiceStates, sharedFileStates, type RevoiceRow, type RevoiceState } from '../test-utils/revoice-states.js';
 
 vi.mock('undici', async (importOriginal) => {
@@ -2109,5 +2109,57 @@ describe('the re-voice window over books of two languages, sent for real (#7053)
     expect(heard(THREE)).toBe('VOICE-shared');
     expect((await windowApprove(ONE, 'wren', made.body.voiceId)).status).toBe(200);
     expect(heard(THREE)).toBe('VOICE-shared');
+  });
+});
+
+describe('what the re-voice window says of an approve, done for real (#7053)', () => {
+  const titles = [ONE, TWO, THREE];
+  const arrange = (books: ApproveState['books']) => {
+    designsDiffer();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    writePt('qwen-one-uuid', 'ONE-VOICE');
+    books.forEach((b, i) => {
+      writeBook(titles[i], i + 1, [b.row as Row]);
+      const path = join(bookDir(titles[i]), '.audiobook', 'state.json');
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), language: b.language }));
+    });
+    return titles.map((t) => readFileSync(castPath(t), 'utf8'));
+  };
+  const changed = (before: string[]) => titles.flatMap((t, i) => (readFileSync(castPath(t), 'utf8') === before[i] ? [] : [i]));
+
+  it.each(approveStates().map((s) => [s.name, s] as const))('%s', async (_name, s) => {
+    const before = arrange(s.books);
+    const title = titles[s.opened];
+    const name = s.carried ?? (await windowDesign(title, 'wren')).body.voiceId;
+
+    const res = await windowApprove(title, 'wren', name);
+
+    expect(res.body.failed).toEqual([]);
+    expect(res.body.updated.map((u: Row) => u.bookId).sort()).toEqual(s.writes.map((i) => bookId(titles[i])).sort());
+    for (const i of [0, 1, 2]) {
+      if (!s.writes.includes(i)) expect(readFileSync(castPath(titles[i]), 'utf8')).toBe(before[i]);
+      else expect(readRow(titles[i]).overrideTtsVoices.qwen.name).toBe(name);
+    }
+  });
+
+  it.each(approveStates().filter((s) => s.carried).map((s) => [s.name, s] as const))(
+    'writes no other book when the reopened window approves again: %s',
+    async (_name, s) => {
+      const before = arrange(approved(s));
+
+      await windowApprove(titles[s.opened], 'wren', s.carried!);
+
+      expect(changed(before).filter((i) => !s.writes.includes(i))).toEqual([]);
+    },
+  );
+
+  it('refuses a Russian book a design with no language set that an English book plays', async () => {
+    const before = arrange(sharedWithEnglish());
+
+    const res = await windowApprove(ONE, 'wren', 'qwen-one-uuid');
+
+    expect(res.body.updated).toEqual([]);
+    expect(res.body.failed.find((f: Row) => f.bookId === bookId(ONE))?.error).toContain(refusal);
+    expect(changed(before)).toEqual([]);
   });
 });

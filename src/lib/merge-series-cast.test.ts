@@ -1027,6 +1027,21 @@ describe('mergeSeriesCast over books of two languages (#7053)', () => {
     expect(rows[0].alsoReaches).toBeUndefined();
   });
 
+  it('nor from a book with no language set, whose design is told as Russian', () => {
+    const state = languageStates(ids).find((s) => s.name === 'an English row an approve would reach')!;
+    const [, russian, english] = state.books;
+    const [row] = mergeSeriesCast(
+      [{ ...russian.row, notLinkedTo: [] } as unknown as Character],
+      [
+        { ...russian.row, sourceBookId: ids[1], sourceBookLanguage: 'ru' },
+        { ...english.row, sourceBookId: ids[2], sourceBookLanguage: 'en' },
+      ] as unknown as Character[],
+      ids[0],
+    );
+    expect(row.designLanguages).toEqual(['ru']);
+    expect(row.alsoReaches).toBeUndefined();
+  });
+
   it('does not count an English row as one a new design reaches', () => {
     const { rows } = merged('an English row on the file a design would write');
     expect(rows).toHaveLength(2);

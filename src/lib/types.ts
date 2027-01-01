@@ -22,6 +22,8 @@ export type Character = components['schemas']['Character'] & {
      new design for it, before any approve. */
   members?: Character[];
   alsoReaches?: Character[];
+  /** #7053 - the languages the carried design is for; none means every book. */
+  designLanguages?: string[];
   designReaches?: Character[];
 };
 /* `phase` is a UI-only sub-state set from the `chapter_assembling`,

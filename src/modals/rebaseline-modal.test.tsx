@@ -31,6 +31,7 @@ import { haltActiveGeneration } from '../store/queue-thunks';
 import { seedSameCardPersona } from '../test/seed-same-card-persona';
 import type { Character, Voice } from '../lib/types';
 import { linkedSeries, revoiceStates, type RevoiceRow } from '../../server/src/test-utils/revoice-states';
+import { approved, approveStates, sharedWithEnglish, type ApproveState } from '../../server/src/test-utils/language-states';
 
 /* The guard's Confirm dispatches haltActiveGeneration; stub it to a plain action so the test asserts the call. */
 vi.mock('../store/queue-thunks', async (importOriginal) => ({
@@ -1908,7 +1909,7 @@ describe('RebaselineModal — a book of the series cannot be read (#6601)', () =
   const MORE =
     "Castwright can't read these books, so their characters aren't listed and their voices won't change: Book Three, Book Four. Close other programs that may be using their files, then open this window again. If they still can't be read, re-parse them. If that doesn't work, import a full backup (.zip) of each, or its manuscript, and delete the damaged books. Then re-voice the series once more.";
   const FAILED =
-    "The other books of this series could not be loaded, so only this book's characters are listed. A voice you approve is still used in the other books. Close this window and open it again to try once more.";
+    "The other books of this series could not be loaded, so only this book's characters are listed. A voice you approve is still used in the other books, but a designed voice does not reach a book of another language. Close this window and open it again to try once more.";
 
   /* clearAllMocks keeps queued one-time answers, so a failing test would hand its own to the next. */
   beforeEach(() => {
@@ -3345,5 +3346,97 @@ describe('RebaselineModal — books of two languages (#7053)', () => {
     await propose(store);
 
     expect(designQwenVoice).not.toHaveBeenCalled();
+  });
+});
+
+/* The server's half, over the same states, is in voice-override-linked.voiceless-source.test.ts. */
+describe('RebaselineModal — what an approve over two languages says (#7053)', () => {
+  const titles = ['Book One', 'Book Two', 'Book Three'];
+  const ids = ['book-1', 'book-2', 'book-3'];
+
+  async function open(s: ApproveState, books = s.books) {
+    const rowOf = (i: number) => ({ ...books[i].row, lines: 80 }) as unknown as Character;
+    const anchor = [rowOf(s.opened)];
+    getBookState.mockResolvedValue({
+      state: { language: books[s.opened].language },
+      cast: { characters: anchor },
+    });
+    getSeriesCast.mockResolvedValue({
+      characters: [0, 1, 2]
+        .filter((i) => i !== s.opened)
+        .map((i) => ({
+          ...rowOf(i),
+          sourceBookId: ids[i],
+          sourceBookTitle: titles[i],
+          sourceBookLanguage: books[i].language,
+        })),
+    });
+    setVoiceOverrideLinked.mockImplementation(async (_bookId: string, characterId: string) => ({
+      canonicalVoiceId: characterId,
+      updated: s.writes.map((i) => ({ bookId: ids[i], bookTitle: titles[i], characterId })),
+      failed: [],
+    }));
+    const store = makeStore(anchor, [], { openBookId: null });
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId={ids[s.opened]} />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await screen.findByTestId('rebaseline-proposal-wren');
+    return store;
+  }
+
+  it.each(approveStates().map((s) => [s.name, s] as const))('%s', async (_name, s) => {
+    const store = await open(s);
+    await waitFor(() => expect(screen.getByTestId('rebaseline-approve')).not.toBeDisabled());
+
+    expect(designQwenVoice).toHaveBeenCalledTimes(s.carried ? 0 : 1);
+    expect(screen.queryByTestId('rebaseline-replaces-wren')?.textContent ?? '').toBe(s.replaces);
+    const fillIn = screen.queryByTestId('rebaseline-fill-in-wren')?.textContent;
+    if (s.fillIn) expect(fillIn).toContain(s.fillIn);
+    else expect(fillIn).toBeUndefined();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().notifications.toasts).not.toHaveLength(0));
+    expect(store.getState().notifications.toasts[0].message).toBe(
+      `Rebaselined 1 character${s.said} — drift will flag affected chapters to regenerate.`,
+    );
+  });
+
+  it.each(approveStates().filter((s) => s.carried).map((s) => [s.name, s] as const))(
+    'shows the character as done when reopened: %s',
+    async (_name, s) => {
+      await open(s, approved(s));
+
+      expect(screen.getByText('Already on Qwen — kept')).toBeInTheDocument();
+      expect(screen.queryByTestId('rebaseline-replaces-wren')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('rebaseline-also-wren')).not.toBeInTheDocument();
+    },
+  );
+
+  it('does not offer a Russian book a design with no language set that an English book plays', async () => {
+    await open({ ...approveStates()[0], opened: 0, carried: undefined }, sharedWithEnglish());
+
+    await waitFor(() => expect(designQwenVoice).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not promise a designed voice to the books of another language when they are not loaded', async () => {
+    getSeriesCast.mockRejectedValue(new Error('no'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <Provider store={makeStore([char('maerin', 'Maerin', 80)], [])}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+
+    expect(await screen.findByTestId('rebaseline-notice')).toHaveTextContent(
+      'a designed voice does not reach a book of another language',
+    );
   });
 });

@@ -36,9 +36,10 @@
        the file they play. The window designs nothing for either kind of row on its own.
      - `members`: the characters the row stands for, its first one first.
 
-   #7053 - a design speaks one language. It is carried only from a book of the language of the
-   row's first character, and books of another language, which the save of a design leaves as
-   they are, count in none of the marks. Every other voice is for every book.
+   #7053 - a design speaks one language: its own book's, or for a book with none, that of the other
+   rows on the voice (`languagesOf`). It is carried only to a row of that language, and books of
+   another one, which the save of a design leaves as they are, count in none of the marks.
+   `designLanguages` says which the carried design is for. Every other voice is for every book.
 
    #6604 — every row gets a `rowKey`. Two rows kept apart can share an `id`, so
    the window tells rows apart by the key; requests still use the `id`. */
@@ -84,6 +85,12 @@ export function voiceAllowedInBook(
   return !isDesigned(c) || sameLanguage(voiceLanguage, bookLanguage);
 }
 
+/** #7053 - may a design for `languages` be used in a book of `bookLanguage`? */
+export function inLanguages(bookLanguage: string | undefined, languages?: string[]): boolean {
+  const language = primaryLanguage(bookLanguage);
+  return !language || !languages?.length || languages.includes(language);
+}
+
 /* A book with no language set differs from no other. */
 export function sameLanguage(a: string | undefined, b: string | undefined): boolean {
   const from = primaryLanguage(a);
@@ -110,12 +117,24 @@ interface Node extends PersonSide {
    voice of its own it can still do so, through its link. */
 const playsDesign = ({ c }: Node): boolean => isDesigned(c);
 
+/* #7053 - the languages the design of `n` speaks, as far as they can be told: its own book's, else
+   those of the other rows on the voice. As the server's `booksApartFromDesign` has it. */
+function languagesOf(n: Node, all: Node[]): string[] {
+  const own = primaryLanguage(n.language);
+  if (own) return [own];
+  const name = qwenVoiceName(n.c);
+  return all.flatMap((m) =>
+    isDesigned(m.c) && qwenVoiceName(m.c) === name ? (primaryLanguage(m.language) ?? []) : [],
+  );
+}
+
 /* #6604 — the voice and the marks of one row. `nodes` are its members, the first one its own. */
 function carryVoice(
   rep: Character,
   nodes: Node[],
   hasVoice: (n: Node) => boolean,
   anchorBookId: string,
+  all: Node[],
 ): void {
   const [first] = nodes;
   if (nodes.some((n) => n.bookId === first.bookId && hasClone(n.c))) {
@@ -124,7 +143,10 @@ function carryVoice(
     return;
   }
   /* #7053 - the voices this row may be given. */
-  const allowed = nodes.filter((n) => voiceAllowedInBook(n.c, n.language, first.language));
+  const allowed = nodes.filter((n) => {
+    const languages = languagesOf(n, all);
+    return !languages.length || languages.some((l) => voiceAllowedInBook(n.c, l, first.language));
+  });
   if (!allowed.some((n) => qwenVoiceName(n.c))) return;
 
   /* A name is a clone's when any row that has it says so. */
@@ -157,10 +179,17 @@ function carryVoice(
     if (rep.ttsEngine !== 'qwen') rep.linkedVoiceOnly = true;
     return;
   }
-  /* #7053 - the save of a design writes no book of another language. */
-  const written = isDesigned(rep)
-    ? nodes.filter((n) => sameLanguage(n.language, first.language))
-    : nodes;
+  /* #7053 - the save of a design writes no book of another language: that of the row it takes the
+     design from, which for a book with none is told by the others, last by the opened row. */
+  if (isDesigned(rep)) {
+    const holds = (n: Node) => qwenVoiceName(n.row) === carried;
+    const writer = hasSlot(first.row)
+      ? first
+      : (offerable.find((n) => holds(n) && sameLanguage(n.language, first.language)) ?? first);
+    const told = languagesOf(writer, all);
+    rep.designLanguages = told.length ? told : [primaryLanguage(first.language) ?? []].flat();
+  }
+  const written = nodes.filter((n) => inLanguages(n.language, rep.designLanguages));
   const names = new Set(written.map((n) => qwenVoiceName(n.c)).filter(Boolean));
   if (names.size > 1 || written.some((n) => cloned.has(qwenVoiceName(n.c)))) {
     if (noneHere) rep.voicesDifferNoneHere = true;
@@ -364,10 +393,11 @@ export function mergeSeriesCast(
       rep.lines = (rep.lines ?? 0) + (c.lines ?? 0);
       if (!rep.voiceStyle && c.voiceStyle) rep.voiceStyle = c.voiceStyle;
     }
-    carryVoice(rep, row, hasVoice, anchorBookId);
+    carryVoice(rep, row, hasVoice, anchorBookId, nodes);
     const others = (
       changed: (n: Node) => boolean,
       design: boolean,
+      languages = [primaryLanguage(first.language) ?? []].flat(),
     ): Character[] | undefined => {
       const all = withFollowers(new Set(nodes.filter(changed)));
       /* #7053 - a design reaches no book of another language. */
@@ -375,7 +405,7 @@ export function mergeSeriesCast(
         (n) =>
           all.has(n) &&
           !row.includes(n) &&
-          (!design || sameLanguage(n.language, first.language)),
+          (!design || inLanguages(n.language, languages)),
       );
       return out.length > 0 ? out.map((n) => n.c) : undefined;
     };
@@ -383,6 +413,7 @@ export function mergeSeriesCast(
     rep.alsoReaches = others(
       (n) => !hasClone(n.c) && (n === first || reaches(first, n)),
       !qwenVoiceName(rep) || isDesigned(rep),
+      rep.designLanguages,
     );
     rep.designReaches = others(
       (n) => (n === first ? playsDesign(n) : designChanges(first, n)),
