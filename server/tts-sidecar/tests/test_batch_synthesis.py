@@ -292,6 +292,9 @@ def qwen_batch_runtime(monkeypatch, tmp_path):
     fake_qwen = types.ModuleType("qwen_tts")
     fake_qwen.Qwen3TTSModel = _BatchFakeQwen  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "qwen_tts", fake_qwen)
+    # The real prompt class, imported earlier in this process, must not
+    # show through the stub (#428).
+    monkeypatch.setitem(sys.modules, "qwen_tts.inference.qwen3_tts_model", None)
 
     fake_torch = types.ModuleType("torch")
     _store: dict[str, Any] = {}

@@ -5,22 +5,12 @@
 import { parseText, type ParsedManuscript } from './text.js';
 import { parsePdf } from './pdf.js';
 import { parseInWorker } from './parse-in-worker.js';
+import { EXT_TO_FORMAT } from './extensions.js';
 
 export type { ParsedManuscript };
 export { UnusableMediaError } from './errors.js';
 export { DrmProtectedError } from './mobi.js';
 export { UnusableEpubError } from './epub.js';
-
-const EXT_TO_FORMAT: Record<string, 'markdown' | 'plaintext' | 'pdf' | 'epub' | 'mobi'> = {
-  md: 'markdown',
-  markdown: 'markdown',
-  txt: 'plaintext',
-  text: 'plaintext',
-  pdf: 'pdf',
-  epub: 'epub',
-  mobi: 'mobi',
-  azw3: 'mobi',
-};
 
 /** Extensions parseManuscript accepts (lowercase, no dot). One list, so tooling
     such as the library scanner never keeps a second copy. */
@@ -62,7 +52,7 @@ export async function parseManuscript(input: {
   if (!input.buffer) throw new UnsupportedFormatError('No file or text provided.');
 
   const ext = extOf(input.fileName);
-  const format = ext ? EXT_TO_FORMAT[ext] : undefined;
+  const format = ext ? EXT_TO_FORMAT[ext as keyof typeof EXT_TO_FORMAT] : undefined;
 
   if (format === 'pdf' || input.mimeType === 'application/pdf') {
     return parsePdf(input.buffer, {
