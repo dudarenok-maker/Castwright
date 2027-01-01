@@ -2162,6 +2162,53 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       }
     });
 
+    it('an analysis cache hidden for one look while the voice is cleared refuses the delete', async () => {
+      const { artifacts, book } = await analysedUser('wink');
+      writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: [waitingWren('older')] }));
+      analysisCache('m_book-three');
+      const asked = await request(app).delete('/api/voice-library/wink');
+      const res = await atRead(
+        paths.castJsonPath(book),
+        3,
+        () => {
+          away(paths.castJsonPath(book))();
+          Object.assign(fsFault, { hidden: 'm_book-three.json' });
+        },
+        () => request(app).delete(`/api/voice-library/wink?confirm=1&usageDigest=${asked.body.usageDigest}`),
+      );
+      expect(fsFault.hidden).toBe('');
+      await kept(res, 'wink', artifacts.ptPath);
+    });
+
+    it('a state.json missing at the first look only, with no cast at the second, refuses', async () => {
+      const { artifacts, book } = await analysedUser('tardy');
+      const later = writeBookOnDisk(dir, 'Zzz', 'S', 'Later', 'later', [{ id: 'bob', name: 'Bob' }]);
+      const state = paths.stateJsonPath(book);
+      renameSync(state, `${state}.away`);
+      /* The walk reads the later book's cast after its first look at this one. */
+      const res = await atRead(
+        paths.castJsonPath(later),
+        1,
+        () => {
+          renameSync(`${state}.away`, state);
+          rmSync(paths.castJsonPath(book));
+          rmSync(join(book, '.audiobook', 'manuscript-edits.json'));
+        },
+        () => request(app).delete('/api/voice-library/tardy'),
+      );
+      await refused(res, 'tardy', MISSING);
+      expect(existsSync(artifacts.ptPath)).toBe(true);
+    });
+
+    it('a folder that never had a state.json blocks nothing', async () => {
+      await seedFullVoiceArtifacts('stray');
+      const folder = join(dir, 'books', 'Della Renwick', 'The Hollow Tide', 'Notes');
+      mkdirSync(join(folder, '.audiobook'), { recursive: true });
+      writeFileSync(join(folder, 'notes.txt'), 'x');
+
+      expect((await request(app).delete('/api/voice-library/stray')).body).toEqual({ deleted: true });
+    });
+
     it.each([
       ['no manuscriptId', undefined],
       ['one that is no file name', 'a/b'],

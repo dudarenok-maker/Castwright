@@ -196,7 +196,7 @@ async function* walkCasts(track?: WalkTrack): AsyncGenerator<{
             return null;
           }));
         if (state && held?.cast?.characters?.length && !held.waiting) yield { bookDir, state, cast: held.cast };
-        else again.push({ bookDir, state, seen: unread ? 'refused' : held?.cast ? 'found' : undefined });
+        else again.push({ bookDir, state, seen: !state || unread ? 'refused' : held?.cast ? 'found' : undefined });
       }
     }
   }
