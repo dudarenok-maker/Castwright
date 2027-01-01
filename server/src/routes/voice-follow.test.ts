@@ -187,6 +187,7 @@ const HELD: [string, () => void][] = [
   ['her book is in another language', () => stateOf(Y_BOOK, { language: 'de' })],
 ];
 
+const VOICES_KOKORO = 'kokoro';
 const clonedEntry = () =>
   writeEntry({
     voiceUuid: 'lib-c',
@@ -410,5 +411,423 @@ describe('a follower who cannot be written', () => {
     expect(ids(out.followers).sort()).toEqual(['Book Four/wren', 'Book Three/wren']);
     expect(stored(Y_BOOK)).toBe(false);
     expect(stored('Book Four')).toBe(true);
+  });
+});
+
+/* ---- The second half: `followChange`, run after X's row was changed by hand. ---- */
+
+/* X's row as her own write would leave it; the other rows of her book stay. */
+async function setX(next: Row) {
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const { findBookByBookId } = await import('../workspace/scan.js');
+  const { castJsonPath } = await import('../workspace/paths.js');
+  const path = castJsonPath((await findBookByBookId(bookId(X_BOOK)))!.bookDir);
+  const cast = JSON.parse(readFileSync(path, 'utf8'));
+  cast.characters[0] = next;
+  writeFileSync(path, JSON.stringify(cast));
+}
+
+/* Look, change X, follow. */
+async function follow(next: Row, opts: { cleared?: true; between?: () => unknown } = {}) {
+  const followers = await find();
+  await setX(next);
+  await opts.between?.();
+  const { followChange } = await import('./voice-follow.js');
+  return followChange({
+    bookId: bookId(X_BOOK),
+    characterId: 'wren',
+    followers,
+    ...(opts.cleared ? { cleared: true as const } : {}),
+  });
+}
+
+/* A follower as a link under this plan leaves her: on K, everything lent. */
+const lent = (extra: Row = {}, from = X_BOOK): Row =>
+  follower({
+    ...linkTo(from),
+    voiceUuid: 'wren-uuid',
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: 'qwen-wren-uuid' } },
+    linkedVoice: {
+      from: { bookId: bookId(from), characterId: 'wren' },
+      voiceUuid: 'wren-uuid',
+      ttsEngine: 'qwen',
+      voiceStyle: 'a bright voice',
+      slots: { qwen: { name: 'qwen-wren-uuid' } },
+    },
+    ...extra,
+  });
+
+const redesigned = (): Row => {
+  writePt('qwen-t-uuid', 'T');
+  return designed('wren', 't-uuid', { name: 'Wren' });
+};
+const cloned = async (): Promise<Row> => {
+  await clonedEntry();
+  writePt('qwen-lib-c', 'CLONE');
+  return row('wren', {
+    name: 'Wren',
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: 'qwen-lib-c', libraryUuid: 'lib-c', provenance: 'cloned' } },
+  });
+};
+const zed = () => designed('zed', 'wren-uuid');
+
+/* X, Y and Z by the bytes, and again after a design of Z. */
+async function hear(y: string, x = 'T') {
+  expect(await plays(X_BOOK, 'wren')).toBe(x);
+  expect(await plays(Y_BOOK, 'wren')).toBe(y);
+  expect(await plays(X_BOOK, 'zed')).toBe('K');
+  await designZ();
+  expect(await plays(X_BOOK, 'wren')).toBe(x);
+  expect(await plays(Y_BOOK, 'wren')).toBe(y);
+}
+
+describe('after the change: the follower rows of the state table', () => {
+  const ownKokoro = (): Row =>
+    lent({
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { qwen: { name: 'qwen-wren-uuid' }, kokoro: { name: 'af_heart' } },
+    });
+  const onK = (extra: Row = {}): Row =>
+    follower({
+      voiceUuid: 'wren-uuid',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-wren-uuid' } },
+      ...extra,
+    });
+  /* Each follower, and what she plays after another designed voice and after a clone on X. */
+  const ROWS: [string, () => Row, 'moved' | 'kept', string, string][] = [
+    ['23 lent', () => lent(), 'moved', 'T', 'K'],
+    ['24 no mark, on K', () => onK(), 'moved', 'T', 'K'],
+    ['24 no mark, with an old sharedVoiceId', () => onK({ sharedVoiceId: 'wren' }), 'moved', 'T', 'K'],
+    ['25 nothing stored', () => follower(), 'moved', 'T', 'K'],
+    ['26 own Kokoro, lent Qwen', () => ownKokoro(), 'kept', 'kokoro:af_heart', 'kokoro:af_heart'],
+    ['27 locked on K', () => lent({ voiceState: 'locked' }), 'kept', 'K', 'K'],
+    [
+      '27 own designed voice',
+      () => onK({ voiceUuid: 'own-uuid', overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } } }),
+      'kept',
+      'OWN',
+      'OWN',
+    ],
+    [
+      '27 own voice, with a mark that names K',
+      () =>
+        lent({ voiceUuid: 'own-uuid', overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } } }),
+      'kept',
+      'OWN',
+      'OWN',
+    ],
+  ];
+  const book = (y: Row) => {
+    writePt('qwen-own-uuid', 'OWN');
+    writeBook(X_BOOK, 2, [xRow(), zed()]);
+    writeBook(Y_BOOK, 3, [y]);
+  };
+
+  it.each(ROWS)('row %s: another designed voice', async (_n, make, list, heard) => {
+    book(make());
+
+    const out = await follow(redesigned());
+
+    expect(ids(out[list])).toEqual(['Book Three/wren']);
+    expect(out.failed).toEqual([]);
+    await hear(heard);
+  });
+
+  it.each(ROWS)('row %s: X gets a clone', async (_n, make, _list, _moved, heard) => {
+    book(make());
+
+    const out = await follow(await cloned());
+
+    expect(out.moved).toEqual([]);
+    expect(out.failed).toEqual([]);
+    await hear(heard, 'CLONE');
+  });
+
+  it('row 25: stores what she plays when X gets a clone', async () => {
+    book(follower());
+
+    await follow(await cloned());
+
+    expect(readRow(Y_BOOK, 'wren').overrideTtsVoices.qwen.name).toBe('qwen-wren-uuid');
+  });
+
+  it('row 26: her Qwen slot moves behind her own Kokoro voice', async () => {
+    book(ownKokoro());
+
+    await follow(redesigned());
+
+    const after = readRow(Y_BOOK, 'wren');
+    expect(after.overrideTtsVoices.qwen.name).toBe('qwen-t-uuid');
+    expect(after.overrideTtsVoices.kokoro.name).toBe('af_heart');
+    expect(after.ttsEngine).toBe('kokoro');
+  });
+
+  it('row 27: a follower who declined the book is not touched', async () => {
+    const declined = lent({ declinedVoiceFrom: [bookId(X_BOOK)] });
+    book(declined);
+
+    const out = await follow(redesigned());
+
+    expect(out).toEqual({ moved: [], kept: [], failed: [] });
+    expect(readRow(Y_BOOK, 'wren')).toEqual(declined);
+  });
+
+  it('row 30: the follower of the follower moves as she does', async () => {
+    writeBook(X_BOOK, 2, [xRow(), zed()]);
+    writeBook(Y_BOOK, 3, [lent()]);
+    writeBook('Book Four', 4, [lent({}, Y_BOOK)]);
+
+    const out = await follow(redesigned());
+
+    expect(ids(out.moved)).toEqual(['Book Three/wren', 'Book Four/wren']);
+    expect(await plays('Book Four', 'wren')).toBe('T');
+    await hear('T');
+    expect(await plays('Book Four', 'wren')).toBe('T');
+  });
+
+  it.each([
+    ['row 28: her book', Y_BOOK],
+    ['row 29: the book of X', X_BOOK],
+  ])('%s is not confirmed: no voice changes, and she has her mark', async (_n, title) => {
+    for (const y of [lent(), follower()]) {
+      writePt('qwen-wren-uuid', 'K');
+      writeBook(X_BOOK, 2, [xRow(), zed()]);
+      writeBook(Y_BOOK, 3, [y]);
+      stateOf(Y_BOOK, { castConfirmed: true });
+      stateOf(title, { castConfirmed: false });
+
+      const out = await follow(redesigned());
+
+      expect(out).toEqual({ moved: [], kept: [], failed: [] });
+      expect(readRow(Y_BOOK, 'wren').linkedVoice.slots.qwen).toEqual({ name: 'qwen-wren-uuid' });
+      await hear('K');
+    }
+  });
+
+  it('drops the preview that a follower who moves had staged', async () => {
+    const { previewVoiceIdFor } = await import('./qwen-voice.js');
+    const preview = previewVoiceIdFor('qwen-wren-uuid', bookId(Y_BOOK), 'wren');
+    writePt(preview, 'PREVIEW');
+    writeBook(X_BOOK, 2, [xRow()]);
+    writeBook(Y_BOOK, 3, [lent()]);
+
+    await follow(redesigned());
+
+    expect(voiceFiles()).not.toContain(`${preview}.pt`);
+  });
+});
+
+describe('after the change: chains', () => {
+  it('moves a chain of three', async () => {
+    writeBook(X_BOOK, 2, [xRow()]);
+    writeBook(Y_BOOK, 3, [lent()]);
+    writeBook('Book Four', 4, [follower(linkTo(Y_BOOK))]);
+
+    const out = await follow(redesigned());
+
+    expect(ids(out.moved)).toEqual(['Book Three/wren', 'Book Four/wren']);
+    expect(await plays('Book Four', 'wren')).toBe('T');
+  });
+
+  it('visits each row of a loop once', async () => {
+    writeBook(X_BOOK, 2, [xRow(linkTo(Y_BOOK))]);
+    writeBook(Y_BOOK, 3, [lent()]);
+
+    const out = await follow(redesigned());
+
+    expect(ids(out.moved)).toEqual(['Book Three/wren']);
+  });
+
+  it('keeps the engine a follower chose for her own book', async () => {
+    writeBook(X_BOOK, 2, [xRow()]);
+    writeBook(Y_BOOK, 3, [
+      lent({
+        ttsEngine: 'kokoro',
+        overrideTtsVoices: { qwen: { name: 'qwen-wren-uuid' }, kokoro: { name: 'af_sky' } },
+      }),
+    ]);
+
+    await follow(redesigned());
+
+    expect(await plays(Y_BOOK, 'wren')).toBe('kokoro:af_sky');
+    expect(readRow(Y_BOOK, 'wren').voiceUuid).toBe('t-uuid');
+  });
+
+  it.each([
+    ['with her voice stored', () => lent()],
+    ['with nothing stored', () => follower()],
+  ])('keeps a follower in another language, and the row below her, %s', async (_n, make) => {
+    writeBook(X_BOOK, 2, [xRow(), zed()]);
+    writeBook(Y_BOOK, 3, [make()]);
+    writeBook('Book Four', 4, [follower(linkTo(Y_BOOK))]);
+    stateOf(Y_BOOK, { language: 'de' });
+    stateOf('Book Four', { language: 'de' });
+
+    const out = await follow(redesigned());
+
+    expect(ids(out.kept)).toEqual(['Book Three/wren']);
+    expect(out.moved).toEqual([]);
+    expect(await plays('Book Four', 'wren')).toBe('K');
+    await hear('K');
+    expect(await plays('Book Four', 'wren')).toBe('K');
+  });
+
+  it.each([
+    ['a Kokoro voice, in an English book', 'en', VOICES_KOKORO, 'kokoro:af_heart'],
+    ['a Kokoro voice, in a German book', 'de', VOICES_KOKORO, 'K'],
+    ['a My voice, in a German book', 'de', 'mine', 'MINE'],
+  ])('gives a follower %s', async (_n, language, voice, heard) => {
+    await libraryEntry();
+    writePt('qwen-lib-1', 'MINE');
+    writeBook(X_BOOK, 2, [xRow()]);
+    writeBook(Y_BOOK, 3, [lent()]);
+    stateOf(Y_BOOK, { language });
+
+    await follow(
+      voice === 'mine'
+        ? row('wren', { name: 'Wren', ...libSlot })
+        : xRow({
+            ttsEngine: 'kokoro',
+            overrideTtsVoices: {
+              qwen: { name: 'qwen-wren-uuid' },
+              kokoro: { name: 'af_heart' },
+            },
+          }),
+    );
+
+    expect(await plays(Y_BOOK, 'wren')).toBe(heard);
+  });
+
+  it('plays a voice without a uuid from the file under the link id', async () => {
+    writePt('qwen-zed', 'ZBYTES');
+    const onZed = {
+      voiceId: 'zed',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-zed' } },
+    };
+    writeBook(X_BOOK, 2, [xRow(), row('zed', onZed)]);
+    writeBook(Y_BOOK, 3, [lent()]);
+    writeBook('Book Four', 4, [lent({}, Y_BOOK)]);
+
+    await follow(row('wren', { name: 'Wren', ...onZed }));
+
+    for (const title of [Y_BOOK, 'Book Four']) {
+      expect(await plays(title, 'wren')).toBe('ZBYTES');
+      expect(readRow(title, 'wren').voiceId).toBe('zed');
+    }
+  });
+});
+
+describe('after the change: X has no voice', () => {
+  const none = () => row('wren', { name: 'Wren' });
+  const books = () => {
+    writeBook(X_BOOK, 2, [xRow()]);
+    writeBook(Y_BOOK, 3, [lent()]);
+    writeBook('Book Four', 4, [lent({}, Y_BOOK)]);
+  };
+
+  it('changes nobody unless the user cleared it', async () => {
+    books();
+
+    const out = await follow(none());
+
+    expect(out).toEqual({ moved: [], kept: [], failed: [] });
+    expect(readRow(Y_BOOK, 'wren')).toEqual(lent());
+    expect(readRow('Book Four', 'wren')).toEqual(lent({}, Y_BOOK));
+  });
+
+  it('removes the lent values when the user cleared it', async () => {
+    books();
+
+    const out = await follow(none(), { cleared: true });
+
+    expect(ids(out.moved)).toEqual(['Book Three/wren', 'Book Four/wren']);
+    for (const title of [Y_BOOK, 'Book Four']) {
+      expect(readRow(title, 'wren').overrideTtsVoices?.qwen).toBeUndefined();
+      expect(readRow(title, 'wren').voiceUuid).toBeUndefined();
+    }
+  });
+
+  it('removes them also in another language', async () => {
+    books();
+    stateOf(Y_BOOK, { language: 'de' });
+
+    await follow(none(), { cleared: true });
+
+    expect(readRow(Y_BOOK, 'wren').voiceUuid).toBeUndefined();
+  });
+});
+
+describe('after the change: a follower who cannot be written', () => {
+  const chain = (y: Row = lent()) => {
+    writeBook(X_BOOK, 2, [xRow()]);
+    writeBook(Y_BOOK, 3, [y]);
+    writeBook('Book Four', 4, [lent({}, Y_BOOK)]);
+  };
+  const noPath = (out: unknown) =>
+    expect(JSON.stringify(out)).not.toMatch(/cast\.json|audiobook-own-voice|[\\/]books/);
+  const failedY = (canRetry: boolean) => ({
+    moved: [],
+    kept: [],
+    failed: [
+      {
+        bookId: bookId(Y_BOOK),
+        title: Y_BOOK,
+        characterId: 'wren',
+        name: 'Wren',
+        canRetry,
+      },
+    ],
+  });
+
+  it('names her when her cast cannot be written, and stops her branch', async () => {
+    chain();
+
+    const out = await follow(redesigned(), {
+      between: () => (renameFault.dest = Y_BOOK),
+    }).finally(() => (renameFault.dest = ''));
+
+    expect(out).toEqual(failedY(true));
+    noPath(out);
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+    expect(await plays('Book Four', 'wren')).toBe('K');
+  });
+
+  it('names her when her lock times out', async () => {
+    chain();
+
+    const out = await follow(redesigned(), { between: () => (lockFault.armed = true) });
+
+    expect(out).toEqual(failedY(true));
+    noPath(out);
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+  });
+
+  it('offers no second try for a follower with no mark', async () => {
+    writePt('qwen-own-uuid', 'OWN');
+    chain(
+      follower({
+        voiceUuid: 'own-uuid',
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } },
+      }),
+    );
+
+    const out = await follow(redesigned(), { between: () => (lockFault.armed = true) });
+
+    expect(out).toEqual(failedY(false));
+  });
+
+  it('does not write a follower who could not be read before the change', async () => {
+    chain(follower());
+    lockFault.armed = true;
+
+    const out = await follow(redesigned());
+
+    expect(out.failed).toMatchObject([{ canRetry: false }]);
+    expect(readRow(out.failed[0].title, 'wren').linkedVoice ?? null).toBeNull();
   });
 });

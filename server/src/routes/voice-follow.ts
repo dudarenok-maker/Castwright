@@ -2,9 +2,11 @@
    what happens BEFORE X's write. `findFollowers` finds the rows whose link chain leads to X and
    writes what can only be written while X is still on her old voice: the mark of a follower saved
    before the mark existed (once X has moved, the shared file that proves it is gone), and the voice
-   of a follower who has none stored and must not change. It is called with no book-op and no cast
-   lock held and takes one book at a time. */
+   of a follower who has none stored and must not change. `followChange` runs AFTER X's write and
+   moves the followers down the chain. Both are called with no book-op and no cast lock held and
+   take one book at a time. */
 import { resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { resolveReusedVoiceFields } from '../tts/hydrate-reused-voice.js';
 import { createWorkspaceCastLoader } from '../tts/hydrate-reused-voice-workspace.js';
 import { hasClonedProvenance } from '../tts/clone-engines.js';
@@ -15,7 +17,17 @@ import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { withCastLock } from '../workspace/cast-lock.js';
-import { markedForItsLink, markFilled, oldLent, playingEngine } from '../workspace/linked-voice.js';
+import {
+  hasAnyVoice,
+  holdsOwnVoice,
+  lentOf,
+  markedForItsLink,
+  markFilled,
+  oldLent,
+  playingEngine,
+  takeFromLink,
+  withLinkId,
+} from '../workspace/linked-voice.js';
 import { castJsonPath } from '../workspace/paths.js';
 import { bookStateLanguage, findBookByBookId } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
@@ -32,8 +44,15 @@ import {
   voiceHeldBy,
   type VoiceScan,
 } from '../workspace/voice-uuid-fork.js';
-import { labelled, rendered, type Row as LinkRow } from './prepare-link.js';
-import { mintVoiceCopy, onCopy, VoiceFilesMissingError, type VoiceCopy } from './qwen-voice.js';
+import { qwenVariantBaseKey } from '../workspace/variant-base-rev.js';
+import { labelled, prepareLink, rendered, type Row as LinkRow } from './prepare-link.js';
+import {
+  dropStagedPreviews,
+  mintVoiceCopy,
+  onCopy,
+  VoiceFilesMissingError,
+  type VoiceCopy,
+} from './qwen-voice.js';
 
 type Row = LinkRow & { name?: string; voiceState?: string };
 
@@ -54,18 +73,19 @@ export interface Followers {
 const rowsIn = async (bookDir: string): Promise<Row[]> =>
   (await readJson<{ characters?: Row[] }>(castJsonPath(bookDir)))?.characters ?? [];
 
-/* The row she is linked to, from the file it is in now, through a renamed id. */
-async function linkedRow(row: Row): Promise<Row | undefined> {
+/* The row she is linked to, and the cast it is in, from the file it is in now, through a renamed
+   id. */
+async function linkedCast(row: Row): Promise<{ rows: Row[]; linked: Row } | undefined> {
   const { bookId, characterId } = row.matchedFrom ?? {};
   if (!bookId) return undefined;
   const book = await findBookByBookId(bookId);
   if (!book) return undefined;
   const rows = (await readHeldCast<{ characters?: Row[] }>(book.bookDir)).cast?.characters ?? [];
   const id = characterId ?? row.id;
-  return (
+  const linked =
     rows.find((c) => c.id === id) ??
-    buildCastResolver<Row>(rows, await loadCastIdHistory(book.bookDir)).resolve(id)?.character
-  );
+    buildCastResolver<Row>(rows, await loadCastIdHistory(book.bookDir)).resolve(id)?.character;
+  return linked && { rows, linked };
 }
 
 /* `row` with the voice she plays stored on it, when she stores none for that engine: otherwise she
@@ -137,7 +157,7 @@ function visit(
     if (!cast || at < 0) return undefined;
     const stored = cast.characters[at];
     let row: Row = structuredClone(normaliseCastCharacter(stored));
-    const linked = await linkedRow(row);
+    const linked = (await linkedCast(row))?.linked;
     let changed = false;
 
     if (!markedForItsLink(row) && linked) {
@@ -235,6 +255,220 @@ export async function findFollowers(p: {
       console.warn(`[voice-follow] could not prepare ${characterId} in book ${bookId}`, e);
       out.followers.push(named);
       out.failed.push(named);
+    }
+  }
+  return out;
+}
+
+export type FollowAnswer = {
+  moved: Named[];
+  kept: Named[];
+  failed: (Named & { canRetry: boolean })[];
+};
+
+const rowKeyOf = (bookId: string, characterId: string) => `${bookId}|${characterId}`;
+
+/* What a render of her book plays for `shown`: the file of a Qwen voice, else the voice's name. */
+function heard(shown: Row, language: string): string {
+  const engine = playingEngine(shown, {
+    engine: engineForModelKey(getResolvedTtsModelKey()),
+    language,
+  });
+  if (!engine) return 'automatic';
+  const slot = normaliseCastCharacter(shown).overrideTtsVoices![engine]!;
+  if (engine !== 'qwen') return `${engine}:${slot.name}`;
+  return slot.libraryUuid ? `qwen-${slot.libraryUuid}` : qwenStorageKey(shown, shown.id);
+}
+
+/* What is stored of her voice, and the file her Qwen voice is on. */
+function storedVoice(stored: Row) {
+  const row = normaliseCastCharacter(stored);
+  return {
+    slots: row.overrideTtsVoices ?? {},
+    voiceUuid: row.voiceUuid ?? undefined,
+    ttsEngine: row.ttsEngine ?? undefined,
+    voiceStyle: row.voiceStyle,
+    file: row.overrideTtsVoices?.qwen ? qwenStorageKey(row, row.id) : undefined,
+  };
+}
+
+/* X has no voice for something `row` was lent, and the user did not clear it: her own value stands
+   in on X's side, so that `takeFromLink` leaves it where it is, still lent. */
+function withoutRemovals(voice: Row, row: Row): Row {
+  const lent = lentOf(row);
+  const held = normaliseCastCharacter(row).overrideTtsVoices ?? {};
+  const next: Row = { ...voice, overrideTtsVoices: { ...voice.overrideTtsVoices } };
+  const stoodIn = lent.slots.filter((engine) => {
+    const slot = next.overrideTtsVoices![engine];
+    return !slot?.name && !slot?.libraryUuid && slot?.provenance !== 'cloned';
+  });
+  for (const engine of stoodIn) {
+    next.overrideTtsVoices![engine] = held[engine];
+    if (engine !== 'qwen') continue;
+    if (row.voiceUuid) next.voiceUuid = row.voiceUuid;
+    else delete next.voiceUuid;
+  }
+  if (lent.voiceStyle && !next.voiceStyle) next.voiceStyle = row.voiceStyle;
+  if (lent.ttsEngine && (!next.ttsEngine || stoodIn.includes(row.ttsEngine!))) {
+    next.ttsEngine = row.ttsEngine;
+  }
+  return next;
+}
+
+interface Step {
+  moved: boolean;
+  kept: boolean;
+  /** Something of her voice changed, so the rows below her are visited. */
+  below: boolean;
+}
+
+/* One follower after X's write, under the cast lock of her book (the caller holds her book-op).
+   Undefined when she is gone, declined X's book, or the row she is linked to did not change. */
+function moveOne(
+  bookDir: string,
+  follower: Follower & { shown: Row },
+  p: { bookId: string; cleared?: true; language: string | undefined; changed: Set<string> },
+): Promise<Step | undefined> {
+  const { bookId, characterId } = follower;
+  return withCastLock(bookDir, async () => {
+    const cast = await readJson<{ characters: Row[] }>(castJsonPath(bookDir));
+    const at = cast?.characters.findIndex((c) => c.id === characterId) ?? -1;
+    if (!cast || at < 0) return undefined;
+    const stored = cast.characters[at];
+    const row: Row = normaliseCastCharacter(stored);
+    const from = row.matchedFrom;
+    const source = await linkedCast(row);
+    if (!from?.bookId || !source) return undefined;
+    if (!p.changed.has(rowKeyOf(from.bookId, source.linked.id))) return undefined;
+    if (row.declinedVoiceFrom?.includes(p.bookId)) return undefined;
+
+    const untouched: Step = { moved: false, kept: false, below: false };
+    if (row.voiceState === 'locked') return { ...untouched, kept: true };
+    const x = await findBookByBookId(p.bookId);
+    if (!x || !(await readBookCastConfirmed(x.bookDir))) return untouched;
+    if (!(await readBookCastConfirmed(bookDir))) return untouched;
+
+    const state = await readBookState(bookDir);
+    if (!state) throw new Error(`no state.json for book ${bookId}`);
+    const language = bookStateLanguage(state);
+    const link = { bookId: from.bookId, characterId: source.linked.id };
+    const prepared = await prepareLink({
+      rows: cast.characters,
+      characterId,
+      language,
+      linked: source.linked,
+      target: { ...link, rows: source.rows },
+      byHand: false,
+      shown: follower.shown,
+    });
+    try {
+      const voice = p.cleared ? prepared.voice : withoutRemovals(prepared.voice, prepared.row);
+      const taken = takeFromLink(
+        prepared.row,
+        voice,
+        /* The link keeps the id it names, which can be one that was renamed since. */
+        { bookId: from.bookId, characterId: from.characterId ?? source.linked.id },
+        prepared.context,
+      );
+      let next: Row = withLinkId(prepared.row, taken, prepared.voiceId);
+      const before = storedVoice(row);
+      const after = storedVoice(next);
+
+      /* A designed voice has one language in its file (#7011): another one does not reach her. */
+      const slot = after.slots.qwen;
+      if (
+        !p.cleared &&
+        differentLanguage(stateLanguage(state), p.language) &&
+        hasAnyVoice(follower.shown) &&
+        slot?.name &&
+        !slot.libraryUuid &&
+        !hasClonedProvenance(next, 'qwen') &&
+        after.file !== storedVoice(follower.shown).file
+      ) {
+        await prepared.undo();
+        return { ...untouched, kept: true };
+      }
+
+      const stays = heard(follower.shown, language) === heard(await rendered(next), language);
+      const own = holdsOwnVoice(next, source.linked.voiceUuid);
+      const write = !isDeepStrictEqual(before, after);
+      if (write) {
+        if (!markedForItsLink(stored)) {
+          next = { ...next, matchedFrom: { ...next.matchedFrom!, byHand: true } as Row['matchedFrom'] };
+        }
+        cast.characters[at] = next;
+        await writeJsonAtomic(castJsonPath(bookDir), cast);
+      } else {
+        await prepared.undo();
+      }
+
+      /* A preview staged on the voice she left could otherwise be carried onto the new one. */
+      if (write && before.file !== after.file) {
+        try {
+          await dropStagedPreviews(qwenVariantBaseKey(row), [{ bookId, characterId }]);
+        } catch (e) {
+          console.warn('[voice-follow] could not drop the old staged previews', e);
+        }
+      }
+      return { moved: !stays, kept: stays && own, below: write || !stays };
+    } catch (e) {
+      await prepared.undo();
+      throw e;
+    }
+  });
+}
+
+/* Can the same action move her a second time? Only with her mark: without one, nothing on disk says
+   any more that her voice came from X. Read without the lock, which may be what failed. */
+async function marked(bookId: string, characterId: string): Promise<boolean> {
+  try {
+    const book = await findBookByBookId(bookId);
+    const row = book && (await rowsIn(book.bookDir)).find((c) => c.id === characterId);
+    return !!row && markedForItsLink(row);
+  } catch {
+    return false;
+  }
+}
+
+/** After X's write has landed. `cleared`: the user took the voice away. Goes down the chain, nearest
+    book first, reading every voice from disk under the follower's lock. The branch below a follower
+    stops when nothing of hers changed or when she could not be written. The caller holds no book-op
+    and no cast lock. */
+export async function followChange(p: {
+  bookId: string;
+  characterId: string;
+  followers: Followers;
+  cleared?: true;
+}): Promise<FollowAnswer> {
+  const out: FollowAnswer = { moved: [], kept: [], failed: [] };
+  const changed = new Set([rowKeyOf(p.bookId, p.characterId)]);
+  const facts = {
+    bookId: p.bookId,
+    cleared: p.cleared,
+    language: p.followers.scan.language,
+    changed,
+  };
+  for (const follower of p.followers.followers) {
+    const { shown, ...named } = follower;
+    const { bookId, characterId } = named;
+    const fail = async () =>
+      out.failed.push({ ...named, canRetry: await marked(bookId, characterId) });
+    /* With no picture of her from before X's write, what she must keep is not known. */
+    if (!shown) {
+      await fail();
+      continue;
+    }
+    try {
+      const step = await withBookOp(bookId, ({ bookDir }) =>
+        moveOne(bookDir, { ...named, shown }, facts),
+      );
+      if (step === BOOK_GONE || !step) continue;
+      if (step.below) changed.add(rowKeyOf(bookId, characterId));
+      if (step.moved) out.moved.push(named);
+      if (step.kept) out.kept.push(named);
+    } catch (e) {
+      console.warn(`[voice-follow] could not move ${characterId} in book ${bookId}`, e);
+      await fail();
     }
   }
   return out;
