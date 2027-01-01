@@ -210,7 +210,7 @@ function voiceOf(c: CastRecord): Record<string, unknown> {
 }
 
 /** #7033 - how many of those the voice has. Among rows whose voices do not differ, the one with the
-    most holds all that the others hold. It says whose fields to copy, never which row stays. */
+    most holds all that the others hold. It says whose fields to copy. */
 const voiceSize = (c: CastRecord): number => Object.keys(voiceOf(c)).length;
 
 /** #7033 - two rows with different voices, engines or personas, or `a` refuses the series voice of `b`
