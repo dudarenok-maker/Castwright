@@ -201,13 +201,14 @@ vi.mock('../../workspace/state-migrate.js', async (importOriginal) => {
 });
 
 /* Lets one test hold a file open against its rename. */
-const renameFault = vi.hoisted(() => ({ suffix: '' }));
+/* `suffix` matches the file renamed, `dest` the file it was to replace. */
+const renameFault = vi.hoisted(() => ({ suffix: '', dest: '' }));
 vi.mock('../../workspace/atomic-rename.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../workspace/atomic-rename.js')>();
   return {
     ...actual,
     renameWithRetry: (src: string, dest: string): Promise<void> =>
-      renameFault.suffix && src.endsWith(renameFault.suffix)
+      (renameFault.suffix && src.endsWith(renameFault.suffix)) || dest === renameFault.dest
         ? Promise.reject(Object.assign(new Error('held open'), { code: 'EACCES' }))
         : actual.renameWithRetry(src, dest),
   };

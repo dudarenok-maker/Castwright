@@ -29,6 +29,7 @@
    and neither side may be a standalone. Cross-series linking is out of
    scope (same boundary plan 09 / series-cast-scan.ts call out). */
 
+import { isDeepStrictEqual } from 'node:util';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { BOOK_GONE, peekBook, withBookOps } from '../workspace/book-op-lock.js';
@@ -40,8 +41,9 @@ import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { normaliseForMatch } from './analysis.js';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import type { TtsEngine } from '../tts/index.js';
-import { characterHasClonedSlot } from '../tts/clone-engines.js';
-import { markLinkedCloneSlots } from '../tts/mark-linked-clone-slots.js';
+import { lentOf, takeFromLink, withLinkId } from '../workspace/linked-voice.js';
+import { bookStateLanguage } from '../workspace/scan.js';
+import { LINK_VOICE_UNREADABLE, LinkVoiceUnreadableError, prepareLink, rowIn, type Prepared, type Row } from './prepare-link.js';
 import { bookUnreadRefusal, holdsUuid, RetryableForkError, scanVoiceHolders, voiceHeldBy, type LinkFollower } from '../workspace/voice-uuid-fork.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 
@@ -168,90 +170,8 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
     /* Written below, after every check that can refuse the link (F7's follower
        re-check): a refused link writes nothing (review pass 1). */
 
-    /* Unify the propagation key (plan 122). Aliases alone let the matcher
-       RECOGNISE both surface forms, but they don't make the two rows share the
-       series-override write key `voiceId ?? id` — so a later "Propose voices"
-       approve would skip the source book. Stamp the source character's voiceId
-       with the target's canonical key so a manual continuity link truly unifies
-       them. Idempotent: skip the write when it already matches. */
-    const canonicalVoiceId = target.voiceId ?? target.id;
-    /* A locked or tuned source keeps its own voice, exactly as the client's
-       `applyManualMatch` does (#3842): no voiceId unification, no voice
-       denormalisation below. The profile merge still applies. */
-    const keepSourceVoice = source.voiceState === 'locked' || source.voiceState === 'tuned';
-    const voiceIdChanged = !keepSourceVoice && source.voiceId !== canonicalVoiceId;
-    /* #6283 — a hand link ends the row's "own voice" state, or later writes to the
-       linked voice would keep skipping it. */
-    const rejoins = !keepSourceVoice && !!(source as { ownVoiceId?: string }).ownVoiceId;
-
-    /* Denormalise the bespoke (qwen) voice onto the source at link time. A
-       reused character whose own `overrideTtsVoices.qwen` is empty would
-       otherwise resolve to '' at generation and fall back to Kokoro — the
-       reused-voice consistency bug. Copying the target's designed voice (engine
-       + override) here keeps the source's cast.json self-complete, so it no
-       longer depends on read-time hydration. Only fills when the source lacks
-       its own qwen voice and the target carries one; never clobbers an explicit
-       source override. The persona (`voiceStyle`) rides along the same gate
-       (srv-18) — copied from the target only when the source lacks its own, so
-       the reused row carries the persona on disk without a backfill.
-
-       [Task 6a] — a source that already carries a CLONED voice on ANY
-       clone-capable engine (e.g. coqui) must never be denormalised onto the
-       target's qwen slot: `sourceHasQwen` is a name-only test on the qwen slot
-       specifically, so a coqui-cloned character (which genuinely has no qwen
-       slot) read as `!sourceHasQwen` and inherited the target's qwen voice via
-       `{ ...target.overrideTtsVoices, ...source.overrideTtsVoices }` — planting
-       another character's designed voice on a real person's cloned record, and
-       (via the `ttsEngine` fallback below) retargeting them onto qwen for
-       generation. FAIL-SAFE test (`characterHasClonedSlot`, provenance only,
-       no libraryUuid validation) — this is a destructive/preserving guard, so
-       a malformed cloned slot must still count as cloned and stay protected.
-       Cloned source: fail loud/preserve (never denormalise, never retarget
-       engine). Designed/no-voice source: unchanged fail-soft denormalise below.
-
-       [#1885] — the OTHER half of the same laundering shape: this route is a
-       MANUAL link (the client supplies targetBookId/targetCharacterId
-       directly), so — unlike the auto-matcher's candidate list, which
-       `library-cast-scan.ts` already filters to exclude any character
-       carrying a cloned slot on any engine — nothing upstream of this route
-       guarantees the target isn't itself a real person's consented clone. If
-       the target carries ANY clone-capable engine's cloned slot, denormalising
-       `{ ...target.overrideTtsVoices, ...source.overrideTtsVoices }` below
-       would copy that clone (its qwen slot, or any other engine's cloned
-       slot the spread pulls in unfiltered) onto the source's book — a
-       cross-book consent bypass, not the Task 6a engine-force shape. Same
-       FAIL-SAFE test as the source-side guard above, applied to the target. */
-    /* #5811 — a LINKED COPY of a cloned voice (#5766: a `designed`-labelled slot
-       whose library entry is `cloned`) is a clone for this guard too. The test
-       runs on a COPY of each row: relabelling in place would share
-       `overrideTtsVoices` with `mergedTarget` / `mergedSource` below and save
-       `provenance: 'cloned'` into cast.json. Fails closed on an unreadable
-       entry whose voice bytes exist: that is a retryable 503 that writes nothing
-       (as voice-library.ts's save-to-library gate does), never a 200 with a
-       silently missed adopt. */
-    let unreadableUuid: string | undefined;
-    const asRelabelled = async (c: PersistedCharacter): Promise<PersistedCharacter> => {
-      const copy = structuredClone(c);
-      await markLinkedCloneSlots([copy], undefined, {
-        failClosed: true,
-        onUnreadable: (uuid) => {
-          unreadableUuid ??= uuid;
-        },
-      });
-      return copy;
-    };
-    const sourceIsCloned = characterHasClonedSlot(await asRelabelled(source));
-    const targetIsCloned = characterHasClonedSlot(await asRelabelled(target));
-    if (unreadableUuid) {
-      console.warn(`[cast-link-prior] voice-library entry ${unreadableUuid} unreadable with its bytes on disk; link refused`);
-      return res.status(503).json({
-        error: "Couldn't read this voice's details just now, so the link wasn't saved. Try again in a moment.",
-      });
-    }
-    const sourceHasQwen = !!source.overrideTtsVoices?.qwen?.name;
-    const targetQwen = target.overrideTtsVoices?.qwen?.name;
-    const shouldDenormaliseVoice =
-      !keepSourceVoice && !sourceIsCloned && !targetIsCloned && !sourceHasQwen && !!targetQwen;
+    /* Plan 317 -- a locked row is not linked: it keeps its voice and gets no `matchedFrom`. */
+    const locked = source.voiceState === 'locked';
 
     /* Carry the prior character's PROFILE content onto the source at link time.
        A manual continuity link declares "these are the same person", so the
@@ -291,136 +211,132 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
     const remainingDeclined = declinedFrom.filter((b) => b !== targetBookId);
     const remainingUuids = declinedUuids.filter((u) => u !== targetUuid);
 
-    /* F7 (owner decision: adopt Book 1's voice) — a relink to the book the row
-       declined puts it back on that book's voice: its `voiceUuid` (none, for a
-       legacy target, so it renders the target's legacy key again) and its qwen
-       slot, variants included, as a link shares them. The voice the row designed
-       after the decline is dropped from the row; its files stay on disk (the
-       startup variant sweep only removes files no row names). Not for a locked or
-       tuned row (it keeps its own voice, as above), nor across a cloned slot on
-       either side. Its followers (rows on its own voice whose link chain leads to
-       it) move with it, as a decline moves them. */
     const sourceUuid = source.voiceUuid ?? undefined;
-    /* Owner decision (review pass 1, (b)): nothing is restamped at Confirm, so a
-       row designed before its book's cast was confirmed keeps its own voice while
-       still linked; a hand relink to the book it links to moves it onto the target
-       character's voice the same way (also when it is re-pointed to another
-       character of that book). A library-assigned slot is a deliberate pick and
-       stays. Review pass 3 (owner decisions A and B): a re-point ALWAYS adopts the
-       new target's voice, whoever else holds the row's old one, and moves ONLY the
-       re-pointed row: no other book, no follower and no same-book sibling is
-       written by this arm (the sibling carry is the decline relink's alone). */
-    const linkedToTarget =
-      (source as { matchedFrom?: { bookId?: string } | null }).matchedFrom?.bookId === targetBookId &&
-      !source.overrideTtsVoices?.qwen?.libraryUuid;
-    const wantsAdopt =
-      (declineCleared || linkedToTarget) &&
-      !keepSourceVoice &&
-      !sourceIsCloned &&
-      !targetIsCloned &&
-      sourceUuid !== (targetUuid ?? undefined);
-    const targetQwenSlot = target.overrideTtsVoices?.qwen;
-    /* #6304 — a library slot is named by its libraryUuid, so it leaves the row's uuid as it is. */
-    const takesTargetUuid = shouldDenormaliseVoice && !targetQwenSlot?.libraryUuid;
-    const adoptVoice = <C extends PersistedCharacter>(c: C): C => {
-      const next: C = { ...c };
-      if (targetUuid) next.voiceUuid = targetUuid;
-      else delete next.voiceUuid;
-      const { qwen: _dropped, ...otherSlots } = c.overrideTtsVoices ?? {};
-      void _dropped;
-      next.overrideTtsVoices = targetQwenSlot ? { ...otherSlots, qwen: targetQwenSlot } : otherSlots;
-      return next;
-    };
-    /* #6304 — the slots besides qwen that the copy below puts on the row: the client
-       mirrors them too, or its next cast save drops them. */
-    const { qwen: _qwen, ...targetOtherSlots } = target.overrideTtsVoices ?? {};
-    void _qwen;
-    const copiedOtherSlots =
-      shouldDenormaliseVoice && Object.keys(targetOtherSlots).length ? targetOtherSlots : undefined;
+
     let followers: LinkFollower[] = [];
     /* Decided inside the locks, on a fresh scan that leaves the target book out. */
     let scan: Awaited<ReturnType<typeof scanVoiceHolders>> | undefined;
     try {
-      scan = wantsAdopt && declineCleared ? await scanVoiceHolders(sourceLocated.bookDir, source, voiceHeldBy(source), targetBookId) : undefined;
+      scan = !locked && declineCleared && sourceUuid ? await scanVoiceHolders(sourceLocated.bookDir, source, voiceHeldBy(source), targetBookId) : undefined;
     } catch (e) {
       /* #5426 — a library folder it cannot list hides books that may hold the voice: a retryable 409, nothing written. */
       if (refuseIfScanBlind(e, res)) return;
       throw e;
     }
-    const adopt = wantsAdopt;
-    if (adopt && declineCleared && sourceUuid && scan) {
+
+    /* Plan 317 -- the voice: what came through her old link becomes the new character's, what she
+       chose stays. */
+    let prepared: Prepared | undefined;
+    let voiced: Row | undefined;
+    if (!locked) {
+      const link = (source as Row).matchedFrom;
+      const from = { bookId: targetBookId, characterId: targetCharacterId };
+      try {
+        prepared = await prepareLink({
+          rows: sourceCast.characters as Row[],
+          characterId: sourceCharacterId,
+          language: bookStateLanguage(sourceLocated.state),
+          linked: link?.bookId ? await rowIn(link.bookId, link.characterId ?? source.id) : undefined,
+          target: { ...from, rows: targetCast.characters as Row[] },
+          byHand: true,
+          declined: declineCleared,
+        });
+      } catch (e) {
+        if (e instanceof LinkVoiceUnreadableError) return res.status(503).json({ error: LINK_VOICE_UNREADABLE });
+        throw e;
+      }
+      const taken = takeFromLink(prepared.row, prepared.voice, from, prepared.context);
+      voiced = {
+        ...withLinkId(prepared.row, taken, prepared.voiceId),
+        matchedFrom: { ...from, bookTitle: targetLocated.state.title, confidence: 1, byHand: true },
+      } as Row;
+    }
+    const landed = (voiced ?? source) as PersistedCharacter;
+    /* The rows that moved with her on a "Don't reuse" follow her only when she takes his voice. */
+    const movesOthers =
+      !!voiced && declineCleared && !!sourceUuid && landed.voiceUuid !== sourceUuid && lentOf(voiced).slots.includes('qwen');
+    const qwenSlot = landed.overrideTtsVoices?.qwen;
+    const adoptVoice = <C extends PersistedCharacter>(c: C): C => {
+      const next: C = { ...c };
+      if (landed.voiceUuid) next.voiceUuid = landed.voiceUuid;
+      else delete next.voiceUuid;
+      const { qwen: _dropped, ...otherSlots } = c.overrideTtsVoices ?? {};
+      void _dropped;
+      next.overrideTtsVoices = qwenSlot ? { ...otherSlots, qwen: qwenSlot } : otherSlots;
+      return next;
+    };
+    if (movesOthers && scan) {
       const key = (fs: LinkFollower[]) => fs.map((f) => `${f.bookId}|${f.characterId}`).sort().join('\n');
-      const locked = new Set(books.map((b) => b.bookId));
+      const lockedBooks = new Set(books.map((b) => b.bookId));
       /* A follower set other than the planned one is not what the locks were taken
          for, and a series book that cannot be read may hold one (F1's rule). */
-      const changed = key(scan.followers) !== key(plannedFollowers) || scan.followers.some((f) => !locked.has(f.bookId));
+      const changed = key(scan.followers) !== key(plannedFollowers) || scan.followers.some((f) => !lockedBooks.has(f.bookId));
       if (scan.chainUnreadable || changed) {
         const refusal = scan.chainUnreadable
           ? bookUnreadRefusal('The link was not saved', scan.chainUnreadable)
           : new RetryableForkError('A book in this series changed while the link was being saved; try again.');
+        await prepared?.undo();
         return res.status(500).json({ error: refusal.message });
       }
       followers = scan.followers;
     }
 
+    /* Review pass 1 — the same-book rows on the row's own voice and link id (the
+       rows a decline moved with it, `movedSameBook`) move back with it. */
+    const sourceLinkId = source.voiceId ?? source.id;
+    const movedCharacterIds = movesOthers
+      ? sourceCast.characters
+          .filter((c) => c.id !== sourceCharacterId && c.voiceUuid === sourceUuid && (c.voiceId ?? c.id) === sourceLinkId)
+          .map((c) => c.id)
+      : [];
+    const mergedSource: PersistedCharacter = {
+      ...landed,
+      ...(declineCleared
+        ? {
+            declinedVoiceFrom: remainingDeclined.length ? remainingDeclined : undefined,
+            declinedVoiceUuids: remainingUuids.length ? remainingUuids : undefined,
+          }
+        : {}),
+      evidence: mergedEvidence,
+      attributes: mergedAttributes,
+      description: mergedDescription,
+      tone: mergedTone,
+      gender: mergedGender,
+      ageRange: mergedAgeRange,
+    };
+    /* Every cast written so far is put back when a later write fails. */
+    const written: Array<{ dir: string; before: CastFile }> = [];
+    const putBack = async () => {
+      for (const w of written.reverse()) {
+        await writeJsonAtomic(castJsonPath(w.dir), w.before).catch((err) =>
+          console.error('[cast-link-prior] could not roll a cast back', err),
+        );
+      }
+      await prepared?.undo();
+    };
     if (aliasesChanged) {
       const mergedTarget: CharacterOutput = { ...targetRow, aliases: nextAliases };
       const nextTargetCharacters = targetCast.characters.map((c) =>
         c.id === targetCharacterId ? mergedTarget : c,
       );
-      await writeJsonAtomic(castJsonPath(targetLocated.bookDir), {
-        characters: nextTargetCharacters,
-      });
+      try {
+        await writeJsonAtomic(castJsonPath(targetLocated.bookDir), {
+          characters: nextTargetCharacters,
+        });
+      } catch (e) {
+        await putBack();
+        throw e;
+      }
+      written.push({ dir: targetLocated.bookDir, before: targetCast });
     }
 
-    /* Review pass 1 — the same-book rows on the row's own voice and link id (the
-       rows a decline moved with it, `movedSameBook`) move back with it. */
-    const sourceLinkId = source.voiceId ?? source.id;
-    const movedCharacterIds = adopt && declineCleared
-      ? sourceCast.characters
-          .filter((c) => c.id !== sourceCharacterId && c.voiceUuid === sourceUuid && (c.voiceId ?? c.id) === sourceLinkId)
-          .map((c) => c.id)
-      : [];
-    if (voiceIdChanged || rejoins || shouldDenormaliseVoice || profileChanged || declineCleared || adopt) {
-      const mergedSource: PersistedCharacter = {
-        ...source,
-        ...(declineCleared
-          ? {
-              declinedVoiceFrom: remainingDeclined.length ? remainingDeclined : undefined,
-              declinedVoiceUuids: remainingUuids.length ? remainingUuids : undefined,
-            }
-          : {}),
-        voiceId: keepSourceVoice ? source.voiceId : canonicalVoiceId,
-        evidence: mergedEvidence,
-        attributes: mergedAttributes,
-        description: mergedDescription,
-        tone: mergedTone,
-        gender: mergedGender,
-        ageRange: mergedAgeRange,
-      };
-      if (rejoins) delete (mergedSource as { ownVoiceId?: string }).ownVoiceId;
-      if (shouldDenormaliseVoice) {
-        mergedSource.ttsEngine = source.ttsEngine ?? target.ttsEngine ?? 'qwen';
-        mergedSource.overrideTtsVoices = {
-          ...(target.overrideTtsVoices ?? {}),
-          ...(source.overrideTtsVoices ?? {}),
-        };
-        mergedSource.voiceStyle = source.voiceStyle ?? target.voiceStyle;
-        /* #6304 — the render reads `qwen-<voiceUuid>`, so the copied slot's identity wins:
-           the row takes the target's uuid, or none (a uuid on a row with no slot is a
-           leftover). `hydrateCharacterVoice` follows the same rule for a leftover. */
-        if (takesTargetUuid) {
-          if (targetUuid) mergedSource.voiceUuid = targetUuid;
-          else delete mergedSource.voiceUuid;
-        }
-      }
-      const landedSource = adopt ? adoptVoice(mergedSource) : mergedSource;
+    /* Compared as it reads back, so that the same request again writes nothing. */
+    if (!isDeepStrictEqual(JSON.parse(JSON.stringify(mergedSource)), source)) {
       const movedSet = new Set(movedCharacterIds);
       const nextSourceCharacters = sourceCast.characters.map((c) =>
-        c.id === sourceCharacterId ? landedSource : movedSet.has(c.id) ? adoptVoice(c) : c,
+        c.id === sourceCharacterId ? mergedSource : movedSet.has(c.id) ? adoptVoice(c) : c,
       );
       /* F7 — the followers first; a failed source write puts them back. */
-      const written: Array<{ dir: string; before: CastFile }> = [];
       try {
         for (const dir of new Set(followers.map((f) => f.dir))) {
           const cast = await readJson<CastFile>(castJsonPath(dir));
@@ -441,19 +357,22 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
           characters: nextSourceCharacters,
         });
       } catch (e) {
-        for (const w of written.reverse()) {
-          await writeJsonAtomic(castJsonPath(w.dir), w.before).catch((err) =>
-            console.error('[cast-link-prior] could not roll a follower back', err),
-          );
-        }
+        await putBack();
         throw e;
       }
     }
 
+    const voiceId = locked ? source.voiceId : prepared!.voiceId;
+    const { qwen: _qwen, ...otherSlots } = landed.overrideTtsVoices ?? {};
+    void _qwen;
+    const voiceChanged =
+      landed.voiceUuid !== source.voiceUuid ||
+      !isDeepStrictEqual(landed.overrideTtsVoices ?? {}, source.overrideTtsVoices ?? {});
+
     console.log(
       `[cast-link-prior] ${sourceBookId}/${sourceCharacterId} → ${targetBookId}/${targetCharacterId}` +
         (aliasesChanged ? ' (alias added)' : ' (no-op: alias already present)') +
-        (voiceIdChanged ? ` (voiceId → ${canonicalVoiceId})` : '') +
+        (locked ? ' (locked: not linked)' : ` (voiceId → ${voiceId})`) +
         (profileChanged ? ' (merged profile)' : ''),
     );
 
@@ -464,20 +383,18 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
         bookTitle: targetLocated.state.title,
         confidence: 1,
       },
-      /* The voice the row KEEPS: a locked/tuned source keeps its own. */
-      voiceId: keepSourceVoice ? source.voiceId : canonicalVoiceId,
-      /* F7, #6304 — present when the link moved the row onto the target's voice: the
-         uuid (null: the target has none) and qwen slot to mirror. A cast save keeps a
-         client's leftover uuid if the row on disk no longer has one. */
-      voice:
-        adopt || (takesTargetUuid && sourceUuid !== (targetUuid ?? undefined))
-          ? {
-              voiceUuid: targetUuid ?? null,
-              qwen: targetQwenSlot ?? null,
-              otherSlots: copiedOtherSlots,
-              movedCharacterIds,
-            }
-          : undefined,
+      /* The voice the row KEEPS: a locked source keeps its own. */
+      voiceId,
+      /* F7, #6304 — present when the link changed a voice on the row: what is on disk now (a null
+         uuid or qwen slot: the row has none), for the page to mirror. */
+      voice: voiceChanged
+        ? {
+            voiceUuid: landed.voiceUuid ?? null,
+            qwen: landed.overrideTtsVoices?.qwen ?? null,
+            otherSlots: Object.keys(otherSlots).length ? otherSlots : undefined,
+            movedCharacterIds,
+          }
+        : undefined,
       /* Echo the merged profile so the frontend updates the open drawer +
          redux without a reload. Only present when something changed. */
       profile: profileChanged

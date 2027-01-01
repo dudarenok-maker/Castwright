@@ -887,13 +887,13 @@ describe('cast/link-prior clears the marker for the book it links to', () => {
     expect(readFileSync(castFile('Book Two'), 'utf8')).toBe(twoBefore);
   });
 
-  it('owner decision (b): a row designed before Confirm (its own uuid, still linked to Book One) adopts Book One\'s voice on a hand relink', async () => {
+  it('plan 317 row 11: a row designed before Confirm (its own uuid, still linked to Book One) keeps its own voice on a hand relink', async () => {
     book('Book One', [wren({ voiceUuid: 'u_one', ...slot('u_one', ['angry']) })]);
     book('Book Two', [wren({ voiceUuid: 'u_own', ...slot('u_own'), voiceState: 'reused', ...linkTo('Book One') })]);
     const res = await link();
     expect(res.status).toBe(200);
-    expect(readRows('Book Two')[0].voiceUuid).toBe('u_one');
-    expect(readRows('Book Two')[0].overrideTtsVoices.qwen.variants.angry.name).toBe('qwen-u_one__angry');
+    expect(readRows('Book Two')[0].voiceUuid).toBe('u_own');
+    expect(readRows('Book Two')[0].overrideTtsVoices.qwen).toEqual(slot('u_own').overrideTtsVoices.qwen);
   });
 
   it('controls: a link to a book it never declined, and a locked row, keep their own voice', async () => {
@@ -956,14 +956,15 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
     expect(res.body.voice.voiceUuid).toBe('u_ash');
   });
 
-  it('a row that designed its own voice and is re-pointed to another character of the book adopts that character voice', async () => {
+  it('a row that designed its own voice and is re-pointed to another character of the book keeps its own voice (plan 317)', async () => {
     book('Book One', [wren({ voiceUuid: 'u_wren', ...slot('u_wren') }), ash({ voiceUuid: 'u_ash', ...slot('u_ash', ['sad']) })]);
     book('Book Two', [wren({ voiceUuid: 'u_own', voiceState: 'reused', ...linkTo('Book One'), ...slot('u_own', ['angry']) })]);
     const res = await linkAsh();
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     const two = rowOf('Book Two', 'wren');
-    expect(two.voiceUuid).toBe('u_ash');
-    expect(two.overrideTtsVoices.qwen.variants.sad.name).toBe('qwen-u_ash__sad');
+    expect(two.voiceUuid).toBe('u_own');
+    expect(two.overrideTtsVoices.qwen).toEqual(slot('u_own', ['angry']).overrideTtsVoices.qwen);
+    expect(two.matchedFrom.characterId).toBe('ash');
   });
 
   it('owner decision A: a re-point ALWAYS adopts the new target voice, whoever else holds the old one; only the source book is written', async () => {
