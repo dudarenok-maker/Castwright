@@ -106,6 +106,9 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
       ['[c]'],
       ['[cast.characters[at]]', 'createWorkspaceCastLoader({ failClosed: true })'],
+      /* #7011 -- keepLinkedVoices asks who is concerned, from the rows of its fail-closed scan; it
+         writes through the call above. */
+      ['[row]', 'load'],
       ['[cast.characters[at]]', 'createWorkspaceCastLoader({ failClosed: true })'],
     ]);
   });
