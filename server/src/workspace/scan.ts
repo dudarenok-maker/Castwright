@@ -85,6 +85,10 @@ export interface BookStateJson {
       stamped in the same write (R6-5). Never cleared; every writer that spreads
       the state it read keeps it. */
   relabelJid?: string;
+  /** #7007: voices wait in cast-reuse-carryover.json (a re-parse left them there and no
+      analysis has written cast.json from them yet), so they are known of while that file is
+      hidden. Absent means no. Server-only; `PUT /state` keeps what is on disk. */
+  voicesWaiting?: true;
   chapters: Array<{
     id: number;
     title: string;
