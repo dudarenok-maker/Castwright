@@ -375,6 +375,13 @@ export interface paths {
          * @description srv-2 — overwrites the book's current `.audiobook/state.json` with
          *     the contents of the named snapshot. The `backupFile` must be one of
          *     the filenames returned by GET /api/books/{bookId}/backups.
+         *
+         *     For a damaged library row send `idFromFolder=1`. The snapshot must be in
+         *     that row's own list. The damaged `state.json` and its rolling copies are
+         *     copied aside (`<name>.damaged-<stamp>`), the snapshot takes their place
+         *     under the snapshot's `bookId`, and then the restore above runs. If that
+         *     second part fails, the book is readable and can be restored again by its
+         *     `bookId`.
          */
         post: operations["restoreBookBackup"];
         delete?: never;
@@ -9428,7 +9435,15 @@ export interface operations {
     };
     restoreBookBackup: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description #7012 — as for GET /api/books/{bookId}/backups: `1` restores the
+                 *     damaged row with this id.
+                 */
+                idFromFolder?: "0" | "1";
+                /** @description #7012 — the row's `LibraryBook.folder`, only with `idFromFolder=1`. */
+                folder?: string;
+            };
             header?: never;
             path: {
                 bookId: string;
@@ -9452,25 +9467,41 @@ export interface operations {
                 content: {
                     "application/json": {
                         ok: boolean;
+                        /** @description Only with `idFromFolder=1`. The restored book's id, which can differ from the row id after a rename. Use it from here on. */
+                        bookId?: string;
                     };
                 };
             };
-            /** @description Bad / unsafe backupFile name */
+            /** @description Bad / unsafe backupFile name, or a malformed `idFromFolder` / `folder` */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Book or snapshot not found */
+            /** @description Book or snapshot not found. With `idFromFolder=1`, also a snapshot that is not certainly this book's. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Snapshot is corrupt / unparseable (`{ error }`). Also `{ error, code: book_busy }` (PR #3966) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: a curated sentence naming what is running; stop it or wait for it to finish, then restore the backup. Checked first, before the snapshot is read; nothing was written. Also `{ error, code: take_repair_pending }` (#4320): before the restore replaces `state.json` it finishes the book's pending chapter-take journals, and one of them has audio files that cannot be moved into place. A fixed, path-free sentence; the snapshot was not restored. Close any program using the book's folder, check free disk space and the folder's permissions, and retry. */
+            /** @description Snapshot is corrupt / unparseable (`{ error }`). Also `{ error, code: book_busy }` (PR #3966) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: a curated sentence naming what is running; stop it or wait for it to finish, then restore the backup. Checked first, before the snapshot is read; nothing was written. Also `{ error, code: take_repair_pending }` (#4320): before the restore replaces `state.json` it finishes the book's pending chapter-take journals, and one of them has audio files that cannot be moved into place. A fixed, path-free sentence; the snapshot was not restored. Close any program using the book's folder, check free disk space and the folder's permissions, and retry. With `idFromFolder=1`, also `{ error, code: book_changed }`: the book is no longer the damaged one; reload the library. Nothing was written. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A fixed, path-free `{ error }`. With `idFromFolder=1`, a damaged file that could not be copied aside: nothing was changed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A file that has to be read is held by another program. Retry. Nothing was written. Body: `{ error }`. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

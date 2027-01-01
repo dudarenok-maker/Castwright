@@ -96,6 +96,10 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
     count: 1,
     why: 'installs a sample bundle as a brand-new book (fresh bookId); no other writer yet.',
   },
+  'workspace/damaged-book-restore.ts': {
+    count: 1,
+    why: 'placeSnapshotOnDamagedBook writes over a state.json that names no book, so no book lock holder can resolve the folder: it holds the book-path claim (import, move, delete) and the state-json lock, as the damaged branch of DELETE does.',
+  },
   'routes/generation.ts': {
     count: 1,
     why: 'generation failure persist: holds only the state-json leaf lock, not the book lock, so it can stamp a chapter id a concurrent restructure just renumbered (design owed, #3625; the lost-stamp half was fixed by #3700).',
