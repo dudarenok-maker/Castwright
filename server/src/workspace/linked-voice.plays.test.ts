@@ -258,13 +258,17 @@ describe('a voice of her own that plays keeps playing', () => {
       expect(next).toMatchObject({ voiceUuid: 't', overrideTtsVoices: T });
     });
 
-    it.each<[string, Row]>([
-      [
-        'a My voice',
-        { ...wren, overrideTtsVoices: { qwen: { name: 'm', libraryUuid: 'm' }, ...lentKokoro } },
-      ],
-      ['a voice with no uuid, whose file goes by the link id', { ...wren, voiceUuid: undefined }],
-    ])('%s is not copied: a voice of her own plays', async (_name, one) => {
+    it.each(['a', undefined])('a My voice is kept and plays (voiceUuid %s)', async (voiceUuid) => {
+      const m = { name: 'm', libraryUuid: 'm' };
+      const one = { ...wren, overrideTtsVoices: { qwen: m, ...lentKokoro } };
+      const { before, after, next } = await linkVia(one, wrens({}, {}, { voiceUuid }));
+      expect([before, after]).toEqual(['qwen:qwen-m', 'qwen:qwen-m']);
+      expect(next.overrideTtsVoices).toEqual({ qwen: m, ...lentKokoro });
+      expect(next.voiceUuid).toBe(voiceUuid);
+    });
+
+    it('a voice with no uuid, whose file goes by the link id, is not copied', async () => {
+      const one = { ...wren, voiceUuid: undefined };
       const { after, next } = await linkVia(one, wrens(mineCoqui, {}, { voiceUuid: 'old' }), {
         engine: 'coqui',
       });
