@@ -45,7 +45,7 @@
  *   the streak. */
 
 import type { Middleware, MiddlewareAPI } from '@reduxjs/toolkit';
-import { chaptersActions, type ChaptersState } from './chapters-slice';
+import { chaptersActions, previewChapterComplete, type ChaptersState } from './chapters-slice';
 import { queueActions, type QueueEntry, type QueueState } from './queue-slice';
 import { completeQueueEntry, loadQueue, setQueuePaused } from './queue-thunks';
 import { selectAnalysisRunningForBook } from './analysis-substage-selectors';
@@ -153,6 +153,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
       entryId: string,
       bookId: string,
       chapterId: number,
+      review: boolean,
     ): Promise<void> => {
       unanswered.add(entryId);
       for (;;) {
@@ -178,6 +179,8 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
             }),
           );
         }
+        /* A preview waits for a completion that was lost: look for its take, or end it. */
+        if (!entry && review) dispatch(previewChapterComplete({ bookId, chapterId }));
         return;
       }
     };
@@ -251,7 +254,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
               setTimeout(tick, BOOK_BUSY_HOLD_MS + 50);
             }
             if (connectionLost) {
-              void settleLostRender(entryId, bookId, chapterId);
+              void settleLostRender(entryId, bookId, chapterId, review);
               dispatch(queueActions.releaseClaim(entryId));
               continue;
             }

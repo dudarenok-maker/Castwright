@@ -6,9 +6,9 @@
    `createStreamRunner` and the real `queueDispatcherMiddleware`. Only the network is faked. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { configureStore } from '@reduxjs/toolkit';
+import { configureStore, type Middleware } from '@reduxjs/toolkit';
 import { nextQueueSeq, queueSlice, type QueueEntry } from './queue-slice';
-import { chaptersSlice, chaptersActions } from './chapters-slice';
+import { chaptersSlice, chaptersActions, previewChapterComplete } from './chapters-slice';
 import { loadedBookSlice } from './loaded-book-slice';
 import { holdChapterRows } from './loaded-book-slice.test-helpers';
 import { revisionsSlice } from './revisions-slice';
@@ -53,6 +53,7 @@ let queueEntries: QueueEntry[] = [];
 let queuePaused = false;
 let generationBodies: Array<Record<string, unknown>> = [];
 let failedWrites: string[] = [];
+let previewsCompleted: unknown[] = [];
 /* Entries the server renders: `/complete requeued` leaves them alone. */
 let rendering = new Set<string>();
 /* How many of the next `/complete` and plain reads of the queue answer 500. */
@@ -78,6 +79,7 @@ beforeEach(() => {
   queuePaused = false;
   generationBodies = [];
   failedWrites = [];
+  previewsCompleted = [];
   rendering = new Set();
   failCompletes = 0;
   failReads = 0;
@@ -160,7 +162,14 @@ function makeStore(generationWorkers = 2) {
       changeLog: changeLogSlice.reducer,
     },
     preloadedState: { account: { ...accountSlice.getInitialState(), generationWorkers } },
-    middleware: (g) => g({ serializableCheck: false }).concat(queueDispatcherMiddleware(() => runner!)),
+    middleware: (g) =>
+      g({ serializableCheck: false }).concat(
+        queueDispatcherMiddleware(() => runner!),
+        (() => (next) => (action) => {
+          if (previewChapterComplete.match(action)) previewsCompleted.push(action.payload);
+          return next(action);
+        }) as Middleware,
+      ),
   });
   runner = createStreamRunner(store);
   return store;
@@ -541,6 +550,24 @@ describe('#6598 a render request that got no answer', () => {
     expect(generationBodies).toHaveLength(2);
     expect(queueEntries).toEqual([]);
   });
+
+  it.each([{ review: true }, { review: false }])(
+    'a preview (review: $review) that was rendered without its page is looked up',
+    async ({ review }) => {
+      vi.spyOn(api, 'getChapterAudio').mockResolvedValue({ durationSec: 185 } as never);
+      answerGeneration = async () => {
+        queueEntries = []; // rendered and saved; the answer is lost
+        throw lost();
+      };
+      const store = makeStore(1);
+      const e = review ? { ...entry('a1', 1), review: { characterId: 'narrator' } } : entry('a1', 1);
+      seed(store, [e as QueueEntry]);
+
+      await pass(5000);
+
+      expect(previewsCompleted).toEqual(review ? [{ bookId: 'book-A', chapterId: 1 }] : []);
+    },
+  );
 
   it('claimed again meanwhile: the page stops asking, the new render reports', async () => {
     answerGeneration = async (n) => {
