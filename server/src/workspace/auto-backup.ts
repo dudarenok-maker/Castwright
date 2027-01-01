@@ -17,7 +17,7 @@
 import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { BOOKS_ROOT, bookBackupsDir, restructureEditsJournalPath, stateJsonPath } from './paths.js';
+import { BOOKS_ROOT, bookBackupsDir, stateJsonPath } from './paths.js';
 import { readEditsForHintsCheck } from './hints-proof-io.js';
 import { swapLeavesStaleEvidence } from './stale-evidence.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
@@ -34,7 +34,6 @@ import { writeJsonAtomic } from './state-io.js';
 import {
   readCurrentStateJson,
   StateFileHiddenError,
-  readStateJsonOnRecheck,
   readStateJsonWithRecovery,
   writeStateJsonAtomic,
 } from './state-migrate.js';
@@ -156,21 +155,14 @@ export async function backupBook(
   book: { bookId: string; bookDir: string },
   opts: BackupBookOpts,
 ): Promise<string | null> {
-  /* #3625 pass 6 - the recovering read, not `existsSync` + a raw read: a
-     rotating write renames main away before its rename-in, so a plain read
-     inside that window found no state.json and skipped the book. In the window
-     (or for a stranded book) this reads `.bak.1`, the state before the write.
-     A corrupt main recovers from its newest parseable backup too; only when
-     nothing parses (a SyntaxError) is there no snapshot worth keeping. */
+  /* #6856, #6928 -- never an older copy of a file that is only hidden or lost:
+     its chapter list may not fit the sentences. `.bak.1` answers for a cut-off
+     write (#3625: the state before it) and a corrupt main recovers from its
+     newest parseable backup; only when nothing parses (a SyntaxError) is there
+     no snapshot worth keeping. */
   let value: unknown;
   try {
-    /* #6856 -- while a chapter change is pending an older copy may hold the list
-       from before it, which the sentences no longer fit: snapshot it only when a
-       cut-off write makes it the current state. */
-    const read = existsSync(restructureEditsJournalPath(book.bookDir))
-      ? readCurrentStateJson
-      : readStateJsonOnRecheck;
-    value = await read(stateJsonPath(book.bookDir));
+    value = await readCurrentStateJson(stateJsonPath(book.bookDir));
   } catch (err) {
     if (err instanceof StateFileHiddenError) opts.onUnread?.(err.message);
     else if (!(err instanceof SyntaxError)) throw err;
@@ -262,7 +254,14 @@ export async function runBackupSweep(
     try {
       const file = await backupBook(
         { bookId: b.bookId, bookDir: b.bookDir },
-        { keep: opts.keep, now, minIntervalMs: opts.minIntervalMs },
+        {
+          keep: opts.keep,
+          now,
+          minIntervalMs: opts.minIntervalMs,
+          /* #6928 -- or a book whose file is gone is skipped for good unseen. */
+          onUnread: () =>
+            console.warn(`[backup] skipped ${b.bookId}: its state.json could not be read.`),
+        },
       );
       if (file) booksBackedUp += 1;
     } catch (err) {

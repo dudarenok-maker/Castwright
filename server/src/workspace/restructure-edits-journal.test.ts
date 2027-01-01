@@ -364,7 +364,7 @@ describe('restructure edits journal replay (#4227)', () => {
     landState(f);
     writeFileSync(`${f.statePath}.bak.1`, JSON.stringify(f.result.state));
     const before = readFileSync(f.editsPath);
-    Object.assign(fsFault, { name: 'state.json', times: 2 });
+    Object.assign(fsFault, { name: 'state.json', times: 3 });
     expect(await mod.replayRestructureEditsJournal(f.dir, 'test-book')).toBe('kept');
     expect(fsFault.times).toBe(0);
     expect(existsSync(f.journalPath)).toBe(true);
@@ -424,7 +424,8 @@ describe('restructure edits journal replay (#4227)', () => {
     async (name) => {
       const f = await fixture();
       landState(f);
-      Object.assign(fsFault, { name, times: 2 });
+      /* state.json is read once more than the edits. */
+      Object.assign(fsFault, { name, times: name === 'state.json' ? 3 : 2 });
       expect(
         await mod.replayRestructureEditsJournal(f.dir, 'test-book', { discardMissing: true }),
       ).toBe('kept');
