@@ -712,8 +712,9 @@ export const groupRootId = (bookId: string, characterId: string): string => `${b
 
 /* #7011 -- or the language whose rows it was made for. #7060 -- `apartIn`: a book whose series (a
    standalone book: itself) names the group too. A key from a row with no voiceUuid is only
-   `qwen-<character id>`, which two series can each use for a different person. A finished move is
-   looked for under this id again, so it is made only of what stays between tries. */
+   `qwen-<character id>`, which two series can each use for a different person. A retry looks for a
+   finished move under this id again. The author and series can be edited before that retry; the
+   series can then end on two ids, both with the old sound. */
 const languageGroupId = (language: string, apartIn?: OtherBook): string => {
   if (!apartIn) return `language ${language}`;
   const { series, bookId } = apartIn;

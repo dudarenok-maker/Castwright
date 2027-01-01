@@ -56,13 +56,19 @@ const baseFiles = () => voiceFiles().filter((f) => !f.includes('__'));
 
 describe('old voices of two series stay apart (#7060)', () => {
   it.each([
-    ['an English writer and two Russian series', {}, RU],
-    ['a Russian writer and two English series', RU, {}],
-  ])('gives each series a copy of its own: %s', async (_w, mine, theirs) => {
+    ['an English writer and two Russian series', {}, { ...RU, ...A }, { ...RU, ...B }],
+    ['a Russian writer and two English series', RU, A, B],
+    [
+      'two series of one name by two authors',
+      {},
+      { ...RU, ...A, author: 'Ada Vale' },
+      { ...RU, ...A, author: 'Bo Reed' },
+    ],
+  ])('gives each series a copy of its own: %s', async (_w, mine, second, third) => {
     library();
     old(ONE, 1, mine);
-    old(TWO, 2, { ...theirs, ...A });
-    old(THREE, 3, { ...theirs, ...B });
+    old(TWO, 2, second);
+    old(THREE, 3, third);
 
     await emotion(ONE);
     ownCopies(TWO, THREE);
