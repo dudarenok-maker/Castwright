@@ -65,6 +65,8 @@ import type { SentenceOutput, ScriptReviewOp } from '../handoff/schemas.js';
 import { configValue } from '../config/resolver.js';
 import { getOrHydrateManuscript } from '../store/manuscripts.js';
 import { buildStructureEvidence } from '../analyzer/dialogue-structure/evidence.js';
+import { bookInUseHandler } from './book-in-use.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 
 export const scriptReviewRouter = Router();
 
@@ -852,7 +854,14 @@ async function runScriptReviewJob(
      master switch as the analysis-time engine (Task 8): off → no hydrate,
      no evidence, byte-identical inbox. */
   const structureEnabled = configValue<boolean>('analyzer.structure.enabled');
-  const record = structureEnabled ? await getOrHydrateManuscript(manuscriptId) : undefined;
+  /* #6919 -- the evidence is recomputed on every review: a held book leaves it out of this one. */
+  const record = structureEnabled
+    ? await getOrHydrateManuscript(manuscriptId).catch((err: unknown) => {
+        if (!(err instanceof BookLookupHeldError)) throw err;
+        console.warn('[script-review] the book is in use; reviewing without structural evidence');
+        return undefined;
+      })
+    : undefined;
   const bodyByChapter = new Map<number, string>((record?.chapterHints ?? []).map((h) => [h.id, h.body]));
   const reviewLanguage = bookStateLanguageOrNull(located.state);
   /* Pin the local analyzer resident for the whole review run. Review calls land
@@ -1201,3 +1210,6 @@ async function runScriptReviewJob(
   }
   for (const sub of job.subscribers) sub.res.end();
 }
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+scriptReviewRouter.use(bookInUseHandler());

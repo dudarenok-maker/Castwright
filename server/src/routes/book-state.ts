@@ -200,6 +200,8 @@ import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { castAsRendered, castVoicesAfterWrite, dropBorrowedVoices } from '../tts/cast-as-rendered.js';
 import { findClonedVoiceIdsAmongMatches } from './voices.js';
+import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 
 export const bookStateRouter = Router();
 
@@ -891,7 +893,12 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
        analyzer route also calls getOrHydrateManuscript, but it short-
        circuits on whatever is already in the store, so the poisoned record
        persisted through the analysis run. */
-    const rec = await getOrHydrateManuscript(state.manuscriptId);
+    /* #6919 -- the counts are a label: a held book leaves them out of this one answer. */
+    const rec = await getOrHydrateManuscript(state.manuscriptId).catch((err: unknown) => {
+      if (!(err instanceof BookLookupHeldError)) throw err;
+      console.warn(`[book-state] manuscript of ${JSON.stringify(state.bookId)} is in use; counts left out`);
+      return undefined;
+    });
     const manuscript = rec ? { wordCount: rec.wordCount, format: rec.format } : null;
 
     /* fe-16 — per-character render-time fallback engine, aggregated across the
@@ -1020,6 +1027,7 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
       },
     });
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[book-state] GET failed', e);
     /* #3711 (PR #3714 review pass 3) -- an fs error's message embeds the
        absolute workspace path (this app is served over LAN): the raw error goes
@@ -1085,6 +1093,7 @@ bookStateRouter.get('/:bookId/analysis/state', async (req: Request, res: Respons
 
     return res.status(404).json({ error: 'No analysis state.' });
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[book-state] analysis/state GET failed', e);
     res.status(500).json({
       error: requestFailureMessageFs(e, (e as Error).message || 'Failed to read analysis state.'),
@@ -1108,6 +1117,7 @@ bookStateRouter.get('/:bookId/dropped-quotes', async (req: Request, res: Respons
     const file = await loadDroppedQuotes(located.bookDir, located.state.manuscriptId ?? '');
     res.json(file);
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[book-state] dropped-quotes GET failed', e);
     res.status(500).json({
       error: requestFailureMessageFs(e, (e as Error).message || 'Failed to read dropped-quotes.'),
@@ -3029,6 +3039,7 @@ bookStateRouter.get('/:bookId/listen-progress', async (req: Request, res: Respon
     }
     res.json(progress);
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[book-state] GET listen-progress failed', e);
     res.status(500).json({
       error: requestFailureMessageFs(e, (e as Error).message || 'Failed to read listen-progress.'),
@@ -3239,3 +3250,6 @@ bookStateRouter.put('/:bookId/listen-stats', async (req: Request, res: Response)
     });
   }
 });
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+bookStateRouter.use(bookInUseHandler());

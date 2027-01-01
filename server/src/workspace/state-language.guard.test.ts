@@ -312,7 +312,9 @@ const G3_STATE_SITES: Record<string, number> = {
      5th: the same path for its second try. */
   'workspace/restructure-edits-journal.ts': 5,
   'workspace/revisions-store.ts': 1,
-  'workspace/scan.ts': 4,
+  /* 5th and 6th (#6919): findBookByOnce's first and second look at each state.json -- reads, no
+     write site. */
+  'workspace/scan.ts': 6,
   'workspace/series-cast-scan.ts': 2,
   /* #4948 — 2: the Assign picker's strict series walk reads each book's state.json. A read. */
   'workspace/series-full-cast-scan.ts': 2,

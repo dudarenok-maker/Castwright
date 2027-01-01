@@ -222,4 +222,26 @@ describe('queue-stream-slot-leak integration (real api + runner + dispatcher)', 
     const body = JSON.parse(init.body) as { fallbackConfirmed?: boolean };
     expect(body.fallbackConfirmed).toBe(true);
   });
+
+  /* #6919 -- a run that could not start sends a frame with no chapterId: the entry is not "done". */
+  it('a failure frame without a chapterId leaves the entry failed with its reason, in any book', async () => {
+    const store = makeStore(1);
+    const reason = "The book's state file could not be read right now.";
+    generationResponses.set(1, () =>
+      sseResponse([
+        JSON.stringify({ type: 'chapter_failed', errorReason: reason }),
+        JSON.stringify({ type: 'idle' }),
+      ]),
+    );
+
+    seed(store, [entry({ id: 'e1', bookId: 'book-A', chapterId: 1 })]);
+
+    await vi.waitFor(() => {
+      expect(fetchMock.mock.calls.some(([u]) => u === '/api/queue/e1/complete')).toBe(true);
+    });
+    const [, init] = fetchMock.mock.calls.find(([u]) => u === '/api/queue/e1/complete') as [string, { body?: string }];
+    expect(JSON.parse(init.body ?? '{}')).toMatchObject({ outcome: 'failed', errorReason: reason });
+    expect(queueEntries.map((e) => e.status)).toEqual(['failed']);
+    expect(store.getState().notifications.toasts.map((t) => t.message)).toContain(reason);
+  });
 });
