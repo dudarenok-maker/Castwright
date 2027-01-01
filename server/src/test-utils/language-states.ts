@@ -123,10 +123,18 @@ export function languageStates(ids: string[]): LanguageState[] {
 /* #7053 -- the whole approve: what the window says, what the save changes, and the window after it.
    The window's half is in src/modals/rebaseline-modal.test.tsx, the server's in
    voice-override-linked.voiceless-source.test.ts. */
+/** `row` is what the book holds; `shown`, what the screens read of a row that takes its voice
+    through its link. */
+export interface ApproveBook {
+  language?: string;
+  row: Row;
+  shown?: Row;
+}
+
 export interface ApproveState {
   name: string;
   /** Book One, Two and Three, in order. */
-  books: Array<{ language?: string; row: Row }>;
+  books: ApproveBook[];
   /** The book the window is opened from, by index. */
   opened: number;
   /** The voice the window proposes; none when it designs a new one. */
@@ -147,7 +155,22 @@ const ITS_LANGUAGE = 'Approve to use it in every book of its language.';
 const KEPT = ' in 2 books; books in another language kept their own voices';
 const LEFT = ' in 2 books; books in another language were left as they were';
 
-export function approveStates(): ApproveState[] {
+/* A row linked to Wren of `bookId`, which holds no voice itself and reads `lent` through it. */
+const linkedRow = (language: string, bookId: string, lent: Row): ApproveBook => {
+  const row = none({
+    voiceId: 'wren',
+    matchedFrom: { bookId, characterId: 'wren', bookTitle: 'the linked book', confidence: 1 },
+  });
+  return { language, row, shown: { ...row, ...lent, borrowedVoice: lent } };
+};
+const lentDesign = (engine = 'qwen', slots: Row = {}): Row => ({
+  ttsEngine: engine,
+  voiceUuid: 'one-uuid',
+  overrideTtsVoices: { qwen: { name: 'qwen-one-uuid' }, ...slots },
+});
+
+export function approveStates(ids = ['book-1', 'book-2', 'book-3']): ApproveState[] {
+  const onKokoro = { kokoro: { name: 'bm_george' } };
   const ru = (row: Row) => ({ language: 'ru', row });
   const en = (row: Row) => ({ language: 'en', row });
   const unset = (row: Row) => ({ row });
@@ -210,12 +233,43 @@ export function approveStates(): ApproveState[] {
       fillIn: ITS_LANGUAGE,
       said: LEFT,
     },
+    /* A row that only reads the voice through its link tells nothing of its language. */
+    {
+      name: 'opened with no language on a ready-made voice, an English book linked to it',
+      books: [
+        unset(
+          design('one-uuid', {
+            ttsEngine: 'kokoro',
+            overrideTtsVoices: { qwen: { name: 'qwen-one-uuid' }, ...onKokoro },
+          }),
+        ),
+        linkedRow('en', ids[0], lentDesign('kokoro', onKokoro)),
+        ru(readyMade('bf_emma')),
+      ],
+      opened: 0,
+      carried: 'qwen-one-uuid',
+      writes: [0, 1, 2],
+      replaces: 'Approve replaces bm_george in this book, bm_george in "Book Two" and bf_emma in "Book Three".',
+      fillIn: 'Approve to use it in all of them.',
+      said: ' across the series',
+    },
+    {
+      name: 'opened in English, a design with no language set that a Russian book is linked to',
+      books: [en(none()), unset(design('one-uuid')), linkedRow('ru', ids[1], lentDesign())],
+      opened: 0,
+      carried: 'qwen-one-uuid',
+      writes: [0, 1],
+      replaces: '',
+      fillIn: ITS_LANGUAGE,
+      /* The Russian book keeps what it reads through its link. */
+      said: KEPT,
+    },
   ];
 }
 
 /** The books of a state as an approve of the carried voice leaves them. */
 export const approved = (s: ApproveState): ApproveState['books'] =>
-  s.books.map((b, i) => (s.writes.includes(i) ? { ...b, row: design('one-uuid') } : b));
+  s.books.map((b, i) => (s.writes.includes(i) ? { language: b.language, row: design('one-uuid') } : b));
 
 /** A design with no language set that an English book plays too: it is not for a Russian book. */
 export const sharedWithEnglish = (): ApproveState['books'] => [
@@ -223,3 +277,26 @@ export const sharedWithEnglish = (): ApproveState['books'] => [
   { row: design('one-uuid') },
   { language: 'en', row: design('one-uuid') },
 ];
+
+/** The same, the Russian book on a ready-made voice and linked to the design. */
+export const linkedToSharedWithEnglish = (ids = ['book-1', 'book-2']): ApproveState['books'] => {
+  const [, design, english] = sharedWithEnglish();
+  const own = { kokoro: { name: 'bf_emma' } };
+  const lent = {
+    voiceUuid: 'one-uuid',
+    overrideTtsVoices: { qwen: { name: 'qwen-one-uuid' } },
+    ownMap: true,
+  };
+  const row = none({
+    ...linkedRow('ru', ids[1], {}).row,
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: own,
+  });
+  const shown = {
+    ...row,
+    voiceUuid: 'one-uuid',
+    overrideTtsVoices: { ...own, ...lent.overrideTtsVoices },
+    borrowedVoice: lent,
+  };
+  return [{ language: 'ru', row, shown }, design, english];
+};

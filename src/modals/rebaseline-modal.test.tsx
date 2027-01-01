@@ -31,7 +31,7 @@ import { haltActiveGeneration } from '../store/queue-thunks';
 import { seedSameCardPersona } from '../test/seed-same-card-persona';
 import type { Character, Voice } from '../lib/types';
 import { linkedSeries, revoiceStates, type RevoiceRow } from '../../server/src/test-utils/revoice-states';
-import { approved, approveStates, sharedWithEnglish, type ApproveState } from '../../server/src/test-utils/language-states';
+import { approved, approveStates, linkedToSharedWithEnglish, sharedWithEnglish, type ApproveState } from '../../server/src/test-utils/language-states';
 
 /* The guard's Confirm dispatches haltActiveGeneration; stub it to a plain action so the test asserts the call. */
 vi.mock('../store/queue-thunks', async (importOriginal) => ({
@@ -3355,7 +3355,8 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
   const ids = ['book-1', 'book-2', 'book-3'];
 
   async function open(s: ApproveState, books = s.books) {
-    const rowOf = (i: number) => ({ ...books[i].row, lines: 80 }) as unknown as Character;
+    const rowOf = (i: number) =>
+      ({ ...(books[i].shown ?? books[i].row), lines: 80 }) as unknown as Character;
     const anchor = [rowOf(s.opened)];
     getBookState.mockResolvedValue({
       state: { language: books[s.opened].language },
@@ -3424,6 +3425,15 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
     await open({ ...approveStates()[0], opened: 0, carried: undefined }, sharedWithEnglish());
 
     await waitFor(() => expect(designQwenVoice).toHaveBeenCalledTimes(1));
+  });
+
+  it('nor one it only reads through its link to that design', async () => {
+    await open({ ...approveStates()[0], opened: 0, carried: undefined }, linkedToSharedWithEnglish());
+
+    /* Only the link brings the voice: the row is kept, and nothing is sent for it. */
+    expect(screen.queryByTestId('rebaseline-include-wren')).not.toBeInTheDocument();
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
   });
 
   it('does not promise a designed voice to the books of another language when they are not loaded', async () => {

@@ -960,7 +960,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                 onToggleInclude={toggleInclude}
                 done={status === 'done'}
                 mixedLanguages={mixedLanguages}
-              languageOf={languageOf}
+                languageOf={languageOf}
               />
             )}
           </div>

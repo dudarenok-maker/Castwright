@@ -118,13 +118,14 @@ interface Node extends PersonSide {
 const playsDesign = ({ c }: Node): boolean => isDesigned(c);
 
 /* #7053 - the languages the design of `n` speaks, as far as they can be told: its own book's, else
-   those of the other rows on the voice. As the server's `booksApartFromDesign` has it. */
+   those of the other rows that hold the voice themselves, as one that reads it through its link
+   says nothing of the language. As the server's `booksApartFromDesign` has it. */
 function languagesOf(n: Node, all: Node[]): string[] {
   const own = primaryLanguage(n.language);
   if (own) return [own];
   const name = qwenVoiceName(n.c);
   return all.flatMap((m) =>
-    isDesigned(m.c) && qwenVoiceName(m.c) === name ? (primaryLanguage(m.language) ?? []) : [],
+    isDesigned(m.row) && qwenVoiceName(m.row) === name ? (primaryLanguage(m.language) ?? []) : [],
   );
 }
 

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
-import { approved, approveStates, languageStates, sharedWithEnglish, type ApproveState } from '../test-utils/language-states.js';
+import { approved, approveStates, languageStates, linkedToSharedWithEnglish, sharedWithEnglish, type ApproveState } from '../test-utils/language-states.js';
 import { linkedSeries, revoiceStates, sharedFileStates, type RevoiceRow, type RevoiceState } from '../test-utils/revoice-states.js';
 
 vi.mock('undici', async (importOriginal) => {
@@ -2033,6 +2033,29 @@ describe('a design another book holds, sent for real (#7053)', () => {
     expect([heard(ONE), heard(TWO)]).toEqual(['TWO-VOICE', 'TWO-VOICE']);
     expect(readRow(ONE).voiceUuid).toBe(readRow(TWO).voiceUuid);
   });
+
+  it('6: takes a design with no language set beside an English design of another voice', async () => {
+    setUp(designed('en-uuid'));
+    setLanguage(TWO, '');
+    const before = threeBytes();
+    expect(await written()).toEqual([ONE, TWO]);
+    expect(threeBytes()).toBe(before);
+  });
+
+  it('7: counts every language of the rows on a design with no language set', async () => {
+    setUp(designed('two-uuid'));
+    writeBook(ONE, 1, [designed('two-uuid')]);
+    setLanguage(ONE, '');
+    setLanguage(TWO, 'ru');
+    expect(await written()).toEqual([ONE, THREE, TWO]);
+  });
+
+  it('8: leaves nobody out for a holder whose voice is in My voices', async () => {
+    await libraryEntry({ voiceUuid: 'two-uuid' });
+    onTestFinished(() => removeEntryDir('two-uuid'));
+    setUp(row('wren'));
+    expect(await written()).toEqual([ONE, THREE, TWO]);
+  });
 });
 
 /* #7053 -- the window's marks for these are asserted in src/lib/merge-series-cast.test.ts. */
@@ -2127,8 +2150,19 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
   };
   const changed = (before: string[]) => titles.flatMap((t, i) => (readFileSync(castPath(t), 'utf8') === before[i] ? [] : [i]));
 
-  it.each(approveStates().map((s) => [s.name, s] as const))('%s', async (_name, s) => {
+  /* The book ids are known only once the workspace is. */
+  const stateNamed = (name: string) => approveStates(titles.map((t) => bookId(t))).find((s) => s.name === name)!;
+  /* The window's rows are these: a linked row is tested there as the server sends it. */
+  const expectShownAs = async (books: ApproveState['books']) => {
+    for (const [i, { shown }] of books.entries()) {
+      if (shown) expect(await castAsRendered(readRows(titles[i]) as never[])).toEqual([shown]);
+    }
+  };
+
+  it.each(approveStates().map((s) => s.name))('%s', async (stateName) => {
+    const s = stateNamed(stateName);
     const before = arrange(s.books);
+    await expectShownAs(s.books);
     const title = titles[s.opened];
     const name = s.carried ?? (await windowDesign(title, 'wren')).body.voiceId;
 
@@ -2142,9 +2176,10 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
     }
   });
 
-  it.each(approveStates().filter((s) => s.carried).map((s) => [s.name, s] as const))(
+  it.each(approveStates().filter((s) => s.carried).map((s) => s.name))(
     'writes no other book when the reopened window approves again: %s',
-    async (_name, s) => {
+    async (stateName) => {
+      const s = stateNamed(stateName);
       const before = arrange(approved(s));
 
       await windowApprove(titles[s.opened], 'wren', s.carried!);
@@ -2155,6 +2190,18 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
 
   it('refuses a Russian book a design with no language set that an English book plays', async () => {
     const before = arrange(sharedWithEnglish());
+
+    const res = await windowApprove(ONE, 'wren', 'qwen-one-uuid');
+
+    expect(res.body.updated).toEqual([]);
+    expect(res.body.failed.find((f: Row) => f.bookId === bookId(ONE))?.error).toContain(refusal);
+    expect(changed(before)).toEqual([]);
+  });
+
+  it('refuses it too when it only reads the design through its link', async () => {
+    const books = linkedToSharedWithEnglish(titles.map((t) => bookId(t)));
+    const before = arrange(books);
+    await expectShownAs(books);
 
     const res = await windowApprove(ONE, 'wren', 'qwen-one-uuid');
 
