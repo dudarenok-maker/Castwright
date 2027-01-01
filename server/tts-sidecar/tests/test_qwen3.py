@@ -20,9 +20,11 @@ Load-bearing invariants pinned here:
 """
 from __future__ import annotations
 
+import concurrent.futures
 import dataclasses
 import os
 import pickle
+import shutil
 import sys
 import threading
 import time
@@ -203,6 +205,9 @@ def fake_qwen_runtime(monkeypatch, tmp_path):
     fake_qwen = types.ModuleType("qwen_tts")
     fake_qwen.Qwen3TTSModel = _FakeQwenModel  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "qwen_tts", fake_qwen)
+    # The real prompt class, imported earlier in this process, must not
+    # show through the stub (#428).
+    monkeypatch.setitem(sys.modules, "qwen_tts.inference.qwen3_tts_model", None)
     # #6342 — the loader reads the HF cache; never this machine's real one.
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hf-hub"))
 
@@ -1006,12 +1011,11 @@ def test_synthesize_reuses_cached_voice(fake_qwen_runtime) -> None:
     # The cached prompt was passed to generate_voice_clone (reuse, not re-design).
     assert engine._base is not None
     assert len(engine._base.clone_calls) >= 1
-    # Regression: PyTorch 2.6+ defaults torch.load(weights_only=True), which
-    # rejects the qwen_tts VoiceClonePromptItem object we cache. The engine
-    # MUST load with weights_only=False (the file is our own, trusted output).
+    # #428 — the .pt is read as data only, never with the unpickler that can run
+    # code from the file.
     import torch as _t  # the stubbed module from the fixture
 
-    assert _t._last_load_kwargs.get("weights_only") is False
+    assert _t._last_load_kwargs.get("weights_only") is True
 
 
 def test_synthesize_fails_fast_on_undesigned_voice(fake_qwen_runtime) -> None:
@@ -1032,6 +1036,33 @@ class _PromptItem:
 
     ref_code: Any
     ref_spk_embedding: Any
+    x_vector_only_mode: bool = False
+    icl_mode: bool = True
+    ref_text: str = ""
+
+
+# #428 — the safe loader matches a class by module + name, so the stand-in takes
+# the real one's.
+_PROMPT_MODULE = "qwen_tts.inference.qwen3_tts_model"
+_PromptItem.__module__ = _PROMPT_MODULE
+_PromptItem.__name__ = _PromptItem.__qualname__ = "VoiceClonePromptItem"
+
+
+@pytest.fixture
+def qwen_prompt_class(monkeypatch):
+    """Present `_PromptItem` as qwen_tts's class to pickle and to the engine,
+    with real torch and an empty safe-globals list (restored afterwards)."""
+    torch = pytest.importorskip("torch")
+    for name in ("qwen_tts", "qwen_tts.inference", _PROMPT_MODULE):
+        module = types.ModuleType(name)
+        module.__path__ = []  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, name, module)
+    sys.modules[_PROMPT_MODULE].VoiceClonePromptItem = _PromptItem  # type: ignore[attr-defined]
+    before = torch.serialization.get_safe_globals()
+    torch.serialization.clear_safe_globals()
+    yield torch
+    torch.serialization.clear_safe_globals()
+    torch.serialization.add_safe_globals(before)
 
 
 @pytest.mark.parametrize(
@@ -1039,7 +1070,7 @@ class _PromptItem:
 )
 @pytest.mark.parametrize("device", ["auto", "meta", "cpu", "cuda:3"])
 def test_voice_prompt_saved_on_an_absent_card_loads_onto_the_cpu(
-    monkeypatch, tmp_path, device, key, load
+    qwen_prompt_class, monkeypatch, tmp_path, device, key, load
 ) -> None:
     """#6414 — a .pt written while the sidecar ran on a second card tags its
     storages with that card, and torch.load without map_location tries to put
@@ -1075,6 +1106,196 @@ def test_voice_prompt_saved_on_an_absent_card_loads_onto_the_cpu(
 
     assert prompt[0].ref_code.device.type == "cpu"
     assert prompt[0].ref_spk_embedding.device.type == "cpu"
+
+
+# ── #428 — voice files are read as data only ─────────────────────────────
+
+
+def _prompt_item(torch: Any, seed: int) -> _PromptItem:
+    return _PromptItem(
+        torch.arange(8).reshape(4, 2) + seed,
+        torch.full((8,), float(seed)),
+        x_vector_only_mode=False,
+        icl_mode=True,
+        ref_text=f"line {seed}",
+    )
+
+
+def _assert_same_item(torch: Any, got: Any, want: _PromptItem) -> None:
+    assert torch.equal(got.ref_code, want.ref_code)
+    assert torch.equal(got.ref_spk_embedding, want.ref_spk_embedding)
+    assert got.x_vector_only_mode is want.x_vector_only_mode
+    assert got.icl_mode is want.icl_mode
+    assert got.ref_text == want.ref_text
+
+
+class _FakeBase17:
+    """The 1.7B-Base as far as a derivation uses it."""
+
+    device = "cpu"
+
+    def __init__(self, derived: Any) -> None:
+        self.derived = derived
+        self.derivations = 0
+        self.model = types.SimpleNamespace(
+            speech_tokenizer=types.SimpleNamespace(
+                decode=lambda _codes: ([np.zeros(8, dtype=np.float32)], 24000)
+            )
+        )
+
+    def create_voice_clone_prompt(self, **_kwargs: Any) -> Any:
+        self.derivations += 1
+        return self.derived
+
+
+def _engine_in(monkeypatch, tmp_path) -> Any:
+    monkeypatch.setenv("QWEN_VOICES_DIR", str(tmp_path))
+    return main.QwenEngine()
+
+
+def test_voice_prompt_round_trips_through_both_loads(
+    qwen_prompt_class, monkeypatch, tmp_path
+) -> None:
+    torch = qwen_prompt_class
+    engine = _engine_in(monkeypatch, tmp_path)
+    voice, derived = _prompt_item(torch, 1), _prompt_item(torch, 2)
+    torch.save([voice], engine._voice_paths("v1")[0])
+
+    prompt, _lang, _hit = engine._load_voice_prompt("v1")
+    _assert_same_item(torch, prompt[0], voice)
+
+    engine._base17 = _FakeBase17([derived])
+    engine._load_voice_prompt_17b("v1")  # derives and saves
+    fresh = main.QwenEngine()  # no memory cache: reads the file, never derives
+    prompt, _lang, _hit = fresh._load_voice_prompt_17b("v1")
+    _assert_same_item(torch, prompt[0], derived)
+
+
+class _RunsCodeOnLoad:
+    """`shutil.copytree`, which torch refuses only for not being registered. An
+    `os` function is on its fixed blocklist, so it is refused however wide the
+    allowlist is."""
+
+    def __init__(self, source: str, marker: str) -> None:
+        self.source = source
+        self.marker = marker
+
+    def __reduce__(self) -> tuple[Any, tuple[str, str]]:
+        return (shutil.copytree, (self.source, self.marker))
+
+
+def _write_bait(torch: Any, shape: str, pt_path: str, base_pt: str, marker: Path) -> None:
+    """Save a file that creates `marker` when unpickled, and prove it does."""
+    source = marker.with_name("empty")
+    source.mkdir()
+    bait: Any = _RunsCodeOnLoad(str(source), str(marker))
+    if shape == "item":
+        bait = [_PromptItem(torch.zeros(4, 2), bait)]
+    elif shape == "dict17":
+        bait = {
+            "format": main._PROMPT17_FORMAT,
+            "base_sha256": main._file_sha256(base_pt),
+            "prompt": bait,
+        }
+    torch.save(bait, pt_path)
+    torch.load(pt_path, weights_only=False)
+    assert marker.is_dir(), "the bait must work, or the refusal proves nothing"
+    marker.rmdir()
+
+
+@pytest.mark.parametrize("shape", ["bare", "item"])
+def test_voice_file_that_would_run_code_is_refused(
+    qwen_prompt_class, monkeypatch, tmp_path, shape
+) -> None:
+    torch = qwen_prompt_class
+    engine = _engine_in(monkeypatch, tmp_path)
+    pt_path = engine._voice_paths("v1")[0]
+    marker = tmp_path / "ran"
+    _write_bait(torch, shape, pt_path, pt_path, marker)
+
+    with pytest.raises(main.VoiceLoadFailedError):
+        engine._load_voice_prompt("v1")
+
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("shape", ["bare", "item", "dict17"])
+def test_1_7b_file_that_would_run_code_is_refused_and_derived_again(
+    qwen_prompt_class, monkeypatch, tmp_path, shape
+) -> None:
+    torch = qwen_prompt_class
+    engine = _engine_in(monkeypatch, tmp_path)
+    base_pt = engine._voice_paths("v1")[0]
+    torch.save([_prompt_item(torch, 1)], base_pt)
+    pt_path = engine._voice_paths("v1__1.7b")[0]
+    marker = tmp_path / "ran"
+    _write_bait(torch, shape, pt_path, base_pt, marker)
+    derived = _prompt_item(torch, 2)
+    engine._base17 = _FakeBase17([derived])
+
+    prompt, _lang, _hit = engine._load_voice_prompt_17b("v1")
+
+    assert not marker.exists()
+    assert engine._base17.derivations == 1
+    _assert_same_item(torch, prompt[0], derived)
+    replaced = torch.load(pt_path, weights_only=True)  # the bad file is gone
+    _assert_same_item(torch, replaced["prompt"][0], derived)
+
+
+def test_two_voices_load_at_the_same_time(
+    qwen_prompt_class, monkeypatch, tmp_path
+) -> None:
+    torch = qwen_prompt_class
+    engine = _engine_in(monkeypatch, tmp_path)
+    items = {"v1": _prompt_item(torch, 1), "v2": _prompt_item(torch, 2)}
+    for voice, item in items.items():
+        torch.save([item], engine._voice_paths(voice)[0])
+    both_in_load = threading.Barrier(2)
+    real_load = torch.load
+
+    def _load_together(*args: Any, **kwargs: Any) -> Any:
+        both_in_load.wait(timeout=10)
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "load", _load_together)
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        loads = {v: pool.submit(engine._load_voice_prompt, v) for v in items}
+        for voice, item in items.items():
+            _assert_same_item(torch, loads[voice].result(timeout=30)[0][0], item)
+
+
+class _NoQwenTts:
+    """A qwen_tts install that cannot be imported."""
+
+    cause = "DLL load failed while importing _soundfile"
+
+    def find_spec(self, name: str, path: Any = None, target: Any = None) -> None:
+        if name.split(".")[0] == "qwen_tts":
+            raise ImportError(self.cause)
+
+
+def test_a_failing_qwen_tts_import_is_logged_once_per_cause_with_its_traceback(
+    monkeypatch, caplog
+) -> None:
+    """The safe loader then refuses every voice, and its error names the class,
+    not why the class is missing. The log is where the cause can be seen."""
+    for name in ("qwen_tts", "qwen_tts.inference", _PROMPT_MODULE):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    broken = _NoQwenTts()
+    monkeypatch.setattr(sys, "meta_path", [broken, *sys.meta_path])
+    monkeypatch.setattr(main, "_QWEN_PROMPT_IMPORT_WARNED", set(), raising=False)
+    torch = types.SimpleNamespace(load=lambda *_args, **_kwargs: "loaded")
+
+    causes = [broken.cause, "No module named 'sox'"]
+    for broken.cause in causes:
+        for _line in range(2):
+            assert main._load_qwen_voice_pt(torch, "v1.pt") == "loaded"
+
+    logged = [r for r in caplog.records if "qwen_tts" in r.getMessage()]
+    assert [r.levelname for r in logged] == ["WARNING", "WARNING"]
+    for record, cause in zip(logged, causes):
+        assert cause in record.getMessage()
+        assert record.exc_info is not None and str(record.exc_info[1]) == cause
 
 
 def _count_torch_loads(monkeypatch) -> dict[str, int]:
@@ -1993,6 +2214,9 @@ def test_designed_voice_survives_restart_at_env_dir(monkeypatch, tmp_path) -> No
     fake_qwen = types.ModuleType("qwen_tts")
     fake_qwen.Qwen3TTSModel = _FakeQwenModel  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "qwen_tts", fake_qwen)
+    # The real prompt class, imported earlier in this process, must not
+    # show through the stub (#428).
+    monkeypatch.setitem(sys.modules, "qwen_tts.inference.qwen3_tts_model", None)
 
     fake_torch = types.ModuleType("torch")
     _store: dict[str, Any] = {}
