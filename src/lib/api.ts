@@ -464,7 +464,8 @@ export interface SeriesRosterResponse {
    confirmed book in the same (author, series). Distinct from getSeriesRoster's
    thin entries — the rebaseline modal needs the same shape getBookState
    returns so it can merge series-mates onto the anchor cast (merge-series-cast.ts).
-   Each character also carries `sourceBookId`/`sourceBookTitle` provenance. */
+   Each character also carries `sourceBookId`/`sourceBookTitle` provenance, and
+   `sourceBookLanguage` when that book sets one. */
 export interface SeriesCastResponse {
   characters: import('./types').Character[];
   /* Titles of the series' books that cannot be read (#6601). An older server does not send it. */

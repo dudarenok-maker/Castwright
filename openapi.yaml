@@ -10809,6 +10809,12 @@ components:
       required: [id, name, role, color]
       properties:
         id: { type: string }
+        sourceBookLanguage:
+          type: string
+          description: >-
+            #7053 - only in `GET /api/books/{bookId}/series-cast`, beside
+            `sourceBookId`: the primary language subtag of that book ("en-US" is
+            "en"). Absent when the book sets no language.
         name: { type: string }
         role: { type: string }
         color: { type: string }
