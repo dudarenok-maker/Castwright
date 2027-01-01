@@ -65,7 +65,7 @@ import {
   saveAnalysisCache,
 } from '../store/analysis-cache.js';
 import { retargetPlanForMerge, userOwnedFingerprint } from '../store/plan-overlay.js';
-import { castJsonPath, castMergeSuggestionsJsonPath } from '../workspace/paths.js';
+import { castJsonPath, castMergeSuggestionsJsonPath, qwenVoicesDir } from '../workspace/paths.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { LockAcquisitionTimeoutError, withKeyLock } from '../workspace/file-lock.js';
 import {
@@ -743,6 +743,26 @@ describe('#4031 linkSeriesReuseOnNewRows (Phase 0b linker)', () => {
     /* The linker does not write the decline onto the row (the persist overlay records the
        cross-book declines on the added row; see the Task 22 A7 route test). */
     expect((declined[0] as { notLinkedTo?: unknown }).notLinkedTo).toBeUndefined();
+  });
+
+  it('a voice id the link pass removes is removed from the row, and its own decline keys stay (#6391)', async () => {
+    const own = {
+      notLinkedTo: [{ bookId: 'book-9', characterId: 'someone' }],
+      declinedVoiceFrom: ['book-9'],
+      declinedVoiceUuids: ['uuid-9'],
+    };
+    /* `leftover-uuid` has no voice file, and the source has a voice with no uuid. */
+    /* With no voices folder a missing file reads as "cannot tell". The workspace is a temp one. */
+    mkdirSync(qwenVoicesDir(), { recursive: true });
+    const rows = [
+      { id: 'wren-x', name: 'Wren', gender: 'female', ageRange: 'teen', voiceUuid: 'leftover-uuid', ...own },
+    ] as never[];
+    const source = { id: 'wren', voiceId: 'wren', ttsEngine: 'qwen' as const, overrideTtsVoices: { qwen: { name: 'qwen-wren' } } };
+    const withSource = { ...options(), castLoader: async () => [source] };
+    expect(await linkSeriesReuseOnNewRows(BOOK2, rows, planOf({ 'wren-x': newD('wren-x') }), withSource, [])).toBe(1);
+    expect(rows[0]).toHaveProperty('overrideTtsVoices.qwen.name', 'qwen-wren');
+    expect(rows[0]).not.toHaveProperty('voiceUuid');
+    expect(rows[0]).toMatchObject(own);
   });
 });
 

@@ -1334,6 +1334,8 @@ export async function linkSeriesReuseOnNewRows(
   targets.forEach((c, i) => {
     const row = c as unknown as Record<string, unknown>;
     for (const [k, v] of Object.entries(views[i])) if (!viewOnly.has(k) && row[k] !== v) row[k] = v;
+    /* A key the link pass deleted (a leftover `voiceUuid`) goes from the row too. */
+    for (const k of Object.keys(row)) if (!viewOnly.has(k) && !(k in views[i])) delete row[k];
   });
   return linked;
 }
