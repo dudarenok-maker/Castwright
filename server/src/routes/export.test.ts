@@ -14,6 +14,7 @@ import {
   readFileSync,
   renameSync,
   statSync,
+  copyFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -1018,3 +1019,39 @@ describeIfFfmpeg('export download sendFile callback: client abort vs real failur
 if (!ffmpegPresent) {
   console.warn('[export.test.ts] ffmpeg missing — skipping export integration tests.');
 }
+
+describeIfFfmpeg('the download name of an export (#7075)', () => {
+  const statePath = (): string => join(bookDir, '.audiobook', 'state.json');
+  let stateBefore: string;
+  beforeAll(() => {
+    stateBefore = readFileSync(statePath(), 'utf8');
+    copyFileSync(join(audioRoot, '01-chapter-one.mp3'), join(audioRoot, '02-chapter-two.mp3'));
+  });
+  afterAll(() => writeFileSync(statePath(), stateBefore));
+
+  async function header(title: string): Promise<string> {
+    writeFileSync(statePath(), JSON.stringify({ ...JSON.parse(stateBefore), title }));
+    const create = await request(app)
+      .post(`/api/books/${bookId}/exports`)
+      .send({ format: 'mp3-zip', destination: 'download' });
+    expect(create.status).toBe(201);
+    await waitForDone(create.body.id as string, 45_000);
+    const dl = await request(app).get(
+      `/api/books/${bookId}/exports/${create.body.id as string}/download`,
+    );
+    expect(dl.status).toBe(200);
+    return dl.headers['content-disposition'] as string;
+  }
+
+  it('sends a Russian title in filename*, not percent escapes in filename', async () => {
+    expect(await header('Ночной "дозор"; 🎉')).toBe(
+      `attachment; filename="______-_____.zip"; filename*=UTF-8''${encodeURIComponent('ночной-дозор')}.zip`,
+    );
+  }, 60_000);
+
+  it('leaves the header of an English title as it was', async () => {
+    const title = (JSON.parse(stateBefore) as { title: string }).title;
+    const { slug } = await import('../workspace/paths.js');
+    expect(await header(title)).toBe(`attachment; filename="${slug(title)}.zip"`);
+  }, 60_000);
+});
