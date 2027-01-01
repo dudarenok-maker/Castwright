@@ -243,6 +243,43 @@ describe('TopBar — persistent Help affordance (fe-29)', () => {
   });
 });
 
+/* #7005 — a browser does not press a link with Space; a menu entry takes it. */
+describe.each([
+  ['the Help menu', () => screen.getByRole('menuitem', { name: /^help$/i }), 'topbar-help'],
+  ['the phone drawer', () => screen.getByTestId('nav-drawer-link-help'), 'topbar-nav-toggle'],
+])('TopBar — Space on the Help link in %s', (_, link, trigger) => {
+  function open() {
+    renderWithStore(<TopBar {...makeProps()} />);
+    fireEvent.click(screen.getByTestId(trigger));
+    const click = vi.fn((e: Event) => e.preventDefault()); // jsdom cannot navigate
+    link().addEventListener('click', click);
+    return click;
+  }
+
+  it('follows it once, and takes the key from the page', () => {
+    const click = open();
+    const help = link();
+    expect(fireEvent.keyDown(help, { key: ' ' })).toBe(false);
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves every other key alone', () => {
+    const click = open();
+    const help = link();
+    for (const key of ['Tab', 'Enter', 'a']) fireEvent.keyDown(help, { key });
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it('follows it no second time while Space is held, or when the player took the key', () => {
+    const click = open();
+    fireEvent.keyDown(link(), { key: ' ', repeat: true });
+    const taken = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    taken.preventDefault();
+    fireEvent(link(), taken);
+    expect(click).not.toHaveBeenCalled();
+  });
+});
+
 describe('TopBar — avatar entry to account', () => {
   it('renders the avatar as a button labelled with the display name', () => {
     renderWithStore(<TopBar {...makeProps({ userDisplayName: 'Captain Picard' })} />);

@@ -30,7 +30,7 @@ owner: null
 1. `settings` is whitelist-free in `store/index.ts` (every field is a persisted preference) and registered as `persistedSettingsReducer`.
 2. `DEFAULT_KEYBINDINGS['play-pause'] === 'Space'`; `setAutosaveDebounceMs` clamps to `[AUTOSAVE_DEBOUNCE_MIN_MS, AUTOSAVE_DEBOUNCE_MAX_MS]` = `[100, 10000]`.
 3. `normalizeKeyEvent` maps the space bar → `'Space'` and a single char → its uppercase; multi-char keys → `null` (unbindable).
-4. `useKeyBinding` ignores text-entry targets + modifier chords and `preventDefault`s on a match.
+4. `useKeyBinding` ignores text-entry targets + modifier chords and `preventDefault`s on a match. A Space binding also leaves a button, switch or menu entry alone unless it was last reached with the pointer (a press on it, or a focus given right after a press; only Tab or an arrow key takes that back), so that Space presses it (#7005).
 5. `persistence-middleware.ts` reads `settings.autosaveDebounceMs` at flush-scheduling time (falls back to 500).
 6. `useAccessibilitySettings` writes `<html data-contrast="high">` and root `font-size` only (no other DOM mutation), mounted once in `layout.tsx` next to `useTheme()`.
 

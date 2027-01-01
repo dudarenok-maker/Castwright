@@ -5681,17 +5681,19 @@ describe('CastView keyboard open and assign', () => {
     expect(onShowDrift).toHaveBeenCalledTimes(1);
   });
 
-  /* A click leaves focus on a button, and a focused name or badge keeps Space from the player. */
-  it.each(lists)('%s: a mouse click lets go of the name and the badge', async (_, inTable) => {
+  /* A click leaves focus on a button; Space is the player's all the same. */
+  it.each(lists)('%s: after a mouse click, Space plays/pauses', async (_, inTable) => {
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
     const { onOpenProfile, onShowDrift, user } = renderKeyboard();
-    const name = buttonIn(inTable, 'Mr. Marrow');
-    await user.click(name);
+    await user.click(buttonIn(inTable, 'Mr. Marrow'));
+    await user.keyboard(' ');
+    expect(playPause).toHaveBeenCalledTimes(1);
     expect(onOpenProfile).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(name).not.toHaveFocus());
-    const badge = buttonIn(inTable, '1 chapter with voice drift');
-    await user.click(badge);
+    await user.click(buttonIn(inTable, '1 chapter with voice drift'));
+    await user.keyboard(' ');
+    expect(playPause).toHaveBeenCalledTimes(2);
     expect(onShowDrift).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(badge).not.toHaveFocus());
   });
 
   it('Enter on the row swatch only plays; a mouse click still opens the profile too', async () => {

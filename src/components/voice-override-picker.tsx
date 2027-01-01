@@ -130,6 +130,7 @@ function RowPreviewButton({
         void activate();
       }}
       onKeyDown={(e) => {
+        if (e.defaultPrevented) return; /* the player's Space (#7005) */
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           e.stopPropagation();
