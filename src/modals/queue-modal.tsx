@@ -702,6 +702,8 @@ function BookGroup({
                    rule). Cursor reflects drag state for clarity. */
                 <button
                   type="button"
+                  /* #7057 — a pointer drag only: Move up / Move down do this by keyboard. */
+                  tabIndex={-1}
                   onPointerDown={onDragStart(entry.id)}
                   aria-label="Drag to reorder"
                   data-testid={`queue-entry-${entry.id}-drag`}

@@ -2522,15 +2522,73 @@ interface SelectionPopoverProps {
   onAssign: (characterId: string) => void;
 }
 
+/* Space between the popover and the selection, and between it and the window's edges. */
+const POPOVER_GAP = 8;
+
+/* Whether the primary button (or a finger, or a pen) is down after a press outside `ref`: a text
+   selection may be being dragged. */
+function usePressOutside(ref: RefObject<HTMLElement | null>): boolean {
+  const [pressed, setPressed] = useState(false);
+  useEffect(() => {
+    const press = (e: globalThis.PointerEvent) => {
+      if (e.button === 0) setPressed(!ref.current?.contains(e.target as Node));
+    };
+    const release = () => setPressed(false);
+    /* A release the page never heard of shows as a move with the button up. */
+    const move = (e: globalThis.PointerEvent) => {
+      if (!(e.buttons & 1)) release();
+    };
+    const listeners = [
+      ['pointerdown', press],
+      ['pointermove', move],
+      ['pointerup', release],
+      ['pointercancel', release],
+    ] as [string, EventListener][];
+    /* On the way down, so that nothing on the page can stop them. */
+    for (const [type, listener] of listeners) window.addEventListener(type, listener, true);
+    /* Not on the way down: that would also hear an element's blur, which the press itself causes. */
+    window.addEventListener('blur', release);
+    return () => {
+      for (const [type, listener] of listeners) window.removeEventListener(type, listener, true);
+      window.removeEventListener('blur', release);
+    };
+  }, [ref]);
+  return pressed;
+}
+
 function SelectionPopover({ sel, characters, onAssign }: SelectionPopoverProps) {
   const editsLocked = useAppSelector(selectEditsLocked);
+  const ref = useRef<HTMLDivElement>(null);
+  /* The list opens while a drag is still going, often where the pointer goes next. Until the
+     release it lets the pointer through, or the selection would run on into the names. */
+  const dragging = usePressOutside(ref);
+  /* Above the selection, or below it when there is more room there; never past the window.
+     The size is measured, as the list of names decides it. */
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !sel) return;
+    el.style.maxHeight = '';
+    el.style.left = '0px'; // measured here, so that the right edge does not squeeze it
+    const { offsetWidth: width, offsetHeight: natural } = el;
+    const roomAbove = sel.rect.top - 2 * POPOVER_GAP;
+    const roomBelow = window.innerHeight - sel.rect.bottom - 2 * POPOVER_GAP;
+    const above = natural <= roomAbove || (natural > roomBelow && roomAbove >= roomBelow);
+    /* At least a few names stay visible, even over the selection. */
+    const height = Math.min(natural, Math.max(above ? roomAbove : roomBelow, 120));
+    const top = above ? sel.rect.top - POPOVER_GAP - height : sel.rect.bottom + POPOVER_GAP;
+    const left = sel.rect.left + sel.rect.width / 2 - width / 2;
+    const within = (value: number, size: number, room: number) =>
+      Math.max(POPOVER_GAP, Math.min(value, room - size - POPOVER_GAP));
+    el.style.maxHeight = `${height}px`;
+    el.style.top = `${within(top, height, window.innerHeight)}px`;
+    el.style.left = `${within(left, width, window.innerWidth)}px`;
+  }, [sel, characters]);
   if (!sel) return null;
-  const top = sel.rect.top - 8;
-  const left = sel.rect.left + sel.rect.width / 2;
   return (
     <div
-      style={{ position: 'fixed', top, left, transform: 'translate(-50%, -100%)', zIndex: 60 }}
-      className="bg-white rounded-2xl border border-ink/10 shadow-card p-2 min-w-[200px]"
+      ref={ref}
+      style={{ position: 'fixed', zIndex: 60, pointerEvents: dragging ? 'none' : undefined }}
+      className="flex flex-col bg-white rounded-2xl border border-ink/10 shadow-card p-2 min-w-[200px] max-w-[calc(100vw-1rem)]"
       /* preventDefault on mousedown keeps the text selection alive until
             we read it inside onAssign. */
       onMouseDown={(e) => e.preventDefault()}
@@ -2541,7 +2599,7 @@ function SelectionPopover({ sel, characters, onAssign }: SelectionPopoverProps) 
       {/* Smaller-radius parent (rounded-2xl = 16px) — override the
           scrollbar-thin utility's default 24px bottom-corner clip-path. */}
       <div
-        className="flex flex-col gap-0.5 mt-1 max-h-64 overflow-y-auto scrollbar-thin"
+        className="flex flex-col gap-0.5 mt-1 min-h-0 max-h-64 overflow-y-auto scrollbar-thin"
         style={{ ['--scrollbar-thin-radius' as string]: '16px' } as React.CSSProperties}
       >
         {characters.map((c) => (
@@ -2549,9 +2607,10 @@ function SelectionPopover({ sel, characters, onAssign }: SelectionPopoverProps) 
             key={c.id}
             disabled={editsLocked}
             title={editsLocked ? RESTRUCTURING_REASON : undefined}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              onAssign(c.id);
+            /* #7057 — on click, which Enter and Space give too, and a right or middle button
+               does not. The second click of a double click finds the popover still there. */
+            onClick={(e) => {
+              if (e.detail <= 1) onAssign(c.id);
             }}
             className="disabled:opacity-40 flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-ink/4 text-left"
           >

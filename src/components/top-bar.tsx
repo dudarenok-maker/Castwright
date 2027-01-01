@@ -846,10 +846,13 @@ function HelpMenu({ stage, view }: { stage: Stage['kind']; view: View | null }) 
     };
   }, [open]);
 
+  /* #7051 — the menu is hidden until it has a position, and a hidden element cannot take the
+     focus. `placed` stays true on scroll and resize, so the focus moves once per opening. */
+  const placed = pos !== null;
   useEffect(() => {
-    if (!open) return;
+    if (!open || !placed) return;
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [open]);
+  }, [open, placed]);
 
   useEffect(() => {
     if (!open) return;
