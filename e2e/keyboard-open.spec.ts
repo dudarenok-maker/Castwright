@@ -2,7 +2,7 @@
    opens and takes a voice the same way. jsdom has no Tab order, so this needs a browser. */
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { waitForRouteReady } from './helpers';
+import { waitForListenViewReady, waitForRouteReady } from './helpers';
 
 async function openLibrary(page: Page, view: 'card' | 'table') {
   await page.addInitScript((v) => window.localStorage.setItem('library.viewMode', v), view);
@@ -320,9 +320,6 @@ test('after a right click on a cast name, Space plays and pauses', async ({ page
     .getByTestId('cast-row-marcus')
     .getByRole('button', { name: 'Marcus the Cook', exact: true });
   await name.click({ button: 'right' });
-  /* The deferred blur runs about 0.1 s after a right click in Chromium: faster than a hand, not
-     faster than Playwright. */
-  await expect(name).not.toBeFocused();
   await spaceTogglesPlayback(page);
   await expect(page.getByRole('dialog')).toBeHidden();
 });
@@ -339,6 +336,196 @@ test.describe('touch', () => {
       .tap();
     await expect(page.getByRole('dialog')).toBeVisible();
     await spaceTogglesPlayback(page);
+  });
+});
+
+/* #7005 — the general rule, on the player's own controls: a plain button and a menu entry. The app
+   has no `role="switch"`; the switch is in the unit tests. */
+test.describe('Space on the player’s controls', () => {
+  const transport = (page: Page) => page.getByRole('button', { name: /^(Play|Pause)$/ });
+
+  /* Twice the same answer, a moment apart: a second toggle would have landed by then. */
+  async function stays(page: Page, label: string) {
+    await expect(transport(page)).toHaveAttribute('aria-label', label);
+    await page.waitForTimeout(250);
+    await expect(transport(page)).toHaveAttribute('aria-label', label);
+  }
+
+  async function openPlayer(page: Page) {
+    await openCast(page);
+    await loadPlayer(page);
+    const label = (await transport(page).getAttribute('aria-label'))!;
+    return { label, other: label === 'Play' ? 'Pause' : 'Play' };
+  }
+
+  test('Tab to Play: one Space toggles once, also when held', async ({ page }) => {
+    test.slow(); // many Tab presses
+    const { label, other } = await openPlayer(page);
+    await tabTo(page, transport(page), 'Shift+Tab');
+    await page.keyboard.press('Space');
+    await stays(page, other);
+    for (let i = 0; i < 3; i++) await page.keyboard.down('Space'); // the later ones are repeats
+    await page.keyboard.up('Space');
+    await stays(page, label);
+  });
+
+  test('Tab to a menu button and a menu entry: Space presses them only', async ({ page }) => {
+    test.slow(); // many Tab presses
+    const { label } = await openPlayer(page);
+    const speed = page.getByRole('button', { name: 'Playback speed' });
+    await tabTo(page, speed, 'Shift+Tab');
+    await page.keyboard.press('Space');
+    const entry = page.getByRole('menuitemradio', { name: /1\.5/ });
+    await expect(entry).toBeVisible();
+    await tabTo(page, entry);
+    await page.keyboard.press('Space');
+    await expect(speed).toContainText('1.5');
+    await stays(page, label);
+  });
+
+  test('after a mouse click, Space plays and pauses and presses nothing', async ({ page }) => {
+    const { label, other } = await openPlayer(page);
+    const speed = page.getByRole('button', { name: 'Playback speed' });
+    await speed.click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Space');
+    await stays(page, other);
+    await expect(menu).toBeVisible(); // a press would have closed it
+    await page.keyboard.press('Space');
+    await stays(page, label);
+    await expect(menu).toBeVisible();
+    /* The player's own button: the click toggles, then each Space toggles once. */
+    await transport(page).click();
+    await stays(page, other);
+    await page.keyboard.press('Space');
+    await stays(page, label);
+  });
+
+  /* The restructure page of a book whose chapter is playing: the player comes along. */
+  async function openRestructure(page: Page) {
+    await page.goto('/#/books/sb/listen');
+    await waitForListenViewReady(page, /Solway Bay/i);
+    await page.getByRole('button', { name: /Play from the start/i }).click();
+    await expect(transport(page)).toHaveAttribute('aria-label', 'Pause');
+    await page.goto('/#/books/sb/restructure');
+    await expect(page.getByTestId('restructure-row-1')).toBeVisible();
+    await stays(page, 'Pause');
+  }
+  const handle = (page: Page) =>
+    page.getByTestId('restructure-row-1').getByRole('button', { name: /^Reorder chapter/ });
+
+  test('a tick box ticked with the mouse still takes Space', async ({ page }) => {
+    await openRestructure(page);
+    const box = page.getByTestId('restructure-check-1');
+    await box.click();
+    await expect(box).toBeChecked();
+    await page.keyboard.press('Space');
+    await expect(box).not.toBeChecked();
+    await stays(page, 'Pause');
+  });
+
+  test('one Space on a chapter drag handle does one thing', async ({ page }) => {
+    await openRestructure(page);
+    await handle(page).click();
+    await page.keyboard.press('Space');
+    await stays(page, 'Play');
+    await expect(handle(page)).not.toHaveAttribute('aria-pressed', 'true');
+    /* Picked up with Enter after the click: Space drops it, and does not also play. */
+    await page.keyboard.press('Enter');
+    await expect(handle(page)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Space');
+    await expect(handle(page)).not.toHaveAttribute('aria-pressed', 'true');
+    await stays(page, 'Play');
+    /* Picked up, then a click elsewhere: Space still drops it, and does not also play. */
+    await handle(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(handle(page)).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('restructure-position-1').click();
+    await expect(handle(page)).not.toBeFocused();
+    await expect(handle(page)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Space');
+    await expect(handle(page)).not.toHaveAttribute('aria-pressed', 'true');
+    await stays(page, 'Play');
+    /* Tab back to it, from the text beside it: now Space picks the chapter up, and drops it. */
+    await page.getByTestId('restructure-position-1').click();
+    await page.keyboard.press('Shift+Tab');
+    await expect(handle(page)).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(handle(page)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Space');
+    await expect(handle(page)).not.toHaveAttribute('aria-pressed', 'true');
+    await stays(page, 'Play');
+  });
+
+  test('a menu opened with the mouse and closed with Escape leaves Space to the player', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 720 }); // the nav is a menu below 1280
+    const { other } = await openPlayer(page);
+    const toggle = page.getByTestId('topbar-nav-toggle');
+    const drawer = page.getByTestId('topbar-nav-drawer');
+    await toggle.click();
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press('Space');
+    await stays(page, other);
+    await expect(drawer).toBeHidden();
+  });
+
+  /* A scrollbar drag or a touch scroll sends a press and leaves the focus. A headless browser has
+     no scrollbar to drag, so the press is sent to the page itself. */
+  test('a press elsewhere leaves Space with a tabbed button', async ({ page }) => {
+    test.slow(); // many Tab presses
+    const { label } = await openPlayer(page);
+    const speed = page.getByRole('button', { name: 'Playback speed' });
+    await tabTo(page, speed, 'Shift+Tab');
+    await page.locator('body').dispatchEvent('pointerdown');
+    await page.keyboard.press('Space');
+    await expect(page.getByRole('menu')).toBeVisible();
+    await stays(page, label);
+  });
+
+  test('the Help menu’s Help entry: Space opens it once after Tab, not after a click', async ({
+    page,
+  }) => {
+    test.slow(); // many Tab presses
+    const { label, other } = await openPlayer(page);
+    const help = page.getByRole('menuitem', { name: 'Help', exact: true });
+    const question = page.getByTestId('topbar-help');
+    /* Counted and held back: following it takes the player away. */
+    const count = () =>
+      help.evaluate((el) => {
+        const w = window as unknown as { followed: number };
+        w.followed = 0;
+        el.addEventListener('click', (e) => {
+          w.followed++;
+          e.preventDefault();
+        });
+      });
+    const followed = () => page.evaluate(() => (window as unknown as { followed: number }).followed);
+
+    await question.click();
+    await count();
+    await page.keyboard.press('Space');
+    await stays(page, other);
+    expect(await followed()).toBe(0);
+    await expect(help).toBeVisible(); // Space pressed neither the "?" nor the entry
+    await question.click(); // closed again
+    await expect(help).toBeHidden();
+
+    await tabTo(page, question, 'Shift+Tab');
+    await page.keyboard.press('Enter');
+    await expect(help).toBeVisible();
+    await count();
+    await tabTo(page, help);
+    const top = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press('Space');
+    await stays(page, other);
+    expect(await followed()).toBe(1);
+    expect(await page.evaluate(() => window.scrollY)).toBe(top);
+    expect(label).not.toBe(other);
   });
 });
 

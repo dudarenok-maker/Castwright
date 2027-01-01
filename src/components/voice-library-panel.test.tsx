@@ -1230,12 +1230,15 @@ describe('VoiceCard — the name is the button (#6860)', () => {
     return { onSelect, ...view };
   }
 
-  it('lets go of the name after a mouse click, so Space is the player\'s again', async () => {
+  it('after a mouse click on the name, Space is the player\'s again', async () => {
+    const playPause = vi.fn();
+    renderHook(() => useKeyBinding('Space', playPause));
     const { onSelect } = setup();
-    const name = screen.getByRole('button', { name: 'Marlow' });
-    await userEvent.click(name);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Marlow' }));
+    await user.keyboard(' ');
+    expect(playPause).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(name).not.toHaveFocus());
   });
 
   it('keeps Space from the global play/pause shortcut', async () => {
