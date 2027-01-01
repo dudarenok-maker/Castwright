@@ -1239,6 +1239,108 @@ describe.each(ACTIONS)('%s: previews and running designs (row 49)', (_action, ac
   });
 });
 
+/* Her own designed voice is B, the file Bob is on: the link moves the character onto it. */
+describe('a follower with a voice of her own on the file the character moves to', () => {
+  const ownB = { voiceUuid: 'bob-uuid', overrideTtsVoices: { qwen: { name: 'qwen-bob-uuid' } } };
+  const OWN_ON_B = [
+    ['marked', () => lent(ownB)],
+    ['unmarked', () => onOldFile(ownB)],
+  ] as const;
+
+  /* Bob is designed again and saved, as the drawer does it. */
+  async function redesignBob() {
+    const res = await post(SOURCE, 'bob/design-voice', { modelKey: MODEL, sampleVoiceId: 'bob' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const saved = await supertest(app)
+      .put('/api/voices/bob/override')
+      .send({
+        override: { engine: 'qwen', name: res.body.voiceId },
+        scope: 'series',
+        bookId: bookId(SOURCE),
+        characterId: 'bob',
+        voiceBefore: { engine: 'qwen', name: 'qwen-bob-uuid' },
+      });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(204);
+    expect(await plays(SOURCE, 'bob')).not.toBe('B');
+  }
+
+  it.each(OWN_ON_B)('%s: she gets a copy, and a design of Bob does not change her', async (_n, make) => {
+    linkWorld(make());
+
+    const body = await link();
+
+    expect(body.followers).toEqual({ moved: [], kept: [named(Y_BOOK)], failed: [] });
+    const after = readRow(Y_BOOK, 'wren');
+    expect(after.voiceUuid).not.toBe('bob-uuid');
+    expect(after.matchedFrom.bookId).toBe(bookId(X_BOOK));
+    expect(after.linkedVoice.from.bookId).toBe(bookId(X_BOOK));
+    await redesignBob();
+    expect(await plays(Y_BOOK, 'wren')).toBe('B');
+  });
+
+  it('she gets one in a book of another language too', async () => {
+    linkWorld(lent(ownB));
+    stateOf(Y_BOOK, { language: 'de' });
+
+    const body = await link();
+
+    expect(body.followers.kept).toEqual([named(Y_BOOK)]);
+    expect(readRow(Y_BOOK, 'wren').voiceUuid).not.toBe('bob-uuid');
+  });
+
+  it('the follower who follows her takes her copy, and neither is named as moved', async () => {
+    linkWorld(lent(ownB));
+    writeBook('Book Four', 4, [
+      lent(
+        {
+          ...ownB,
+          linkedVoice: {
+            from: { bookId: bookId(Y_BOOK), characterId: 'wren' },
+            voiceUuid: 'bob-uuid',
+            ttsEngine: 'qwen',
+            voiceStyle: 'a bright voice',
+            slots: { qwen: { name: 'qwen-bob-uuid' } },
+          },
+        },
+        Y_BOOK,
+      ),
+    ]);
+
+    const body = await link();
+
+    expect(body.followers).toEqual({ moved: [], kept: [named(Y_BOOK)], failed: [] });
+    expect(readRow('Book Four', 'wren').voiceUuid).toBe(readRow(Y_BOOK, 'wren').voiceUuid);
+    await redesignBob();
+    expect(await plays('Book Four', 'wren')).toBe('B');
+  });
+
+  it('keeps her preview, and its Keep works', async () => {
+    linkWorld(lent(ownB));
+    const preview = await designOn(Y_BOOK, { preview: true });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    const id = preview.body.voiceId as string;
+
+    await link();
+
+    expect(voiceFiles()).toContain(`${id}.pt`);
+    const kept = await keep(Y_BOOK, id);
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(await plays(X_BOOK, 'wren')).toBe('B');
+  });
+
+  it('makes no copy when nothing of hers would be shared', async () => {
+    linkWorld(
+      lent({ voiceUuid: 'own-uuid', overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } } }),
+    );
+    const files = voiceFiles();
+
+    await link();
+
+    expect(readRow(Y_BOOK, 'wren').voiceUuid).toBe('own-uuid');
+    expect(voiceFiles()).toEqual(files);
+  });
+});
+
 describe('an analysis that takes a voice because the languages differ', () => {
   async function analyse() {
     const { judgeStaleLinks } = await import('./analysis.js');

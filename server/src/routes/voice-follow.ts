@@ -366,7 +366,14 @@ interface Step {
 function moveOne(
   bookDir: string,
   follower: Follower & { shown: Row },
-  p: { bookId: string; cleared?: true; language: string | undefined; changed: Set<string> },
+  p: {
+    bookId: string;
+    cleared?: true;
+    language: string | undefined;
+    changed: Set<string>;
+    /** The copies made on the way down, by the file copied to: the file it was copied from. */
+    copies: Map<string, string>;
+  },
 ): Promise<Step | undefined> {
   const { bookId, characterId } = follower;
   return withCastLock(bookDir, async () => {
@@ -412,8 +419,12 @@ function moveOne(
       linked: source.linked,
       target: { ...link, rows: source.rows },
       byHand: false,
+      follow: true,
       shown: follower.shown,
     });
+    for (const [to, original] of prepared.copies) p.copies.set(to, original);
+    /* A copy of a voice is that voice: she, and those behind her, do not take another one. */
+    const voiceOf = (key: string | undefined) => (key && p.copies.get(key)) ?? key;
     try {
       const voice = p.cleared ? prepared.voice : withoutRemovals(prepared.voice, prepared.row);
       const taken = takeFromLink(
@@ -436,13 +447,15 @@ function moveOne(
         slot?.name &&
         !slot.libraryUuid &&
         !hasClonedProvenance(next, 'qwen') &&
-        after.file !== storedVoice(follower.shown).file
+        voiceOf(after.file) !== voiceOf(storedVoice(follower.shown).file)
       ) {
         await prepared.undo();
         return { ...untouched, kept: true };
       }
 
-      const stays = heard(follower.shown, language) === heard(await rendered(next), language);
+      const stays =
+        voiceOf(heard(follower.shown, language)) ===
+        voiceOf(heard(await rendered(next), language));
       const own = holdsOwnVoice(next, source.linked.voiceUuid);
       const write = !isDeepStrictEqual(before, after);
       if (write) {
@@ -457,7 +470,7 @@ function moveOne(
 
       /* Only for one who takes another voice. With nothing stored, the voice she had is the one a
          render gave her. */
-      if (write && storedVoice(follower.shown).file !== after.file) {
+      if (write && voiceOf(storedVoice(follower.shown).file) !== voiceOf(after.file)) {
         await dropPreviews([row, follower.shown], [{ bookId, characterId }]);
       }
       return { moved: !stays, kept: stays && own, below: write || !stays };
@@ -497,6 +510,7 @@ export async function followChange(p: {
     cleared: p.cleared,
     language: p.followers.scan.language,
     changed,
+    copies: new Map<string, string>(),
   };
   for (const follower of p.followers.followers) {
     const { shown, ...named } = follower;

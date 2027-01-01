@@ -68,6 +68,10 @@ export interface PrepareLinkInput {
   /** The automatic match: every value on her row is her own already (the caller stored what came
       through the old link), so the row is not judged against any old link. */
   allOwn?: boolean;
+  /** The follow step. The row she is linked to has moved already, so she is not judged against it
+      (that was done before the move), and a link that names the target does not mean she is on his
+      file: a voice of her own on the file he moved to gets its copy. */
+  follow?: true;
   /** Her row as a render shows it, when it had to be read earlier (step 19b). */
   shown?: Row;
 }
@@ -81,6 +85,8 @@ export interface Prepared {
   context: RenderContext;
   /** The link id of the new character's row as it is now. */
   voiceId: string;
+  /** Each file a voice of hers was copied to, with the one it was copied from: the same voice. */
+  copies: [to: string, from: string][];
   /** Removes a file that was copied, if the caller's write fails. */
   undo: () => Promise<void>;
 }
@@ -181,7 +187,7 @@ export async function prepareLink(input: PrepareLinkInput): Promise<Prepared> {
   /* 1. A row saved before the mark existed is judged against the row it is linked to now. */
   if (input.allOwn) {
     delete row.linkedVoice;
-  } else if (linked) {
+  } else if (linked && !input.follow) {
     const mark = oldLent(seen, (await labelled([linked]))[0]);
     if (mark) row = { ...row, linkedVoice: mark };
   }
@@ -213,6 +219,7 @@ export async function prepareLink(input: PrepareLinkInput): Promise<Prepared> {
   }
 
   const undos: Array<() => Promise<void>> = [];
+  const copies: Prepared['copies'] = [];
   const undo = async (): Promise<void> => {
     for (const u of undos) {
       await u().catch((e) => console.warn('[prepare-link] could not remove a copied voice', e));
@@ -222,13 +229,15 @@ export async function prepareLink(input: PrepareLinkInput): Promise<Prepared> {
      put her in that row's group. With no file to copy it stays as it is. */
   const onOwnCopy = async (on: Row): Promise<Row> => {
     let copy: VoiceCopy;
+    const from = qwenStorageKey(on, on.id);
     try {
-      copy = await mintVoiceCopy(qwenStorageKey(on, on.id), true, true);
+      copy = await mintVoiceCopy(from, true, true);
     } catch (e) {
       if (e instanceof VoiceFilesMissingError) return on;
       throw e;
     }
     undos.push(copy.undo);
+    copies.push([copy.key, from]);
     return onCopy(on, on.overrideTtsVoices?.qwen ?? undefined, copy) as Row;
   };
 
@@ -242,6 +251,7 @@ export async function prepareLink(input: PrepareLinkInput): Promise<Prepared> {
 
     /* 5. A kept voice on the file that the new character, or one above him, plays. */
     const linkedToHim =
+      !input.follow &&
       row.matchedFrom?.bookId === target.bookId &&
       row.matchedFrom?.characterId === target.characterId;
     if (keeps() && row.voiceUuid && !linkedToHim) {
@@ -262,6 +272,7 @@ export async function prepareLink(input: PrepareLinkInput): Promise<Prepared> {
       voice,
       context: { engine: engineForModelKey(getResolvedTtsModelKey()), language, shown },
       voiceId: him.voiceId ?? him.id,
+      copies,
       undo,
     };
   } catch (e) {
