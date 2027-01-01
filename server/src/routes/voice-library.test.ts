@@ -2262,6 +2262,42 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
         expect(existsSync(artifacts.ptPath)).toBe(true);
       });
 
+      /* The file is back by the time the sentence is chosen: nothing is damaged. */
+      it('a state.json back after the read that found nothing is not called damaged', async () => {
+        const artifacts = await seedFullVoiceArtifacts('back');
+        const book = bookWith(uses('back'));
+        const state = paths.stateJsonPath(book);
+        renameSync(state, `${state}.away`);
+
+        const res = await atRead(
+          paths.castJsonPath(book),
+          2, // the second look at the rows
+          () => renameSync(`${state}.away`, state),
+          () => remove('back'),
+        );
+
+        await refused(res, 'back', `"${TITLE}" could not be read just now, so this voice was not deleted. Try again in a moment.`);
+        expect(existsSync(artifacts.ptPath)).toBe(true);
+      });
+
+      /* A use one look saw counts, whatever the other look finds. */
+      it.each([
+        ['cast.json', 'an old waiting file', 'castJsonPath', 'used', 'free'],
+        ['the waiting file', 'an empty cast', 'castReuseCarryoverJsonPath', 'empty', 'used'],
+      ] as const)('%s hidden at the second look, beside %s, still refuses', async (_file, _beside, hidden, cast, waiting) => {
+        const artifacts = await seedFullVoiceArtifacts('seen-once');
+        const other = [{ id: 'bob', name: 'Bob' }];
+        const rows = { used: uses('seen-once'), free: other, empty: [] };
+        const book = bookWith(rows[cast]);
+        writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: rows[waiting] }));
+        loseState(book);
+
+        const res = await atRead(paths.castJsonPath(book), 2, away(paths[hidden](book)), () => remove('seen-once'));
+
+        await refused(res, 'seen-once', STATELESS);
+        expect(existsSync(artifacts.ptPath)).toBe(true);
+      });
+
       it('a cast that does not use the voice blocks nothing', async () => {
         await seedFullVoiceArtifacts('free');
         const book = bookWith([{ id: 'bob', name: 'Bob' }]);

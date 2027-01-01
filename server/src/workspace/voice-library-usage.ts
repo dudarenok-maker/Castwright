@@ -167,18 +167,21 @@ function mayBeAnalysed(bookDir: string): boolean {
 
 /* #7037 -- a listed folder with no state.json at either look. With no manuscript the library
    lists, it is no book, or what a delete left behind: it blocks nothing. Else its cast is read
-   anyway and refuses when it uses the voice. A cast that cannot be read, or is not there,
+   anyway and refuses when either look saw it use the voice. A cast that neither look can read
    refuses only a folder shown to have been analysed. The sentence follows what the library
-   shows: with a state file or backup there, "State unreadable"; with neither, "Not set up". */
+   shows: with a state file or backup there that still gives nothing, "State unreadable"; with
+   neither, "Not set up". A file that reads again is not called damaged. */
 async function refuseIfStatelessUses(bookDir: string, voiceUuid: string, earlier?: Row[]): Promise<void> {
   if (!findManuscriptFile(bookDir)) return;
-  const rows = (await lookAtRows(bookDir)) ?? earlier;
+  const later = await lookAtRows(bookDir);
+  const rows = earlier || later ? [...(earlier ?? []), ...(later ?? [])] : undefined;
   const blocks = rows
     ? rows.some((c) => withoutLibraryVoice(c, voiceUuid) !== null)
     : mayBeAnalysed(bookDir) || (await castLeftProof(bookDir));
   if (!blocks) return;
   const state = stateJsonPath(bookDir);
-  const why = existsSync(state) || existsSync(`${state}.bak.1`) ? 'state' : 'stateless';
+  let why: 'busy' | 'state' | 'stateless' = 'stateless';
+  if (existsSync(state) || existsSync(`${state}.bak.1`)) why = (await readState(bookDir)) ? 'busy' : 'state';
   throw new BookUnreadableError(why, bookDir, basename(bookDir));
 }
 
