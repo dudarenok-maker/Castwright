@@ -9,6 +9,7 @@ import {
   createPath,
   Navigate,
   UNSAFE_DataRouterContext,
+  UNSAFE_DataRouterStateContext,
   useLocation,
   useOutletContext,
   useNavigate,
@@ -144,8 +145,12 @@ const stageAtArrival = new WeakMap<Location, Stage | null>();
    commit and the write. */
 function useHydrateStage(derived: Stage) {
   const dispatch = useAppDispatch();
-  const location = useLocation();
-  /* Null under a plain MemoryRouter (tests). */
+  /* Both contexts are null under a plain MemoryRouter (tests). The router's own
+     location is a new object per navigation; `useLocation` hands back the same
+     one when an address without a key of its own (a plain link, a typed address)
+     returns before its page was left (#7074). */
+  const shown = useLocation();
+  const location = useContext(UNSAFE_DataRouterStateContext)?.location ?? shown;
   const appRouter = useContext(UNSAFE_DataRouterContext)?.router;
   if (!stageAtArrival.has(location)) stageAtArrival.set(location, store.getState().ui.stage);
   useLayoutEffect(() => {
