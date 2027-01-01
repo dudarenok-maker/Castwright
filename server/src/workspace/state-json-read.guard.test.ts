@@ -89,8 +89,9 @@ function scanFile(content: string): ScanResult | null {
   return { reads: details.length, details };
 }
 
-/* Every state.json reader in server/src recovers; the entries are presence checks
-   made after a recovering read, which read nothing. A file that
+/* Every state.json reader in server/src recovers; the entries run after a recovering
+   read: presence checks, which read nothing, and the one read of the main file alone
+   (workspace/scan.ts, #7007). A file that
    scans clean must not be listed (the unmatched-key check below fails). The
    duplicate-bookId holder count in workspace/move-relist.ts (#5552) reads through
    readJsonWithRecovery with state-migrate's STATE_RECOVERY_READ options, so it
