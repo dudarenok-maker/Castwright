@@ -274,7 +274,7 @@ describe('ManuscriptView refusals while the book is cast-read-only', () => {
     latchEra();
     const before = sentencesNow();
     const logBefore = JSON.stringify(store.getState().changeLog);
-    fireEvent.mouseDown(within(popover).getByRole('button', { name: /Anton/ }));
+    fireEvent.click(within(popover).getByRole('button', { name: /Anton/ }));
     await settle();
 
     expectRefused(before, logBefore);

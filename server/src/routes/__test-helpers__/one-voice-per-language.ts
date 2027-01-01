@@ -74,6 +74,8 @@ vi.mock('../../workspace/voice-uuid-fork.js', async (importOriginal) => {
   };
 });
 
+/* While set, no rename lands on this file, so its write fails. */
+const broken = vi.hoisted(() => ({ file: '' }));
 /* While armed, a state.json is hidden at the first look of the group plan, and back at the second. */
 const hidden = vi.hoisted(() => ({ dir: '', looks: 0, last: 0 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -90,7 +92,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }
     return actual.readFile(...args);
   }) as typeof actual.readFile;
-  return { ...actual, default: { ...actual, readFile }, readFile };
+  const rename: typeof actual.rename = async (from, to) => {
+    if (broken.file && String(to) === broken.file) throw Object.assign(new Error('EIO: broken'), { code: 'EIO' });
+    return actual.rename(from, to);
+  };
+  return { ...actual, default: { ...actual, readFile, rename }, readFile, rename };
 });
 
 const AUTHOR = 'Della Renwick';
@@ -296,6 +302,7 @@ function setupOneVoicePerLanguageApp() {
     save.held = null;
     lookup.fails = false;
     Object.assign(hidden, { dir: '', looks: 0, last: 0 });
+    broken.file = '';
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -319,6 +326,7 @@ export {
   save,
   lookup,
   hidden,
+  broken,
   AUTHOR,
   SERIES,
   ONE,
