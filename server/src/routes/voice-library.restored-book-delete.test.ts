@@ -11,6 +11,12 @@ import express, { type Express } from 'express';
 import request from 'supertest';
 
 const fault = vi.hoisted(() => ({ resetRevisions: false }));
+/* A new book's cover is fetched in the background and written to state.json at any later time,
+   over what a case has damaged by then. */
+vi.mock('../cover/store.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../cover/store.js')>()),
+  backgroundFetchCover: () => Promise.resolve(),
+}));
 vi.mock('../workspace/revisions-store.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/revisions-store.js')>();
   return {
