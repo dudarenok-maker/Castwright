@@ -47,7 +47,7 @@
 import type { Middleware, MiddlewareAPI } from '@reduxjs/toolkit';
 import { chaptersActions, type ChaptersState } from './chapters-slice';
 import { queueActions, type QueueState } from './queue-slice';
-import { completeQueueEntry, setQueuePaused, startQueueEntry } from './queue-thunks';
+import { completeQueueEntry, loadQueue, setQueuePaused, startQueueEntry } from './queue-thunks';
 import { selectAnalysisRunningForBook } from './analysis-substage-selectors';
 import { notificationsActions } from './notifications-slice';
 import { savedTitleOf } from './persistence-middleware';
@@ -85,6 +85,11 @@ const CONSECUTIVE_FAILURE_THRESHOLD = 3;
    the next tick and refused again, in a tight loop. */
 const BOOK_BUSY_HOLD_MS = 5000;
 
+/* #6598 -- when the requeue after a refusal fails, the page re-reads the queue after each of these
+   waits until one read succeeds, then stops: the server has put the entry back itself, but this page
+   still shows its old entries and the pause mark. */
+const REFUSAL_RELOAD_DELAYS_MS = [0, 2000, 10000];
+
 export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middleware {
   return (storeApi: MiddlewareAPI) => {
     /* Entries the dispatcher has opened a stream for, mapped to their
@@ -118,6 +123,18 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
     const priorRows = new Map<string, { row: Chapter; lastError: string | null }>();
 
     const dispatch = storeApi.dispatch as AppDispatch;
+
+    const reloadAfterRefusal = async (): Promise<void> => {
+      for (const delay of REFUSAL_RELOAD_DELAYS_MS) {
+        if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+        try {
+          await dispatch(loadQueue());
+          return;
+        } catch {
+          /* server still unreachable: the next wait, or the queue panel's own read */
+        }
+      }
+    };
 
     const tick = (): void => {
       const state = storeApi.getState() as DispatcherRootState;
@@ -190,7 +207,8 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
                 refused ? { outcome: 'requeued' } : { outcome: 'failed', errorReason: failure.reason },
               ),
             ).catch(() => {
-              /* Best-effort — the next snapshot reconciles. */
+              /* Best-effort — the next snapshot reconciles; after a refusal, ask for it. */
+              if (refused) void reloadAfterRefusal();
             });
 
             /* srv-11 — track the consecutive-IDENTICAL-failure streak for this

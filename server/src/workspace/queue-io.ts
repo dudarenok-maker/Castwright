@@ -222,8 +222,11 @@ export function setPaused(file: QueueFile, paused: boolean): QueueFile {
  *  entry to run. Multiple entries can be in_progress at once (one per worker),
  *  so this neither pins to order 0 nor enforces a single-in-flight invariant.
  *  Idempotent: marking an already-in_progress entry is a no-op; a missing
- *  entry id is a no-op (the snapshot caught up / the entry was cancelled). */
+ *  entry id is a no-op (the snapshot caught up / the entry was cancelled).
+ *  A no-op too while the queue is paused (#6598): the render is refused, and an
+ *  `in_progress` mark with no job behind it would be skipped after Resume. */
 export function markInProgress(file: QueueFile, entryId: string): QueueFile {
+  if (file.paused) return file;
   return {
     ...file,
     entries: file.entries.map(
@@ -279,7 +282,8 @@ export function completeEntry(
   if (outcome === 'done') {
     return renumber({ ...file, entries: file.entries.filter((e) => e.id !== entryId) });
   }
-  /* #3436 -- `requeued`: the render was refused 409 `book_busy` (the book is analysing), so nothing
+  /* #3436 -- `requeued`: the render was refused 409 `book_busy` (the book is analysing) or
+     `queue_paused` (#6598), so nothing
      ran. in_progress -> queued in one step: `failed` is never written, so the entry is never left `failed`
      (it stays `in_progress` until this lands, as before). A no-op unless the entry is `in_progress`. */
   if (outcome === 'requeued') return resetEntryToQueued(file, entryId);

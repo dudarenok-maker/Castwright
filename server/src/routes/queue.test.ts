@@ -432,6 +432,16 @@ describe('POST /api/queue/:entryId/start', () => {
     expect(res.body.entries[0].status).toBe('in_progress');
   });
 
+  it('leaves the entry as it is while the queue is paused, and answers the snapshot (#6598)', async () => {
+    await request(app)
+      .post('/api/queue/enqueue')
+      .send({ entries: [{ id: 'e1', bookId: 'bk', chapterId: 1, scope: 'this' }] });
+    await request(app).post('/api/queue/pause').send({ paused: true });
+    const res = await request(app).post('/api/queue/e1/start');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ paused: true, entries: [{ id: 'e1', status: 'queued' }] });
+  });
+
   it('is a no-op for a missing entry id', async () => {
     const res = await request(app).post('/api/queue/missing/start');
     expect(res.status).toBe(200);

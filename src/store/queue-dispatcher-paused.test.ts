@@ -52,6 +52,10 @@ let queueEntries: QueueEntry[] = [];
 let queuePaused = false;
 let generationBodies: Array<Record<string, unknown>> = [];
 let failedWrites: string[] = [];
+/* How many of the next `/complete` and plain reads of the queue answer 500. */
+let failCompletes = 0;
+let failReads = 0;
+let reads = 0;
 /* Answers one `/generation` POST; the default is the server's: 409 while paused, else an empty run. */
 let answerGeneration: (postNumber: number) => Promise<Response>;
 
@@ -69,6 +73,9 @@ beforeEach(() => {
   queuePaused = false;
   generationBodies = [];
   failedWrites = [];
+  failCompletes = 0;
+  failReads = 0;
+  reads = 0;
   answerGeneration = async () => {
     /* a refusal takes a round-trip, so the claim's `/start` lands first, as on a real server */
     await new Promise((r) => setTimeout(r, 25));
@@ -80,12 +87,31 @@ beforeEach(() => {
       const u = String(url);
       if (/\/generation$/.test(u)) {
         generationBodies.push(JSON.parse(init!.body!) as Record<string, unknown>);
-        return answerGeneration(generationBodies.length);
+        const entryId = generationBodies.at(-1)!.queueEntryId;
+        const res = await answerGeneration(generationBodies.length);
+        /* like the server: the refusal itself puts the entry back */
+        if (res.status === 409) {
+          queueEntries = queueEntries.map((e) =>
+            e.id === entryId && e.status === 'in_progress' ? { ...e, status: 'queued' } : e,
+          );
+        }
+        return res;
+      }
+      if (u.endsWith('/api/queue')) {
+        reads += 1;
+        if (failReads > 0) {
+          failReads -= 1;
+          return json({ error: 'down' }, 500);
+        }
+      }
+      if (u.endsWith('/complete') && failCompletes > 0) {
+        failCompletes -= 1;
+        return json({ error: 'down' }, 500);
       }
       const id = u.split('/').slice(-2)[0];
       if (u.endsWith('/api/queue/pause')) {
         queuePaused = Boolean((JSON.parse(init!.body!) as { paused: boolean }).paused);
-      } else if (u.endsWith('/start')) {
+      } else if (u.endsWith('/start') && !queuePaused) {
         queueEntries = queueEntries.map((e) => (e.id === id ? { ...e, status: 'in_progress' } : e));
       } else if (u.endsWith('/complete')) {
         const body = JSON.parse(init!.body!) as { outcome?: string; errorReason?: string };
@@ -209,6 +235,40 @@ describe('#6598 a 409 queue_paused render refusal', () => {
     await vi.waitFor(() => expect(queueEntries).toEqual([]), { timeout: 1000 });
     expect(generationBodies).toHaveLength(2);
     expect(store.getState().queue.paused).toBe(false);
+  });
+
+  it('asks for the queue again when /complete fails, so a queue that runs again is not shown as paused', async () => {
+    failCompletes = 1;
+    answerGeneration = async (n) => {
+      await new Promise((r) => setTimeout(r, 25));
+      return n === 1 ? refusal() : sse({ type: 'idle' });
+    };
+    const store = makeStore(1);
+    seed(store, [entry('a1', 1)]);
+
+    await vi.waitFor(() => expect(queueEntries).toEqual([]), { timeout: 1000 });
+    expect(reads).toBe(1);
+    expect(generationBodies).toHaveLength(2);
+    expect(store.getState().queue.paused).toBe(false);
+  });
+
+  it('stops asking after three reads when the server stays down', async () => {
+    vi.useFakeTimers();
+    try {
+      queuePaused = true;
+      failCompletes = Infinity;
+      failReads = Infinity;
+      const store = makeStore(1);
+      seed(store, [entry('a1', 1)]);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(reads).toBe(3);
+      expect(generationBodies).toHaveLength(1);
+      expect(store.getState().notifications.toasts).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves a row hydrated after the claim alone (no pre-claim row to restore)', async () => {

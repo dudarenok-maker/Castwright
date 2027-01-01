@@ -14,6 +14,17 @@ vi.mock('../tts/synthesise-chapter.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../tts/synthesise-chapter.js')>();
   return { ...actual, synthesiseChapter: (args: unknown) => synthesiseImpl(args) };
 });
+let failQueueWrites = false;
+vi.mock('../workspace/queue-migrate.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/queue-migrate.js')>();
+  return {
+    ...actual,
+    writeQueueFile: async (...args: Parameters<typeof actual.writeQueueFile>) => {
+      if (failQueueWrites) throw new Error('disk full');
+      return actual.writeQueueFile(...args);
+    },
+  };
+});
 vi.mock('../tts/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../tts/index.js')>();
   return { ...actual, selectTtsProvider: () => ({ synthesize: vi.fn() }) };
@@ -34,6 +45,7 @@ let baseUrl: string;
 let bookId: string;
 let queuePath: string;
 let onRequest: () => void = () => {};
+let completeAnswers500 = 0;
 
 /* #5989 — env + module graph load at file level, outside any hook timeout. */
 const workspaceRoot = await mkdtemp(join(tmpdir(), 'paused-queue-test-'));
@@ -42,9 +54,12 @@ process.env.GEN_WORKERS = '1';
 
 /* #2083 — sequential awaits, so the vi.mock factories are not raced. */
 const { generationRouter, isGenerationActive } = await import('./generation.js');
+const { queueRouter } = await import('./queue.js');
+const { withBookOp } = await import('../workspace/book-op-lock.js');
+const { runBookJob } = await import('../workspace/book-jobs.js');
 const { makeBookId, queueJsonPath } = await import('../workspace/paths.js');
 const cacheModule = await import('../store/analysis-cache.js');
-const { writeQueueFile } = await import('../workspace/queue-migrate.js');
+const { readQueueFile, writeQueueFile } = await import('../workspace/queue-migrate.js');
 const { serializeQueueMutation } = await import('../workspace/queue-mutex.js');
 
 beforeAll(async () => {
@@ -82,6 +97,15 @@ beforeAll(async () => {
     onRequest();
     next();
   });
+  app.use('/api/queue/:entryId/complete', (_req, res, next) => {
+    if (completeAnswers500 > 0) {
+      completeAnswers500 -= 1;
+      res.status(500).json({ error: 'nope' });
+      return;
+    }
+    next();
+  });
+  app.use('/api/queue', queueRouter);
   app.use('/api/books', generationRouter);
   await new Promise<void>((resolve) => {
     server = app.listen(0, () => {
@@ -121,6 +145,8 @@ let synthCalls = 0;
 beforeEach(async () => {
   synthCalls = 0;
   onRequest = () => {};
+  completeAnswers500 = 0;
+  failQueueWrites = false;
   synthesiseImpl = async () => {
     synthCalls += 1;
     return okResult();
@@ -130,7 +156,10 @@ beforeEach(async () => {
   await seedQueue(false);
 });
 
-function seedQueue(paused: boolean): Promise<void> {
+function seedQueue(
+  paused: boolean,
+  status: 'queued' | 'in_progress' = 'in_progress',
+): Promise<void> {
   return writeQueueFile(queuePath, {
     entries: [
       {
@@ -139,7 +168,7 @@ function seedQueue(paused: boolean): Promise<void> {
         chapterId: 1,
         scope: 'this',
         addedAt: '2026-05-23T00:00:00.000Z',
-        status: 'in_progress',
+        status,
         order: 0,
       },
     ],
@@ -160,6 +189,48 @@ function post(extra: Record<string, unknown> = { queueEntryId: ENTRY_ID }): Prom
   });
 }
 
+function queuePost(path: string, body: Record<string, unknown> = {}): Promise<Response> {
+  return fetch(`${baseUrl}/api/queue/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+const start = () => queuePost(`${ENTRY_ID}/start`);
+const requeue = () => queuePost(`${ENTRY_ID}/complete`, { outcome: 'requeued' });
+const pause = (paused: boolean) => queuePost('pause', { paused });
+
+async function entryStatus(): Promise<string | undefined> {
+  return (await readQueueFile(queuePath)).entries.find((e) => e.id === ENTRY_ID)?.status;
+}
+
+/** Resume: the entry can be claimed again (only `queued` ones are), renders once and leaves the queue. */
+async function expectRendersOnceAfterResume(): Promise<void> {
+  const res = await pause(false);
+  const snapshot = (await res.json()) as { entries: Array<{ status: string }> };
+  expect(snapshot.entries.map((e) => e.status)).toEqual(['queued']);
+  await start();
+  await expectRendered(await post());
+  await vi.waitFor(async () => expect(await entryStatus()).toBeUndefined());
+}
+
+/** Holds the synthesis of the next render until `release`. */
+function holdSynthesis(): { started: Promise<void>; release: () => void; aborted: () => boolean } {
+  let signal: AbortSignal | undefined;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let begun!: () => void;
+  const started = new Promise<void>((r) => (begun = r));
+  synthesiseImpl = async (args: unknown) => {
+    synthCalls += 1;
+    signal = (args as { signal?: AbortSignal }).signal;
+    begun();
+    await gate;
+    return okResult();
+  };
+  return { started, release, aborted: () => signal?.aborted === true };
+}
+
 async function expectRefused(res: Response): Promise<void> {
   expect(res.status).toBe(409);
   expect(res.headers.get('content-type')).toContain('application/json');
@@ -174,8 +245,8 @@ async function expectRendered(res: Response): Promise<void> {
 }
 
 describe('#6598 a paused queue starts no render', () => {
-  it('refuses a queued render with 409 queue_paused and touches nothing', async () => {
-    await seedQueue(true);
+  it('refuses a queued render with 409 queue_paused, starts nothing and leaves a queued entry as it is', async () => {
+    await seedQueue(true, 'queued');
     const before = readFileSync(queuePath);
 
     await expectRefused(await post());
@@ -255,6 +326,149 @@ describe('#6598 a paused queue starts no render', () => {
       expect(lines).toHaveLength(1);
     } finally {
       warn.mockRestore();
+    }
+  }, 10_000);
+});
+
+describe('#6598 a refused entry is never left in_progress with no job behind it', () => {
+  it('renders after Resume when no /complete ever arrives', async () => {
+    await seedQueue(true, 'queued');
+    await start();
+    await expectRefused(await post());
+    await expectRendersOnceAfterResume();
+  }, 10_000);
+
+  it('the refusal itself puts back an entry marked in_progress before the pause landed', async () => {
+    await seedQueue(false, 'queued');
+    await start();
+    expect(await entryStatus()).toBe('in_progress');
+    await pause(true);
+
+    await expectRefused(await post());
+
+    expect(await entryStatus()).toBe('queued');
+    await expectRendersOnceAfterResume();
+  }, 10_000);
+
+  it('renders after Resume when /complete answered 500 once', async () => {
+    await seedQueue(false, 'queued');
+    await start();
+    await pause(true);
+    await expectRefused(await post());
+    completeAnswers500 = 1;
+    expect((await requeue()).status).toBe(500);
+    await expectRendersOnceAfterResume();
+  }, 10_000);
+
+  it('a /start that arrives after the refusal, or after /complete, leaves the entry queued', async () => {
+    await seedQueue(true, 'queued');
+    await expectRefused(await post());
+
+    const late = await start();
+    expect(late.status).toBe(200);
+    expect(await late.json()).toMatchObject({ paused: true, entries: [{ status: 'queued' }] });
+    await requeue();
+    await start();
+    expect(await entryStatus()).toBe('queued');
+
+    await expectRendersOnceAfterResume();
+  }, 10_000);
+
+  it('a render accepted after a /start that came during the pause reads in_progress', async () => {
+    const synth = holdSynthesis();
+    await seedQueue(true, 'queued');
+    await start();
+    await pause(false);
+
+    const body = (await post()).text();
+    await synth.started;
+
+    expect(await entryStatus()).toBe('in_progress');
+    synth.release();
+    expect(await body).toContain('"type":"chapter_complete"');
+  }, 10_000);
+
+  it('a stale tab refused for an entry another job renders does not touch that entry or job', async () => {
+    const synth = holdSynthesis();
+    await seedQueue(false, 'queued');
+    await start();
+    const body = (await post()).text();
+    await synth.started;
+    await pause(true);
+
+    await start(); // the stale tab's whole sequence
+    await expectRefused(await post());
+    expect(await entryStatus()).toBe('in_progress');
+    await requeue();
+    expect(await entryStatus()).toBe('in_progress');
+
+    expect(synth.aborted()).toBe(false);
+    synth.release();
+    expect(await body).toContain('"type":"chapter_complete"');
+    expect(synthCalls).toBe(1);
+    expect(readdirSync(audioDir).some((f) => f.endsWith('.mp3'))).toBe(true);
+    await vi.waitFor(async () => expect(await entryStatus()).toBeUndefined());
+  }, 10_000);
+
+  it('the same while the other render has been accepted and has no job yet', async () => {
+    let freeBook!: () => void;
+    let held!: () => void;
+    const isHeld = new Promise<void>((r) => (held = r));
+    const gate = new Promise<void>((r) => (freeBook = r));
+    const bookHeld = withBookOp(bookId, async () => {
+      held();
+      await gate;
+    });
+    await isHeld;
+    const arrived = new Promise<void>((r) => (onRequest = r));
+    const first = post();
+    let body: string;
+    try {
+      await arrived;
+      onRequest = () => {};
+      await serializeQueueMutation(async () => undefined); // behind the first request's check
+      expect(isGenerationActive(bookId)).toBe(false);
+      await pause(true);
+
+      await expectRefused(await post());
+      await requeue();
+
+      expect(await entryStatus()).toBe('in_progress');
+    } finally {
+      freeBook();
+      await bookHeld;
+      body = await (await first).text();
+    }
+    expect(body).toContain('"type":"chapter_complete"');
+    expect(synthCalls).toBe(1);
+  }, 10_000);
+
+  it('still refuses, and logs, when the entry cannot be written back', async () => {
+    await seedQueue(true);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    failQueueWrites = true;
+    try {
+      await expectRefused(await post());
+      expect(warn.mock.calls.filter((a) => String(a[0]).includes(ENTRY_ID))).toHaveLength(1);
+    } finally {
+      failQueueWrites = false;
+      warn.mockRestore();
+    }
+    expect(synthCalls).toBe(0);
+  }, 10_000);
+
+  it('a 409 book_busy puts the entry back too', async () => {
+    let endAnalysis!: () => void;
+    const gate = new Promise<void>((r) => (endAnalysis = r));
+    const analysis = await runBookJob(bookId, 'analysis', () => gate);
+    try {
+      const res = await post();
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: 'book_busy' });
+      expect(await entryStatus()).toBe('queued');
+    } finally {
+      endAnalysis();
+      if (typeof analysis === 'object' && 'done' in analysis) await analysis.done;
     }
   }, 10_000);
 });

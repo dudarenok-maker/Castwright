@@ -31,6 +31,7 @@ import { queueJsonPath } from '../workspace/paths.js';
 import { refuseGatedBooksNow, refuseUnreadRepairedBooks, retryUnreadableGate } from '../workspace/repaired-book-gate.js';
 import { readQueueFile, writeQueueFile } from '../workspace/queue-migrate.js';
 import { serializeQueueMutation } from '../workspace/queue-mutex.js';
+import { isQueueEntryRendering } from '../workspace/rendering-queue-entry-gate.js';
 import { getActiveSupervisor } from '../tts/sidecar-supervisor.js';
 import { isTtsModelKey } from '../tts/model-keys.js';
 import {
@@ -260,7 +261,8 @@ function refuseRepairedEntry(
    starting). Status-only, no reorder: with N concurrent workers multiple
    entries are in_progress at once, so pinning to order 0 would be wrong.
    Idempotent (already-in_progress / missing id both succeed) so a retried
-   claim or a stale snapshot can't 4xx. */
+   claim or a stale snapshot can't 4xx. While the queue is paused the entry is
+   left as it is (#6598); the snapshot tells the page about the pause. */
 queueRouter.post('/:entryId/start', async (req: Request, res: Response) => {
   const { entryId } = req.params;
   await retryUnreadableGate();
@@ -269,7 +271,7 @@ queueRouter.post('/:entryId/start', async (req: Request, res: Response) => {
       const before = await readQueueFile(queueJsonPath());
       if (refuseRepairedEntry(entryId, before, req, res)) return;
       const after = markInProgress(before, entryId);
-      await writeQueueFile(queueJsonPath(), after);
+      if (after !== before) await writeQueueFile(queueJsonPath(), after);
       res.json({ entries: after.entries, paused: after.paused });
     } catch (e) {
       res.status(500).json({ error: requestFailureMessageFs(e, (e as Error).message) });
@@ -287,7 +289,8 @@ queueRouter.post('/:entryId/complete', async (req: Request, res: Response) => {
   /* Body `{ outcome: 'done' | 'failed' | 'requeued', errorReason? }`. Default `done` for
      back-compat (the dispatcher's success path sends no body). `failed` marks
      the entry `failed` (it LINGERS for retry) instead of done-pruning it.
-     `requeued` (#3436) flips an in_progress entry straight back to `queued`. */
+     `requeued` (#3436) flips an in_progress entry straight back to `queued`, unless a job is
+     rendering it (#6598: a stale tab was refused for a chapter another tab renders). */
   const body = (req.body ?? {}) as { outcome?: unknown; errorReason?: unknown };
   const outcome =
     body.outcome === 'failed' ? 'failed' : body.outcome === 'requeued' ? 'requeued' : 'done';
@@ -297,7 +300,10 @@ queueRouter.post('/:entryId/complete', async (req: Request, res: Response) => {
     try {
       const before = await readQueueFile(queueJsonPath());
       if (refuseRepairedEntry(entryId, before, req, res)) return;
-      const after = completeEntry(before, entryId, outcome, errorReason);
+      const after =
+        outcome === 'requeued' && isQueueEntryRendering(entryId)
+          ? before
+          : completeEntry(before, entryId, outcome, errorReason);
       await writeQueueFile(queueJsonPath(), after);
       res.json({ entries: after.entries, paused: after.paused });
     } catch (e) {
