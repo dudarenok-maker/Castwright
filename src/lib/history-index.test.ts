@@ -1,5 +1,10 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { countHistoryEntries, holdHistoryEntry, isReturnToHeldEntry } from './history-index';
+import {
+  countHistoryEntries,
+  holdHistoryEntry,
+  ignoreMovesOfZero,
+  isReturnToHeldEntry,
+} from './history-index';
 
 const idx = () => window.history.state?.idx;
 const popped = () =>
@@ -108,13 +113,58 @@ describe('history entries the router did not make (#7083)', () => {
     await back();
     expect(go.mock.calls).toEqual([[-2], [-1]]);
   });
+
+  /* The single step lands and is then undone, as the router does to a move it blocks. */
+  it('gives up when a round got no closer to the held entry', async () => {
+    window.history.replaceState({ idx: 5 }, '', '#/book');
+    const back = holdHistoryEntry();
+    window.history.replaceState({ idx: 3 }, '', '#/elsewhere');
+    const go = vi.spyOn(window.history, 'go').mockImplementation((by) => {
+      if (by !== 1) return;
+      window.history.replaceState({ idx: 4 }, '', '#/typed');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      setTimeout(() => {
+        window.history.replaceState({ idx: 3 }, '', '#/elsewhere');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }, 10);
+    });
+    await back();
+    expect(go.mock.calls).toEqual([[2], [1]]);
+  });
+
+  it('keeps a move of zero from the router while the page is covered', () => {
+    const heard = vi.fn();
+    window.addEventListener('popstate', heard);
+    const uncover = ignoreMovesOfZero();
+    window.history.replaceState({ idx: 2 }, '', '#/a');
+    note();
+    arrive('#/a', 'replaceState');
+    expect(heard).not.toHaveBeenCalled();
+    arrive('#/b');
+    expect(heard).toHaveBeenCalledTimes(1);
+
+    /* The router takes an entry without a count for 0. */
+    window.history.replaceState(null, '', '#/c');
+    note();
+    window.history.replaceState({ idx: 0 }, '', '#/d');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(heard).toHaveBeenCalledTimes(1);
+
+    uncover();
+    arrive('#/d', 'replaceState');
+    expect(heard).toHaveBeenCalledTimes(2);
+    window.removeEventListener('popstate', heard);
+  });
 });
 
 describe('with the Navigation API (#7083)', () => {
   type Entry = { key: string; index: number };
   const at = (currentEntry: Entry) => vi.stubGlobal('navigation', { currentEntry });
   const pop = () => window.dispatchEvent(new PopStateEvent('popstate'));
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   it('counts by the place of the entry, whatever count it had', () => {
     const [a, b, c] = ['a', 'b', 'c'].map((key, index) => ({ key, index }));
@@ -140,6 +190,22 @@ describe('with the Navigation API (#7083)', () => {
     window.history.replaceState(null, '', '#/d');
     pop();
     expect(idx()).toBe(3);
+  });
+
+  it('does not move towards a held entry that is gone', async () => {
+    at({ key: 'book', index: 4 });
+    window.history.replaceState({ idx: 4 }, '', '#/book');
+    const note = countHistoryEntries();
+    const back = holdHistoryEntry();
+    window.history.replaceState({ idx: 2 }, '', '#/typed');
+    vi.stubGlobal('navigation', {
+      currentEntry: { key: 'typed', index: 2 },
+      entries: () => [{ key: 'typed' }],
+    });
+    note();
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    await back();
+    expect(go).not.toHaveBeenCalled();
   });
 
   it('counts on when the browser drops its oldest entry', () => {

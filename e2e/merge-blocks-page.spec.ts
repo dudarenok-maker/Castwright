@@ -210,6 +210,12 @@ const moves = (page: Page) =>
 const releaseMerge = (page: Page) =>
   page.evaluate(() => (window as unknown as { __releaseMerge: () => void }).__releaseMerge());
 
+const removeNavigationApi = (page: Page) =>
+  page.addInitScript(() => {
+    (window as unknown as { __navigation: Navigation }).__navigation = window.navigation;
+    Object.defineProperty(window, 'navigation', { value: undefined });
+  });
+
 async function mergeBetweenOtherEntries(page: Page, before: 'link' | 'typed') {
   await reachConfirm(page);
   await mark(page);
@@ -260,6 +266,93 @@ test('an address typed during a merge does not leave the book', async ({ page })
   await expect.poll(() => entries(page)).toEqual({ ...held, urls: put(held.urls, 1, '#/voices') });
   await expect(page.getByTestId('merge-cover')).toBeVisible();
 });
+
+/* The browser replaces the entry, so the router's count does not move. */
+const dialogsAsked = (page: Page) => {
+  const asked: string[] = [];
+  page.on('dialog', (dialog) => {
+    asked.push(dialog.type());
+    void dialog.dismiss();
+  });
+  return asked;
+};
+
+test('the address already shown, entered during a merge, does not reload the page', async ({
+  page,
+}) => {
+  const { merged } = await mergeBetweenOtherEntries(page, 'typed');
+  const asked = dialogsAsked(page);
+  await page.evaluate(() => location.assign(location.href));
+  /* Long enough for an undo to ask. */
+  await page.waitForTimeout(500);
+  await releaseMerge(page);
+  await expect(page.getByTestId('merge-cover')).toBeHidden();
+  await expect.poll(() => entries(page)).toEqual(merged);
+  expect(asked).toEqual([]);
+  await page.evaluate(() => history.back());
+  await expect(page.getByRole('heading', { name: 'Getting started' })).toBeVisible();
+});
+
+/* No address bar makes this one, but its move is zero too. */
+test('another address that replaces the entry during a merge stays on the book', async ({ page }) => {
+  const { held, merged } = await mergeBetweenOtherEntries(page, 'typed');
+  const asked = dialogsAsked(page);
+  await page.evaluate(() => location.replace('#/voices'));
+  await expect.poll(() => entries(page)).toEqual({ ...held, urls: put(held.urls, 2, '#/voices') });
+  await expect(page.getByTestId('merge-cover')).toBeVisible();
+  await releaseMerge(page);
+  await expect(page.getByTestId('merge-cover')).toBeHidden();
+  await expect.poll(() => entries(page)).toEqual(merged);
+  await expect(page.getByRole('button', { name: /Confirm cast and design voices/i })).toBeVisible();
+  expect(asked).toEqual([]);
+});
+
+test('a Back to an entry that shows the same page is not undone', async ({ page }) => {
+  await reachConfirm(page);
+  await mark(page);
+  await pickMarcus(page);
+  await page.evaluate(() => {
+    history.pushState(null, '', location.href);
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await holdMerge(page);
+  await page.getByRole('button', { name: /^Merge$/i }).click();
+  await expect(page.getByTestId('merge-cover')).toBeVisible();
+  const held = await entries(page);
+  await countMoves(page);
+  await page.evaluate(() => history.back());
+  await expect.poll(() => moves(page)).toBe(1);
+  /* Long enough for an undo to land. */
+  await page.waitForTimeout(500);
+  expect(await entries(page)).toEqual({ ...held, at: held.at - 1 });
+  await releaseMerge(page);
+  await expect(page.getByTestId('merge-cover')).toBeHidden();
+  await expect.poll(async () => (await entries(page)).at).toBe(held.at);
+  expect((await entries(page)).sameDocument).toBe(true);
+});
+
+/* The address typed after the second Back replaces the book's entry: there is nothing to go
+   back to, and the cover must not wait for it. */
+for (const api of [true, false])
+  test(`a merge ends soon when the book's entry is gone (${api ? 'with' : 'without'} the Navigation API)`, async ({
+    page,
+  }) => {
+    if (!api) await removeNavigationApi(page);
+    await mergeBetweenOtherEntries(page, 'typed');
+    await page.evaluate(() => {
+      history.back();
+      history.back();
+    });
+    await expect(page).not.toHaveURL(/profile=eliza|#\/about/);
+    await typeAddress(page, '#/voices');
+    await page.waitForTimeout(500);
+    const from = Date.now();
+    await releaseMerge(page);
+    await expect(page.getByTestId('merge-cover')).toBeHidden({ timeout: 15_000 });
+    expect(Date.now() - from).toBeLessThan(3000);
+    await expect(page).toHaveURL(/\/confirm$/);
+    expect((await entries(page)).sameDocument).toBe(true);
+  });
 
 for (const end of [
   'while it is undone',
@@ -320,11 +413,7 @@ for (const [old, api] of [
   [1, false],
 ] as const)
   test(`back during a merge in a tab from before the update (${old} old, ${api ? 'with' : 'without'} the Navigation API)`, async ({ page }) => {
-    if (!api)
-      await page.addInitScript(() => {
-        (window as unknown as { __navigation: Navigation }).__navigation = window.navigation;
-        Object.defineProperty(window, 'navigation', { value: undefined });
-      });
+    if (!api) await removeNavigationApi(page);
     await page.goto('/');
     await page.evaluate((n) => {
       for (let i = 0; i < n; i++) history.pushState(null, '', '#/');

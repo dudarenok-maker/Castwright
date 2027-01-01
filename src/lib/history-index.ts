@@ -8,6 +8,16 @@ const entryNow = () => window.navigation?.currentEntry ?? null;
 const countNow = (): unknown => window.history.state?.idx;
 
 let held: number | null = null;
+let heldKey: string | null = null;
+let covered = false;
+
+/** While the merge cover is up, the router does not hear of a move that leaves the count as it
+    was, such as the address already shown entered again: it could only undo one by `go(0)`, a
+    reload. The returned function ends that. */
+export function ignoreMovesOfZero(): () => void {
+  covered = true;
+  return () => void (covered = false);
+}
 
 /** Call before the router is made, so that this hears `popstate` first. The returned function
     notes the entry the page is on; call it after each of the router's own navigations. */
@@ -20,6 +30,8 @@ export function countHistoryEntries(): () => void {
 
   const look = (idx: number) => ({
     idx,
+    /* What the router reads here: nothing on an entry that has no count. */
+    own: countNow() as number | null | undefined,
     entry: entryNow(),
     length: window.history.length,
     href: window.location.href,
@@ -41,11 +53,13 @@ export function countHistoryEntries(): () => void {
   };
   window.addEventListener(
     'popstate',
-    () => {
+    (event) => {
       const idx = count();
       if (idx !== null && idx !== countNow()) setCount(idx);
       /* Still no count: the router lets the page go there, so there is nothing to go back to. */
       if (countNow() == null) held = null;
+      /* The router takes an entry without a count for 0 when it works out a move. */
+      if (covered && countNow() === (on.own ?? 0)) event.stopImmediatePropagation();
       note();
     },
     true,
@@ -59,6 +73,9 @@ const GIVE_UP_MS = 3000;
 
 let returning = false;
 const onHeldEntry = () => held !== null && countNow() === held;
+/* An address entered after a second Back replaces all that was ahead, the held entry too. */
+const heldGone = () =>
+  heldKey !== null && !window.navigation!.entries().some((e) => e.key === heldKey);
 
 /** True when `holdHistoryEntry`'s own move back arrives at the held entry. */
 export const isReturnToHeldEntry = () => returning && onHeldEntry();
@@ -84,13 +101,19 @@ const go = (by: number) => {
 async function goBackToHeldEntry() {
   returning = true;
   const end = Date.now() + GIVE_UP_MS;
+  let gap = Infinity;
   try {
     while (Date.now() < end) {
       /* The router may be undoing a move: let all of them land first. */
       if (await nextMove(QUIET_MS)) continue;
       const at = countNow();
-      if (held === null || typeof at !== 'number' || at === held) return;
+      if (held === null || typeof at !== 'number' || at === held || heldGone()) return;
       const by = held - at;
+      /* Without `navigation` a gone entry is not seen: give up when a round got no closer. */
+      if (heldKey === null) {
+        if (Math.abs(by) >= gap) return;
+        gap = Math.abs(by);
+      }
       /* Without `navigation` a count can be too high, and the move then goes nowhere. One step
          that way still gets closer. A move that did not land is not repeated. */
       if (!(await go(by)) && (Math.abs(by) === 1 || !(await go(Math.sign(by))))) return;
@@ -106,5 +129,6 @@ async function goBackToHeldEntry() {
 export function holdHistoryEntry(): () => Promise<void> | undefined {
   const entry = typeof window === 'undefined' ? null : countNow();
   held = typeof entry === 'number' ? entry : null;
+  heldKey = held === null ? null : (entryNow()?.key ?? null);
   return () => (held === null || onHeldEntry() ? undefined : goBackToHeldEntry());
 }
