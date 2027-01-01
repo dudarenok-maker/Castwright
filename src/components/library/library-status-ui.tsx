@@ -25,6 +25,10 @@ export function libraryRowKey(book: LibraryBook): string {
 export const DAMAGED_BOOK_NOTE =
   "Castwright can't read this book's main file. Your audio and manuscript are still in its folder.";
 
+/** Said only for a real empty list, on the card, the row and Account. */
+export const NO_SNAPSHOT_NOTE =
+  'No snapshot was found for this book. Import a full backup (.zip) or the manuscript, then delete the damaged book.';
+
 /** What a row says instead of its actions when no route can find its book (#7017): its id
  *  came from its folder name, so a request for it answers 404, or reaches a healthy book
  *  that has the same id. Only Delete, and the snapshot calls of a damaged row (#7012), say

@@ -8,7 +8,7 @@ import { ConfirmDialog } from '../../modals/confirm-dialog';
 import { useAppDispatch } from '../../store';
 import { bookMetaActions } from '../../store/book-meta-slice';
 import { libraryActions } from '../../store/library-slice';
-import { DAMAGED_BOOK_NOTE } from './library-status-ui';
+import { DAMAGED_BOOK_NOTE, NO_SNAPSHOT_NOTE } from './library-status-ui';
 
 const BUTTON =
   'rounded-full text-xs font-semibold px-4 py-1.5 min-h-[44px] fine-pointer:min-h-0 disabled:opacity-60';
@@ -86,10 +86,7 @@ export function DamagedBookActions({ book }: { book: LibraryBook }) {
           Looking for snapshots…
         </p>
       ) : snapshots.length === 0 ? (
-        <p className="text-xs text-ink/70 leading-relaxed">
-          No snapshot was found for this book. Import a full backup (.zip) or the manuscript, then
-          delete the damaged book.
-        </p>
+        <p className="text-xs text-ink/70 leading-relaxed">{NO_SNAPSHOT_NOTE}</p>
       ) : (
         <>
           <button

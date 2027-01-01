@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A damaged book can be restored from its own snapshots.** When Castwright can't read a book's main file, choose “Restore a snapshot” on the book in your library, or pick it under “Restore from backup” in Account. The damaged files are kept in the book's folder. (#7012)
 - **A book whose files are briefly in use by another program is no longer reported as missing.** A virus scanner or sync program could cause it. Castwright now looks again, then asks you to try again, and a character who borrows a voice from that book keeps it. A chapter that cannot start rendering stays in the queue, marked as failed with the reason, instead of disappearing as if it were done. (#6919)
 - **Re-voicing a series now keeps a designed voice to its own language.** The window no longer offers a Russian book the voice designed in an English one, or saves it there, and it no longer keeps offering a character whose other-language books have their own voice. (#7053)
 - **A paused queue now stays paused, also with a second tab open.** A chapter the other tab tries to start waits in the queue until you resume, and is not marked as failed. A chapter that was cut off by a lost connection is picked up again by itself when the connection is back. (#6598)

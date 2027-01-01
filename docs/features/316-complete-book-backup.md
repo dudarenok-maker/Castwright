@@ -129,6 +129,22 @@ Holding the two locks one after the other keeps the documented lock order. A fai
 - A refused import **or export** shows the server's sentence, not raw JSON. The sentence is in `message`, or in `error` when there is no `message` (`book_busy`).
 - `docs/wiki/Exporting.md` and `docs/wiki/Library-Management.md` say what is and is not in a backup, that voices must be made again on another computer, that a book is best backed up after its cast is confirmed, and the disk space note. Plan 75's layout, excluded files, conflict table and size note are brought up to date.
 
+### 8. A damaged book is restored from its snapshots (#7012)
+
+Damaged: `state.json` and all its rolling copies (`.bak.1-3`) are there and none parses. A file another program holds is not damaged (503).
+
+- Snapshots are found by `manuscriptId`, read from the damaged files and their neighbours, never by title or folder. Nothing is shown when that is not certain: no id, two book ids, a readable book with that id, or another damaged folder with it.
+- A damaged row is named by `idFromFolder=1` and `folder`, because its id can be a healthy book's too.
+- The damaged files are copied to `<name>.damaged-<stamp>`, the snapshot takes their place, and the normal restore runs under the snapshot's book id. The book is marked for a new analysis unless its saved sentences fit the snapshot's chapters.
+- The library card and table row, and "Restore from backup" in Account, offer it. Account has no "Back up now" for such a book.
+
+Limits:
+
+- Files that are all zeros in a book never analysed leave no id: no snapshot is offered.
+- If the same book was imported again and took the id, nothing is offered until that copy is deleted.
+- A snapshot is at most as new as the last backup. Later changes to details and chapters are lost; sentences, cast and audio are separate files and stay.
+- The `.damaged-…` files stay in the book folder. Nothing cleans them up.
+
 ## Tasks
 
 All tasks ship in one PR: between tasks 2 and 3b a copy still uses the original's voice files. Task 3a and everything after it need PR #6461 merged.
