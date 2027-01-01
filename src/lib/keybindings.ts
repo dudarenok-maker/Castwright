@@ -46,55 +46,63 @@ export function normalizeKeyEvent(e: KeyboardEvent): string | null {
   return null;
 }
 
-/* #7005 — Space belongs to a control that was reached with the keyboard: one is, when the last
-   thing the user did before it got the focus was a key press, not a pointer press (so a focus
-   moved by a script, as into a dialog, follows how the user got there; a later press on it with
-   the pointer gives Space back to the shortcut). `:focus-visible` cannot tell: Chromium turns it
-   on with the next key pressed. Tracked from load, before any shortcut is bound. */
-let lastInputWasKey = true;
-let focused: EventTarget | null = null;
-let focusedByKeyboard = false;
+/* #7005 — A control keeps Space unless it was last reached with the pointer: a press on it, or a
+   focus it was given right after a press. Only a focus brought by Tab or an arrow key takes that
+   back; any other focus (a closing dialog giving it back, the window returning) leaves it as it
+   was. `:focus-visible` cannot tell: Chromium turns it on with the next key pressed. Tracked from
+   load, before any shortcut is bound. */
+const reachedByPointer = new WeakSet<Element>();
+let lastMove: 'keys' | 'pointer' | null = null;
+/* Whether the key going down now reached a sortable that is picked up (dnd-kit's attributes): its
+   Space drops it, so the shortcut stays out. Read on the way down, before the drop. */
+let keyDropsSortable = false;
+
+/* What Space presses. Not a tick box or radio: the shortcut skips every input anyway. */
+const SPACE_CONTROLS = [
+  'button',
+  'summary',
+  '[role=button], [role=switch], [role=option], [role=tab]',
+  '[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]',
+].join(', ');
 
 if (typeof window !== 'undefined') {
   window.addEventListener(
     'keydown',
-    () => {
-      lastInputWasKey = true;
+    (e) => {
+      lastMove = e.key === 'Tab' || e.key.startsWith('Arrow') ? 'keys' : null;
+      keyDropsSortable =
+        e.target instanceof Element &&
+        e.target.matches('[aria-roledescription][aria-pressed="true"]');
     },
     true,
   );
   window.addEventListener(
     'pointerdown',
-    () => {
-      lastInputWasKey = false;
-      focusedByKeyboard = false;
+    (e) => {
+      lastMove = 'pointer';
+      const control = e.target instanceof Element ? e.target.closest(SPACE_CONTROLS) : null;
+      if (control) reachedByPointer.add(control);
     },
     true,
   );
   window.addEventListener(
     'focusin',
     (e) => {
-      /* The same element again is the window coming back, not a new way of getting there. */
-      if (e.target === focused) return;
-      focused = e.target;
-      focusedByKeyboard = lastInputWasKey;
+      if (!(e.target instanceof Element)) return;
+      if (lastMove === 'keys') reachedByPointer.delete(e.target);
+      else if (lastMove === 'pointer') reachedByPointer.add(e.target);
     },
     true,
   );
+  /* The window's own blur only (an element's does not bubble): what comes back is not new. */
+  window.addEventListener('blur', () => {
+    lastMove = null;
+  });
 }
-
-/* What Space presses. Not a link: a browser does not press one with Space. */
-const SPACE_CONTROLS = [
-  'button',
-  'summary',
-  'input:is([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset])',
-  '[role=button], [role=switch], [role=checkbox], [role=radio], [role=option], [role=tab]',
-  '[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]',
-].join(', ');
 
 function spaceControl(target: EventTarget | null): Element | null {
   if (!(target instanceof Element)) return null;
-  return target.matches(SPACE_CONTROLS) && !target.matches('a[href], :disabled') ? target : null;
+  return target.matches(SPACE_CONTROLS) && !target.matches(':disabled') ? target : null;
 }
 
 /** Human label for a normalised token, for the rebind UI. */
@@ -109,9 +117,9 @@ export function formatKeyLabel(key: string): string {
  * Mirrors the marker-`M` listener already in the mini-player: window-level
  * keydown, skip text-entry targets, skip modifier chords (so Ctrl/Cmd+K stays
  * available to the browser), preventDefault on a match (the space bar would
- * otherwise scroll the page). A Space binding leaves a control reached with the
- * keyboard alone (#7005). A `role` element with its own Space handler must skip
- * an event that is already `defaultPrevented`.
+ * otherwise scroll the page). A Space binding leaves a button, switch or menu
+ * entry alone unless it was reached with the pointer (#7005). A control with its
+ * own Space handler must skip an event that is already `defaultPrevented`.
  *
  * @param key      normalised token to match (e.g. 'Space', 'K'); empty/falsey disables.
  * @param handler  fired on a match.
@@ -127,7 +135,8 @@ export function useKeyBinding(
     function takes(e: KeyboardEvent): boolean {
       if (e.metaKey || e.ctrlKey || e.altKey) return false;
       if (normalizeKeyEvent(e) !== key) return false;
-      if (key === 'Space' && spaceControl(e.target)) return !focusedByKeyboard;
+      const control = key === 'Space' ? spaceControl(e.target) : null;
+      if (control) return reachedByPointer.has(control) && !keyDropsSortable;
       return !isTextEntryTarget(e.target);
     }
     function onKey(e: KeyboardEvent): void {
@@ -135,11 +144,10 @@ export function useKeyBinding(
       e.preventDefault(); // also stops the click a button would get on keyup
       handler();
     }
-    /* A `role` element presses itself in its own handler, which runs before `onKey`: mark the
-       event on the way down. A native control needs only the cancel in `onKey`. */
+    /* A control's own key handler (a drag handle, a `role="button"`) runs before `onKey`: mark
+       the event on the way down, so that it skips it. */
     function onKeyDownFirst(e: KeyboardEvent): void {
-      const control = key === 'Space' ? spaceControl(e.target) : null;
-      if (control && !control.matches('button, summary, input') && takes(e)) e.preventDefault();
+      if (key === 'Space' && spaceControl(e.target) && takes(e)) e.preventDefault();
     }
     window.addEventListener('keydown', onKey);
     window.addEventListener('keydown', onKeyDownFirst, true);

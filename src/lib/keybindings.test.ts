@@ -1,7 +1,7 @@
 /* fe-2 keybindings — key normalisation + the global-shortcut hook. */
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { renderHook, screen } from '@testing-library/react';
+import { fireEvent, renderHook, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   normalizeKeyEvent,
@@ -114,9 +114,6 @@ describe('useKeyBinding: Space on a control (#7005)', () => {
     ['a button', '<button id="c">x</button>'],
     ['a switch', '<button id="c" role="switch" aria-checked="false">x</button>'],
     ['a menu entry', '<button id="c" role="menuitem">x</button>'],
-    ['a checkbox', '<input id="c" type="checkbox">'],
-    ['a radio', '<input id="c" type="radio">'],
-    ['an input button', '<input id="c" type="button" value="x">'],
     ['a summary', '<details><summary id="c">x</summary></details>'],
   ];
 
@@ -137,6 +134,16 @@ describe('useKeyBinding: Space on a control (#7005)', () => {
     await user.keyboard(' ');
     expect(play).toHaveBeenCalledTimes(1);
     expect(press).not.toHaveBeenCalled();
+  });
+
+  /* The shortcut never took an input's Space; it still does not, however the input got it. */
+  it.each(['checkbox', 'radio', 'button'])('an input %s keeps Space after a click', async (type) => {
+    const { play, press: pressed, user, control } = setup(`<input id="c" type="${type}">`);
+    await user.click(control);
+    pressed.mockClear();
+    await user.keyboard(' ');
+    expect(play).not.toHaveBeenCalled();
+    expect(pressed).toHaveBeenCalledTimes(1);
   });
 
   it('a tap leaves Space to the player', async () => {
@@ -202,8 +209,102 @@ describe('useKeyBinding: Space on a control (#7005)', () => {
     expect(play).toHaveBeenCalledTimes(byKey ? 0 : 1);
   });
 
-  it('keeps play/pause on a link reached with Tab', async () => {
+  /* The opener is clicked, what it opens takes the focus, and Escape hands the focus back. */
+  it('a focus given back after Escape leaves a clicked button to the player', async () => {
+    const { play, press: pressed, user, control } = setup('<button id="c">x</button><input id="in">');
+    const field = document.getElementById('in')!;
+    control.addEventListener('click', () => field.focus());
+    field.addEventListener('keydown', (e) => e.key === 'Escape' && control.focus());
+    await user.click(control);
+    await user.keyboard('{Escape}');
+    expect(control).toHaveFocus();
+    await user.keyboard(' ');
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it('Tab back to a clicked button counts, after the focus went to nothing', async () => {
+    const { play, press: pressed, user, control } = setup('<button id="c">x</button><p>after</p>');
+    await user.click(control);
+    await user.click(screen.getByText('after'));
+    await user.tab({ shift: true }); // back from the text after it, with nothing focused between
+    expect(control).toHaveFocus();
+    pressed.mockClear();
+    await user.keyboard(' ');
+    expect(pressed).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('an arrow key that moves the focus counts as the keyboard', async () => {
+    const { play, press: pressed, user, control } = setup('<button id="c">x</button>');
+    await user.click(control);
+    const before = document.getElementById('before')!;
+    before.addEventListener('keydown', (e) => e.key === 'ArrowDown' && control.focus());
+    await user.click(before);
+    await user.keyboard('{ArrowDown}');
+    pressed.mockClear();
+    await user.keyboard(' ');
+    expect(pressed).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  /* A scrollbar drag or a touch scroll: a press that leaves the focus where it is. */
+  it('a press elsewhere clears nothing, also when the window then leaves and returns', async () => {
+    const { play, press: pressed, user, tabTo, control } = setup('<button id="c">x</button>');
+    await tabTo();
+    fireEvent.pointerDown(document.body);
+    await user.keyboard(' ');
+    fireEvent.pointerDown(document.body);
+    fireEvent.blur(window);
+    control.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    await user.keyboard(' ');
+    expect(pressed).toHaveBeenCalledTimes(2);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('records a press that the pressed element stops', async () => {
+    const { play, user, tabTo, control } = setup('<button id="c">x</button>');
+    await tabTo();
+    control.addEventListener('pointerdown', (e) => e.stopPropagation());
+    await user.click(control);
+    await user.keyboard(' ');
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  /* A drag handle presses itself in its own key handler, and skips a prevented event. */
+  it('marks the Space it takes before a native button with a key handler sees it', async () => {
+    const { user, control } = setup('<button id="c">x</button>');
+    const seen: boolean[] = [];
+    control.addEventListener('keydown', (e) => seen.push(e.defaultPrevented));
+    await user.click(control);
+    await user.keyboard(' ');
+    expect(seen).toEqual([true]);
+  });
+
+  /* Picked up with Enter after a click: the drag library drops on Space whatever we do. */
+  it('leaves Space to a control in the middle of a drag', async () => {
+    const { play, user, control } = setup(
+      '<button id="c" aria-roledescription="sortable">x</button>',
+    );
+    await user.click(control);
+    control.setAttribute('aria-pressed', 'true');
+    /* The drop is over before the shortcut's listener runs. */
+    control.addEventListener('keydown', () => control.removeAttribute('aria-pressed'));
+    await user.keyboard(' ');
+    expect(play).not.toHaveBeenCalled();
+    await user.keyboard(' ');
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it('a link with a role keeps Space for its own handler', async () => {
     const { play, user, tabTo } = setup('<a id="c" href="#x" role="menuitem">x</a>');
+    await tabTo();
+    await user.keyboard(' ');
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('keeps play/pause on a link reached with Tab', async () => {
+    const { play, user, tabTo } = setup('<a id="c" href="#x">x</a>');
     await tabTo();
     await user.keyboard(' ');
     expect(play).toHaveBeenCalledTimes(1);

@@ -2071,7 +2071,7 @@ export function CastView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          /* A mouse click hands over no button: nothing to give the focus back to. */
+                          /* Only a keyboard press asks for the focus back after assigning. */
                           assignOrOpen(c.id, e.detail > 0 ? null : e.currentTarget);
                         }}
                         aria-label={assignLabel(c.name)}
@@ -2291,7 +2291,7 @@ export function CastView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          /* A mouse click hands over no button: nothing to give the focus back to. */
+                          /* Only a keyboard press asks for the focus back after assigning. */
                           assignOrOpen(c.id, e.detail > 0 ? null : e.currentTarget);
                         }}
                         aria-label={assignLabel(c.name)}
