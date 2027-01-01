@@ -714,8 +714,8 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       ['the same voice', voice('va'), voice('va'), [[expect.any(String), 'female', 'va']]],
       ['a voice on the first only', voice('va'), {}, [[expect.any(String), 'female', 'va']]],
       ['a voice on the second only', null, voice('vb'), [[expect.any(String), 'female', 'vb']]],
-      /* The clean-up would keep the first one, which an edit made `tuned`, and drop the voice. */
-      ['a new colour and a voice on the second only', { color: 'magenta' }, voice('vb'), [['pell-a', 'male', undefined], ['pell-b', 'female', 'vb']]],
+      /* #7033 - the clean-up keeps that voice, though an edit made the first one `tuned`. */
+      ['a new colour and a voice on the second only', { color: 'magenta' }, voice('vb'), [[expect.any(String), 'female', 'vb']]],
     ])('a failed chapter, then %s and a gender corrected on the second entry', async (_label, a, b2, expected) => {
       const b = await analysed(rows('male', 'male'), true);
       if (a) await edit(b, 'pell-a', a);
@@ -996,6 +996,93 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         ['pell-x', 'pell-f'],
         ['pell-x', 'pell-m'],
       ]);
+    });
+  });
+
+  /* #7033 - entries of one name whose voices differ stay apart, and the user decides. */
+  describe.each(['main', 'subset'] as const)('#7033 (%s): two entries with different voices', (kind) => {
+    const found = (id: string, gender: string): typeof WREN_FRESH =>
+      ({ ...WREN_FRESH, id, name: 'Pell Arden', gender, evidence: [{ quote: 'The hall was quiet' }] }) as typeof WREN_FRESH;
+    const entry = (id: string, gender: string, v?: string): Row => ({
+      id,
+      name: 'Pell Arden',
+      gender,
+      lines: 4,
+      voiceState: 'tuned',
+      ...(v ? { overrideTtsVoices: { qwen: { name: v } } } : {}),
+    });
+    const book = (...rows: Row[]) => seed([NARR as unknown as Row, ...rows], undefined, 'The hall was quiet.\n\nNothing moved.');
+    const analyse = (b: HarnessBook) =>
+      run(b.manuscriptId, b.bookDir, kind, {
+        roster: [NARR, found('pell-m', 'male'), found('pell-f', 'female')],
+        speakerId: ['pell-m', 'pell-f'],
+      });
+    const entries = (b: HarnessBook) =>
+      readCast(b.bookDir)
+        .filter((c) => c.id !== 'narrator')
+        .map((c) => [c.id, c.gender, (c.overrideTtsVoices as { qwen?: { name: string } } | undefined)?.qwen?.name ?? null]);
+    const both = [['pell-m', 'male', 'mv'], ['pell-f', 'neutral', 'fv']];
+    const answer = (b: HarnessBook, how: 'accept' | 'dismiss', sourceId: string, targetId: string) =>
+      request(mkApp()).post(`/api/books/${b.bookId}/cast/merge-suggestions/${how}`).send({ sourceId, targetId });
+
+    it('the user sets the woman to `neutral` between two analyses: both entries and voices stay, one question', async () => {
+      const b = book(entry('pell-m', 'male', 'mv'), entry('pell-f', 'female', 'fv'));
+      await analyse(b);
+      expect(readSuggestions(b.bookDir)).toEqual([]);
+      const cast = readCast(b.bookDir).map((c) => (c.id === 'pell-f' ? { ...c, gender: 'neutral' } : c));
+      expect((await putCast(mkApp(), b.bookId, cast)).status).toBe(200);
+      for (let i = 0; i < 3; i++) {
+        await analyse(b);
+        expect(entries(b)).toEqual(both);
+        expect(readSuggestions(b.bookDir)).toHaveLength(1);
+      }
+    });
+
+    it.each(['pell-m', 'pell-f'])('a merge accepted into %s keeps that entry with its voice', async (target) => {
+      const b = book(entry('pell-m', 'male', 'mv'), entry('pell-f', 'neutral', 'fv'));
+      await analyse(b);
+      const source = target === 'pell-m' ? 'pell-f' : 'pell-m';
+      expect((await answer(b, 'accept', source, target)).status).toBe(200);
+      for (let i = 0; i < 2; i++) {
+        expect(entries(b)).toEqual([[target, 'male', target === 'pell-m' ? 'mv' : 'fv']]);
+        expect(readSuggestions(b.bookDir)).toEqual([]);
+        await analyse(b);
+      }
+    });
+
+    it('answered "not the same person": both stay and nobody is asked again', async () => {
+      const b = book(entry('pell-m', 'male', 'mv'), entry('pell-f', 'neutral', 'fv'));
+      await analyse(b);
+      expect((await answer(b, 'dismiss', 'pell-f', 'pell-m')).status).toBe(200);
+      for (let i = 0; i < 2; i++) {
+        await analyse(b);
+        expect(entries(b)).toEqual(both);
+        expect(readSuggestions(b.bookDir)).toEqual([]);
+      }
+    });
+
+    it('a voice on one entry only: one entry with that voice, though the other is `tuned` and has more lines', async () => {
+      const b = book({ ...entry('pell-m', 'male'), lines: 9 }, { ...entry('pell-f', 'neutral', 'fv'), voiceState: 'generated' });
+      await analyse(b);
+      expect(entries(b).map((e) => e[2])).toEqual(['fv']);
+      expect(readSuggestions(b.bookDir)).toEqual([]);
+    });
+
+    it('found under new ids in every analysis: one more entry, and then no more', async () => {
+      const b = book(entry('pell-m', 'male', 'mv'), entry('pell-f', 'neutral', 'fv'));
+      for (let i = 0; i < 3; i++) {
+        const given = (id: string): string => {
+          const d = readCache(b.manuscriptId)?.matchPlan?.decisions[id];
+          return d?.kind === 'join' ? d.priorId : (d?.id ?? id);
+        };
+        const rows = [found(`m-${i}`, 'male'), found(`n-${i}`, 'neutral')];
+        await run(b.manuscriptId, b.bookDir, kind, { roster: [NARR, ...rows], speakerId: [] }, {
+          requestedFresh: true,
+          phase1: phase1Script((ch) => [0, 1, 2].map((k) => given(rows[(k + (ch - 1) * 3) % 2].id))),
+        });
+        expect(entries(b)).toEqual([...both, ['n-0', 'neutral', null]]);
+        expect(readSuggestions(b.bookDir)).toHaveLength(3);
+      }
     });
   });
 

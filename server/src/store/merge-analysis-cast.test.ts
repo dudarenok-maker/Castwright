@@ -52,7 +52,7 @@ describe('dedupePriorCastByName', () => {
     expect(dropped.map((d) => d.id)).toEqual(['антон']);
   });
 
-  it('prefers a bespoke designed voice over a reuse link (Coalfall guard)', () => {
+  it('a designed voice and a reused one: both stay, and the question points at the designed one (Coalfall guard, #7033)', () => {
     const prior: C[] = [
       { id: 'a-reused', name: 'Света', voiceState: 'reused', voiceId: 'lib-1' },
       {
@@ -62,10 +62,9 @@ describe('dedupePriorCastByName', () => {
         overrideTtsVoices: { qwen: { name: 'q-sveta' } },
       },
     ];
-    const { cast } = dedupePriorCastByName(prior, undefined);
-    expect(cast).toHaveLength(1);
-    expect(cast[0].id).toBe('a-bespoke'); // bespoke beats reuse despite weaker voiceState
-    expect(cast[0].overrideTtsVoices).toEqual({ qwen: { name: 'q-sveta' } });
+    const { cast, questions } = dedupePriorCastByName(prior, undefined);
+    expect(cast).toEqual(prior);
+    expect(questions.map((q) => [q.sourceId, q.targetId])).toEqual([['a-reused', 'a-bespoke']]);
   });
 
   it('folds the dropped row name into the survivor aliases', () => {
@@ -294,15 +293,15 @@ describe('dedupePriorCastByName', () => {
     expect(dedupePriorCastByName([linked, otherTarget], 'book-2').cast).toHaveLength(1);
   });
 
-  it('two locked same-name rows with different voices DO collapse, keeping the row with the lines (#3965, owner-confirmed)', () => {
+  it('two locked same-name rows with different voices stay apart; the question points at the row with the lines (#7033, owner decision)', () => {
     const prior: C[] = [
       { id: 'mira', name: 'Mira', voiceState: 'locked', voiceId: 'v_a', lines: 0 },
       { id: 'mira-2', name: 'Mira', voiceState: 'locked', voiceId: 'v_b', lines: 3 },
     ];
-    const { cast, retirements } = dedupePriorCastByName(prior, 'book-2');
-    expect(cast.map((r) => r.id)).toEqual(['mira-2']);
-    expect(cast[0].voiceId).toBe('v_b');
-    expect(retirements).toEqual([{ from: 'mira', to: 'mira-2' }]);
+    const { cast, retirements, questions } = dedupePriorCastByName(prior, 'book-2');
+    expect(cast).toEqual(prior);
+    expect(retirements).toEqual([]);
+    expect(questions.map((q) => [q.sourceId, q.targetId])).toEqual([['mira', 'mira-2']]);
   });
 
   it('never collapses narrator rows sharing a name', () => {
@@ -512,6 +511,124 @@ describe('dedupePriorCastByName — series links and a known gender (#6889)', ()
   ])('`neutral` stays when %s', (_label, hasAudio) => {
     const { cast } = dedupePriorCastByName(pair, undefined, { ...none, hasAudio });
     expect(cast).toMatchObject([{ id: 'pell-a', gender: 'neutral' }]);
+  });
+});
+
+describe('dedupePriorCastByName — different voices (#7033)', () => {
+  const none = { openSuggestions: [], notSamePerson: [], skipIds: new Set<string>() };
+  const row = (id: string, over: Record<string, unknown> = {}): C => ({ id, name: 'Pell Arden', gender: 'male', lines: 1, ...over });
+  const slot = (name: string) => ({ overrideTtsVoices: { qwen: { name } } });
+  const link = (characterId: string) => ({ matchedFrom: { bookId: 'A', characterId } });
+  const heal = (rows: C[], opts = {}) => dedupePriorCastByName(rows, undefined, { ...none, ...opts });
+  const pairs = (rows: C[], opts = {}) => heal(rows, opts).questions.map((q) => [q.sourceId, q.targetId]);
+
+  it.each([
+    ['designed voices', slot('v1'), slot('v2')],
+    ['the emotions of one voice', slot('v1'), { overrideTtsVoices: { qwen: { name: 'v1', variants: { angry: { name: 'x' } } } } }],
+    ['an old single pick and a designed voice', { overrideTtsVoice: { engine: 'coqui', name: 'v1' } }, slot('v2')],
+    ['library voices', { voiceId: 'lib-1' }, { voiceId: 'lib-2' }],
+    ['voice uuids', { voiceUuid: 'u1' }, { voiceUuid: 'u2' }],
+    ['a linked voice and a picked one', { ...link('x'), voiceId: 'x' }, slot('v2')],
+    ['a link alone and a picked voice', link('x'), slot('v2')],
+    ['one link, and a voice of her own on one', { ...link('x'), ...slot('v1') }, { ...link('x'), ...slot('v2') }],
+    ['engines', { ttsEngine: 'kokoro' }, { ttsEngine: 'qwen' }],
+    ['engines beside one voice', { ...slot('v1'), ttsEngine: 'kokoro' }, { ...slot('v1'), ttsEngine: 'qwen' }],
+    ['personas', { voiceStyle: 'warm' }, { voiceStyle: 'gruff' }],
+  ])('%s differ: nothing is joined, and one question', (_label, a, b) => {
+    for (const rows of [[row('p1', a), row('p2', b)], [row('p2', b), row('p1', a)]]) {
+      const r = heal(rows);
+      expect(r.cast).toEqual(rows);
+      expect(r.retirements).toEqual([]);
+      expect(r.questions).toHaveLength(1);
+    }
+  });
+
+  it.each([
+    ['the same voice', slot('v1'), slot('v1')],
+    ['the same voice, once as an old single pick', slot('v1'), { overrideTtsVoice: { engine: 'qwen', name: 'v1' } }],
+    ['the id the app gives a row without a voice', { voiceId: 'p1' }, { voiceId: 'p2' }],
+    ['one link, and one row that holds less of its voice', { ...link('x'), voiceId: 'x' }, { ...link('x'), voiceId: 'x', voiceUuid: 'u', ...slot('v1') }],
+    ['empty fields', { voiceId: '', voiceStyle: '', overrideTtsVoices: {} }, { ttsEngine: null, matchedFrom: null }],
+    ['a lock on one', { voiceState: 'locked' }, { voiceState: 'tuned' }],
+  ])('%s: joined as before, without a question', (_label, a, b) => {
+    const r = heal([row('p1', a), row('p2', b)]);
+    expect(r.cast).toHaveLength(1);
+    expect(r.questions).toEqual([]);
+  });
+
+  /* The row without a voice has more lines, and a profile save made it `tuned`, or it is locked. */
+  it.each([
+    ['a designed voice', slot('v1')],
+    ['an old single pick', { overrideTtsVoice: { engine: 'qwen', name: 'v1' } }],
+    ['a library voice', { voiceId: 'lib-1' }],
+    ['a linked voice', { ...link('x'), voiceId: 'x', ...slot('v1') }],
+    ['a linked old single pick', { ...link('x'), overrideTtsVoice: { engine: 'qwen', name: 'v1' } }],
+  ])('%s on one row only: it survives the join', (_label, voice) => {
+    for (const voiceState of ['tuned', 'locked']) {
+      const rows = [row('p1', { voiceState, lines: 9, voiceId: 'p1' }), row('p2', voice)];
+      for (const r of [heal(rows), heal([...rows].reverse())]) {
+        expect(r.cast).toMatchObject([voice]);
+        expect(r.questions).toEqual([]);
+      }
+    }
+  });
+
+  it('two rows with one link: the one that holds more of the voice stays', () => {
+    const rows = [row('p1', { ...link('x'), voiceId: 'x', voiceState: 'tuned', lines: 9 }), row('p2', { ...link('x'), voiceId: 'x', ...slot('v1') })];
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p2', ...slot('v1') }]);
+  });
+
+  it('a tuned row without a voice takes the fuller of two linked ones', () => {
+    const rows = [
+      row('p1', { voiceState: 'tuned', lines: 9 }),
+      row('p2', { ...link('x'), voiceId: 'x', voiceState: 'tuned' }),
+      row('p3', { ...link('x'), voiceId: 'x', voiceState: 'reused', ...slot('v1') }),
+    ];
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([slot('v1')]);
+  });
+
+  it('three rows, two with one voice: those two are joined, and the third is asked about', () => {
+    const rows = [row('p1', { ...slot('v1'), lines: 5 }), row('p2', slot('v2')), row('p3', slot('v1'))];
+    for (const order of [rows, [...rows].reverse()]) {
+      const r = heal(order);
+      expect(r.cast.map((c) => c.id).sort()).toEqual(['p1', 'p2']);
+      const live = r.questions.filter((q) => q.sourceId !== 'p3' && q.targetId !== 'p3');
+      expect(live.map((q) => [q.sourceId, q.targetId])).toEqual([['p2', 'p1']]);
+    }
+  });
+
+  it('two voices and a row without one: nobody is joined, and no question points at the row without a voice', () => {
+    const rows = [row('p1', { ...slot('v1'), lines: 2 }), row('p2', slot('v2')), row('p3', { lines: 9, voiceState: 'tuned' })];
+    for (const order of [rows, [...rows].reverse()]) {
+      expect(heal(order).cast).toEqual(order);
+      expect(pairs(order).sort()).toEqual([['p2', 'p1'], ['p3', 'p1'], ['p3', 'p2']]);
+    }
+  });
+
+  it('a row that shares a voice with each of two different ones: nobody is joined', () => {
+    const two = (kokoro: string) => ({ overrideTtsVoices: { qwen: { name: 'v1' }, kokoro: { name: kokoro } } });
+    const rows = [row('p1', slot('v1')), row('p2', two('k1')), row('p3', two('k2'))];
+    expect(heal(rows).cast).toEqual(rows);
+  });
+
+  it('`neutral` and a known gender with different voices stay apart; a man and a woman do too, without a question', () => {
+    const rows = (gender: string) => [row('p1', { gender, ...slot('v1') }), row('p2', { gender: 'female', ...slot('v2') })];
+    expect(heal(rows('neutral'))).toMatchObject({ cast: rows('neutral'), questions: [{ a: 'p1', b: 'p2' }] });
+    expect(heal(rows('male'))).toMatchObject({ cast: rows('male'), questions: [] });
+  });
+
+  it('a question never points at an empty voice map', () => {
+    const rows = [row('p1', { overrideTtsVoices: {}, voiceState: 'tuned', ttsEngine: 'kokoro', lines: 9 }), row('p2', { ...slot('v1'), ttsEngine: 'qwen' })];
+    expect(pairs(rows)).toEqual([['p1', 'p2']]);
+  });
+
+  it.each([
+    ['"not the same person"', {}, { notSamePerson: [{ a: 'p1', b: 'p2', at: '' }] }],
+    ['a `notLinkedTo` mark', { notLinkedTo: ['p2'] }, {}],
+    ['suggestions that cannot be read', {}, { healDisabled: true }],
+  ])('%s: both stay, and no question', (_label, over, opts) => {
+    const rows = [row('p1', { ...slot('v1'), ...over }), row('p2', slot('v2'))];
+    expect(heal(rows, opts)).toMatchObject({ cast: rows, questions: [] });
   });
 });
 

@@ -118,6 +118,7 @@ export const SERIES_VOICE_FIELDS = [
   'ttsEngine',
   'voiceStyle',
   'overrideTtsVoices',
+  'overrideTtsVoice',
 ] as const;
 
 /** #6853 — `target` takes `from`'s series link and voice, whole. */
@@ -145,10 +146,11 @@ export function refusesLink(r: Rec, from: Rec): boolean {
 }
 
 /** #6889 — a voice somebody picked for the row. An engine, a persona or `voiceState` alone is
-    none: every profile save writes `voiceState: 'tuned'`. */
+    none: every profile save writes `voiceState: 'tuned'`. Nor is a `voiceId` that is the row's own
+    id (#7033): the app writes that itself, when it removes a series link. */
 export function hasPickedVoice(r: Rec): boolean {
   return (
-    !!(r.voiceId || r.voiceUuid || r.overrideTtsVoice) ||
+    !!((r.voiceId && r.voiceId !== r.id) || r.voiceUuid || r.overrideTtsVoice) ||
     Object.keys((r.overrideTtsVoices as object | null | undefined) ?? {}).length > 0
   );
 }

@@ -449,12 +449,13 @@ describe('overlayPlanOntoCast', () => {
       ['two voice uuids', { voiceUuid: 'x', ...tuned }, { voiceUuid: 'y' }, 'apart'],
       ['two engines', { ttsEngine: 'kokoro', ...tuned }, { ttsEngine: 'coqui' }, 'apart'],
       ['two personas', { voiceStyle: 'gruff', ...tuned }, { voiceStyle: 'warm' }, 'apart'],
-      ['a voice on the first only, and the second has lines too', { ...va, ...tuned }, { lines: 1 }, 'apart'],
+      /* #7033 - the clean-up keeps the row with the voice, whichever has more lines or is `tuned`. */
+      ['a voice on the first only, and the second has lines too', { ...va, ...tuned }, { lines: 1 }, 'joined'],
       ['the same voice', { ...va, ...tuned }, va, 'joined'],
       ['a voice on the first only', { ...va, ...tuned }, {}, 'joined'],
       ['a voice on the second only', {}, vb, 'joined'],
       ['a series voice on the first only', series, {}, 'joined'],
-      ['a voice on the first only, which the clean-up would drop', va, {}, 'apart'],
+      ['a voice on the first only, which is not `tuned`', va, {}, 'joined'],
       ['an empty voice map on the second only', tuned, { overrideTtsVoices: {} }, 'joined'],
       ['no voice', {}, {}, 'joined'],
     ])('a gender corrected on the second entry, %s', (_label, a, b, expected) => {
