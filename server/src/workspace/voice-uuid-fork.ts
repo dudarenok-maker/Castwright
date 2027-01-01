@@ -42,6 +42,7 @@ import {
 import { hadCast } from './had-cast.js';
 import { bookStateLanguageOrNull, findManuscriptFile } from './scan.js';
 import { readSavedVoices } from './saved-voices.js';
+import { WaitingVoicesHiddenError } from './voices-waiting.js';
 import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
@@ -140,6 +141,13 @@ export function stateLanguage(state: Awaited<ReturnType<typeof readBookState>>):
    language differs from none. */
 export const differentLanguage = (a: string | undefined, b: string | undefined): boolean => !!a && !!b && a !== b;
 
+/** #7007: whether the book's state.json carries the note. One that cannot be read says nothing. */
+export const waitingVoicesNoted = (dir: string): Promise<boolean> =>
+  readBookState(dir).then(
+    (state) => state?.voicesWaiting === true,
+    () => false,
+  );
+
 /* #6795 -- the proof that a folder with no state.json and no cast.json is a book that was
    analysed, so both are hidden, not one never written. No import writes any of the files below the
    manuscript into a folder that has neither (a sample load copies cast.json before them).
@@ -187,6 +195,8 @@ interface UnreadableBook {
   bookId?: string;
   series?: { author: string; series: string };
   rows?: CastRow[];
+  /** #7007: noted as having voices waiting, and they are out of sight. */
+  voicesHidden?: true;
 }
 
 const bookIdsOf = (unreadable: UnreadableBook[]): Set<string> =>
@@ -205,8 +215,10 @@ interface OtherBook {
    absent or has no characters (the book waits to be analysed again), the reuse carryover
    (`waiting`). `absent`: there is no cast.json. In a confirmed book that may mean it is hidden and the
    carryover is left from an earlier re-parse (nothing removes it after the next analysis), so the
-   My voices delete also asks for the book's analysis cache (voice-library-usage.ts). Throws when the file that decides cannot be read, or is a damaged carryover
-   (#6868, `readSavedVoices`). `recheck`: false for the link
+   My voices delete also asks for the book's analysis cache (voice-library-usage.ts). Throws when the
+   file that decides cannot be read, or is a damaged carryover (#6868, `readSavedVoices`). Throws
+   `WaitingVoicesHiddenError` when neither file shows a row of a book noted as having voices waiting
+   (#7007). `recheck`: false for the link
    walk, which reads the books one after another and would wait once or twice for each with no
    cast. */
 export async function readHeldCast<T extends { characters?: unknown[] }>(
@@ -219,7 +231,9 @@ export async function readHeldCast<T extends { characters?: unknown[] }>(
   const absent = !cast;
   if (cast?.characters?.length) return { cast, waiting: false, absent };
   const carried = await readSavedVoices<T>(dir, recheck);
-  return carried?.characters?.length ? { cast: carried, waiting: true, absent } : { cast, waiting: false, absent };
+  if (carried?.characters?.length) return { cast: carried, waiting: true, absent };
+  if (await waitingVoicesNoted(dir)) throw new WaitingVoicesHiddenError();
+  return { cast, waiting: false, absent };
 }
 
 /* readHeldCast for ANOTHER book's scan. A parse error or a non-ENOENT read error (a truncated
@@ -228,11 +242,12 @@ export async function readHeldCast<T extends { characters?: unknown[] }>(
    this for the row's own book: its read failing is a real failure and must keep throwing. */
 async function readOtherBookRows(
   dir: string,
-): Promise<{ rows: CastRow[]; waiting: boolean; absent: boolean } | typeof UNREADABLE> {
+): Promise<{ rows: CastRow[]; waiting: boolean; absent: boolean; voicesHidden?: true } | typeof UNREADABLE> {
   try {
     const { cast, waiting, absent } = await readHeldCast<CastFile>(dir);
     return { rows: cast?.characters ?? [], waiting, absent };
   } catch (e) {
+    if (e instanceof WaitingVoicesHiddenError) return { rows: [], waiting: true, absent: false, voicesHidden: true };
     console.warn(`[voice-uuid-fork] skipping unreadable cast in ${dir}: ${(e as Error).message}`);
     return UNREADABLE;
   }
@@ -259,7 +274,8 @@ async function loadOtherBooks(
   lost: UnreadableBook[];
 }> {
   /* #6665 -- confirmed books whose cast.json is not found, and (#6795) analysed ones with no
-     state.json either: they had characters this scan cannot see (castIsHidden). */
+     state.json either: they had characters this scan cannot see (castIsHidden). #7007 -- and
+     books whose noted waiting voices are out of sight. */
   const lost: UnreadableBook[] = [];
   const out: OtherBook[] = [];
   const waiting: OtherBook[] = [];
@@ -291,7 +307,7 @@ async function loadOtherBooks(
     dirs.map(async (dir): Promise<BookRead> => {
       const held = await readOtherBookRows(dir);
       /* A fail-closed scan reads the state of a book with no cast too: confirmed means lost. */
-      if (held !== UNREADABLE && !held.rows.length && !(failClosed && held.absent)) return { held };
+      if (held !== UNREADABLE && !held.voicesHidden && !held.rows.length && !(failClosed && held.absent)) return { held };
       let identity: BookIdentity;
       try {
         identity = await readBookIdentity(dir);
@@ -315,6 +331,17 @@ async function loadOtherBooks(
           ? { dir: resolve(dir), known: true, bookId: identity.bookId, series: identity.series }
           : { dir: resolve(dir), known: false },
       );
+      continue;
+    }
+    /* #7007 -- its waiting voices are out of sight: not read, and had characters. */
+    if (held.voicesHidden) {
+      const book: UnreadableBook = identity
+        ? { dir: resolve(dir), known: true, bookId: identity.bookId, series: identity.series }
+        : { dir: resolve(dir), known: false };
+      book.voicesHidden = true;
+      unreadableDirs.push(book.dir);
+      unreadable.push(book);
+      lost.push(book);
       continue;
     }
     /* #6795 -- anything could be in it, but it names no series, so its folder says which one it stops.
@@ -490,6 +517,8 @@ export interface VoiceScan {
   /** #6665 -- what to call a book whose cast this scan did not find: a confirmed one of X's series,
       or (#6795) any whose state.json is hidden too. */
   lostCast?: string;
+  /** #7007: a series book whose noted waiting voices are out of sight: its label. */
+  waitingHidden?: string;
   /** Every other book's readable cast, as this scan read it. */
   books: OtherBook[];
   /** #7011 -- the language of X's own book. */
@@ -610,6 +639,8 @@ export async function scanVoiceHolders(
   endMoveGuard();
   const lostBook = lost.find((b) => !b.known || sameSeries(b.series));
   const lostCast = lostBook && (await bookCalled(lostBook.dir));
+  const hiddenBook = lost.find((b) => b.voicesHidden && (!b.known || sameSeries(b.series)));
+  const waitingHidden = hiddenBook && (await bookCalled(hiddenBook.dir));
   const chainUnreadable = chainBook && (await bookCalled(chainBook.dir));
   const unreadableBookIds = bookIdsOf(unreadable);
   return {
@@ -628,6 +659,7 @@ export async function scanVoiceHolders(
     unreadableMayHold,
     stranded,
     lostCast,
+    waitingHidden,
   };
 }
 
@@ -1271,6 +1303,7 @@ export const bookCalled = async (dir: string): Promise<string> =>
 export const bookUnreadRefusal = (why: string, book: string): RetryableForkError =>
   new RetryableForkError(
     `${why}: the book "${book}" could not be read, and it may use this voice. A sync program or a virus scanner may be holding its files for a moment. ` +
+      'If that book was re-parsed and has not been analysed since, analyse it. ' +
       'If you see this again, re-parse that book. If it cannot be re-parsed, delete it in the library, or move its folder out of the library.',
   );
 
@@ -1463,7 +1496,8 @@ function listDirsOrNull(path: string): string[] | null {
    that restores a cast-shaped file into cast.json. No other file under
    .audiobook/ holds voice slots (PR #4038 pass 4). UNREADABLE when a file that
    decides cannot be read or is damaged (#6868), or when there are no rows and the
-   book had characters (#6696): deleting is final, so any doubt keeps. */
+   book had characters (#6696) or notes voices waiting (#7007): deleting is final, so any doubt
+   keeps. */
 async function readCastRowsForVariants(dir: string): Promise<NonNullable<VariantCastFile['characters']> | typeof UNREADABLE> {
   try {
     /* #6665, #6696, #6862 -- each file is missing only at two looks of its own: the carryover may be

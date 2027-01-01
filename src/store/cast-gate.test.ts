@@ -20,7 +20,12 @@ import {
   rehydrateCastAfterAnalysis,
   handleCastIdentityBusy,
 } from './cast-gate';
-import { persistenceMiddleware } from './persistence-middleware';
+import {
+  persistenceMiddleware,
+  beginFullRead,
+  learnSliceRevisions,
+  noteFailedChapterChange,
+} from './persistence-middleware';
 import { castSlice, castActions } from './cast-slice';
 import { bookBusySlice } from './book-busy-slice';
 import { analysisSlice, analysisActions, type AnalysisStreamSnapshot } from './analysis-slice';
@@ -466,6 +471,108 @@ describe('the release is state-driven (B2)', () => {
     const m = store.getState().manuscript;
     expect(m.bookId).toBe('B');
     expect(m.sentences).toEqual([]);
+  });
+
+  /* #7044 — this re-read replaces the sentences on screen, so it ends the mark a
+     failed chapter change left; kept, the next save would be refused as out of date. */
+  it('#7044 — after the re-read a sentence save carries no base from a failed chapter change', async () => {
+    disk.seed('A', { state: {}, cast: { characters: [char('wren')] } });
+    const store = makeStore();
+    open(store, 'A', [char('wren')]);
+    const readSeq = store.dispatch(beginFullRead('A') as never) as unknown as number;
+    store.dispatch(learnSliceRevisions('A', { manuscript: { sentences: 'rev1' } }, readSeq));
+    store.dispatch(noteFailedChapterChange('A'));
+    api.getBookState.mockImplementationOnce(async () => manuscriptRead('A', 'persisted by the run') as never);
+    store.dispatch(castActions.latchAnalysisEra({ bookId: 'A' }));
+    busy = { A: [] };
+    await vi.advanceTimersByTimeAsync(5_000);
+    api.putBookState.mockReset().mockResolvedValue(undefined);
+    store.dispatch(manuscriptActions.setSentenceText({ chapterId: 1, sentenceId: 1, text: 'after' }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(api.putBookState).toHaveBeenCalledTimes(1);
+    expect(api.putBookState.mock.calls[0][1].baseRevision).toBeUndefined();
+  });
+
+  /* A page that knows the sentences' revision, and an analysis that then rewrites them. */
+  function analysed(read?: () => Promise<unknown>) {
+    disk.seed('A', {
+      state: {},
+      cast: { characters: [char('wren')] },
+      manuscript: { sentences: [sent('before the run')] },
+    });
+    const store = makeStore();
+    open(store, 'A', [char('wren')]);
+    holdEdit(store, 'A', 'before the run');
+    const readSeq = store.dispatch(beginFullRead('A') as never) as unknown as number;
+    store.dispatch(learnSliceRevisions('A', disk.revisions('A'), readSeq, ['manuscript']));
+    disk.write('A', 'manuscript', { sentences: [sent('persisted by the run')] });
+    const answer = () => ({
+      ...manuscriptRead('A', 'persisted by the run'),
+      manuscriptEdits: disk.content('A', 'manuscript'),
+      sliceRevisions: disk.revisions('A'),
+    });
+    api.getBookState.mockImplementationOnce((read ?? (async () => answer())) as never);
+    store.dispatch(castActions.latchAnalysisEra({ bookId: 'A' }));
+    busy = { A: [] };
+    return { store, answer };
+  }
+  const editAfter = async (store: Store) => {
+    store.dispatch(manuscriptActions.setSentenceText({ chapterId: 1, sentenceId: 1, text: 'after' }));
+    await vi.advanceTimersByTimeAsync(1_000);
+  };
+  const onDisk = () => (disk.content('A', 'manuscript')?.sentences as { text: string }[]).map((x) => x.text);
+
+  it('#7044 — after an analysis, a failed chapter change and an edit, the edit is saved', async () => {
+    const { store } = analysed();
+    await vi.advanceTimersByTimeAsync(5_000);
+    store.dispatch(noteFailedChapterChange('A'));
+    await editAfter(store);
+    expect(onDisk()).toEqual(['after']);
+  });
+
+  it('#7044 — an edit made while that read is in flight is not sent, and the next one is saved', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { store, answer } = analysed(async () => {
+      await held;
+      return answer();
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await editAfter(store);
+    expect(api.putBookState).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(1_000);
+    store.dispatch(noteFailedChapterChange('A'));
+    await editAfter(store);
+    expect(onDisk()).toEqual(['after']);
+  });
+
+  it('#7044 — a change that failed while that read was out keeps the page on its old revision', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { store, answer } = analysed(async () => {
+      await held;
+      return answer();
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    store.dispatch(noteFailedChapterChange('A'));
+    release();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await editAfter(store);
+    expect(onDisk()).toEqual(['persisted by the run']);
+  });
+
+  it('#7044 — a read that brings no sentences replaces none, so the page keeps its mark', async () => {
+    const { store } = analysed(async () => ({
+      ...manuscriptRead('A', ''),
+      manuscriptEdits: null,
+      sliceRevisions: { manuscript: { sentences: 'no file' } },
+    }));
+    store.dispatch(noteFailedChapterChange('A'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    api.putBookState.mockReset().mockResolvedValue(undefined);
+    await editAfter(store);
+    expect(api.putBookState.mock.calls[0][1].baseRevision?.sentences).toContain('before the run');
   });
 
   it('G4 — while busy still lists analysis the manuscript is not re-read and the era stands', async () => {
