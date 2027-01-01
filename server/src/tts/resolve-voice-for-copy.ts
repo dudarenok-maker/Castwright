@@ -5,6 +5,8 @@ import { existsSync } from 'node:fs';
 import { normaliseCastCharacter } from '../routes/voices.js';
 import { castJsonPath, stateJsonPath } from '../workspace/paths.js';
 import { hadCast } from '../workspace/had-cast.js';
+import { readSavedVoices } from '../workspace/saved-voices.js';
+import { waitingVoicesHidden } from '../workspace/voices-waiting.js';
 import { onRecheck } from '../workspace/rename-optional.js';
 import { findBookByBookId, findStatelessBookDirByBookId } from '../workspace/scan.js';
 import { readJson } from '../workspace/state-io.js';
@@ -61,6 +63,12 @@ export async function resolveVoiceForCopy<T extends ReuseHydratable>(start: T): 
       const cast = await onRecheck(() => readJson<{ characters?: T[] }>(path)); // #6677
       /* #6715 -- a confirmed book that had a cast: missing at both looks is not "no voice". */
       if (!cast && located.state.castConfirmed && (await hadCast(located.bookDir))) return { kind: 'unreadable', linked: true };
+      /* #7007 -- nor is a book whose noted waiting voices are out of sight. */
+      if (!cast?.characters?.length && located.state.voicesWaiting) {
+        if (waitingVoicesHidden(located.state, cast, await readSavedVoices<{ characters?: T[] }>(located.bookDir))) {
+          return { kind: 'unreadable', linked: true };
+        }
+      }
       rows = cast?.characters;
     } catch (e) {
       console.warn('[copy-voice] a linked book could not be read', e);
