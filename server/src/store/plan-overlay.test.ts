@@ -457,6 +457,9 @@ describe('overlayPlanOntoCast', () => {
       ['a series voice on the first only', series, {}, 'joined'],
       ['a voice on the first only, which is not `tuned`', va, {}, 'joined'],
       ['an empty voice map on the second only', tuned, { overrideTtsVoices: {} }, 'joined'],
+      ['a series voice on the first only, which is `tuned` too', { ...series, ...tuned }, {}, 'joined'],
+      ['a series voice the other entry refuses', { ...tuned, declinedVoiceFrom: ['bk-0'] }, series, 'apart'],
+      ['a `tuned` series voice the second entry refuses', { ...series, ...tuned }, { declinedVoiceFrom: ['bk-0'] }, 'apart'],
       ['no voice', {}, {}, 'joined'],
     ])('a gender corrected on the second entry, %s', (_label, a, b, expected) => {
       const [x, y] = rows('male', 'female');
@@ -474,11 +477,11 @@ describe('overlayPlanOntoCast', () => {
       expect(genders({ ...o, disk: [{ ...x, ...series, ttsEngine: 'qwen' }, { ...y, ttsEngine: 'kokoro', ...tuned }] })[0]).toBe('female');
     });
 
-    /* An entry nobody edited keeps the clean-up waiting, and by then the lines may have moved. */
-    it('a persona on the corrected entry only, next to one nobody edited: whoever has more lines, it stays', () => {
+    /* #7033 - the entry that stays takes the persona, whichever has more lines by then. */
+    it('a persona on the corrected entry only, next to one nobody edited: joined', () => {
       const [x, y] = rows('male', 'female');
       const o = { disk: [{ ...x, lines: 0 }, { ...y, lines: 9, voiceStyle: 'warm' }], written: ['male', 'male'] as [string, string] };
-      expect(genders({ ...o, touched: ['newt-2'] })[0]).toBe('male');
+      expect(genders({ ...o, touched: ['newt-2'] })[0]).toBe('female');
       expect(genders({ ...o, touched: ['newt', 'newt-2'] })[0]).toBe('female');
     });
 

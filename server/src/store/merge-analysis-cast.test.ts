@@ -534,6 +534,9 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     ['engines', { ttsEngine: 'kokoro' }, { ttsEngine: 'qwen' }],
     ['engines beside one voice', { ...slot('v1'), ttsEngine: 'kokoro' }, { ...slot('v1'), ttsEngine: 'qwen' }],
     ['personas', { voiceStyle: 'warm' }, { voiceStyle: 'gruff' }],
+    ['an engine, and a voice for another engine', { ttsEngine: 'kokoro' }, slot('v1')],
+    ['the link of one voice', { ...link('x'), ...slot('v1') }, slot('v1')],
+    ['voices for two engines beside a shared one', { overrideTtsVoices: { qwen: { name: 'v1' }, kokoro: { name: 'k1' } } }, { ...slot('v1'), voiceId: 'lib-1' }],
   ])('%s differ: nothing is joined, and one question', (_label, a, b) => {
     for (const rows of [[row('p1', a), row('p2', b)], [row('p2', b), row('p1', a)]]) {
       const r = heal(rows);
@@ -549,6 +552,9 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     ['the id the app gives a row without a voice', { voiceId: 'p1' }, { voiceId: 'p2' }],
     ['one link, and one row that holds less of its voice', { ...link('x'), voiceId: 'x' }, { ...link('x'), voiceId: 'x', voiceUuid: 'u', ...slot('v1') }],
     ['empty fields', { voiceId: '', voiceStyle: '', overrideTtsVoices: {} }, { ttsEngine: null, matchedFrom: null }],
+    ['empty fields beside a voice', { voiceUuid: '', ...slot('v1') }, { voiceUuid: null, voiceId: 'lib-1', ...slot('v1') }],
+    ['one link, written with another confidence', { matchedFrom: { bookId: 'A', characterId: 'x', confidence: 0.9 } }, { ...link('x'), voiceId: 'x' }],
+    ['a library voice, and an engine on the other', { voiceId: 'lib-1' }, { ttsEngine: 'qwen' }],
     ['a lock on one', { voiceState: 'locked' }, { voiceState: 'tuned' }],
   ])('%s: joined as before, without a question', (_label, a, b) => {
     const r = heal([row('p1', a), row('p2', b)]);
@@ -571,6 +577,18 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
         expect(r.questions).toEqual([]);
       }
     }
+  });
+
+  it('the same voice, and one row holds another engine\'s too: that one stays, also with fewer lines', () => {
+    const two = { overrideTtsVoices: { qwen: { name: 'v1' }, kokoro: { name: 'k1' } } };
+    const rows = [row('p1', { ...slot('v1'), voiceState: 'tuned', lines: 9 }), row('p2', two)];
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p2', ...two }]);
+  });
+
+  it('an engine and a persona that only the dropped row holds go to the one that stays', () => {
+    const mine = { ttsEngine: 'qwen', voiceStyle: 'warm' };
+    const rows = [row('p1', { ...mine, voiceState: 'tuned', lines: 9 }), row('p2', slot('v1'))];
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p2', ...slot('v1'), ...mine }]);
   });
 
   it('two rows with one link: the one that holds more of the voice stays', () => {
@@ -615,6 +633,11 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     const rows = (gender: string) => [row('p1', { gender, ...slot('v1') }), row('p2', { gender: 'female', ...slot('v2') })];
     expect(heal(rows('neutral'))).toMatchObject({ cast: rows('neutral'), questions: [{ a: 'p1', b: 'p2' }] });
     expect(heal(rows('male'))).toMatchObject({ cast: rows('male'), questions: [] });
+  });
+
+  it('a question never points at the row without a voice when the other has a library voice', () => {
+    const rows = [row('p1', { voiceState: 'tuned', ttsEngine: 'kokoro', lines: 9 }), row('p2', { voiceId: 'lib-1', ttsEngine: 'qwen' })];
+    expect(pairs(rows)).toEqual([['p1', 'p2']]);
   });
 
   it('a question never points at an empty voice map', () => {
