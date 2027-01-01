@@ -320,7 +320,8 @@ export function HelpView() {
               <MixedHeading regular="Keyboard" bold="shortcuts" level="h2" />
             </div>
             <p className="mt-3 text-ink/60 max-w-prose">
-              Playback answers to the keyboard from anywhere in the app. These are yours to rebind —
+              Playback answers to the keyboard while a chapter is in the player. Space presses a button
+              you reached with Tab or the arrow keys instead. These are yours to rebind —
               change them in{' '}
               <a
                 href={stageToHash({ kind: 'account' })}
