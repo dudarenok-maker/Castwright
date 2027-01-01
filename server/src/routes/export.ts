@@ -51,6 +51,12 @@ import {
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { findChapterAudio } from '../workspace/chapter-take.js';
 import { sanitizeIdSegment } from '../util/safe-path.js';
+import {
+  exportManifestPath as manifestPath,
+  readExportRecords,
+  resolveArtifactPath,
+  type BookExportJob,
+} from '../export/export-records.js';
 import { attachmentDisposition } from '../util/content-disposition.js';
 import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import { pathForClientOrNull } from '../lan-paths.js';
@@ -60,49 +66,7 @@ import {
   evaluateDiskGuard,
 } from '../workspace/disk-guard.js';
 
-/* Mirrors the OpenAPI BookExportJob schema. Kept in sync by hand — the
-   server doesn't import the generated frontend types. */
-export interface BookExportJob {
-  id: string;
-  bookId: string;
-  /** Plan 72 widened the union with `aac-m4a-zip` and `opus-ogg-zip` — the
-      codec-zip companions to `mp3-zip`. Same per-chapter packing
-      contract; no ID3 retag (those containers use different metadata
-      systems and the v1 wires straight from the encoded chapter
-      files). */
-  format: 'mp3-zip' | 'm4b' | 'mp3-folder' | 'aac-m4a-zip' | 'opus-ogg-zip' | 'captions';
-  /** fs-52 — only set (and only meaningful) when format === 'captions'.
-      Persisted on the job record (not just the request) so revokeStaleSameFormat's
-      de-dupe key survives a server restart via rehydrateBook. */
-  captionFileFormat?: 'srt' | 'vtt';
-  captionGranularity?: 'line' | 'sentence' | 'word';
-  captionScope?: 'whole-book' | 'per-chapter';
-  destination: 'download' | 'sync-folder';
-  /** `cancelling` is non-terminal: DELETE asked the job to stop and its work is
-      still running; `cancelled` is set only once that work has stopped. */
-  status: 'queued' | 'in_progress' | 'cancelling' | 'done' | 'failed' | 'cancelled';
-  filename: string;
-  sizeBytes: number | null;
-  progress: number | null;
-  downloadUrl: string | null;
-  syncPath: string | null;
-  /** True while an un-cancellable sync-folder copy is in flight (the mp3-folder
-      copy, or a single-file commit rename). A client that cancelled keeps
-      following the job until this clears, then reads `syncPath` to learn
-      whether the copy landed anyway (#4228). */
-  syncCopyInFlight?: boolean | null;
-  errorReason: string | null;
-  createdAt: string;
-  completedAt: string | null;
-  /** Round-2-of-plan-review decision (fs-52): a non-fatal, PERSISTED
-      heads-up — distinct from the disk-guard's ad-hoc POST-response-only
-      `warning` (bolted onto the 201 body via object spread, never stored
-      on `job`). This one is set on the job object itself once the async
-      build completes, so it survives into the manifest and the polling
-      `GET`. Currently only `buildCaptions` sets it (unverifiable
-      pre-#1105 staleness); `null`/absent otherwise. */
-  warning?: string | null;
-}
+export type { BookExportJob };
 
 const ALLOWED_FORMATS: ReadonlySet<BookExportJob['format']> = new Set([
   'mp3-zip',
@@ -145,10 +109,6 @@ const jobControllers = new Map<string, AbortController>();
    still fire-and-forget from the route's point of view. */
 const jobPromises = new Map<string, Promise<void>>();
 
-function manifestPath(bookDir: string, exportId: string): string {
-  return join(bookExportManifestsDir(bookDir), `${exportId}.json`);
-}
-
 /* Lazy rehydrate: on first lookup for a book, scan its manifests dir and
    reload any manifests we don't yet have in memory. Keeps download URLs
    working across server restarts. Per plan 79 we only look at the new
@@ -170,22 +130,10 @@ function manifestPath(bookDir: string, exportId: string): string {
    manifest is gone; a `readdir` that throws is no evidence, so it evicts
    nothing. */
 async function rehydrateBook(bookDir: string, bookId: string): Promise<void> {
-  const dir = bookExportManifestsDir(bookDir);
-  let entries: string[] = [];
-  if (existsSync(dir)) {
+  const records = await readExportRecords(bookDir, bookId);
+  if (!records) return;
+  for (const { path: manifest, job } of records) {
     try {
-      entries = await readdir(dir);
-    } catch {
-      return;
-    }
-  }
-  for (const name of entries) {
-    if (!name.endsWith('.json')) continue;
-    const manifest = join(dir, name);
-    try {
-      const raw = await readFile(manifest, 'utf8');
-      const job = JSON.parse(raw) as BookExportJob;
-      if (!job.id || job.bookId !== bookId) continue;
       /* Drop any manifest whose artifact has gone missing — keeps the
          queue honest after the user deletes files from the exports
          folder. mp3-folder jobs reference a directory; existsSync handles
@@ -213,7 +161,7 @@ async function rehydrateBook(bookDir: string, bookId: string): Promise<void> {
       const key = jobKey(bookId, job.id);
       if (!jobs.has(key)) jobs.set(key, job);
     } catch {
-      /* Corrupt manifest — skip, don't fail the GET. */
+      /* A record of the wrong shape — skip, don't fail the GET. */
     }
   }
   for (const [key, job] of jobs) {
@@ -237,19 +185,6 @@ async function hasSwapAside(bookDir: string, job: BookExportJob): Promise<boolea
   } catch {
     return false;
   }
-}
-
-/* Resolve the on-disk artifact path for a job. The manifest stores
-   `filename` (e.g. `<slug>.m4b` or `<slug>` for mp3-folder); we join it
-   against the per-book exports dir at read time so the workspace can
-   move between machines without breaking download links. */
-function resolveArtifactPath(bookDir: string, job: BookExportJob): string {
-  /* `job.filename` is derived from the book title (slugified) but can also be
-     rehydrated from an on-disk manifest, so sanitise it as a single path
-     segment at every join. sanitizeIdSegment is a no-op on real export
-     filenames (`<slug>.zip`, `<slug>.sentence.srt`) — no separators, no `..`
-     runs — but neutralises any `..`/separator a tampered manifest could carry. */
-  return join(bookExportsDir(bookDir), sanitizeIdSegment(job.filename));
 }
 
 /* Plan 79 — when a new same-format export finishes, revoke any prior
