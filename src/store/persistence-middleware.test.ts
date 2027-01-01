@@ -3229,3 +3229,132 @@ describe('persistenceMiddleware — a copied voice (#6243)', () => {
     expect(next).toHaveBeenCalledOnce();
   });
 });
+
+/* #7044 — `restructure_pending` is temporary: the change is kept and re-sent, and
+   when the server has finished the chapter change it answers `stale_revision`. */
+describe('a save the server cannot take yet is kept and explained (#7044)', () => {
+  const SENTENCE = 'The last chapter change is unfinished. Try again in a moment.';
+  const pending = () =>
+    Object.assign(new Error(`Book state PUT failed (409): ${SENTENCE}`), { code: 'restructure_pending' });
+  const stale = () =>
+    Object.assign(new Error('Book state PUT failed (409): stale'), { code: 'stale_revision', fields: [] });
+
+  function setup() {
+    const store = configureStore({
+      reducer: {
+        manuscript: manuscriptSlice.reducer,
+        ui: uiSlice.reducer,
+        notifications: notificationsSlice.reducer,
+        cast: (s: unknown = { characters: [] }) => s,
+        changeLog: (s: unknown = { events: [] }) => s,
+        bookMeta: bookMetaSlice.reducer,
+      } as never,
+      preloadedState: {
+        ui: { stage: { kind: 'ready', bookId: 'b1', view: 'cast', currentChapterId: 3, openProfileId: null } },
+        manuscript: {
+          ...manuscriptSlice.getInitialState(),
+          sentences: [{ id: 1, chapterId: 3, text: 'Hello.', characterId: 'narrator' }],
+        },
+        bookMeta: {
+          draft: null,
+          saved: { b1: { title: 'The Northern Star' }, b2: { title: 'Another Book' } },
+          prosodyEnabled: {},
+        },
+      } as never,
+      middleware: (gDM) => gDM().concat(persistenceMiddleware),
+    });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    return { store, restore: () => err.mockRestore() };
+  }
+  type S = ReturnType<typeof setup>['store'];
+  const edit = (store: S) =>
+    store.dispatch(manuscriptActions.setSentenceText({ chapterId: 3, sentenceId: 1, text: 'Hello there.' }));
+  const toasts = (store: S) =>
+    (store.getState() as { notifications: { toasts: { dedupeKey?: string; message: string }[] } }).notifications
+      .toasts;
+  const flush = (store: S) =>
+    store.dispatch(flushBookPersistence('b1')) as unknown as Promise<BookFlushOutcome> | null;
+
+  it('re-sends after restructure_pending, then takes the stale_revision answer', async () => {
+    const { store, restore } = setup();
+    putBookState.mockRejectedValueOnce(pending()).mockRejectedValueOnce(stale());
+    edit(store);
+    await advance(500 + 1000);
+
+    expect(putBookState).toHaveBeenCalledTimes(2);
+    expect(putBookState.mock.calls[1][1].patch).toEqual(putBookState.mock.calls[0][1].patch);
+    expect(toasts(store).map((t) => t.dedupeKey)).toEqual([
+      'book-persist-restructure:b1',
+      'book-persist-stale:b1',
+    ]);
+    expect(
+      (store.getState() as { bookMeta: { needsFullRead?: Record<string, number> } }).bookMeta.needsFullRead?.b1,
+    ).toBeGreaterThan(0);
+    expect(flush(store)).toBeNull();
+    restore();
+  });
+
+  it('after three restructure_pending answers there is one toast and the change is still queued', async () => {
+    const { store, restore } = setup();
+    rejectCapped(pending());
+    edit(store);
+    await advance(500 + 1000 + 2000);
+
+    expect(putBookState).toHaveBeenCalledTimes(3);
+    expect(toasts(store).map((t) => t.message)).toEqual([
+      `Your changes to "The Northern Star" aren't saved yet. ${SENTENCE}`,
+    ]);
+    expect(flush(store)).not.toBeNull();
+    await vi.runAllTimersAsync();
+    restore();
+  });
+
+  it('once the retries run out it keeps the change and never blames the connection', async () => {
+    const { store, restore } = setup();
+    putBookState.mockRejectedValue(pending());
+    store.dispatch(
+      manuscriptActions.setSentencesCharacterBulk({
+        keys: [{ chapterId: 3, sentenceId: 1 }],
+        characterId: 'halloran',
+        targetLabel: 'Halloran',
+      }),
+    );
+    await advance(500 + 7000);
+
+    expect(putBookState).toHaveBeenCalledTimes(4);
+    expect(toasts(store).map((t) => t.dedupeKey)).toEqual(['book-persist-restructure:b1']);
+    putBookState.mockResolvedValue(undefined);
+    await expect(flush(store)).resolves.toEqual({ failedSlices: [] });
+    expect(putBookState).toHaveBeenCalledTimes(5);
+    restore();
+  });
+
+  it('after the user opens another book the toast names the right one and nothing goes to the other', async () => {
+    const { store, restore } = setup();
+    putBookState.mockRejectedValue(pending());
+    edit(store);
+    store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' } as never));
+    await advance(7000);
+
+    expect(putBookState.mock.calls.map((c) => c[0])).toEqual(['b1', 'b1', 'b1', 'b1']);
+    expect(toasts(store)).toHaveLength(1);
+    expect(toasts(store)[0].message).toContain('"The Northern Star"');
+    expect(flush(store)).not.toBeNull();
+    await vi.runAllTimersAsync();
+    restore();
+  });
+
+  it('any other refusal is still dropped after one send', async () => {
+    const { store, restore } = setup();
+    rejectCapped(
+      Object.assign(new Error('Book state PUT failed (409): no'), { code: 'take_repair_pending' }),
+    );
+    edit(store);
+    await advance(500 + 7000);
+
+    expect(putBookState).toHaveBeenCalledTimes(1);
+    expect(toasts(store)).toEqual([]);
+    expect(flush(store)).toBeNull();
+    restore();
+  });
+});

@@ -401,7 +401,8 @@ export interface BookFlushOutcome {
    run. */
 export const FLUSH_RETRY_DELAYS_MS = [1000, 2000, 4000];
 /* A 4xx is a deliberate refusal (analysis running, path collision, consent);
-   it will not change in seven seconds, so it is never re-sent. */
+   it will not change in seven seconds, so it is never re-sent. The one
+   exception is a manuscript save's `restructure_pending` (#7044). */
 const PUT_REFUSED_RE = /^Book state PUT failed \(4\d\d\)/;
 const FLUSH_FAILED_MESSAGE =
   "Some changes to this book couldn't be saved. Check your connection and try again.";
@@ -413,6 +414,11 @@ const STALE_MESSAGE =
   "Some changes to this book weren't saved: it was changed elsewhere since you made them.";
 const staleMessage = (title: string) =>
   `Your changes to "${title}" weren't saved: the book was changed elsewhere since you made them.`;
+
+/* #7044 — the server could not finish an interrupted chapter change, so it took
+   no sentences. Temporary: the save is kept, and `sentence` (the server's) says why. */
+const pendingMessage = (sentence: string, title?: string) =>
+  title ? `Your changes to "${title}" aren't saved yet. ${sentence}` : sentence;
 
 const FLUSH_BOOK = 'persistence/flushBook';
 /* PR #4103 pass 1 C1 (B3) — `sendKeptCast`: the cast gate's rise flush also sends a cast
@@ -749,8 +755,9 @@ export const persistenceMiddleware: Middleware = (store) => {
   /* C2 / C5 / C6 — one key's send loop. Each attempt re-snapshots the outbox,
      so a value built meanwhile rides it; after a server answer, what is left
      goes at once unless a debounce timer is pending (that timer sends it, so
-     typing still coalesces). A transport failure (network / 5xx) is retried
-     at +1 s, +2 s, +4 s, then given up on. */
+     typing still coalesces). A transport failure (network / 5xx), or a
+     manuscript save's `restructure_pending` (#7044), is retried at +1 s, +2 s,
+     +4 s, then given up on. */
   const run = async (bookId: string, slice: StateSlice): Promise<{ slice: StateSlice; ok: boolean }> => {
     const key = flushKey(bookId, slice);
     const box = boxOf(key);
@@ -821,6 +828,8 @@ export const persistenceMiddleware: Middleware = (store) => {
         if (slice === 'state' && COVER_FIELDS.some((f) => sent.has(f))) void refreshCoverUrl(bookId);
       } catch (err) {
         console.error(`[persist] PUT /api/books/${bookId}/state slice=${slice} failed`, err);
+        const pending =
+          slice === 'manuscript' && (err as { code?: unknown } | null)?.code === 'restructure_pending';
         if (isStaleRefusal(err)) {
           /* Plan 289 (D2, C6) — the server wrote nothing: a field it names was
              changed elsewhere since this unit's base. Only a based unit can be
@@ -878,7 +887,7 @@ export const persistenceMiddleware: Middleware = (store) => {
           store.dispatch(castActions.latchAnalysisEra({ bookId }));
           store.dispatch(requestCastRehydrate(bookId));
           ok = false;
-        } else if (PUT_REFUSED_RE.test(err instanceof Error ? err.message : String(err))) {
+        } else if (!pending && PUT_REFUSED_RE.test(err instanceof Error ? err.message : String(err))) {
           /* A deliberate refusal (analysis running, path collision, consent): it
              will not change on a re-send. A book-meta commit whose entries all
              still hold their sent values is rolled back, restoring the draft
@@ -906,6 +915,13 @@ export const persistenceMiddleware: Middleware = (store) => {
             ok = false;
           }
         } else {
+          /* #7044 — `restructure_pending` comes here too: kept and re-sent like a
+             failed connection. One toast per book, by its key. */
+          if (pending) {
+            const sentence = (err as Error).message.replace(/^Book state PUT failed \(\d+\): /, '');
+            const title = savedTitleOf(store.getState() as PersistableRootState, bookId);
+            toast(pendingMessage(sentence, title), `book-persist-restructure:${bookId}`);
+          }
           /* C3 — a re-send of a value is checked against the revision its first
              failed send was made against, so the server refuses it if the book
              moved on. A unit a newer build replaced is a live edit: no base. */
@@ -938,10 +954,13 @@ export const persistenceMiddleware: Middleware = (store) => {
           const s = store.getState() as PersistableRootState;
           const title = savedTitleOf(s, bookId);
           const handler = Array.from(sent.values(), (x) => x.handler).find(Boolean);
-          toast(
-            handler ? handler.message(err, title) : title ? flushFailedMessage(title) : FLUSH_FAILED_MESSAGE,
-            handler?.dedupeKey ?? `book-persist-failed:${bookId}`,
-          );
+          /* A pending chapter change has had its toast; the connection is fine. */
+          if (!pending) {
+            toast(
+              handler ? handler.message(err, title) : title ? flushFailedMessage(title) : FLUSH_FAILED_MESSAGE,
+              handler?.dedupeKey ?? `book-persist-failed:${bookId}`,
+            );
+          }
           if (bookIdFromState(s) === bookId) {
             for (const h of new Set(Array.from(sent.values(), (x) => x.handler))) {
               if (!h?.rollback) continue;

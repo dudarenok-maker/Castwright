@@ -63,8 +63,9 @@
 
    Triggers: the start of every restructure, server boot (both added by later
    children of #4227), the registration of an analysis run (#3506 pass 3), and
-   an export or a sentence save (`finishPendingRestructure`, #7044). Reads never
-   replay a journal.
+   an export or a sentence save (`finishPendingRestructure`, #7044). The page
+   re-sends a sentence save answered `restructure_pending`, so that trigger
+   comes round again. Reads never replay a journal.
 
    A replay that passes guard c also writes that state to `state.json.bak.1`
    before it reads the sentences, as the route does (#6929). If that fails, it is
@@ -80,7 +81,8 @@
 
    Accepted residual: an in-process edits-write failure WITHOUT a crash leaves
    the old-keyed edits until one of those triggers runs for the book. A sentence
-   save finishes the change before it writes (#7044). The merge of characters
+   save finishes the change before it writes, and when it cannot, the page keeps
+   the text and sends it again (#7044). The merge of characters
    does not yet (#7048): its write changes the sha, so the journal is then
    discarded rather than applied. */
 
