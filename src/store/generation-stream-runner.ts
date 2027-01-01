@@ -619,8 +619,16 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
           fallbackToast();
         }
       }
-    } else if (ev.type === 'chapter_failed' && ev.chapterId == null && sliceMatchesHandle) {
-      /* Stream-level halt (setup / sidecar / cast issue — chapter id absent). */
+    } else if (ev.type === 'chapter_failed' && ev.chapterId == null) {
+      /* Stream-level halt (setup / sidecar / cast issue — chapter id absent). The stream is one
+         chapter's, so record it against that chapter, or the dispatcher completes the entry as
+         done and the chapter is dropped unrendered (#6919). Any book: say why. */
+      if (handle.chapterId != null) {
+        chapterFailures.set(streamKey(bookId, handle.chapterId), {
+          reason: ev.errorReason ?? 'Generation halted.',
+          errorCode: ev.errorCode,
+        });
+      }
       dispatch(
         notificationsActions.pushToast({
           kind: 'error',

@@ -12,6 +12,7 @@
    itself, the analysing pill rehydration, or any of the other side-
    effects the layout runs alongside. Those have their own paired tests. */
 
+import { BookInUseError } from '../lib/book-read';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act, within, cleanup } from '@testing-library/react';
 import { Provider } from 'react-redux';
@@ -7997,5 +7998,31 @@ describe('Layout — the wait after a delete from My voices', () => {
     getBookStateMock.mockResolvedValue(bookStateFor('b1', null));
     open();
     await waitFor(() => expect(screen.queryByTestId('book-loading')).toBeNull());
+  });
+});
+
+/* #6919 -- a folder that can never be read answers "in use" for ever. */
+describe('Layout — a book that stays in use', () => {
+  it('stops retrying, shows the sentence, and reads again on "Try again"', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const sentence = "The book's state file could not be read right now.";
+      getBookStateMock.mockRejectedValue(new BookInUseError(sentence));
+      const store = makeStore();
+      store.dispatch(uiActions.openBook({ id: 'b1', status: 'cast_pending' }));
+      renderLayoutAt(store, 'b1');
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(getBookStateMock).toHaveBeenCalledTimes(5);
+      expect(screen.getByTestId('book-in-use')).toHaveTextContent(sentence);
+
+      getBookStateMock.mockResolvedValue(bookStateFor('b1', null));
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(getBookStateMock).toHaveBeenCalledTimes(6));
+      await waitFor(() => expect(screen.queryByTestId('book-in-use')).toBeNull());
+    } finally {
+      vi.mocked(console.warn).mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

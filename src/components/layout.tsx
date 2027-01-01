@@ -158,7 +158,7 @@ import { TourOverlay } from './tour/tour-overlay';
 import { RevisionDiffPlayer } from '../views/revision-diff';
 import { RevisionTimelineModal } from './revision-timeline-modal';
 import { IconRefresh, IconWarning } from '../lib/icons';
-import { BOOK_READ_TIMEOUT_MS, attemptBoundMs, readWithRetry, retryDelayMs, within } from '../lib/book-read';
+import { BOOK_READ_TIMEOUT_MS, attemptBoundMs, readWithRetry, retryDelayMs, within, BookInUseError } from '../lib/book-read';
 
 /* Lifted from App.tsx's resultDialog state. Routes that need to surface a
    styled post-action dialog (e.g. BooksRoute after delete/reparse) pull
@@ -220,6 +220,8 @@ export interface LayoutContext {
    helpers live in lib/book-read.ts. */
 const REVISIONS_HYDRATE_FAILED_KEY = 'revisions-hydrate-failed';
 /* #6891 — a read that is not retried, while the cast is held after a voice delete. */
+/* #6919 -- reads of a book that answers "in use" before the page stops and asks. */
+const BOOK_IN_USE_ATTEMPTS = 5;
 const HELD_BOOK_UNREADABLE = "Couldn't load this book. Go back to the library and open it again.";
 
 /* Plan 286, OD2 — the unreadable-revisions.json toast fires at most once per
@@ -952,6 +954,7 @@ export function Layout() {
   /* #6891 — only a delete from My voices holds the cast, so the cover can say so. */
   const castHeld = useAppSelector((s) => !!bookId && selectCastHeld(s, bookId));
   const [unreadableBookId, setUnreadableBookId] = useState<string | null>(null);
+  const [inUseBook, setInUseBook] = useState<{ bookId: string; message: string } | null>(null);
 
   /* Per-book hydration. When the user opens a book whose redux state isn't
      populated (page refresh, library click on a previously analysed book, or
@@ -1355,6 +1358,12 @@ export function Layout() {
             console.warn('[book-state] revisions re-read failed; the 30 s poll repairs it on the ready stage, elsewhere the next stage change:', err?.message);
             return;
           }
+          /* #6919 -- a folder that can never be read answers "in use" for ever. */
+          if (err instanceof BookInUseError && attempt + 1 >= BOOK_IN_USE_ATTEMPTS) {
+            dispatch(notificationsActions.dismissByKey(REVISIONS_HYDRATE_FAILED_KEY));
+            setInUseBook({ bookId, message: err.message });
+            return;
+          }
           dispatch(
             notificationsActions.pushToast({
               kind: 'warn',
@@ -1412,6 +1421,7 @@ export function Layout() {
       /* The next run reads again, so an earlier empty read no longer counts. */
       setEmptyReadBookId(null);
       setUnreadableBookId(null);
+      setInUseBook(null);
       /* #6891 — the hold outlives this run: without a mark the next visit would not read. */
       if (heldUnreadable) dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
       readCtrl?.abort();
@@ -2560,6 +2570,23 @@ export function Layout() {
           150 ms delay (DelayedSpinner default) means cached routes swap
           in with no visible spinner; only genuinely-cold chunk downloads
           paint the loading state. */}
+      {inUseBook && inUseBook.bookId === bookId && (
+        <div
+          role="alert"
+          data-testid="book-in-use"
+          className="mx-auto my-6 flex max-w-xl flex-col items-center gap-3 px-6 text-center text-sm text-ink/70"
+        >
+          <p>{inUseBook.message}</p>
+          <button
+            type="button"
+            className="min-h-[44px] fine-pointer:min-h-0 font-semibold underline text-ink"
+            onClick={() => setFullReadTick((t) => t + 1)}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
       {/* #3519 — while the slices hold another book than the stage names, the
           view is inert under a loading overlay: the persistence gate would
           drop an edit made there (#3624). Both wrappers stay mounted so the
@@ -2580,7 +2607,7 @@ export function Layout() {
             <div className="sticky top-16">
               {castHeld && unreadableBookId === bookId ? (
                 <p className="py-12 text-center text-sm text-ink/70">{HELD_BOOK_UNREADABLE}</p>
-              ) : (
+              ) : inUseBook?.bookId === bookId ? null : (
                 <DelayedSpinner
                   label={castHeld ? 'Updating the cast after a voice was deleted…' : 'Loading this book…'}
                 />

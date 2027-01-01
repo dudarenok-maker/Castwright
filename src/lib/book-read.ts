@@ -13,6 +13,26 @@ export const attemptBoundMs = (attempt: number) =>
 export const retryDelayMs = (attempt: number) =>
   Math.min(REVISIONS_HYDRATE_RETRY_BASE_MS * 2 ** attempt, REVISIONS_HYDRATE_RETRY_MAX_MS);
 
+/** #6919 -- the server's 503: the book's file is held by another program. The message is its
+    own sentence. */
+export class BookInUseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BookInUseError';
+  }
+}
+
+/** The sentence of a "book in use" answer, or null for any other answer. */
+export function bookInUseSentence(status: number, body: string): string | null {
+  if (status !== 503) return null;
+  try {
+    const { error } = JSON.parse(body) as { error?: unknown };
+    return typeof error === 'string' ? error : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The rejection `within` gives an expired bound — told apart by type, not message. */
 export class ReadTimeoutError extends Error {
   constructor(ms: number) {
