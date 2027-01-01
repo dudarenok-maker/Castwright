@@ -17,6 +17,8 @@ import {
   cleanupBook,
   mkApp,
   mkBook,
+  phase0,
+  phase1Script,
   putCast,
   readCast,
   readEdits,
@@ -712,6 +714,81 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       expect(entries(b).map((e) => e.slice(0, 2))).toEqual([['pell-a', 'female'], ['pell-b', 'male']]);
       await runSubsetRetry(b, rows('male', 'male'));
       expect(entries(b).map((e) => e.slice(0, 2))).toEqual([['pell-a', 'female'], ['pell-b', 'male']]);
+    });
+  });
+
+  /* #6889 - a man, a woman and a `neutral` entry under one name, each in a chapter of its own. The
+     user corrects one, and the analyzer then once says something else about a chapter. */
+  describe('#6889: three entries of one name', () => {
+    type Found = Record<number, string | null>;
+    const IDS: Record<number, string> = { 1: 'pell-a', 2: 'pell-b', 3: 'pell-c' };
+    const FIRST: Found = { 1: 'male', 2: 'female', 3: 'neutral' };
+    /* What the analyzer finds per chapter: the gender, or null for nobody. */
+    const analyse = (b: HarnessBook, kind: 'main' | 'subset', found: Found, chapters?: number[], requestedFresh = false) =>
+      run(b.manuscriptId, b.bookDir, kind, undefined, {
+        seedCache: false,
+        chapters,
+        requestedFresh,
+        phase0: {
+          ...phase0([]),
+          runStage1Chapter: async (_m: string, ch: number) => ({
+            characters: [
+              NARR,
+              ...(found[ch] ? [{ ...WREN_FRESH, id: IDS[ch], name: 'Pell Arden', gender: found[ch], evidence: [{ quote: 'The hall was quiet' }] }] : []),
+            ] as Array<typeof WREN_FRESH>,
+          }),
+        },
+        phase1: phase1Script((ch) => Array.from({ length: 4 }, () => (found[ch] ? IDS[ch] : 'narrator'))),
+      });
+    const entries = (b: HarnessBook) =>
+      readCast(b.bookDir)
+        .filter((c) => c.id !== 'narrator')
+        .map((c) => [c.id, c.gender, (c.overrideTtsVoices as { qwen?: { name: string } } | undefined)?.qwen?.name ?? null, c.lines]);
+    const edited = async (corrected: string, voices: boolean) => {
+      const b = seed([], undefined, 'The hall was quiet.\n\nNothing moved.');
+      await analyse(b, 'main', FIRST);
+      const voice = (v: string) => (voices ? { voiceState: 'tuned', overrideTtsVoices: { qwen: { name: v } } } : {});
+      const change: Record<string, Row> = { 'pell-a': voice('va'), 'pell-b': voice('vb'), 'pell-c': { gender: corrected } };
+      const cast = readCast(b.bookDir).map((c) => ({ ...c, ...change[c.id as string] }));
+      expect((await putCast(mkApp(), b.bookId, cast)).status).toBe(200);
+      return b;
+    };
+    const all = (corrected: string, voices: boolean) => [
+      ['pell-a', 'male', voices ? 'va' : null, 4],
+      ['pell-b', 'female', voices ? 'vb' : null, 4],
+      ['pell-c', corrected, null, 4],
+    ];
+
+    it.each([
+      ['male', 2, true],
+      ['male', 2, false],
+      ['female', 1, true],
+      ['female', 1, false],
+    ])('the neutral one is set to %s and chapter %i once comes back neutral (voices: %s): all three stay', async (corrected, chapter, voices) => {
+      const b = await edited(corrected, voices);
+      await analyse(b, 'subset', { ...FIRST, [chapter]: 'neutral' }, [chapter]);
+      expect(entries(b).map((e) => e.slice(0, 3))).toEqual(all(corrected, voices).map((e) => e.slice(0, 3)));
+      /* The chapter's own lines are back; the others follow when their chapters are analysed again. */
+      await analyse(b, 'subset', FIRST, [chapter]);
+      expect(entries(b).map((e) => e.slice(0, 3))).toEqual(all(corrected, voices).map((e) => e.slice(0, 3)));
+      expect(entries(b)[chapter - 1][3]).toBeGreaterThanOrEqual(4);
+      await analyse(b, 'main', FIRST, undefined, true);
+      expect(entries(b)).toEqual(all(corrected, voices));
+    });
+
+    /* The one who was not found is on disk, but not among the entries the analysis merged. */
+    it.each([
+      ['male', 1, 2, 'subset'],
+      ['female', 2, 1, 'subset'],
+      ['male', 1, 2, 'main'],
+      ['female', 2, 1, 'main'],
+    ] as const)('set to %s, chapter %i once finds nobody and chapter %i is neutral (%s): all three stay', async (corrected, missing, chapter, kind) => {
+      const b = await edited(corrected, true);
+      const once = { ...FIRST, [missing]: null, [chapter]: 'neutral' };
+      if (kind === 'subset') for (const ch of [missing, chapter]) await analyse(b, kind, once, [ch]);
+      else await analyse(b, kind, once, undefined, true);
+      for (let i = 0; i < 2; i++) await analyse(b, 'main', FIRST, undefined, true);
+      expect(entries(b)).toEqual(all(corrected, true));
     });
   });
 

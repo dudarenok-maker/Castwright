@@ -452,12 +452,12 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
        deleted meanwhile), and the uuid that went with the slot stays off with it. */
     const qwenOf = (r: Rec) => (r.overrideTtsVoices as { qwen?: unknown } | null | undefined)?.qwen;
     const slotOff = !!qwenOf(row) && !!cur.overrideTtsVoices && !qwenOf(cur);
-    /* #6889 - the analyzer rows merged into this one, and those of its own name that are on disk. */
+    /* #6889 - the analyzer rows merged into this one, the rows on disk of its name, and those of
+       them that are among the merged ones. */
     const members = (input.analysed ?? []).filter((x) => into.includes(x.into));
     const nameKey = normaliseNameKey(cur.name as string);
-    const sameName = members
-      .flatMap((x) => currentById.get(x.id) ?? [])
-      .filter((r) => normaliseNameKey(r.name as string) === nameKey);
+    const namesakes = current.filter((r) => normaliseNameKey(r.name as string) === nameKey);
+    const sameName = namesakes.filter((r) => members.some((x) => x.id === r.id));
     /* #6853 - a series link and its voice move together. A row this run or the main run added
        without them takes them from the namesake merged into it, while that row still holds the same
        link and voice on disk ("Don't reuse" or a voice change there is respected). The user's other
@@ -495,9 +495,13 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     /* #6889 - the user corrected the gender of one of the merged rows: the entry that has the lines
        takes it, and so does every other of these rows that stays on disk, so the next run start can
        join them. Only rows of one name: a short and a full name may be two people. Two different
-       corrections are two people as well: nothing changes. */
-    const corrected = new Set(sameName.filter((r) => genderCorrected(input.ledger[r.id] ?? input.otherLedger?.[r.id], r)).map((r) => r.gender));
-    if (corrected.size === 1 && !isNarratorId(target) && !ids.some(input.hasAudio)) {
+       corrections are two people as well: nothing changes. So are a `male` and a `female` row of
+       that name that nobody corrected, merged now or not: a third row does not say which it is. */
+    const isCorrected = (r: PriorRow) => genderCorrected(input.ledger[r.id] ?? input.otherLedger?.[r.id], r);
+    const corrected = new Set(sameName.filter(isCorrected).map((r) => r.gender));
+    const others = new Set(namesakes.filter((r) => !isCorrected(r)).map((r) => r.gender));
+    const twoPeople = others.has('male') && others.has('female');
+    if (corrected.size === 1 && !twoPeople && !isNarratorId(target) && !ids.some(input.hasAudio)) {
       const [gender] = corrected;
       out.gender = gender;
       for (const r of sameName) {

@@ -378,6 +378,30 @@ describe('overlayPlanOntoCast', () => {
       expect(genders(o)).toEqual(['male', 'male']);
     });
 
+    /* `male` and `female` under one name are two people, and a third entry does not say which it is. */
+    it.each([
+      ['male', ['newt', 'newt-2', 'newt-3']],
+      ['female', ['newt', 'newt-2', 'newt-3']],
+      ['male', ['newt-2', 'newt-3']],
+      ['female', ['newt', 'newt-3']],
+    ])('a third entry corrected to %s, when a man and a woman of that name are on disk, corrects nobody (merged: %j)', (gender, merged) => {
+      const disk: PriorRow[] = [...rows('male', 'female'), { id: 'newt-3', name: 'Newt', gender }];
+      const written: Record<string, string> = { newt: 'male', 'newt-2': 'female', 'newt-3': 'neutral' };
+      const run = (current: PriorRow[]) =>
+        overlayPlanOntoCast({
+          current, roster: [{ id: merged[0], name: 'Newt', gender: 'neutral' }],
+          plan: planOf(...merged.map((id) => nw(id))),
+          resolve: same, historyStatus: 'ok', currentBookId: BOOK, mode: 'persist', hasAudio: () => false,
+          ledger: Object.fromEntries(current.map((r) => [r.id, { state: 'added-once' as const, gender: written[r.id] }])),
+          analysed: merged.map((id) => ({ id, into: merged[0] })),
+        }).characters.map((c) => (c as Record<string, unknown>).gender);
+      expect(run(disk)).toEqual(['male', 'female', gender]);
+      /* With that man or woman under another name there are two entries: the correction reaches the other. */
+      const outside = disk.find((r) => r.gender === gender)!.id;
+      const two = disk.map((r) => (r.id === outside && !merged.includes(outside) ? { ...r, name: 'Newt Arden' } : r));
+      expect(run(two)).toEqual(merged.includes(outside) ? ['male', 'female', gender] : [gender, gender, gender]);
+    });
+
     it('a gender the user cleared is not a correction', () => {
       const [a, b] = rows('male', 'male');
       expect(genders({ disk: [a, { ...b, gender: undefined }], touched: ['newt', 'newt-2'], written: ['male', 'male'] })).toEqual(['male', undefined]);
