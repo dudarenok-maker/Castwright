@@ -452,10 +452,17 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
        deleted meanwhile), and the uuid that went with the slot stays off with it. */
     const qwenOf = (r: Rec) => (r.overrideTtsVoices as { qwen?: unknown } | null | undefined)?.qwen;
     const slotOff = !!qwenOf(row) && !!cur.overrideTtsVoices && !qwenOf(cur);
+    /* #6889 - the analyzer rows merged into this one, and those of its own name that are on disk. */
+    const members = (input.analysed ?? []).filter((x) => into.includes(x.into));
+    const nameKey = normaliseNameKey(cur.name as string);
+    const sameName = members
+      .flatMap((x) => currentById.get(x.id) ?? [])
+      .filter((r) => normaliseNameKey(r.name as string) === nameKey);
     /* #6853 - a series link and its voice move together. A row this run or the main run added
        without them takes them from the namesake merged into it, while that row still holds the same
        link and voice on disk ("Don't reuse" or a voice change there is respected). The user's other
-       edits do not stop it (#6889: an engine, a lock or a persona stays beside the voice); a picked
+       edits do not stop it (#6889: an engine, a lock or a persona stays beside the voice, but only
+       next to a linked row of one name; next to another name it does stop it); a picked
        voice, or a refusal of that earlier entry, does. A
        merged row that does not end up with the link takes none of its voice fields either: they may
        be the namesake's. */
@@ -465,8 +472,10 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
       (untouchedRow(r) || sameVoice(r as Rec, row));
     if (linked && isRunRow(target) && !NARRATOR_CHARACTER_IDS.includes(target) && current.some(donor)) {
       /* An untouched row's voice fields are the analyzer's own, not a choice of the user's. */
-      if (!untouched) giveSeriesVoice(out, row);
-      else if (out.matchedFrom == null && !refusesLink(cur, row)) takeSeriesVoice(out, row);
+      if (!untouched) {
+        const holds = !!(cur.ttsEngine || cur.voiceStyle) || cur.voiceState === 'locked';
+        if (!holds || sameName.some(donor)) giveSeriesVoice(out, row);
+      } else if (out.matchedFrom == null && !refusesLink(cur, row)) takeSeriesVoice(out, row);
     }
     const otherLink = merged && linked && !sameSeriesEntry(out.matchedFrom, row.matchedFrom);
     for (const [k, v] of Object.entries(row)) {
@@ -479,7 +488,6 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     /* #6853 - on an untouched run row, the merged entry's known gender replaces the `neutral` the
        snapshot wrote before the dedup merged the namesake into it. Never the narrator, never an
        established row, never one with audio (#6889). */
-    const members = (input.analysed ?? []).filter((x) => into.includes(x.into));
     const ids = [target, ...members.map((x) => x.id)];
     if (untouched && takesKnownGender({ id: target, gender: out.gender }, row.gender, ids, input.hasAudio)) {
       out.gender = row.gender;
@@ -488,15 +496,11 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
        takes it, and so does every other of these rows that stays on disk, so the next run start can
        join them. Only rows of one name: a short and a full name may be two people. Two different
        corrections are two people as well: nothing changes. */
-    const nameKey = normaliseNameKey(cur.name as string);
-    const onDisk = members
-      .flatMap((x) => currentById.get(x.id) ?? [])
-      .filter((r) => normaliseNameKey(r.name as string) === nameKey);
-    const corrected = new Set(onDisk.filter((r) => genderCorrected(input.ledger[r.id] ?? input.otherLedger?.[r.id], r)).map((r) => r.gender));
+    const corrected = new Set(sameName.filter((r) => genderCorrected(input.ledger[r.id] ?? input.otherLedger?.[r.id], r)).map((r) => r.gender));
     if (corrected.size === 1 && !isNarratorId(target) && !ids.some(input.hasAudio)) {
       const [gender] = corrected;
       out.gender = gender;
-      for (const r of onDisk) {
+      for (const r of sameName) {
         if (r.id === target || r.gender === gender || !isRunRow(r.id) || untouchedRow(r)) continue;
         written.set(r.id, { ...r, gender });
         if (ledger[r.id]) ledger[r.id] = withWrittenGender(ledger[r.id], r, { gender });

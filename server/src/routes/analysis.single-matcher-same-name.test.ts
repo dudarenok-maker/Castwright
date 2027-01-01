@@ -436,7 +436,7 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
     };
 
     /* Only the accented spelling is linked. `pell-a` survives the merge. */
-    const interrupted = async (how: How, first: string, survivorLinked = false) => {
+    const interrupted = async (how: How, first: string, survivorLinked = false, unlinked = 'Renee Vall') => {
       const [kind, hook] = HOW[how];
       const b = seed([], undefined, BODY_PELL);
       bookA = mkSibling(
@@ -445,7 +445,7 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         siblings,
         { title: 'Book A', position: 0.25 },
       );
-      const names = survivorLinked ? ['Renée Vall', 'Renee Vall'] : ['Renee Vall', 'Renée Vall'];
+      const names = survivorLinked ? ['Renée Vall', unlinked] : [unlinked, 'Renée Vall'];
       const rows = {
         roster: [NARR, found('pell-a', first, names[0]), found('pell-b', 'male', names[1])],
         speakerId: ['pell-a', 'pell-b'],
@@ -491,6 +491,20 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       const s = await interrupted(how, 'neutral');
       await edit(s.b, 'pell-a', change);
       for (const state of await retry(s)) expect(state[0]).toEqual(['pell-a', 'neutral', 'old', 'v', 9]);
+      expect(readCast(s.b.bookDir).find((c) => c.id === 'pell-a')).toMatchObject(change);
+    });
+
+    /* "Renee" and "Renée Vall" can be two people, whom one analysis joins by mistake. */
+    it.each([
+      [{ ttsEngine: 'kokoro' }, null, null],
+      [{ voiceState: 'locked' }, null, null],
+      [{ voiceStyle: 'a warm low voice' }, null, null],
+      [{ color: 'magenta' }, 'old', 'v'],
+    ])('#6889: a short name with %j next to a linked full name: link %s, voice %s', async (change, link, voice) => {
+      const s = await interrupted('a failed chapter', 'male', false, 'Renee');
+      expect(entries(s.b).map((e) => e.slice(2, 4))).toEqual([[null, null], ['old', 'v']]);
+      await edit(s.b, 'pell-a', change);
+      for (const state of await retry(s)) expect(state[0]).toEqual(['pell-a', 'male', link, voice, 9]);
       expect(readCast(s.b.bookDir).find((c) => c.id === 'pell-a')).toMatchObject(change);
     });
 

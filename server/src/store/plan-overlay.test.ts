@@ -37,6 +37,7 @@ const overlay = (o: {
   current: PriorRow[]; roster: Row[]; plan: MatchPlan; ledger?: RunAddedLedger;
   resolve?: (id: string) => string | null; historyStatus?: 'ok' | 'absent' | 'degraded'; mode?: 'snapshot' | 'persist';
   knownRunIds?: string[]; hasAudio?: (id: string) => boolean;
+  analysed?: Array<{ id: string; into: string }>;
 }) =>
   overlayPlanOntoCast({
     current: o.current, roster: applyMatchPlan(o.roster, o.plan, o.current).characters, plan: o.plan,
@@ -44,6 +45,7 @@ const overlay = (o: {
     hasAudio: o.hasAudio ?? (() => false),
     historyStatus: o.historyStatus ?? 'ok', ledger: o.ledger ?? {}, currentBookId: BOOK, mode: o.mode ?? 'snapshot',
     otherLedger: Object.fromEntries((o.knownRunIds ?? []).map((id) => [id, { state: 'added-once' as const }])),
+    analysed: o.analysed,
   });
 
 describe('userOwnedFingerprint', () => {
@@ -463,6 +465,7 @@ describe('overlayPlanOntoCast', () => {
       ledger: ledger ?? Object.fromEntries(current.map((r) => [r.id, { state: 'run-owned' as const, fp: fp(r) }])),
       plan: planOf(nw('n1', 'newt'), nw('n2', 'newt')),
       roster: [{ id: 'n1', name: 'Newt', ...voice }],
+      analysed: current.map((r) => ({ id: r.id, into: 'newt' })),
     }).characters[0] as Record<string, unknown>;
   };
   const plain: PriorRow = { id: 'newt', name: 'Newt' };
@@ -522,6 +525,42 @@ describe('overlayPlanOntoCast', () => {
     const out = merged({ ...plain, ...over }, { ...donor, color: 'eliza' }, edited);
     expect(out).toMatchObject({ ...voice, ...('overrideTtsVoices' in over || 'color' in over ? {} : over) });
     if ('color' in over) expect(out).toMatchObject({ color: 'eliza', role: 'major' });
+  });
+
+  /* #6889 - `newt` and the entries merged into it, each [name, linked]; `outside` was not merged. */
+  const named = (over: Record<string, unknown>, name: string, others: Array<[string, boolean]>, outside?: string) => {
+    const rows = others.map(([n, isLinked], i): PriorRow => ({ id: `other-${i}`, name: n, ...(isLinked ? voice : {}) }));
+    const current: PriorRow[] = [{ id: 'newt', name, ...over }, ...rows, ...(outside ? [{ id: 'outside', name: outside, ...voice }] : [])];
+    return overlay({
+      current,
+      ledger: Object.fromEntries(current.map((r) => [r.id, { state: 'added-once' as const }])),
+      plan: planOf(nw('n1', 'newt'), nw('n2', 'newt')),
+      roster: [{ id: 'n1', name: 'Newt Arden', ...voice }],
+      analysed: ['newt', ...rows.map((r) => r.id)].map((id) => ({ id, into: 'newt' })),
+    }).characters[0] as Record<string, unknown>;
+  };
+  const NAMES = [['Newt', 'Newt Arden'], ['Newt Arden', 'Newt']];
+  const PICKS = [{ ttsEngine: 'kokoro' }, { voiceStyle: 'gruff' }, { voiceState: 'locked' }];
+
+  it.each(NAMES.flatMap(([a, b]) => PICKS.map((over) => [a, over, b] as const)))(
+    '#6889: %s with %j takes nothing from %s, who may be somebody else',
+    (a, over, b) => {
+      const out = named(over, a, [[b, true]]);
+      expect(out).toMatchObject(over);
+      for (const k of ['matchedFrom', 'voiceId', 'overrideTtsVoices']) expect(out).not.toHaveProperty(k);
+    },
+  );
+
+  it.each(NAMES)('#6853: %s with a new colour still takes link and voice from %s', (a, b) => {
+    expect(named({ color: 'eliza', voiceState: 'tuned' }, a, [[b, true]])).toMatchObject({ ...voice, color: 'eliza' });
+  });
+
+  it('#6889: of several merged entries, the one that holds the link decides', () => {
+    const lock = { voiceState: 'locked' };
+    expect(named(lock, 'Newt', [['Newt', false], ['Newt Arden', true]])).not.toHaveProperty('matchedFrom');
+    expect(named(lock, 'Newt', [['Newt Arden', false], ['Newt', true]])).toMatchObject({ ...voice, ...lock });
+    expect(named(lock, 'Newt', [['Newt Arden', true], ['Newt', true]])).toMatchObject({ ...voice, ...lock });
+    expect(named(lock, 'Newt', [['Newt Arden', true]], 'Newt')).not.toHaveProperty('matchedFrom');
   });
 
   it.each([

@@ -245,7 +245,9 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > voice slot), no "Don't reuse" and no "not the same person" mark for that entry, and the other row
 > is untouched or still holds the same link and voice (`giveSeriesVoice`). Other edits on the
 > survivor do not stop it, and they stay: an engine, a lock or a persona the user set is kept beside
-> the voice it takes (#6889). If the other entry's voice was changed in
+> the voice it takes (#6889). That holds only when the linked entry has the same name: next to a
+> linked entry under another name ("Pell" and "Pell Arden" may be two people) an engine, a lock or a
+> persona keeps the voice away, as before. If the other entry's voice was changed in
 > between, the survivor has no voice only until the next one or two analyses, which put all lines
 > on the changed row.
 > **Edits after a stopped run or a failed chapter, as of #6889:**
