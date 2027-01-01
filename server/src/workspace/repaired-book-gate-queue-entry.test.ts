@@ -24,6 +24,8 @@ beforeAll(async () => {
   gate = await import('./repaired-book-gate.js');
   queueMigrate = await import('./queue-migrate.js');
   const { queueRouter } = await import('../routes/queue.js');
+  /* `/start` marks only an entry that is being rendered (#6598): here every one is. */
+  (await import('./rendering-queue-entry-gate.js')).setQueueEntryRenderingReader(() => true);
   app = express();
   app.use(express.json());
   app.use('/api/queue', queueRouter);

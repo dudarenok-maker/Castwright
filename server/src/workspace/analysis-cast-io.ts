@@ -56,6 +56,7 @@ import {
   type CastIdHistoryReadResult,
 } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
+import { withCharacterAudio } from '../audio/character-audio.js';
 import {
   loadStoredSuggestions,
   pairKey,
@@ -69,7 +70,10 @@ import {
   overlayPlanOntoCast,
   remapSentenceIds,
   rerouteDeletedTargets,
+  addedOnce,
+  genderCorrected,
   userOwnedFingerprint,
+  withWrittenGender,
 } from '../store/plan-overlay.js';
 import type {
   MatchHistory,
@@ -279,22 +283,27 @@ const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON
     changed by the user -> `added-once`; a row this write dropped -> `added-once`
     (never re-added); a row this write changed keeps `run-owned` (its `by` tag too) with the
     fingerprint of what was just written. A row this write leaves alone keeps its
-    entry. Returns a new ledger. */
+    entry. #6889: a gender this write changed is recorded on the entry, `added-once` or not.
+    Returns a new ledger. */
 export function refreshLedger(ledger: RunAddedLedger, before: Rows, after: Rows): RunAddedLedger {
   const out: RunAddedLedger = { ...ledger };
   const was = new Map(before.map((r) => [r.id, r]));
   const now = new Map(after.map((r) => [r.id, r]));
   for (const [id, entry] of Object.entries(ledger)) {
-    if (entry.state !== 'run-owned') continue;
     const prev = was.get(id);
     if (!prev) continue;
     const next = now.get(id);
-    if (!next || userOwnedFingerprint(prev) !== entry.fp) {
-      out[id] = { state: 'added-once' };
+    const e = next ? withWrittenGender(entry, prev, next) : entry;
+    if (e.state !== 'run-owned') {
+      out[id] = e;
+      continue;
+    }
+    if (!next || userOwnedFingerprint(prev) !== e.fp) {
+      out[id] = addedOnce(e);
       continue;
     }
     const fp = userOwnedFingerprint(next);
-    if (fp !== entry.fp) out[id] = { ...entry, fp };
+    if (fp !== e.fp) out[id] = { ...e, fp };
   }
   return out;
 }
@@ -415,7 +424,7 @@ export async function flagCarriedDeclines(before: Rows, after: Rows, undo: Array
 /** Run start. Under the cast lock: re-read the prior (cast.json, else the
     carryover) -> prune the stale reuse links named by `staleLinkKeys` -> heal
     identical-name duplicates (re-reading the open suggestions and the dismissals
-    HERE, inside the lock) -> write once. A carryover is materialised into
+    HERE, inside the lock) -> write once -> add the heal's questions (#6889). A carryover is materialised into
     cast.json in the same write, so every later re-read has a file. Returns the
     healed prior, the heal's retirements (the caller records them, kind `heal`,
     after the lock) and the refreshed rule-11 ledger (R1). */
@@ -442,9 +451,15 @@ export async function materialisePriorAtRunStart(a: {
     await applyStaleLinkPrune(rows as unknown as LinkableCharacter[], a.staleLinkKeys);
     let healRetirements: Retirement[] = [];
     let healDropped: Array<{ id: string; name?: string; voiceState?: string }> = [];
+    let questions: StoredSuggestion[] = [];
     if (rows.length > 1) {
-      const healed = dedupePriorCastByName(rows, a.bookId, await readHealOpts(a.bookDir, a.runOwnedIds));
+      const opts = await readHealOpts(a.bookDir, a.runOwnedIds);
+      const pruned = rows;
+      const healed = await withCharacterAudio(a.bookDir, pruned, undefined, (hasAudio) =>
+        dedupePriorCastByName(pruned, a.bookId, { ...opts, hasAudio, userGender: (c) => genderCorrected(a.ledger[c.id], c) }),
+      );
       rows = healed.cast;
+      questions = healed.questions;
       healRetirements = healed.retirements;
       healDropped = healed.dropped;
     }
@@ -460,6 +475,21 @@ export async function materialisePriorAtRunStart(a: {
     } catch (e) {
       for (const u of undo) await u();
       throw e;
+    }
+    if (questions.length > 0) {
+      /* Advisory, as at the snapshot. Without it the rows are still apart, so the next run start
+         asks again. */
+      try {
+        const history = toMatchHistory(await loadCastIdHistoryRechecked(a.bookDir));
+        await reconcileSuggestionsLocked(a.bookDir, {
+          add: questions,
+          liveIds: new Set(rows.map((c) => c.id)),
+          supersededBy: history.supersededBy,
+          declined: declinedPredicate(rows, a.bookId, history.notSamePerson),
+        });
+      } catch (err) {
+        console.warn('[analysis] failed to write merge suggestions at the run start', err);
+      }
     }
     return {
       prior: rows,
@@ -536,17 +566,20 @@ export async function writePlanSnapshot<C extends { id: string }>(a: {
       mainLedger: a.mainLedger,
       history,
     });
-    const ov = overlayPlanOntoCast({
-      current,
-      roster: re.roster,
-      plan: re.plan,
-      resolve: makeResolve(current, historyRead),
-      historyStatus: history.status,
-      ledger: a.ledger,
-      otherLedger: a.mainLedger,
-      currentBookId: a.bookId,
-      mode: 'snapshot',
-    });
+    const ov = await withCharacterAudio(a.bookDir, current, historyRead, (hasAudio) =>
+      overlayPlanOntoCast({
+        current,
+        roster: re.roster,
+        plan: re.plan,
+        resolve: makeResolve(current, historyRead),
+        historyStatus: history.status,
+        ledger: a.ledger,
+        otherLedger: a.mainLedger,
+        currentBookId: a.bookId,
+        mode: 'snapshot',
+        hasAudio,
+      }),
+    );
     const characters = ov.characters as Rows;
     if (!sameJson(characters, current)) {
       await writeJsonAtomic(castJsonPath(a.bookDir), { characters });
@@ -640,6 +673,8 @@ export async function persistPlannedCast(a: {
   runAddedPairs: Array<[string, string]>;
   driftRefused: boolean;
   mainLedger?: RunAddedLedger;
+  /** #6889 - the analyzer rows before the dedup (see `overlayPlanOntoCast`). */
+  analysed?: ReadonlyArray<{ id: string; name: string; into: string }>;
 }): Promise<PersistOutcome> {
   const fence = currentRunEpochFence(); // #3437: captured synchronously, before the lock
   return withCastLock(a.bookDir, async () => {
@@ -732,17 +767,21 @@ export async function persistPlannedCast(a: {
     const idMap: Record<string, string> = { ...re.idMap, ...applied.idMap };
     let sentences = remapSentenceIds(remapSentenceIds(a.sentences, re.idMap), applied.idMap);
 
-    const ov = overlayPlanOntoCast({
-      current,
-      roster: finalRoster,
-      plan,
-      resolve,
-      historyStatus: history.status,
-      ledger: a.ledger,
-      otherLedger: a.mainLedger,
-      currentBookId: a.bookId,
-      mode: 'persist',
-    });
+    const ov = await withCharacterAudio(a.bookDir, current, historyRead, (hasAudio) =>
+      overlayPlanOntoCast({
+        current,
+        roster: finalRoster,
+        plan,
+        resolve,
+        historyStatus: history.status,
+        ledger: a.ledger,
+        otherLedger: a.mainLedger,
+        currentBookId: a.bookId,
+        mode: 'persist',
+        hasAudio,
+        analysed: a.analysed,
+      }),
+    );
 
     if (ov.unresolved.length > 0) {
       // Server-side only: ids, never a path. A merge cannot be told from a delete without the history.

@@ -37,6 +37,8 @@ beforeAll(async () => {
   qm = await import('./queue-migrate.js');
   mutex = await import('./queue-mutex.js');
   const { queueRouter } = await import('../routes/queue.js');
+  /* `/start` marks only an entry that is being rendered (#6598): here every one is. */
+  (await import('./rendering-queue-entry-gate.js')).setQueueEntryRenderingReader(() => true);
   app = express();
   inflight = trackInflight(app);
   app.use(express.json());
