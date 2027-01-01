@@ -261,8 +261,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'writes "Not the same character" marks; no voice value changes.',
   },
   'routes/cast-save-links.ts': {
-    writes: 8,
-    why: 'the cast save puts back what an unlink or a move of a link must not lose, and keeps lent values apart from her own. Steps 15-18b (automatic match) change the link moves.',
+    writes: 13,
+    why: 'the cast save puts back what an unlink or a move of a link must not lose, and keeps lent values apart from her own. A moved link takes its voice from takeFromLink; the rest copies fields from the row on disk or from that result. Step 18b (first links, moves within one person) changes it again.',
   },
   'routes/cast-save-marks.ts': {
     writes: 8,
@@ -433,8 +433,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'the link pass marks its first link (markOfLink); a removed link keeps the voice with dropLink, and a language change takes the lent values off. Steps 15-18b (automatic match) touch the link pass.',
   },
   'workspace/series-voice-group.ts': {
-    writes: 4,
-    why: 'candidate records that describe a voice, not row writes.',
+    writes: 5,
+    why: 'candidate records that describe a voice, and the pseudo-row that steps up a link to read it; not row writes.',
   },
   'workspace/user-settings.ts': {
     writes: 2,

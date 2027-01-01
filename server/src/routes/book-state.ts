@@ -104,7 +104,12 @@ import {
   sameFingerprint,
   type ManuscriptFingerprint,
 } from '../workspace/manuscript-fingerprint.js';
-import { findBookByBookId, findDirsByFolderId, type BookStateJson } from '../workspace/scan.js';
+import {
+  bookStateLanguage,
+  findBookByBookId,
+  findDirsByFolderId,
+  type BookStateJson,
+} from '../workspace/scan.js';
 import { canonicalDirKey, isUnaddressedDir } from '../workspace/book-dir-key.js';
 import { withLocatedBook } from '../workspace/book-state-update.js';
 import {
@@ -207,6 +212,11 @@ import {
   applyDroppedLinks,
   dropsLinks,
   judgeDroppedLinks,
+  judgeMovedLinks,
+  movesLinks,
+  applyMovedLinks,
+  withStoredVoices,
+  type MovedLinks,
   keptLinks,
   withKeptLinks,
   type DroppedLinks,
@@ -1293,10 +1303,11 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
            leave the guards reading a snapshot that a concurrent writer (e.g.
            POST /voice-library/:voiceUuid/assign) can invalidate between the
            read and this write, silently erasing whatever it just planted. */
-        /* Plan 317 — a save that drops a link keeps the voice. Reading the linked books and
+        /* Plan 317 — a save that drops or moves a link keeps the voice. Reading the linked books and
            copying a voice is slow, so such a save lets go of the cast lock once, judges, and takes
            it again. */
         let dropped: DroppedLinks | undefined;
+        let moved: MovedLinks | undefined;
         let toJudge: unknown;
         let onDisk: ReadonlyArray<object> = [];
         const saveCast = () => withCastLock(bookDir, async () => {
@@ -1309,14 +1320,15 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           /* #6259 — the rows came out of the GET with borrowed voices filled in. Dropped before
              any guard reads them: a borrowed My voices slot is not the client's write, and the row
              takes its voice from the link it has now. */
-          if (!dropped && dropsLinks(existing, body.patch)) {
+          const sent = keepHandLinks(body.patch, existing);
+          if (!dropped && (dropsLinks(existing, body.patch) || movesLinks(existing, sent))) {
             toJudge = existing;
             return;
           }
           const links = dropped ?? { rows: new Map(), discard: async () => {} };
           const kept = keptLinks(links, existing);
           const { patch, held } = dropBorrowedVoices(
-            withKeptLinks(keepHandLinks(body.patch, existing), existing, kept),
+            withKeptLinks(withStoredVoices(sent, existing, moved), existing, kept),
             existing,
           );
           let toWrite: ReturnType<typeof stripDerivedCharacterFields>;
@@ -1331,7 +1343,12 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
               engine: engineForModelKey(getCachedUserSettings().defaultTtsModelKey),
               language: book.state.language ?? 'en',
             });
-            const removed = applyDroppedLinks(denormalised, existing, links, kept);
+            const removed = applyMovedLinks(
+              applyDroppedLinks(denormalised, existing, links, kept),
+              sent,
+              existing,
+              moved,
+            );
             toWrite = await dropStaleCastVariants(stripDerivedCharacterFields(removed));
           } catch (err) {
             if (err instanceof CastVoiceConsentError) {
@@ -1353,9 +1370,15 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
         if (toJudge) {
           dropped = await judgeDroppedLinks(toJudge, body.patch);
           try {
+            moved = await judgeMovedLinks(
+              toJudge,
+              keepHandLinks(body.patch, toJudge),
+              bookStateLanguage(book.state),
+            );
             await saveCast();
           } finally {
             await dropped.discard(onDisk);
+            await moved?.discard(onDisk);
           }
         }
         break;

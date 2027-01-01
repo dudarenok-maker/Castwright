@@ -1,7 +1,8 @@
 /* Plan 317 part 2, "What happens before `takeFromLink`". `takeFromLink` trusts the rows it is
    given. The hand link, the automatic match and the follow step all make them ready here, so that
-   no voice is lost and no clone is lent. The caller holds the cast lock of her book; no cast.json
-   is written. */
+   no voice is lost and no clone is lent. No cast.json is written. The caller holds the cast lock of
+   her book, or, like a cast save, runs this before the lock and takes the result only while her row
+   on disk is still the one it was made from. */
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
@@ -64,6 +65,9 @@ export interface PrepareLinkInput {
   byHand: boolean;
   /** A hand link back to the book she declined (decision 18): her designed Qwen voice is lent. */
   declined?: boolean;
+  /** The automatic match: every value on her row is her own already (the caller stored what came
+      through the old link), so the row is not judged against any old link. */
+  allOwn?: boolean;
   /** Her row as a render shows it, when it had to be read earlier (step 19b). */
   shown?: Row;
 }
@@ -175,7 +179,9 @@ export async function prepareLink(input: PrepareLinkInput): Promise<Prepared> {
   if (linkedCopy) row = ownValue(row, 'qwen');
 
   /* 1. A row saved before the mark existed is judged against the row it is linked to now. */
-  if (linked) {
+  if (input.allOwn) {
+    delete row.linkedVoice;
+  } else if (linked) {
     const mark = oldLent(seen, (await labelled([linked]))[0]);
     if (mark) row = { ...row, linkedVoice: mark };
   }

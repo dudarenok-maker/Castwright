@@ -221,6 +221,28 @@ const chainWalker =
   (from) =>
     chainUp(step, { row: from.row as ChainRow, bookId: from.bookId }).map((n) => ({ row: n.row, bookId: n.book.bookId ?? '' }));
 
+/** Do the two links name one person (`samePerson`)? The same row, also through a renamed id,
+    counts. False when either row cannot be read. */
+export async function linksNameOnePerson(
+  a: { bookId: string; characterId: string },
+  b: { bookId: string; characterId: string },
+): Promise<boolean> {
+  const books = await snapshotBooks();
+  const step = await linkStepper(books);
+  const side = (from: { bookId: string; characterId: string }) => {
+    const found = step({ id: from.characterId, matchedFrom: from } as ChainRow);
+    return (
+      found && {
+        row: found.row,
+        bookId: from.bookId,
+        linkId: voiceLinkId(asRejoining(found.row), found.book.rows),
+      }
+    );
+  };
+  const [first, second] = [side(a), side(b)];
+  return !!first && !!second && samePerson(first, second, chainWalker(step));
+}
+
 /** The key a series write gives its group (#6597): the source's own link id, or the own id of
     `top` (the topmost character of the source's link chain) when a row outside the group is on
     that link id, so the outsider is not on the group's key. `books` are the series' books and
