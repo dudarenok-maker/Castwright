@@ -4,6 +4,7 @@
 
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { sortDirNames } from './dir-order.js';
+import { EXT_TO_FORMAT } from '../parsers/extensions.js';
 import { join } from 'node:path';
 import {
   BOOKS_ROOT,
@@ -538,7 +539,7 @@ export interface LibraryResponse {
   authors: LibraryAuthor[];
 }
 
-const MANUSCRIPT_EXTS = ['.epub', '.md', '.markdown', '.txt', '.pdf'];
+const MANUSCRIPT_EXTS = Object.keys(EXT_TO_FORMAT).map((ext) => `.${ext}`);
 
 /* Cast.json shape — only the fields scanBook reads. Kept minimal here; the
    authoritative shape lives in server/src/tts/synthesise-chapter.ts. */

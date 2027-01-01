@@ -662,6 +662,32 @@ def _atomic_torch_save(torch: Any, obj: Any, pt_path: str) -> None:
         raise
 
 
+_QWEN_PROMPT_IMPORT_WARNED: set = set()
+
+
+def _load_qwen_voice_pt(torch: Any, pt_path: str) -> Any:
+    """Read a Qwen voice .pt as data only (#428): the safe loader plus the one
+    class a voice holds, so a file cannot run code. `add_safe_globals`, not the
+    `safe_globals` context manager, which changes shared state on exit while
+    another thread may be loading.
+
+    map_location="cpu": the .pt tags its tensors with the card it was written
+    on, which may not be visible now (#6414). Not the engine's device: that is
+    still "auto" on a cold start, or may pin an absent card. Every consumer
+    moves the tensors to its model's device."""
+    try:
+        from qwen_tts.inference.qwen3_tts_model import VoiceClonePromptItem  # type: ignore
+    except ImportError as e:
+        # Not registered, so the safe loader refuses a voice, and its error does
+        # not say why. Logged once per cause, not per line of a book.
+        if str(e) not in _QWEN_PROMPT_IMPORT_WARNED:
+            _QWEN_PROMPT_IMPORT_WARNED.add(str(e))
+            log.warning("Could not import qwen_tts to read a voice (%s).", e, exc_info=True)
+    else:
+        torch.serialization.add_safe_globals([VoiceClonePromptItem])
+    return torch.load(pt_path, map_location="cpu", weights_only=True)
+
+
 def _atomic_wav_save(pcm: bytes, sample_rate: int, wav_path: str) -> None:
     """Write mono 16-bit PCM to wav_path atomically: temp sibling + os.replace,
     same shape as `_atomic_torch_save` above (temp-name basename-prefixed,
@@ -2857,13 +2883,10 @@ class CoquiEngine(Engine):
         # `clone_voice` persists here is `{"gpt_cond_latent": tensor,
         # "speaker_embedding": tensor}` (see `_atomic_torch_save`'s call site)
         # — plain tensors in a plain dict, which the safe unpickler loads
-        # verbatim. Contrast `QwenEngine`'s `weights_only=False` uses, which
-        # carry an explicit reason (the cached prompt is a qwen_tts
-        # `VoiceClonePromptItem`, a custom class the safe loader rejects). No
-        # such reason exists here, and `pt_path` is derived from a
-        # CALLER-SUPPLIED `voice` field, so leaving the arbitrary-code-
-        # execution unpickler enabled would make any file that lands at
-        # `voices/xtts/<sanitised>.pt` executable at load time.
+        # verbatim. `pt_path` is derived from a CALLER-SUPPLIED `voice` field,
+        # so leaving the arbitrary-code-execution unpickler enabled would make
+        # any file that lands at `voices/xtts/<sanitised>.pt` executable at
+        # load time.
         try:
             saved = torch.load(pt_path, map_location="cpu", weights_only=True)
             latents = (saved["gpt_cond_latent"], saved["speaker_embedding"])
@@ -10157,16 +10180,8 @@ class QwenEngine(Engine):
                 "embedding). Design it first via POST /qwen/design-voice."
             )
         lang = self._read_voice_language(voice)
-        # weights_only=False: the cached prompt is a qwen_tts VoiceClonePromptItem
-        # (not a plain tensor), which PyTorch 2.6+'s default safe-unpickler
-        # rejects. Safe here — WE wrote this file in design_voice (trusted),
-        # it's not untrusted input.
-        # map_location="cpu": the .pt tags its tensors with the card it was
-        # written on, which may not be visible now (#6414). Not the engine's
-        # device: that is still "auto" on a cold start, or may pin an absent
-        # card. Every consumer moves the tensors to its model's device.
         try:
-            prompt = torch.load(pt_path, map_location="cpu", weights_only=False)
+            prompt = _load_qwen_voice_pt(torch, pt_path)
         except Exception as e:
             _raise_voice_load_failed(voice, e)
         with self._cache_lock:
@@ -10241,9 +10256,7 @@ class QwenEngine(Engine):
         # (its evict failed) or a pre-#4040 one falls through to re-derive.
         if base_sha is not None and os.path.isfile(pt_path):
             try:
-                # map_location="cpu" for the same reason as the 0.6B load in
-                # _load_voice_prompt (#6414).
-                saved = torch.load(pt_path, map_location="cpu", weights_only=False)
+                saved = _load_qwen_voice_pt(torch, pt_path)
             except FileNotFoundError:
                 # Evicted (redesign / mint-variant / /qwen/evict-voice, all of
                 # which call _evict_17b_prompt) between the isfile check above

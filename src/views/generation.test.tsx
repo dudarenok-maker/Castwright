@@ -434,8 +434,9 @@ describe('GenerationView — scrolls to a chapter only when the URL names one (#
     rerender(view(chs));
     expect(scrollSpy).toHaveBeenCalledTimes(1);
   });
-  /* #4310 pass 2 D — the view's effect runs before ReadyRoute hydrates the
-     stage, so its first run pairs the new URL with the old stage chapter. */
+  /* #4310 pass 2 D — the render that brings the new URL predates ReadyRoute's
+     hydration of the stage, so the effect's first run pairs the new URL with
+     the old stage chapter. */
   it('does not scroll to the old stage chapter when the URL is edited in place to a chapter with no row', () => {
     const { navigateTo } = renderMounted('/books/b1/generate', 3);
     navigateTo('/books/b1/generate?chapter=8');
