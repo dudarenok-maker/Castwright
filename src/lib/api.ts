@@ -6571,7 +6571,8 @@ async function postRestructure(
       if (typeof chapterId === 'number') refusal.chapterId = chapterId;
       throw refusal;
     }
-    throw new Error(detail || `Chapter ${endpoint} failed (${res.status}).`);
+    /* #7044 - the code says whether the refusal can have changed anything. */
+    throw Object.assign(new Error(detail || `Chapter ${endpoint} failed (${res.status}).`), { code });
   }
   return res.json();
 }

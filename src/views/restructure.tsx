@@ -48,6 +48,10 @@ interface Props {
 const SAVE_FAILED_BEFORE_RESTRUCTURE =
   "Your last change couldn't be saved, so the chapters weren't changed. Try again.";
 
+/* #7044 — the server answers these before it looks at the book's files, so nothing changed and
+   nothing will. Any other failure may follow its finishing an earlier stopped change. */
+const REFUSED_UNTOUCHED: unknown[] = ['book_busy', 'analysis_running'];
+
 const isTokenMap = (v: unknown): v is Record<string, string> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((t) => typeof t === 'string');
 
@@ -100,7 +104,8 @@ export function RestructureView({ bookId }: Props) {
      finished by the server, so the page's later sentence saves must carry their base. */
   const noteFailedChange = useCallback(
     (e: unknown): never => {
-      dispatch(noteFailedChapterChange(bookId));
+      const code = (e as { code?: unknown } | null)?.code;
+      if (!REFUSED_UNTOUCHED.includes(code)) dispatch(noteFailedChapterChange(bookId));
       throw e;
     },
     [bookId, dispatch],

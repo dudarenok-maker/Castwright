@@ -544,7 +544,8 @@ export const noteDroppedMerge = (
   bookId: string,
   answer: 'unanswered' | 'mayHaveMerged' | 'notMerged',
 ) => ({ type: DROPPED_MERGE, payload: { bookId, answer } });
-/* #7044 — a chapter change of the book failed on this page. The server may still finish it (its
+/* #7044 — a chapter change of the book failed on this page, or a save was answered
+   `restructure_pending`. The server may still finish it (its
    next start, an export, another change), and then the page's chapter numbers are old. While
    marked, every manuscript send carries the tokens the page read, the first one included. Ends
    only with a read that replaces the sentences on screen, stamped after the failure: Layout's
@@ -614,8 +615,11 @@ export const persistenceMiddleware: Middleware = (store) => {
   const dropped = new Map<string, { open: number; since: number }>();
   const mayPredateMerge = (bookId: string, slice: StateSlice) =>
     dropped.has(bookId) && (slice === 'cast' || slice === 'manuscript');
-  /* #7044 — per book, the `clock` reading of the latest failed chapter change. */
+  /* #7044 — per book, the `clock` reading of the latest failed or pending chapter change. */
   const failedChange = new Map<string, number>();
+  /* The books whose pending change has been said; forgotten when a sentence save gets an answer
+     that ends it, or another book is opened. */
+  const pendingSaid = new Set<string>();
   const endFailedChange = (bookId: string, readSeq: number) => {
     const since = failedChange.get(bookId);
     if (since === undefined || readSeq <= since) return;
@@ -818,6 +822,7 @@ export const persistenceMiddleware: Middleware = (store) => {
           Object.keys(base).length > 0 ? { slice, patch, baseRevision: base } : { slice, patch },
         )) as PutStateResponse | undefined;
         failures = 0;
+        if (slice === 'manuscript') pendingSaid.delete(bookId);
         /* C4 — learn only the fields this request carried: the revision also
            covers fields it did not write, which may hold an outside write the
            screen never showed (R1). A 200 with no revision (an older server)
@@ -870,6 +875,7 @@ export const persistenceMiddleware: Middleware = (store) => {
              (`refused`), so a later details commit does not send it again
              (#3784 P1). */
           failures = 0;
+          if (slice === 'manuscript') pendingSaid.delete(bookId);
           const named = (err as { fields?: unknown }).fields;
           const based = Array.from(sent.keys()).filter((u) => sent.get(u)!.based);
           const hit = based.filter(
@@ -943,11 +949,16 @@ export const persistenceMiddleware: Middleware = (store) => {
           }
         } else {
           /* #7044 — `restructure_pending` comes here too: kept and re-sent like a
-             failed connection. One toast per book, by its key. */
+             failed connection. The server may finish the change at any time from
+             now, so the book is marked as after a failed change. */
           if (pending) {
-            const sentence = (err as Error).message.replace(/^Book state PUT failed \(\d+\): /, '');
-            const title = savedTitleOf(store.getState() as PersistableRootState, bookId);
-            toast(pendingMessage(sentence, title), `book-persist-restructure:${bookId}`);
+            failedChange.set(bookId, ++clock);
+            if (!pendingSaid.has(bookId)) {
+              pendingSaid.add(bookId);
+              const sentence = (err as Error).message.replace(/^Book state PUT failed \(\d+\): /, '');
+              const title = savedTitleOf(store.getState() as PersistableRootState, bookId);
+              toast(pendingMessage(sentence, title), `book-persist-restructure:${bookId}`);
+            }
           }
           /* C3 — a re-send of a value is checked against the revision its first
              failed send was made against, so the server refuses it if the book
@@ -1174,6 +1185,7 @@ export const persistenceMiddleware: Middleware = (store) => {
     ) {
       store.dispatch(bookMetaActions.cancelDraft());
     }
+    if (bookId !== null && bookId !== lastOpenBookId) pendingSaid.clear();
     if (bookId !== null) lastOpenBookId = bookId;
 
     if (type === FLUSH_BOOK && typeof a.payload === 'string') {

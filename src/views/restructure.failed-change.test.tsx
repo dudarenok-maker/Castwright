@@ -142,6 +142,30 @@ describe('#7044 after a failed chapter change the next sentence save carries its
     expect(sent[0].baseRevision).toEqual(tok('rev1'));
   });
 
+  /* These two are answered before the route looks at the book's files. */
+  it.each(['book_busy', 'analysis_running'])('a %s refusal changed nothing: no base', async (code) => {
+    const store = makeStore();
+    apiMock.reorderChapters.mockRejectedValue(Object.assign(new Error('Not now.'), { code }));
+    fireEvent.click(screen.getByText('reorder'));
+    expect(await screen.findByText('Not now.')).toBeTruthy();
+    edit(store, 'Edited.');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].baseRevision).toBeUndefined();
+  });
+
+  /* Any other refusal can come after an earlier stopped change was finished in the same request. */
+  it('a refusal given later in the request still counts as a failure', async () => {
+    const store = makeStore();
+    apiMock.reorderChapters.mockRejectedValue(
+      Object.assign(new Error('Repair first.'), { code: 'take_repair_pending' }),
+    );
+    fireEvent.click(screen.getByText('reorder'));
+    expect(await screen.findByText('Repair first.')).toBeTruthy();
+    edit(store, 'Edited.');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].baseRevision).toEqual(tok('rev1'));
+  });
+
   it('a save that fails before the change is requested leaves the page unmarked', async () => {
     const store = makeStore();
     vi.spyOn(console, 'error').mockImplementation(() => {});

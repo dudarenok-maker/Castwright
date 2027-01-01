@@ -3345,6 +3345,56 @@ describe('a save the server cannot take yet is kept and explained (#7044)', () =
     restore();
   });
 
+  it('is said once per pending change, and again after a save got through or the book changed', async () => {
+    const { store, restore } = setup();
+    let said = 0;
+    /* The user closes each message as it appears, so a repeat would show. */
+    store.subscribe(() => {
+      for (const t of toasts(store)) {
+        if (t.dedupeKey !== 'book-persist-restructure:b1') continue;
+        said++;
+        store.dispatch(notificationsSlice.actions.dismissToast((t as unknown as { id: string }).id));
+      }
+    });
+    putBookState.mockRejectedValue(pending());
+    edit(store);
+    await advance(500 + 7000);
+    edit(store);
+    await advance(500 + 7000);
+    expect(said).toBe(1);
+
+    putBookState.mockReset().mockResolvedValue(undefined);
+    edit(store);
+    await advance(500);
+    putBookState.mockRejectedValue(pending());
+    edit(store);
+    await advance(500 + 7000);
+    expect(said).toBe(2);
+
+    store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' } as never));
+    await advance(7000);
+    const afterLeaving = said;
+    store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'complete' } as never));
+    flush(store);
+    await advance(7000);
+    expect(afterLeaving).toBe(3);
+    await vi.runAllTimersAsync();
+    restore();
+  });
+
+  it('a change the server has finished since ends it: the next pending one is said again', async () => {
+    const { store, restore } = setup();
+    putBookState.mockRejectedValueOnce(pending()).mockRejectedValueOnce(stale());
+    edit(store);
+    await advance(500 + 1000);
+    store.dispatch(notificationsSlice.actions.dismissByKey('book-persist-restructure:b1'));
+    putBookState.mockRejectedValueOnce(pending()).mockResolvedValue(undefined);
+    edit(store);
+    await advance(500 + 1000);
+    expect(toasts(store).filter((t) => t.dedupeKey === 'book-persist-restructure:b1')).toHaveLength(1);
+    restore();
+  });
+
   it('any other refusal is still dropped after one send', async () => {
     const { store, restore } = setup();
     rejectCapped(
@@ -3450,6 +3500,24 @@ describe('a failed chapter change bases every sentence save (#7044)', () => {
     expect(state.notifications.toasts).toHaveLength(1);
     expect(state.bookMeta.needsFullRead?.b1).toBeGreaterThan(0);
     expect(store.dispatch(flushBookPersistence('b1') as never)).toBeNull();
+    err.mockRestore();
+  });
+
+  /* The page was told a change is unfinished: a server start may finish it at any time. */
+  it('a restructure_pending answer marks the page: a later edit carries the revision', async () => {
+    const store = setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    read(store, 'rev1');
+    rejectCapped(
+      Object.assign(new Error('Book state PUT failed (409): unfinished'), { code: 'restructure_pending' }),
+    );
+    edit(store);
+    await advance(500 + 7000);
+    expect(base(0)).toBeUndefined();
+    putBookState.mockReset().mockResolvedValue(undefined);
+    edit(store, 'Newer.');
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
     err.mockRestore();
   });
 
