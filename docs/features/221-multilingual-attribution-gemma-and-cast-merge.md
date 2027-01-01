@@ -253,7 +253,7 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > **Edits after a stopped run or a failed chapter, as of #6889:**
 > - The run-start clean-up can keep the edited row, which has no voice, and drop the linked one (every
 >   profile save writes `voiceState: 'tuned'`). The row that stays then takes the dropped row's link and voice, by the
->   same `giveSeriesVoice` rule. A refusal on any unlinked row of the group stops it.
+>   same `giveSeriesVoice` rule. A refusal on any unlinked row of the group stops the join (#7033).
 > - A gender the user corrected on either row goes to the row that has the lines, and to the other
 >   one if that stays on disk, so the next clean-up can join the two. Two different corrections leave
 >   both rows as they are. Only when the name has exactly two entries (owner decision, 2027-01-01):
@@ -262,8 +262,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   woman, and the correction does not say who is who, so no other row takes it. Known limit: after
 >   an interrupted run the corrected gender can then stay on a row without lines, as before #6889.
 >   No other row takes the gender either when the clean-up would then ask about the two, because their
->   voices, engines or personas differ, or when the row it would keep refuses the series voice of the
->   other (`joinLosesVoice`): they stay as they are. A voice, an engine or a persona on only one row
+>   voices, engines or personas differ or one refuses the series voice of the other
+>   (`joinLosesVoice`): they stay as they are. A voice, an engine or a persona on only one row
 >   does not stop the join, because the clean-up keeps it (#7033). Only between rows of one name (`normaliseNameKey`): a short and a full name
 >   that an analysis joined may be two people, and no clean-up joins those rows. Corrected means: the gender on disk is not the one the app last wrote,
 >   which the row's ledger entry records (`LedgerEntry.gender`, `genderCorrected`). What the analyzer
@@ -284,9 +284,9 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > that is part of the other's, with the same link; an engine or a persona that only one row holds.
 > An engine does differ from an unlinked voice that is for other engines only.
 > - Joined rows lose none of it: the row that holds most of the voice stays, also when the other has
->   more lines or is `tuned`, and it takes an engine or a persona that only the other holds. One
->   exception, as before: a series voice that the row without a voice refuses ("Don't reuse") is
->   dropped when the clean-up keeps that row.
+>   more lines or is `tuned`, and it takes an engine or a persona that only the other holds.
+> - A series voice that the unlinked row refuses ("Don't reuse", "not the same person") is a difference
+>   too. Before, it was dropped when the clean-up kept that row.
 > - Three or more rows: when two of them differ, only rows that hold exactly the same are joined, and
 >   every other pair gets a question. Two voices and a row without one are three questions, because
 >   nothing says whose the third row is.
@@ -294,8 +294,15 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > The question points at the row with a designed voice, then at
 > one with a link or a `voiceId`, then at the better voice, then at the one with more lines.
 > Known limit: while that question is open, an analysis that finds the `neutral` one and the known
-> one again under new ids adds one more entry, for the `neutral` one, with questions against both. Later analyses add no more (2, 3, 3
-> entries with 1, 3, 3 questions; before #6893 it was 2, 4, 6 entries with 1, 6, 15 questions).
+> one again under new ids adds one more entry, for the `neutral` one, with questions against both.
+> Later analyses add no more (2, 3, 3 entries with 1, 3, 3 questions; before #6893 it was 2, 4, 6 entries with 1, 6, 15 questions).
+> Since #7033 this also goes for two rows kept apart by their voices, which the heal joined before
+> (then 1 entry and no question). Characters found under ids that are on disk add no entry. Four analyses under new ids:
+> - Mostly one entry more, and then no more (3 entries with 3 questions).
+> - Two men on disk and a man and a woman found: 4, then 5 entries.
+> - Two men and a woman found in every analysis: 4, 6, 8, 10 entries beside a `neutral` and a `female`
+>   row. A man and a woman on disk already grew like that before #7033.
+>
 > **A known gender picks the entry, as of #6893:** when a new analysis finds a character under a new id
 > and several entries on disk have that name, a `male` or `female` one takes the only entry of its
 > gender, with its id, voice and audio, and no question. The rule and its exceptions are in

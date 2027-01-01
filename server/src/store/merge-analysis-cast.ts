@@ -16,8 +16,8 @@ import { pairKey } from './cast-merge-suggestions.js';
 import {
   declinesLinkOf,
   giveSeriesVoice,
+  refusesLink,
   hasPickedVoice,
-  sameSeriesEntry,
   takesKnownGender,
   unionKeepingUserMarks,
   withCharacterId,
@@ -213,14 +213,15 @@ function voiceOf(c: CastRecord): Record<string, unknown> {
     most holds all that the others hold. */
 const voiceSize = (c: CastRecord): number => Object.keys(voiceOf(c)).length;
 
-/** #7033 - two rows with different voices, engines or personas. No difference: no voice beside any,
-    a voice that is part of the other's (with the same link), or an engine or a persona that only one
-    of them holds. An engine does differ from a voice that is for other engines only, unless that
+/** #7033 - two rows with different voices, engines or personas, or `a` refuses the series voice of `b`
+    (the caller asks in both orders). No difference: no voice beside any, a voice that is part of the other's (with the
+    same link), or an engine or a persona that only one of them holds. An engine does differ from a voice that is for other engines only, unless that
     voice came with a link: then the user's engine stays beside it (#6889). */
 function voicesDiffer(a: CastRecord, b: CastRecord): boolean {
   const [x, y] = [voiceOf(a), voiceOf(b)];
   const partOf = (p: Record<string, unknown>, q: Record<string, unknown>): boolean =>
     !Object.keys(p).length || ['link', ...Object.keys(p)].every((k) => isDeepStrictEqual(p[k], q[k]));
+  const refuses = b.matchedFrom != null && refusesLink(a, b);
   const engines = (c: CastRecord, voice: object): unknown[] => {
     if (c.ttsEngine) return [c.ttsEngine];
     return c.matchedFrom ? [] : Object.keys(voice).filter((k) => k !== 'voiceId' && k !== 'voiceUuid');
@@ -228,6 +229,7 @@ function voicesDiffer(a: CastRecord, b: CastRecord): boolean {
   const [e, f] = [engines(a, x), engines(b, y)];
   return (
     (!partOf(x, y) && !partOf(y, x)) ||
+    refuses ||
     (e.length > 0 && f.length > 0 && !e.some((k) => f.includes(k))) ||
     Boolean(a.voiceStyle && b.voiceStyle && a.voiceStyle !== b.voiceStyle)
   );
@@ -396,7 +398,7 @@ export function dedupePriorCastByName<T extends CastRecord>(
     const linked = group
       .filter((c) => typeof (c.matchedFrom as { bookId?: unknown } | null | undefined)?.bookId === 'string')
       .sort((x, y) => voiceSize(y) - voiceSize(x) || priorVoiceRank(y) - priorVoiceRank(x));
-    if (linked.length) giveSeriesVoice(survivor, linked[0], group.filter((c) => !linked.includes(c)));
+    if (linked.length) giveSeriesVoice(survivor, linked[0]);
     /* #7033 - the rows that hold an engine, or a persona, hold the same one. */
     for (const k of ['ttsEngine', 'voiceStyle']) survivor[k] ||= group.find((c) => c[k])?.[k];
     const known = group.find((c) => c.gender === 'male' || c.gender === 'female')?.gender;
@@ -413,11 +415,9 @@ export function dedupePriorCastByName<T extends CastRecord>(
   return { cast, dropped, retirements, questions };
 }
 
-/** #6889 - would the clean-up above ask about these two rows, or join them and lose a series voice
-    that the one it keeps refuses? On a row nobody edited (`untouched`) the voice, engine and persona are the
-    analyzer's own, unless they came with a series link; an engine or a persona from there may give
-    way to the user's.
-    The clean-up prefers the row with more lines, and by then it may be either. */
+/** #6889 - would joining these two rows lose a voice, an engine or a persona? The clean-up above then
+    asks instead (#7033). On a row nobody edited (`untouched`) those are the analyzer's own, unless
+    they came with a series link; an engine or a persona from there may give way to the user's. */
 export function joinLosesVoice(
   rows: ReadonlyArray<CastRecord>,
   currentBookId: string | undefined,
@@ -428,15 +428,5 @@ export function joinLosesVoice(
     const from = r.matchedFrom ? r : { id: r.id, name: r.name, gender: r.gender };
     return { ...from, ttsEngine: undefined, voiceStyle: undefined };
   });
-  const link = (c: CastRecord): unknown => withCharacterId(c.matchedFrom, c.id);
-  return rows.some((lead) => {
-    const { cast, retirements, questions } = dedupePriorCastByName(
-      chosen.map((r) => ({ ...r, lines: r.id === lead.id ? 1 : 0 })),
-      currentBookId,
-    );
-    if (!retirements.length) return questions.length > 0;
-    const gone = chosen.find((r) => r.id === retirements[0].from) as CastRecord;
-    const kept: CastRecord = cast[0];
-    return gone.matchedFrom != null && !sameSeriesEntry(link(gone), link(kept));
-  });
+  return dedupePriorCastByName(chosen, currentBookId).questions.length > 0;
 }

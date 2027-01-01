@@ -52,9 +52,9 @@ describe('giveSeriesVoice (#6889)', () => {
     voiceStyle: 'soft',
     overrideTtsVoices: { qwen: { name: 'q' } },
   };
-  const given = (over: Record<string, unknown>, also: Array<Record<string, unknown>> = []) => {
+  const given = (over: Record<string, unknown>) => {
     const target: Record<string, unknown> = { id: 'n', ...over };
-    giveSeriesVoice(target, from, also);
+    giveSeriesVoice(target, from);
     return target;
   };
 
@@ -85,10 +85,6 @@ describe('giveSeriesVoice (#6889)', () => {
     ['"not the same person"', { notLinkedTo: [{ bookId: 'A', characterId: 'x' }] }],
   ])('a row that holds %s takes nothing', (_label, over) => {
     expect(given(over)).toEqual({ id: 'n', ...over });
-  });
-
-  it('takes nothing when another merged row refuses the earlier entry', () => {
-    expect(given({}, [{ declinedVoiceFrom: ['A'] }])).toEqual({ id: 'n' });
   });
 });
 

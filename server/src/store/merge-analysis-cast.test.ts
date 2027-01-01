@@ -467,7 +467,7 @@ describe('dedupePriorCastByName — series links and a known gender (#6889)', ()
       quiet,
     );
     expect(r.cast).toHaveLength(1);
-    expect(r.cast[0]).toMatchObject({ ...link('A'), voiceId: 'v', overrideTtsVoices: { qwen: { name: 'v' } }, ttsEngine: 'kokoro' });
+    expect(r.cast[0]).toMatchObject({ id: 'pell-a', ...link('A'), voiceId: 'v', overrideTtsVoices: { qwen: { name: 'v' } }, ttsEngine: 'kokoro' });
   });
 
   it.each([
@@ -486,7 +486,7 @@ describe('dedupePriorCastByName — series links and a known gender (#6889)', ()
     expect(stays.overrideTtsVoices).toEqual((over as Record<string, unknown>).overrideTtsVoices);
   });
 
-  it('a refusal on another dropped row counts too', () => {
+  it('a refusal on a third row: the linked row stays apart (#7033)', () => {
     const r = dedupePriorCastByName(
       [
         row('pell-a', { voiceState: 'tuned', lines: 9 }),
@@ -496,7 +496,7 @@ describe('dedupePriorCastByName — series links and a known gender (#6889)', ()
       undefined,
       quiet,
     );
-    expect(r.cast.map((c) => [c.id, c.matchedFrom, c.voiceId])).toEqual([['pell-a', undefined, undefined]]);
+    expect(r.cast.map((c) => [c.id, c.voiceId])).toEqual([['pell-a', undefined], ['pell-b', 'v']]);
   });
 
   const pair = [row('pell-a', { gender: 'neutral', lines: 9 }), row('pell-b', { gender: 'female' })];
@@ -531,6 +531,7 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     ['a linked voice and a picked one', { ...link('x'), voiceId: 'x' }, slot('v2')],
     ['a link alone and a picked voice', link('x'), slot('v2')],
     ['one link, and a voice of her own on one', { ...link('x'), ...slot('v1') }, { ...link('x'), ...slot('v2') }],
+    ['a linked voice and "Don\'t reuse" of it', { ...link('x'), ...slot('v1') }, { declinedVoiceFrom: ['A'], voiceState: 'tuned', lines: 9 }],
     ['engines', { ttsEngine: 'kokoro' }, { ttsEngine: 'qwen' }],
     ['engines beside one voice', { ...slot('v1'), ttsEngine: 'kokoro' }, { ...slot('v1'), ttsEngine: 'qwen' }],
     ['personas', { voiceStyle: 'warm' }, { voiceStyle: 'gruff' }],
@@ -554,6 +555,7 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     ['empty fields', { voiceId: '', voiceStyle: '', overrideTtsVoices: {} }, { ttsEngine: null, matchedFrom: null }],
     ['empty fields beside a voice', { voiceUuid: '', ...slot('v1') }, { voiceUuid: null, voiceId: 'lib-1', ...slot('v1') }],
     ['one link, written with another confidence', { matchedFrom: { bookId: 'A', characterId: 'x', confidence: 0.9 } }, { ...link('x'), voiceId: 'x' }],
+    ['one link, and an old "Don\'t reuse" mark on one', { ...link('x'), voiceId: 'x' }, { ...link('x'), voiceId: 'x', declinedVoiceFrom: ['A'] }],
     ['a library voice, and an engine on the other', { voiceId: 'lib-1' }, { ttsEngine: 'qwen' }],
     ['a lock on one', { voiceState: 'locked' }, { voiceState: 'tuned' }],
   ])('%s: joined as before, without a question', (_label, a, b) => {

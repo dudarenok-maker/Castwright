@@ -499,8 +499,8 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
        them. Only when the name has exactly two entries: with a third, two of them may be a man and
        a woman, and the correction does not say who is who. An analyzer row of that name that is not
        on disk counts too. Two different corrections are two people as well: nothing changes. And
-       when the clean-up would ask about the two (#7033), or would lose a series voice by joining
-       them, the rows stay as they are (`joinLosesVoice`). */
+       when the clean-up would ask about the two (#7033), the rows stay as they are
+       (`joinLosesVoice`). */
     const people = new Set([...namesakes, ...(input.analysed ?? []).filter(isNamesake)].map((x) => x.id));
     const other = people.size === 2 ? sameName.find((r) => r.id !== target) : undefined;
     const isCorrected = (r: PriorRow) => genderCorrected(input.ledger[r.id] ?? input.otherLedger?.[r.id], r);

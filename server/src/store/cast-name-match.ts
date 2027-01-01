@@ -156,11 +156,11 @@ export function hasPickedVoice(r: Rec): boolean {
 }
 
 /** #6889 — an entry a user may have edited takes the series link and voice of its namesake `from`,
-    unless it has a link or a picked voice, or it (or one of `also`) refuses that earlier entry.
+    unless it has a link or a picked voice, or refuses that earlier entry.
     An engine, a persona and a lock it holds stay. */
-export function giveSeriesVoice(target: Rec, from: Rec, also: ReadonlyArray<Rec> = []): void {
+export function giveSeriesVoice(target: Rec, from: Rec): void {
   if (target.matchedFrom != null || hasPickedVoice(target)) return;
-  if ([target, ...also].some((r) => refusesLink(r, from))) return;
+  if (refusesLink(target, from)) return;
   const { ttsEngine, voiceStyle, voiceState } = target;
   takeSeriesVoice(target, from);
   if (ttsEngine) target.ttsEngine = ttsEngine;
