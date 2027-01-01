@@ -174,8 +174,9 @@ export function takeFromLink<T extends Row>(
   }
 
   const lent = lentOf(row);
-  /* Nobody else's voice is put beside a clone: no gap is filled and no engine set. What came
-     through the old link is still replaced or removed. */
+  /* Nobody else's voice is put beside a clone: no gap is filled and no engine of his set. What
+     came through the old link is still replaced or removed, and a voice of her own that plays keeps
+     its engine. */
   const holdsClone = (Object.keys(slots) as TtsEngine[]).some(
     (e) =>
       hasVoice(slots[e]) && (hasClonedProvenance(next, e) || hasClonedProvenance(context.shown, e)),
@@ -212,11 +213,11 @@ export function takeFromLink<T extends Row>(
   }
   if (next.overrideTtsVoices || Object.keys(slots).length) next.overrideTtsVoices = slots;
 
-  if (holdsClone) {
+  if (before && own.includes(before)) {
+    next.ttsEngine = before;
+  } else if (holdsClone) {
     if (lent.ttsEngine && source.ttsEngine) next.ttsEngine = mark.ttsEngine = source.ttsEngine;
     else if (lent.ttsEngine) delete next.ttsEngine;
-  } else if (before && own.includes(before)) {
-    next.ttsEngine = before;
   } else {
     const theirs = playingEngine(source, context);
     const eligible = resolveEligibleEngines(context.language, ALL_TTS_ENGINES);

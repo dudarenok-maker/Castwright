@@ -439,9 +439,9 @@ describe('a damaged clone (E): no name and no libraryUuid', () => {
     },
   );
 
-  it('the real render refuses it too, although the link gave her a Qwen voice', async () => {
+  it('the real render refuses it too, and the link puts no Qwen voice beside it', async () => {
     const { next } = await linkToBob(wrens({ coqui: damaged }), { two: bobOn('qwen', 'qwen') });
-    expect(next.overrideTtsVoices?.qwen).toEqual(BOB_VOICES.qwen);
+    expect(next.overrideTtsVoices?.qwen).toBeUndefined();
     const provider = {
       synthesize: () => Promise.reject(new Error('the render must refuse before it speaks')),
     };

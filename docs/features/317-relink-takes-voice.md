@@ -181,7 +181,7 @@ A writer that forgets the mark makes a value her own. That is the safe side: she
 | Function in `linked-voice.ts` | Does |
 |---|---|
 | `lentOf(row)` | which values are lent |
-| `takeFromLink(row, voice, from, context)` | replaces lent values and fills gaps from `voice`, writes the mark. Own values stay. A row that holds a clone gets no gap filled and no other engine: nobody else's voice is put beside a clone. A uuid goes with a designed slot only, never beside a My voice. `context`: the project's default engine, the language of her book, and her row as a render sees it before the link. See "The engine after a link" |
+| `takeFromLink(row, voice, from, context)` | replaces lent values and fills gaps from `voice`, writes the mark. Own values stay. A row that holds a clone gets no gap filled and no engine of his (a voice of her own that plays keeps its engine): nobody else's voice is put beside a clone. A uuid goes with a designed slot only, never beside a My voice. `context`: the project's default engine, the language of her book, and her row as a render sees it before the link. See "The engine after a link" |
 | `carryLent(before, next)` | what was lent on `before` and has another value on `next` stays lent. Never on the result of `ownValue`: it goes by what was lent before, so the value would be lent again |
 | `ownValue(row, engine)` | this value is hers: takes it out of the mark |
 | `oldLent(row, source)` | an unmarked row on the identical designed file as `source` (decision 3): everything on it that equals `source` is lent |
