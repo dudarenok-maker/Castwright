@@ -317,7 +317,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
        `run-owned` row with the fingerprint of what is on disk. */
     const jogger = readCast(b.bookDir).find((c) => c.id === 'the-jogger')!;
     expect(jogger).toBeDefined();
-    expect(readCache(b.manuscriptId)!.addedRows?.['the-jogger']).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(jogger) });
+    expect(readCache(b.manuscriptId)!.addedRows?.['the-jogger']).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(jogger), gender: 'male' });
     /* M7: the history equals the uninterrupted run's exactly - the plan's join only; the
        fold's bucket retires nothing. */
     expect(history(straight).supersededBy).toEqual({ [FRESH_ID]: PRIOR_ID });
@@ -577,7 +577,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
     /* The cache's entry is the fingerprint of the job's LAST write of the row (chapter 2's),
        not the faulted chapter-1 patch's older one landing after it. */
     const entry = readCache(b.manuscriptId)?.addedRows?.['the-jogger'] as { state: string; fp?: string };
-    expect(entry).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(row) });
+    expect(entry).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(row), gender: 'male' });
     expect(entry.fp).not.toBe(fpStopped.fp);
   });
 
@@ -704,7 +704,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(done(events)).toBe(true);
       expect(ids(readCast(b.bookDir))).toContain('unknown-male');
       /* The persist's ledger and its bucket decision reached the cache after all. */
-      expect(readCache(b.manuscriptId)?.addedRows?.['unknown-male']).toEqual({ state: 'added-once' });
+      expect(readCache(b.manuscriptId)?.addedRows?.['unknown-male']).toEqual({ state: 'added-once', gender: 'male' });
       expect(readCache(b.manuscriptId)?.matchPlan?.decisions['unknown-male']).toMatchObject({ kind: 'new', id: 'unknown-male' });
       /* R4: the user deletes the bucket through the cast route; the next main run, which
          produces the bucket again, must not re-add it. */
@@ -826,7 +826,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
           /* Rule 11 on the subset's own ledger: a user change keeps the row; it is now
              added-once in the cache too (R35a: the completed persist's R4 for a row it keeps). */
           expect(rowOf(b, 'boris')).toMatchObject({ overrideTtsVoices: expect.anything() });
-          expect(entryOf(b, 'boris')).toEqual({ state: 'added-once' });
+          expect(entryOf(b, 'boris')).toEqual({ state: 'added-once', gender: 'male' });
         } else {
           expect(rowOf(b, 'boris')).toBeUndefined();
           /* The entry its snapshot recorded goes with the row (a later run may add it again). */
@@ -859,7 +859,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(row.tone).toBeDefined();
       /* Compare-then-refresh: still the main run's row, with the fingerprint of the
          subset's last write of it. */
-      expect(entryOf(b, 'boris')).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(row) });
+      expect(entryOf(b, 'boris')).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(row), gender: 'male' });
       expect(linesById(b.bookDir)).toMatchObject(editLines(b));
       expect((readHistory(b.bookDir) as History).supersededBy).toEqual({ [FRESH_ID]: PRIOR_ID });
       expect(readSuggestions(b.bookDir)).toEqual([]);
@@ -940,7 +940,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(done(retry)).toBe(false);
       const written = rowOf(b, 'the-jogger')!;
       expect(written.aliases).toEqual(expect.arrayContaining(['Runner']));
-      expect(entryOf(b, 'the-jogger')).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(written) });
+      expect(entryOf(b, 'the-jogger')).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(written), gender: 'male' });
       /* The resumed main run's persist fold-drops the untouched row: the uninterrupted cast. */
       expect(done(await run(b.manuscriptId, b.bookDir, 'main', FRESH))).toBe(true);
       expect(rowOf(b, 'the-jogger')).toBeUndefined();
@@ -957,7 +957,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect((await routeVoice(app, b.bookId, 'the-jogger')).status).toBe(200);
       const events = await runSubsetRetry(b, FRESH);
       expect(done(events)).toBe(true);
-      expect(entryOf(b, 'the-jogger')).toEqual({ state: 'added-once' });
+      expect(entryOf(b, 'the-jogger')).toEqual({ state: 'added-once', gender: 'male' });
       expect(rowOf(b, 'the-jogger')).toMatchObject({ overrideTtsVoices: expect.anything() });
       /* A later main run's persist keeps it: the user owns it now. */
       expect(done(await run(b.manuscriptId, b.bookDir, 'main', FRESH))).toBe(true);
@@ -1342,7 +1342,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       /* Still there with everything it had (the subset's snapshots may add to it). */
       const after = rowOf(b, 'the-jogger')!;
       expect(after).toMatchObject(castBefore!);
-      expect(entryOf(b, 'the-jogger')).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(after) });
+      expect(entryOf(b, 'the-jogger')).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(after), gender: 'male' });
       expect(linesById(b.bookDir)).toMatchObject(editLines(b));
       expect(history(b).supersededBy).toEqual({ [FRESH_ID]: PRIOR_ID });
       expect(readSuggestions(b.bookDir)).toEqual([]);
@@ -1354,7 +1354,7 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       /* The subset adds boris (its own row, planned new into the cached plan). */
       const withBoris = { roster: [NARR, WREN_FRESH, JOGGER, BORIS], speakerId: ['boris', PRIOR_ID] };
       expect(done(await runSubsetRetry(b, withBoris))).toBe(true);
-      expect(entryOf(b, 'boris')).toEqual({ state: 'added-once' });
+      expect(entryOf(b, 'boris')).toEqual({ state: 'added-once', gender: 'male' });
       const borisLines = rowOf(b, 'boris')!.lines;
       expect(borisLines).toBeGreaterThan(0);
       for (const again of ['subset', 'main'] as const) {

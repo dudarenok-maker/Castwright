@@ -331,6 +331,31 @@ describe('srv-17c in-worker recovery after a mid-synth sidecar death', () => {
     expect(paused).not.toHaveProperty('chapterId');
   }, 10_000);
 
+  it('refuses the next queued request once a storm has paused the queue (#6598)', async () => {
+    const { RecycleStormError } = await import('../tts/synthesise-chapter.js');
+    let calls = 0;
+    synthesiseImpl = async () => {
+      calls += 1;
+      throw new RecycleStormError(2, new Error('sidecar down'));
+    };
+
+    expect(await runChapter()).toContain('"type":"queue_paused"');
+    const second = await fetch(`${baseUrl}/api/books/${bookId}/generation`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modelKey: 'gemini-2.5-flash',
+        chapterIds: [1],
+        force: true,
+        queueEntryId: ENTRY_ID,
+      }),
+    });
+
+    expect(second.status).toBe(409);
+    expect(await second.json()).toMatchObject({ code: 'queue_paused' });
+    expect(calls).toBe(1);
+  }, 10_000);
+
   it('still fails the chapter and recycles when the pause write fails, sending no queue_paused', async () => {
     const { RecycleStormError } = await import('../tts/synthesise-chapter.js');
     synthesiseImpl = async () => {

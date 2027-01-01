@@ -375,6 +375,24 @@ describe('startQueueEntry', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/queue/e1/start', { method: 'POST' });
     expect(store.getState().queue.entries[0].status).toBe('in_progress');
   });
+
+  /* #6598 -- a chapter that fails right after its first tick sends `/start` and `/complete` together. */
+  it('ignores its answer when a later request was answered first', async () => {
+    const store = makeStore();
+    let answerStart!: (r: unknown) => void;
+    fetchMock.mockReturnValueOnce(new Promise((r) => (answerStart = r)));
+    const started = store.dispatch(startQueueEntry('e1'));
+    const failed = sampleEntry({ id: 'e1', status: 'failed' });
+    fetchMock.mockResolvedValueOnce(mockJsonResponse({ entries: [failed], paused: false }));
+    await store.dispatch(completeQueueEntry('e1', { outcome: 'failed', errorReason: 'x' }));
+
+    answerStart(
+      mockJsonResponse({ entries: [sampleEntry({ id: 'e1', status: 'in_progress' })], paused: false }),
+    );
+    await started;
+
+    expect(store.getState().queue.entries[0].status).toBe('failed');
+  });
 });
 
 describe('completeQueueEntry', () => {
