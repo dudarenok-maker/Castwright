@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mergeSeriesCast } from './merge-series-cast';
+import { mergeSeriesCast, voiceAllowedInBook } from './merge-series-cast';
 import type { Character } from './types';
 import { linkedSeries, sharedFileStates } from '../../server/src/test-utils/revoice-states';
 
@@ -944,5 +944,47 @@ describe('mergeSeriesCast: others on the file of a row that does not play it (#6
     const wren = mergeSeriesCast([two], [one, three], 'b2').find((r) => r.members!.some((m) => m.id === 'wren' && !m.sourceBookId))!;
     const named = (wren.designReaches ?? []).filter((c) => c.sourceBookId === 'b3').map((c) => `3:${c.id}`);
     expect(named).toEqual(changes);
+  });
+});
+
+/* #7053 - the server's rule: a designed voice is for one language, and no language differs from none. */
+describe('voiceAllowedInBook', () => {
+  const designed = char({ id: 'd', overrideTtsVoices: { qwen: { name: 'qwen-d' } } });
+  const readyMade = char({ id: 'r', overrideTtsVoices: { kokoro: { name: 'am_onyx' } } });
+  const cloned = char({
+    id: 'c',
+    overrideTtsVoices: { qwen: { name: 'qwen-c', provenance: 'cloned' } },
+  });
+  const myVoice = char({
+    id: 'm',
+    overrideTtsVoices: { qwen: { name: 'qwen-m', libraryUuid: 'lib-1' } },
+  });
+  /* [the voice's book, the book it is offered in, may a design cross] */
+  const pairs: Array<[string | undefined, string | undefined, boolean]> = [
+    ['en', 'en', true],
+    ['en', 'ru', false],
+    ['ru', 'en', false],
+    ['en', undefined, true],
+    [undefined, 'ru', true],
+    [undefined, undefined, true],
+    ['', 'ru', true],
+    ['en', '  ', true],
+    ['en-US', 'en', true],
+    ['en', 'en-GB', true],
+    [' RU-ru ', 'ru', true],
+    ['en-US', 'ru-RU', false],
+  ];
+
+  it.each(pairs)('a designed voice of a %j book in a %j book: %s', (from, to, allowed) => {
+    expect(voiceAllowedInBook(designed, from, to)).toBe(allowed);
+  });
+
+  it.each(pairs)('any other voice of a %j book is allowed in a %j book', (from, to) => {
+    for (const c of [readyMade, cloned, myVoice]) expect(voiceAllowedInBook(c, from, to)).toBe(true);
+  });
+
+  it('reads the old singular Qwen pick as a design', () => {
+    const old = { ...char({ id: 'o' }), overrideTtsVoice: { engine: 'qwen', name: 'qwen-o' } };
+    expect(voiceAllowedInBook(old, 'en', 'ru')).toBe(false);
   });
 });

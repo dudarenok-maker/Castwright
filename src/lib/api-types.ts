@@ -7130,6 +7130,8 @@ export interface components {
         };
         Character: {
             id: string;
+            /** @description #7053 - only in `GET /api/books/{bookId}/series-cast`, beside `sourceBookId`: the primary language subtag of that book ("en-US" is "en"). Absent when the book sets no language. */
+            sourceBookLanguage?: string;
             name: string;
             role: string;
             color: string;

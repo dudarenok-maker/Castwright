@@ -61,6 +61,28 @@ export function qwenVoiceName(c: Character): string | undefined {
 export const hasClone = (c: Character): boolean =>
   Object.values(c.overrideTtsVoices ?? {}).some((slot) => slot?.provenance === 'cloned');
 
+/* A design: a Qwen voice that is neither a My voice nor a clone. */
+const isDesigned = (c: Character): boolean =>
+  hasSlot(c) && !c.overrideTtsVoices?.qwen?.libraryUuid && !hasClone(c);
+
+/* The server's `stateLanguage`: the primary subtag, or none. */
+const primaryLanguage = (tag: string | undefined): string | undefined =>
+  tag?.trim().toLowerCase().split('-')[0] || undefined;
+
+/** #7053 - may the voice `c` has in a book of `voiceLanguage` be used in a book of
+    `bookLanguage`? A design speaks one language; a book with none set differs from no other.
+    Every other voice is not made for a language. */
+export function voiceAllowedInBook(
+  c: Character,
+  voiceLanguage: string | undefined,
+  bookLanguage: string | undefined,
+): boolean {
+  if (!isDesigned(c)) return true;
+  const from = primaryLanguage(voiceLanguage);
+  const to = primaryLanguage(bookLanguage);
+  return !from || !to || from === to;
+}
+
 interface Node extends PersonSide {
   /** The character as the window got it, with what it takes from its link filled in. */
   c: Character;
@@ -76,8 +98,7 @@ interface Node extends PersonSide {
 
 /* The row plays the file of its uuid or link id: a design's, not a My voice or a clone. With no
    voice of its own it can still do so, through its link. */
-const playsDesign = ({ c }: Node): boolean =>
-  hasSlot(c) && !c.overrideTtsVoices?.qwen?.libraryUuid && !hasClone(c);
+const playsDesign = ({ c }: Node): boolean => isDesigned(c);
 
 /* #6604 — the voice and the marks of one row. `nodes` are its members, the first one its own. */
 function carryVoice(
