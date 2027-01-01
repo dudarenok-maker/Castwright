@@ -55,7 +55,7 @@ def _qwen_weights_present() -> bool:
     try:
         import qwen_tts  # noqa: F401
         import torch  # noqa: F401
-        return torch.cuda.is_available()
+        return torch.cuda.is_available() and torch.cuda.device_count() > 0
     except Exception:
         return False
 

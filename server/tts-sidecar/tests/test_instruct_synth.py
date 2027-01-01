@@ -57,23 +57,14 @@ if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
 
 import main  # noqa: E402
+from conftest import _qwen_weights_present  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# Weight gate — mirrors conftest._qwen_weights_present()
+# Weight gate — conftest._qwen_weights_present()
 # ---------------------------------------------------------------------------
-
-def _qwen_gpu_available() -> bool:
-    """True when qwen_tts + torch + CUDA are all present."""
-    try:
-        import qwen_tts  # noqa: F401
-        import torch  # noqa: F401
-        return torch.cuda.is_available()
-    except Exception:
-        return False
-
 
 requires_qwen_gpu = pytest.mark.skipif(
-    not _qwen_gpu_available(),
+    not _qwen_weights_present(),
     reason="Qwen weights / CUDA not available on this box (C2 measurement skipped)",
 )
 

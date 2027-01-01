@@ -23,7 +23,15 @@ import {
 } from './separated-voices.js';
 import { readJson } from './state-io.js';
 import { qwenVariantBaseKey } from './variant-base-rev.js';
-import { readBookId, readBookState, readHeldCast, readHistories, RetryableForkError } from './voice-uuid-fork.js';
+import {
+  differentLanguage,
+  readBookId,
+  readBookState,
+  readHeldCast,
+  readHistories,
+  RetryableForkError,
+  stateLanguage,
+} from './voice-uuid-fork.js';
 
 /** The fields the group decision reads. */
 export type GroupRow = Pick<CharacterOutput, 'id' | 'name' | 'aliases'> & {
@@ -148,22 +156,25 @@ export interface GroupBook {
    a cast that cannot be read is left out, and the walk fails on it if it is in scope. */
 async function snapshotBooks(): Promise<GroupBook[]> {
   const out: GroupBook[] = [];
-  for (const author of listDirsStrict(BOOKS_ROOT)) {
-    for (const series of listDirsStrict(join(BOOKS_ROOT, author))) {
-      for (const title of listDirsStrict(join(BOOKS_ROOT, author, series))) {
-        const dir = join(BOOKS_ROOT, author, series, title);
-        try {
-          const cast = await readJson<{ characters?: ChainRow[] }>(castJsonPath(dir));
-          if (!cast?.characters?.length) continue;
-          out.push({ dir: resolve(dir), bookId: await readBookId(dir), rows: cast.characters });
-        } catch (e) {
-          console.warn(`[series-voice-group] skipping unreadable book in ${dir}: ${(e as Error).message}`);
-        }
-      }
+  for (const dir of allBookDirs()) {
+    try {
+      const cast = await readJson<{ characters?: ChainRow[] }>(castJsonPath(dir));
+      if (!cast?.characters?.length) continue;
+      out.push({ dir: resolve(dir), bookId: await readBookId(dir), rows: cast.characters });
+    } catch (e) {
+      console.warn(`[series-voice-group] skipping unreadable book in ${dir}: ${(e as Error).message}`);
     }
   }
   return out;
 }
+
+/* Every book folder of the library. Throws when a folder cannot be listed. */
+const allBookDirs = (): string[] =>
+  listDirsStrict(BOOKS_ROOT).flatMap((author) =>
+    listDirsStrict(join(BOOKS_ROOT, author)).flatMap((series) =>
+      listDirsStrict(join(BOOKS_ROOT, author, series)).map((title) => join(BOOKS_ROOT, author, series, title)),
+    ),
+  );
 
 /* One step up a row's `matchedFrom` chain: the row it names, retired ids resolved as
    `chainFollowers` does. Undefined at the end of the chain. */
@@ -551,6 +562,32 @@ export async function strangerToOrigin(origin: WriteOrigin): Promise<ApartTest> 
     const other = start.otherAt(candidate, bookDir);
     return !!other && !samePerson(start.self, other, start.chainOf);
   };
+}
+
+/* #7011 (owner decision: one voice per language) -- the test every share of a DESIGNED voice applies
+   beside the two above, by the row's book alone: is the book in another language than the one in
+   `originDir`? A ready-made, cloned or My voices voice asks nothing: it is not made for one language.
+   A book whose state.json does not read is left out too: what it says is not known, and one voice too
+   many can be joined later. */
+export async function otherLanguageThan(originDir: string): Promise<ApartTest> {
+  const others = await booksOfOtherLanguage(originDir);
+  return (_candidate, bookDir) => others.has(resolve(bookDir));
+}
+
+/** The folders of those books. `dirs`: the only ones to look at, which need no listing of the library. */
+export async function booksOfOtherLanguage(originDir: string, dirs?: string[]): Promise<ReadonlySet<string>> {
+  const state = await readBookState(originDir);
+  if (!state) throw new RetryableForkError('This book could not be read right now; try again.');
+  const mine = stateLanguage(state);
+  const others = new Set<string>();
+  if (!mine) return others;
+  await Promise.all(
+    (dirs ?? allBookDirs()).map(async (dir) => {
+      const theirs = await readBookState(dir).catch(() => null);
+      if (!theirs || differentLanguage(mine, stateLanguage(theirs))) others.add(resolve(dir));
+    }),
+  );
+  return others;
 }
 
 /** The file a row's Qwen voice plays, or null when it has none. */

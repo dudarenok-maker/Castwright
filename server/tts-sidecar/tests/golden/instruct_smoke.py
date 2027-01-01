@@ -50,7 +50,7 @@ def _qwen_weights_present() -> bool:
     try:
         import qwen_tts  # noqa: F401
         import torch  # noqa: F401
-        return torch.cuda.is_available()
+        return torch.cuda.is_available() and torch.cuda.device_count() > 0
     except Exception:
         return False
 
@@ -169,7 +169,7 @@ def run_smoke() -> None:
         pass
     print(f"[instruct_smoke] Model loaded on {model.device}", flush=True)
 
-    # 2. Load the designed voice .pt (weights_only=False — trusted local file).
+    # 2. Load the designed voice .pt.
     if not VOICE_PT.is_file():
         print(
             f"[instruct_smoke] ERROR: voice .pt not found at {VOICE_PT}\n"
@@ -178,7 +178,11 @@ def run_smoke() -> None:
         )
         sys.exit(1)
     # map_location: the .pt tags its tensors with the card it was written on (#6414).
-    prompt_items = torch.load(str(VOICE_PT), map_location=device, weights_only=False)
+    # Read as data only (#428): the safe loader plus the one class a voice holds.
+    from qwen_tts.inference.qwen3_tts_model import VoiceClonePromptItem  # type: ignore[import]
+
+    torch.serialization.add_safe_globals([VoiceClonePromptItem])
+    prompt_items = torch.load(str(VOICE_PT), map_location=device, weights_only=True)
     # The .pt stores a list[VoiceClonePromptItem] (length 1 per design_voice).
     if not isinstance(prompt_items, list):
         prompt_items = [prompt_items]

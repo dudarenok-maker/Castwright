@@ -22,21 +22,11 @@ if str(SIDECAR_ROOT) not in sys.path:
     sys.path.insert(0, str(SIDECAR_ROOT))
 
 import main  # noqa: E402
-
-
-def _qwen_gpu_available() -> bool:
-    """True when qwen_tts + torch + CUDA are all present. Mirrors
-    conftest._qwen_weights_present() / test_instruct_synth.py's local copy."""
-    try:
-        import qwen_tts  # noqa: F401
-        import torch  # noqa: F401
-        return torch.cuda.is_available()
-    except Exception:
-        return False
+from conftest import _qwen_weights_present  # noqa: E402
 
 
 requires_qwen_gpu = pytest.mark.skipif(
-    not _qwen_gpu_available(),
+    not _qwen_weights_present(),
     reason="Qwen weights / CUDA not available on this box (side-25 codec smoke skipped)",
 )
 
