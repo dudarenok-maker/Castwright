@@ -3,10 +3,11 @@
    indirectly through their route integration tests; this locks the
    reconciliation branches directly so the two routes can't drift on it.
 
-   The reconciliation rule (mirrors book-state.ts): when BOTH a folded
-   manuscript-edits.json and an analysis cache exist, keep an edit sentence iff
-   its id still appears in the cache OR exceeds the highest cached id of the
-   chapters in the edits (a user-created split offspring). */
+   The reconciliation rule (`withoutOutdatedLines`, shared with book-state.ts):
+   when BOTH a folded manuscript-edits.json and an analysis cache exist, keep an
+   edit sentence iff its id still appears in the cache OR exceeds the highest
+   cached id of the chapters in the edits (a user-created split offspring) OR
+   exceeds its own chapter's and the chapter does not have its text yet. */
 
 import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -42,6 +43,29 @@ afterEach(async () => {
 });
 
 describe('loadPostFoldSentencesByChapter', () => {
+  it('keeps an older split piece unless its chapter has the text already (#7092)', async () => {
+    newBook();
+    await saveAnalysisCache(manuscriptId, {
+      chapters: {
+        1: [sent(1, 1, 'Yes.'), sent(2, 1, 'She paused. Yes. Gone.')],
+        2: [sent(1, 2), sent(9, 2)],
+      },
+    });
+    writeEdits([
+      sent(1, 1, 'Yes.'),
+      sent(2, 1, 'She paused.'),
+      sent(7, 1, 'Yes.'),
+      sent(6, 1, 'Gone.'),
+      sent(5, 1, 'She paused.'),
+      sent(1, 2),
+      sent(9, 2),
+    ]);
+
+    const byChapter = await loadPostFoldSentencesByChapter(manuscriptId, bookDir);
+
+    expect(byChapter.get(1)!.map((s) => s.id)).toEqual([1, 2, 7, 6]);
+  });
+
   it('falls back to the analysis cache when no edits file exists', async () => {
     newBook();
     await saveAnalysisCache(manuscriptId, {

@@ -8,7 +8,7 @@
    - state.chapters (slug regen + audioModelKey/audioRenderedAt clearing
      for content-changed chapters, preserved for renumbered-only)
    - in-memory ChapterHint[] (bodies + new positional ids)
-   - sentences (chapterId rewritten + per-chapter id renumbered)
+   - sentences (chapterId rewritten; ids renumbered 1..N in a merged or split chapter)
    - audioOps (delete for content-changed, rename for renumbered-only)
    plus a sentence remap the route returns to the frontend so it can
    update its manuscript-slice without re-fetching the whole list. */
@@ -125,8 +125,8 @@ export interface RenameOp {
     same sentence id, only when the op left that chapter's sentence ids
     unchanged: every remap entry from the old chapter lands in ONE new chapter
     at the same sentence id, and no other old chapter lands there too (a merge).
-    Anything else (a merge/split member, a chapter renumbered by a gap, a chapter
-    with no live sentence to prove it by) has no correct new key and is dropped.
+    Anything else (a merge/split member, a chapter that took in a stray sentence, a
+    chapter with no live sentence to prove it by) has no correct new key and is dropped.
     The client mirrors this rule (src/lib/restructure-tombstones.ts). */
 export function carryMergedAwayKeys(
   keys: readonly string[],
@@ -313,19 +313,24 @@ interface OldChapterFate {
   oldId: number;
   newId: number;
   contentChanged: boolean;
-  /** For split: when the user splits chapter C after sentence K, sentences
-      with id > K move to the second half. This index lets the sentence
-      remap below know where to switch. */
-  splitAfterSentenceId?: number;
-  /** For split's second half: the new chapter id for sentences > splitAfterSentenceId. */
+  /** For split: the last sentence of the first half. The sentences stored after it
+      move to the second half, whatever their ids (#7092). */
+  splitAfter?: RestructureSentence;
+  /** For split's second half: the new chapter id for the sentences after `splitAfter`. */
   splitSecondHalfNewId?: number;
 }
 
 /** Build the new sentence list + remap from old sentences + a fate map.
-    Per-chapter sentence ids are renumbered 1..N within each new chapter,
-    in the same order they appeared within the old chapter. Merge folds
-    multiple old chapters' sentences into one new chapter, with sentence
-    ids assigned in the order the merged chapters appeared.
+    Each new chapter holds its sentences in the order they are stored, never
+    in id order: a piece of a line the user split has the book's highest id
+    + 1 and stands right after the line (#7092). Merge folds multiple old
+    chapters' sentences into one new chapter, in the order the merged
+    chapters appeared.
+
+    The sentences of a merged or split chapter are numbered 1..N. A chapter
+    whose content is unchanged keeps its ids, gaps included: its rendered
+    audio names each sentence by its id, and nothing rewrites that. Only a
+    re-attached orphan or a repeated id makes it count again.
 
     Orphan handling: sentences whose `chapterId` is not present in
     `oldChapterIdOrder` (stale data from a prior corrupt restructure)
@@ -389,38 +394,35 @@ function remapSentences(
   for (const oldChapterId of oldChapterIdOrder) {
     const fate = fates.get(oldChapterId);
     if (!fate) continue;
-    const oldChapterSentences = sortById(
-      recoveredSentences.filter((s) => s.chapterId === oldChapterId),
-    );
+    let destNewId = fate.newId;
 
-    for (const s of oldChapterSentences) {
-      let destNewId = fate.newId;
-      // Split case: sentences past the pivot go to the second half
-      if (
-        fate.splitAfterSentenceId !== undefined &&
-        fate.splitSecondHalfNewId !== undefined &&
-        s.id > fate.splitAfterSentenceId
-      ) {
-        destNewId = fate.splitSecondHalfNewId;
-      }
+    for (const s of recoveredSentences) {
+      if (s.chapterId !== oldChapterId) continue;
       let bucket = groupedByNewId.get(destNewId);
       if (!bucket) {
         bucket = [];
         groupedByNewId.set(destNewId, bucket);
       }
       bucket.push(s);
+      // Split case: sentences past the pivot go to the second half
+      if (s === fate.splitAfter && fate.splitSecondHalfNewId !== undefined) {
+        destNewId = fate.splitSecondHalfNewId;
+      }
     }
   }
 
   const newSentences: RestructureSentence[] = [];
   const remap: SentenceRemap[] = [];
 
-  // Emit new sentences ordered by new chapter id, then by old narrative order
+  // Emit new sentences ordered by new chapter id, then by stored order
   const newChapterIdsSorted = [...groupedByNewId.keys()].sort((a, b) => a - b);
   for (const newChapterId of newChapterIdsSorted) {
     const bucket = groupedByNewId.get(newChapterId)!;
-    let newSentenceId = 1;
-    for (const s of bucket) {
+    const keepsIds =
+      new Set(bucket.map((s) => s.id)).size === bucket.length &&
+      bucket.every((s) => !fates.get(s.chapterId)!.contentChanged && !originalChapterIdOf.has(s));
+    for (const [i, s] of bucket.entries()) {
+      const newSentenceId = keepsIds ? s.id : i + 1;
       const remapped: RestructureSentence = {
         ...s,
         chapterId: newChapterId,
@@ -437,7 +439,6 @@ function remapSentences(
         newChapterId,
         newSentenceId,
       });
-      newSentenceId++;
     }
   }
 
@@ -1138,9 +1139,7 @@ export function applySplit(
     throw new Error(`Chapter ${op.chapterId} not found.`);
   }
   const targetHint = sortedHints[targetIdx];
-  const chapterSentences = sortById(
-    sentences.filter((s) => s.chapterId === op.chapterId),
-  );
+  const chapterSentences = sentences.filter((s) => s.chapterId === op.chapterId);
   if (chapterSentences.length === 0) {
     throw new Error(
       `Chapter ${op.chapterId} has no sentences; nothing to split on.`,
@@ -1206,7 +1205,7 @@ export function applySplit(
     oldId: op.chapterId,
     newId: firstHalfNewId,
     contentChanged: true,
-    splitAfterSentenceId: op.afterSentenceId,
+    splitAfter: chapterSentences[pivotIdx],
     splitSecondHalfNewId: secondHalfNewId,
   });
   afterHints.forEach((h, i) => {
@@ -1395,7 +1394,6 @@ export function applyRefreshTitles(
       }
       bucket.push(s);
     }
-    for (const bucket of sentencesByChapter.values()) bucket.sort((a, b) => a.id - b.id);
 
     stagedChapters = stagedChapters.map((c) => {
       // Same hard override gate as the parser-aligned pass above.
@@ -1491,7 +1489,7 @@ function identityRemap(sentences: readonly RestructureSentence[]): SentenceRemap
    No structural change — ids and slugs are preserved, audio files stay
    on disk, and the sentences are left as they are, gaps in their numbers
    included (#7044). Only a sentence of an unknown chapter makes the op
-   re-attach it and number every chapter's lines again. The shared
+   re-attach it and number that chapter's lines again. The shared
    postProcessRestructure pipeline still runs so stale generic titles get
    cleaned up by the same operation. A chapter with no sentences is pruned
    only if its body text is empty (#3783). */

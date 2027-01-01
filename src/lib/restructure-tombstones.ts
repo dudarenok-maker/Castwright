@@ -3,8 +3,8 @@
    the same sentence id, only when the op left that chapter's sentence ids
    unchanged: every remap entry from the old chapter lands in ONE new chapter
    at the same sentence id, and no other old chapter lands there too (a merge).
-   Anything else (a merge/split member, a chapter renumbered by a gap, a chapter
-   with no live sentence to prove it by) has no correct new key and is dropped.
+   Anything else (a merge/split member, a chapter that took in a stray sentence, a
+   chapter with no live sentence to prove it by) has no correct new key and is dropped.
    Mirrors `carryMergedAwayKeys` in server/src/workspace/restructure.ts — the
    server writes the same result to manuscript-edits.json, and the client's
    save after the remap must agree with it. */
