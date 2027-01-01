@@ -313,7 +313,7 @@ Equal link ids alone are not enough any more. That is decision 7. "Don't reuse" 
 - **Known limits.**
   - A linked row with no slot whose source has no voice yet hears the source's first design through the link, in any language. She has no voice to keep, and gets her own when she is designed.
   - Two languages on one file designed at the same moment: one of the two can be refused once ("This character's voice changed while it was being designed"). Nothing is lost, and a second try works.
-  - The re-voice window ("across the series") does not know about languages: it can offer a book of one language the voice of another, and saves it when the user accepts. As before this change (ticket #7053).
+- **The re-voice window keeps a design to its language (#7053).** It carries a designed voice onto a row only from a book of the language of the row's first character, its marks leave out the books the save of a design does not write, and the save of a design taken from another book's row (#6604) writes no book of another language than that row's, taking a holder of the source's language first.
 
 **A design does not give her voice to Bob either.** Wren carries `voiceId: bob`, and Bob in another book has no voice. Two places write him: the save after the design (`single-design.ts:189-199`, `cast-design.ts:804`, by `voiceId ?? id`) and the sharing of a first design (`shareFirstDesign`, `qwen-voice.ts:2652`, by link id). Both pass over a row that is not the same person, and write the others: the same Wren in a third book changes along. *The `shareFirstDesign` half is built, with #6597: without it a design of Wren and then one of Bob wrote the same file, and her voice was lost. The save is built (#6609), see below.*
 

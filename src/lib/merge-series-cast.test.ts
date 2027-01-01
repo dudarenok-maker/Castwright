@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { mergeSeriesCast, voiceAllowedInBook } from './merge-series-cast';
 import type { Character } from './types';
+import { languageStates } from '../../server/src/test-utils/language-states';
 import { linkedSeries, sharedFileStates } from '../../server/src/test-utils/revoice-states';
 
 const char = (over: Partial<Character> & { id: string }): Character =>
@@ -986,5 +987,49 @@ describe('voiceAllowedInBook', () => {
   it('reads the old singular Qwen pick as a design', () => {
     const old = { ...char({ id: 'o' }), overrideTtsVoice: { engine: 'qwen', name: 'qwen-o' } };
     expect(voiceAllowedInBook(old, 'en', 'ru')).toBe(false);
+  });
+});
+
+/* #7053 -- the server's half is in voice-override-linked.voiceless-source.test.ts. */
+describe('mergeSeriesCast over books of two languages (#7053)', () => {
+  const ids = ['b1', 'b2', 'b3'];
+  const merged = (name: string) => {
+    const state = languageStates(ids).find((s) => s.name === name)!;
+    const [first, ...rest] = state.books;
+    const siblings = rest.map((b, i) => ({
+      ...(b.row as unknown as Character),
+      sourceBookId: ids[i + 1],
+      sourceBookLanguage: b.language,
+    }));
+    const rows = mergeSeriesCast([first.row as unknown as Character], siblings, ids[0], first.language);
+    return { state, rows };
+  };
+
+  it.each(languageStates(ids).map((s) => s.name))('carries and marks what the save changes: %s', (name) => {
+    const { state, rows } = merged(name);
+    const [row] = rows;
+    expect(row.overrideTtsVoices?.qwen?.name).toBe(state.carried);
+    const marks = {
+      someWithoutVoice: row.someWithoutVoice,
+      voicesDifferNoneHere: row.voicesDifferNoneHere,
+      clonedNoneHere: row.clonedNoneHere,
+    };
+    expect(Object.fromEntries(Object.entries(marks).filter(([, v]) => v))).toEqual(state.marks);
+  });
+
+  it('is one row over both languages', () => {
+    expect(merged('opened in English, Russian has none').rows).toHaveLength(1);
+  });
+
+  it('does not count an English row as one an approve also reaches', () => {
+    const { rows } = merged('an English row an approve would reach');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].alsoReaches).toBeUndefined();
+  });
+
+  it('does not count an English row as one a new design reaches', () => {
+    const { rows } = merged('an English row on the file a design would write');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].designReaches).toBeUndefined();
   });
 });

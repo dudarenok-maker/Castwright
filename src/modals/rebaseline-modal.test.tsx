@@ -19,6 +19,7 @@ import { voicesSlice } from '../store/voices-slice';
 import { notificationsSlice } from '../store/notifications-slice';
 import { rebaselineSlice } from '../store/rebaseline-slice';
 import { manuscriptSlice } from '../store/manuscript-slice';
+import { librarySlice } from '../store/library-slice';
 import { loadedBookSlice } from '../store/loaded-book-slice';
 import { loadedPair } from '../store/loaded-book-slice.test-helpers';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
@@ -144,7 +145,13 @@ function makeStore(
     openBookId = 'book-1' as string | null,
     loadedBookId = openBookId,
     readOnly = false,
-  }: { openBookId?: string | null; loadedBookId?: string | null; readOnly?: boolean } = {},
+    libraryBooks = [],
+  }: {
+    openBookId?: string | null;
+    loadedBookId?: string | null;
+    readOnly?: boolean;
+    libraryBooks?: Array<{ bookId: string; language: string; languageSet: boolean }>;
+  } = {},
 ) {
   const baseUi = { ...uiSlice.getInitialState(), rebaselineModalOpen: true };
   const ui =
@@ -173,6 +180,7 @@ function makeStore(
       config: configSlice.reducer,
       manuscript: manuscriptSlice.reducer,
       loadedBook: loadedBookSlice.reducer,
+      library: librarySlice.reducer,
     },
     preloadedState: {
       ui,
@@ -182,6 +190,10 @@ function makeStore(
          global #/voices page loads a book in memory with none on screen). */
       manuscript: { ...manuscriptSlice.getInitialState(), bookId: loadedBookId },
       loadedBook: loadedPair({ bookId: loadedBookId }),
+      library: {
+        ...librarySlice.getInitialState(),
+        books: libraryBooks as ReturnType<typeof librarySlice.getInitialState>['books'],
+      },
     },
   });
   /* Plan 291 (#4031) - a latched analysis era makes the book's cast read-only. */
@@ -3236,5 +3248,102 @@ describe('RebaselineModal — the texts of a proposal (#6604)', () => {
       const { args } = vi.mocked(playSampleWithAutoLoad).mock.calls[0][0];
       expect((args.voice as Voice).ttsVoice?.name).toBe(`qwen-of-${book}`);
     }
+  });
+});
+
+describe('RebaselineModal — books of two languages (#7053)', () => {
+  const cast = [char('narrator', 'Narrator', 500), char('maerin', 'Maerin', 80)];
+  const otherBook = (language: string): Character =>
+    ({
+      ...char('maerin', 'Maerin', 40),
+      voiceUuid: 'other-uuid',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-other-uuid' } },
+      sourceBookId: 'book-2',
+      sourceBookTitle: 'Book Two',
+      sourceBookLanguage: language,
+    }) as Character;
+
+  async function propose(store: ReturnType<typeof makeStore>) {
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(screen.getByTestId('rebaseline-approve')).not.toBeDisabled());
+  }
+
+  async function approve(store: ReturnType<typeof makeStore>): Promise<string> {
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().notifications.toasts).not.toHaveLength(0));
+    return store.getState().notifications.toasts[0].message;
+  }
+
+  const wrote = (...bookIds: string[]) =>
+    setVoiceOverrideLinked.mockImplementation(async (_bookId: string, characterId: string) => ({
+      canonicalVoiceId: characterId,
+      updated: bookIds.map((bookId) => ({ bookId, bookTitle: bookId, characterId })),
+      failed: [],
+    }));
+
+  /* The opened book read from the server, as a book that is not open is. */
+  const readAs = (language: string) =>
+    getBookState.mockResolvedValue({ state: { language }, cast: { characters: cast } });
+
+  it('says what was changed when a book of another language kept its voice', async () => {
+    readAs('ru');
+    getSeriesCast.mockResolvedValue({ characters: [otherBook('en')] });
+    wrote('book-1');
+    const store = makeStore(cast, [], { openBookId: null });
+
+    await propose(store);
+
+    expect(designQwenVoice).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/a designed voice stays in books of its own language/)).toBeInTheDocument();
+    expect(await approve(store)).toBe(
+      'Rebaselined 1 character in 1 book; books in another language kept their own voices — drift will flag affected chapters to regenerate.',
+    );
+  });
+
+  it('says "across the series" when every book is of one language', async () => {
+    readAs('en-US');
+    getSeriesCast.mockResolvedValue({ characters: [otherBook('en')] });
+    wrote('book-1', 'book-2');
+    const store = makeStore(cast, [], { openBookId: null });
+
+    await propose(store);
+
+    expect(screen.queryByText(/a designed voice stays/)).not.toBeInTheDocument();
+    expect(await approve(store)).toBe(
+      'Rebaselined 1 character across the series — drift will flag affected chapters to regenerate.',
+    );
+  });
+
+  it("takes the open book's language from its library entry", async () => {
+    getSeriesCast.mockResolvedValue({ characters: [otherBook('en')] });
+    const store = makeStore(cast, [], {
+      libraryBooks: [{ bookId: 'book-1', language: 'ru', languageSet: true }],
+    });
+
+    await propose(store);
+
+    expect(designQwenVoice).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats an open book with no language set as any other', async () => {
+    getSeriesCast.mockResolvedValue({ characters: [otherBook('ru')] });
+    const store = makeStore(cast, [], {
+      libraryBooks: [{ bookId: 'book-1', language: 'en', languageSet: false }],
+    });
+
+    await propose(store);
+
+    expect(designQwenVoice).not.toHaveBeenCalled();
   });
 });
