@@ -324,6 +324,10 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     writes: 1,
     why: 'the input of the persona generator; it saves through cast-design.ts.',
   },
+  'routes/voice-follow.ts': {
+    writes: 7,
+    why: 'what a follower plays is stored on her before the character she follows moves: lent through markFilled, her own under a `{ from }` mark on a locked row; a first mark sets byHand.',
+  },
   'routes/voices.ts': {
     writes: 20,
     why: 'the voice listing (not saved), and the pick, Auto and drawer Save writes, which keep a value lent only when the same name is written back (carryLent). Steps 25-30 change them.',

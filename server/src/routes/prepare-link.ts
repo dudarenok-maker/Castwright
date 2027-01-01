@@ -77,7 +77,7 @@ export interface Prepared {
 
 /* Copies of `rows` in which a linked copy of a clone is labelled as one. The labels are for
    deciding and rendering only: nothing the caller saves is taken from these copies. */
-async function labelled(rows: Row[]): Promise<Row[]> {
+export async function labelled(rows: Row[]): Promise<Row[]> {
   const copies = rows.map((row) => structuredClone(normaliseCastCharacter(row)));
   let unreadable: string | undefined;
   await markLinkedCloneSlots(copies, undefined, {
@@ -97,7 +97,7 @@ async function labelled(rows: Row[]): Promise<Row[]> {
 
 /* The row as a render shows it, clones relabelled. The loader does not fail closed, so that an
    entry it cannot read reaches `labelled` and refuses the link. */
-async function rendered(row: Row): Promise<Row> {
+export async function rendered(row: Row): Promise<Row> {
   const [shown] = await castAsRendered([row], createWorkspaceCastLoader());
   return (await labelled([shown]))[0];
 }
