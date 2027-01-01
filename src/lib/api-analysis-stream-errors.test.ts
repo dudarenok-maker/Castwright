@@ -321,6 +321,19 @@ describe('#3435 refusal codes map to AnalysisError(message, code)', () => {
     expect((hints as Error).message).toBe('Re-parse it.');
   });
 
+  /* #7044 — the Restructure view tells a refusal that changed nothing by this code. */
+  it("a restructure refusal keeps the server's code", async () => {
+    const { api } = await import('./api');
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: () => Promise.resolve({ error: 'Busy.', code: 'book_busy' }),
+    } as unknown as Response);
+    const err = await api.reorderChapters('b1', [2, 1]).catch((e: unknown) => e);
+    expect((err as Error).message).toBe('Busy.');
+    expect((err as { code?: unknown }).code).toBe('book_busy');
+  });
+
   /* #5145 - rename answers the same 409 (finding D); the chapter must reach the caller. */
   it('a rename 409 chapter_analysis_mismatch becomes an AnalysisError carrying chapterId; every other rename failure stays a plain Error', async () => {
     const { api, AnalysisError } = await import('./api');

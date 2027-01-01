@@ -559,7 +559,12 @@ export const manuscriptSlice = createSlice({
       const text = original.text;
       const sorted = [...a.payload.offsets].sort((x, y) => x - y);
       const bounds = [0, ...sorted, text.length];
-      const maxId = s.sentences.reduce((m, x) => Math.max(m, x.id), 0);
+      /* Above the joined-away numbers too: the analysis cache can still hold one, and a reload
+         drops a line whose number the cache lacks unless it is above them all (#7044). */
+      const maxId = s.mergedAwayKeys.reduce(
+        (m, k) => Math.max(m, Number(k.split(':')[1]) || 0),
+        s.sentences.reduce((m, x) => Math.max(m, x.id), 0),
+      );
       const pieces: typeof s.sentences = [];
       let newIdCounter = maxId;
       for (let i = 0; i < bounds.length - 1; i++) {

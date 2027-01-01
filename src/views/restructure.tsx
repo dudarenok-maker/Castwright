@@ -27,8 +27,11 @@ import { selectAnalysisRunningForBook } from '../store/analysis-substage-selecto
 import {
   beginFullRead,
   flushBookPersistence,
+  hasFailedChapterChange,
   knownSliceRevision,
   learnSliceRevisions,
+  noteFailedChapterChange,
+  noteSentencesReread,
   type BookFlushOutcome,
 } from '../store/persistence-middleware';
 import { api, type ChapterRestructureResponse } from '../lib/api';
@@ -44,6 +47,10 @@ interface Props {
 
 const SAVE_FAILED_BEFORE_RESTRUCTURE =
   "Your last change couldn't be saved, so the chapters weren't changed. Try again.";
+
+/* #7044 — the server answers these before it looks at the book's files, so nothing changed and
+   nothing will. Any other failure may follow its finishing an earlier stopped change. */
+const REFUSED_UNTOUCHED: unknown[] = ['book_busy', 'analysis_running'];
 
 const isTokenMap = (v: unknown): v is Record<string, string> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((t) => typeof t === 'string');
@@ -92,6 +99,17 @@ export function RestructureView({ bookId }: Props) {
       if (outcome.failedSlices.length > 0) throw new Error(SAVE_FAILED_BEFORE_RESTRUCTURE);
     }
   }, [bookId, dispatch]);
+
+  /* #7044 — a failed merge, split, reorder or exclude (a lost connection too) may still be
+     finished by the server, so the page's later sentence saves must carry their base. */
+  const noteFailedChange = useCallback(
+    (e: unknown): never => {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (!REFUSED_UNTOUCHED.includes(code)) dispatch(noteFailedChapterChange(bookId));
+      throw e;
+    },
+    [bookId, dispatch],
+  );
 
   /* #3400 — raise the book's restructure flag and return the matching release. A
      request lowers it only while no later request has raised it again (each raise
@@ -221,7 +239,11 @@ export function RestructureView({ bookId }: Props) {
          not name, and the save that follows would write that over the repaired file. The
          adopted re-read below takes the server's sentences instead; with no re-read the
          copy is left alone and Layout's marked full read repairs it. */
-      const editsMoved = editsMovedUnderClient(learnedManuscript, res.editsRevisionBefore);
+      /* #7044 — after a failed change the copy may be behind even with equal tokens,
+         and only a re-read of the sentences ends the mark: take the server's. */
+      const editsMoved =
+        (dispatch(hasFailedChapterChange(bookId)) as unknown) === true ||
+        editsMovedUnderClient(learnedManuscript, res.editsRevisionBefore);
       let slicesTookIt = remapped && !editsMoved;
       if (remapped && !editsMoved) {
         dispatch(
@@ -241,6 +263,7 @@ export function RestructureView({ bookId }: Props) {
             mergedAwayKeys: fresh.manuscriptEdits?.mergedAwayKeys,
           }),
         );
+        dispatch(noteSentencesReread(bookId, readSeq));
         slicesTookIt = true;
       }
       /* #4227 — the slice now equals the disk the re-read saw, so its tokens are the
@@ -289,7 +312,7 @@ export function RestructureView({ bookId }: Props) {
       try {
         const hydrateSeqAtStart = store.getState().manuscript.hydrateSeq ?? 0;
         await flushQueuedSaves();
-        const res = await api.mergeChapters(bookId, chapterIds);
+        const res = await api.mergeChapters(bookId, chapterIds).catch(noteFailedChange);
         holdForRead = await applyResponse(res, hydrateSeqAtStart);
       } catch (e) {
         noteMismatchedChapter(e);
@@ -300,7 +323,7 @@ export function RestructureView({ bookId }: Props) {
         endRestructure(holdForRead);
       }
     },
-    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter],
+    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter, noteFailedChange],
   );
 
   const handleSplit = useCallback(
@@ -312,7 +335,7 @@ export function RestructureView({ bookId }: Props) {
       try {
         const hydrateSeqAtStart = store.getState().manuscript.hydrateSeq ?? 0;
         await flushQueuedSaves();
-        const res = await api.splitChapter(bookId, chapterId, afterSentenceId);
+        const res = await api.splitChapter(bookId, chapterId, afterSentenceId).catch(noteFailedChange);
         holdForRead = await applyResponse(res, hydrateSeqAtStart);
       } catch (e) {
         noteMismatchedChapter(e);
@@ -323,7 +346,7 @@ export function RestructureView({ bookId }: Props) {
         endRestructure(holdForRead);
       }
     },
-    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter],
+    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter, noteFailedChange],
   );
 
   const handleReorder = useCallback(
@@ -335,7 +358,7 @@ export function RestructureView({ bookId }: Props) {
       try {
         const hydrateSeqAtStart = store.getState().manuscript.hydrateSeq ?? 0;
         await flushQueuedSaves();
-        const res = await api.reorderChapters(bookId, order);
+        const res = await api.reorderChapters(bookId, order).catch(noteFailedChange);
         holdForRead = await applyResponse(res, hydrateSeqAtStart);
       } catch (e) {
         noteMismatchedChapter(e);
@@ -346,7 +369,7 @@ export function RestructureView({ bookId }: Props) {
         endRestructure(holdForRead);
       }
     },
-    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter],
+    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter, noteFailedChange],
   );
 
   const handleExclude = useCallback(
@@ -358,7 +381,7 @@ export function RestructureView({ bookId }: Props) {
       try {
         const hydrateSeqAtStart = store.getState().manuscript.hydrateSeq ?? 0;
         await flushQueuedSaves();
-        const res = await api.excludeChapters(bookId, [chapterId], excluded);
+        const res = await api.excludeChapters(bookId, [chapterId], excluded).catch(noteFailedChange);
         holdForRead = await applyResponse(res, hydrateSeqAtStart);
       } catch (e) {
         noteMismatchedChapter(e);
@@ -369,7 +392,7 @@ export function RestructureView({ bookId }: Props) {
         endRestructure(holdForRead);
       }
     },
-    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter],
+    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter, noteFailedChange],
   );
 
   const handleRefreshTitles = useCallback(async () => {

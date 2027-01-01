@@ -15321,7 +15321,20 @@ export interface operations {
              *     Plan 289: `stale_revision` — the request carried a `baseRevision`
              *     and a field the write would change has moved on disk since that
              *     base. Nothing was written; re-read the book. A request without
-             *     `baseRevision` is never refused this way.
+             *     `baseRevision` is refused this way only in the case below (#7044).
+             *
+             *     #7044 — a `manuscript` write first finishes a chapter change that
+             *     stopped before it was done. When that change renumbers sentences
+             *     (a reorder, a merge, a split, or a removal that renumbers) and
+             *     `baseRevision` does not name `sentences`, the write is refused as
+             *     `stale_revision`; one that names it is judged as usual. A rename,
+             *     a title refresh or an include/exclude toggle renumbers nothing and
+             *     refuses nothing, unless the toggle re-attaches a sentence of an
+             *     unknown chapter or removes an empty chapter that comes before
+             *     sentences. `restructure_pending` — the change could not be
+             *     finished (a file is held by another program, or a job is registered
+             *     for the book), so the sentences were not written; `error` is a
+             *     fixed, path-free sentence to show as is.
              *
              *     #4341 — `slug_bound` (`{ error: 'slug_bound', message }`): a state
              *     save carrying `chapters` is refused, and nothing is written, when it
@@ -15348,7 +15361,7 @@ export interface operations {
                         /** @description Present with `error: slug_bound`; a fixed, path-free sentence. */
                         message?: string;
                         /** @enum {string} */
-                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision" | "take_repair_pending";
+                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision" | "take_repair_pending" | "restructure_pending";
                         /** @description Present only with `code: stale_revision`: the carried fields whose base revision is stale (names from the slice's fixed field list). Never a path or lock text. */
                         fields?: string[];
                     };

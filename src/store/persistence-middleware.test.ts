@@ -14,6 +14,7 @@ import {
   dropRetainedSaves,
   beginFullRead,
   learnSliceRevisions,
+  noteFailedChapterChange,
   landedFieldsSince,
   castWrittenSince,
   savedTitleOf,
@@ -3227,5 +3228,424 @@ describe('persistenceMiddleware — a copied voice (#6243)', () => {
     await advance(5000);
     expect(putBookState).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalledOnce();
+  });
+});
+
+/* #7044 — `restructure_pending` is temporary: the change is kept and re-sent, and
+   when the server has finished the chapter change it answers `stale_revision`. */
+describe('a save the server cannot take yet is kept and explained (#7044)', () => {
+  const SENTENCE = 'The last chapter change is unfinished. Try again in a moment.';
+  const pending = () =>
+    Object.assign(new Error(`Book state PUT failed (409): ${SENTENCE}`), { code: 'restructure_pending' });
+  const stale = () =>
+    Object.assign(new Error('Book state PUT failed (409): stale'), { code: 'stale_revision', fields: [] });
+
+  function setup() {
+    const store = configureStore({
+      reducer: {
+        manuscript: manuscriptSlice.reducer,
+        ui: uiSlice.reducer,
+        notifications: notificationsSlice.reducer,
+        cast: (s: unknown = { characters: [] }) => s,
+        changeLog: (s: unknown = { events: [] }) => s,
+        bookMeta: bookMetaSlice.reducer,
+      } as never,
+      preloadedState: {
+        ui: { stage: { kind: 'ready', bookId: 'b1', view: 'cast', currentChapterId: 3, openProfileId: null } },
+        manuscript: {
+          ...manuscriptSlice.getInitialState(),
+          sentences: [{ id: 1, chapterId: 3, text: 'Hello.', characterId: 'narrator' }],
+        },
+        bookMeta: {
+          draft: null,
+          saved: { b1: { title: 'The Northern Star' }, b2: { title: 'Another Book' } },
+          prosodyEnabled: {},
+        },
+      } as never,
+      middleware: (gDM) => gDM().concat(persistenceMiddleware),
+    });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    return { store, restore: () => err.mockRestore() };
+  }
+  type S = ReturnType<typeof setup>['store'];
+  const edit = (store: S) =>
+    store.dispatch(manuscriptActions.setSentenceText({ chapterId: 3, sentenceId: 1, text: 'Hello there.' }));
+  const toasts = (store: S) =>
+    (store.getState() as { notifications: { toasts: { dedupeKey?: string; message: string }[] } }).notifications
+      .toasts;
+  const flush = (store: S) =>
+    store.dispatch(flushBookPersistence('b1')) as unknown as Promise<BookFlushOutcome> | null;
+
+  it('re-sends after restructure_pending, then takes the stale_revision answer', async () => {
+    const { store, restore } = setup();
+    putBookState.mockRejectedValueOnce(pending()).mockRejectedValueOnce(stale());
+    edit(store);
+    await advance(500 + 1000);
+
+    expect(putBookState).toHaveBeenCalledTimes(2);
+    expect(putBookState.mock.calls[1][1].patch).toEqual(putBookState.mock.calls[0][1].patch);
+    expect(toasts(store).map((t) => t.dedupeKey)).toEqual([
+      'book-persist-restructure:b1',
+      'book-persist-stale:b1',
+    ]);
+    expect(
+      (store.getState() as { bookMeta: { needsFullRead?: Record<string, number> } }).bookMeta.needsFullRead?.b1,
+    ).toBeGreaterThan(0);
+    expect(flush(store)).toBeNull();
+    restore();
+  });
+
+  it('after three restructure_pending answers there is one toast and the change is still queued', async () => {
+    const { store, restore } = setup();
+    rejectCapped(pending());
+    edit(store);
+    await advance(500 + 1000 + 2000);
+
+    expect(putBookState).toHaveBeenCalledTimes(3);
+    expect(toasts(store).map((t) => t.message)).toEqual([
+      `Your changes to "The Northern Star" aren't saved yet. ${SENTENCE}`,
+    ]);
+    expect(flush(store)).not.toBeNull();
+    await vi.runAllTimersAsync();
+    restore();
+  });
+
+  it('once the retries run out it keeps the change and never blames the connection', async () => {
+    const { store, restore } = setup();
+    putBookState.mockRejectedValue(pending());
+    store.dispatch(
+      manuscriptActions.setSentencesCharacterBulk({
+        keys: [{ chapterId: 3, sentenceId: 1 }],
+        characterId: 'halloran',
+        targetLabel: 'Halloran',
+      }),
+    );
+    await advance(500 + 7000);
+
+    expect(putBookState).toHaveBeenCalledTimes(4);
+    expect(toasts(store).map((t) => t.dedupeKey)).toEqual(['book-persist-restructure:b1']);
+    putBookState.mockResolvedValue(undefined);
+    await expect(flush(store)).resolves.toEqual({ failedSlices: [] });
+    expect(putBookState).toHaveBeenCalledTimes(5);
+    restore();
+  });
+
+  it('after the user opens another book the toast names the right one and nothing goes to the other', async () => {
+    const { store, restore } = setup();
+    putBookState.mockRejectedValue(pending());
+    edit(store);
+    store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' } as never));
+    await advance(7000);
+
+    expect(putBookState.mock.calls.map((c) => c[0])).toEqual(['b1', 'b1', 'b1', 'b1']);
+    expect(toasts(store)).toHaveLength(1);
+    expect(toasts(store)[0].message).toContain('"The Northern Star"');
+    expect(flush(store)).not.toBeNull();
+    await vi.runAllTimersAsync();
+    restore();
+  });
+
+  it('is said once per pending change, and again after a save got through or the book changed', async () => {
+    const { store, restore } = setup();
+    let said = 0;
+    /* The user closes each message as it appears, so a repeat would show. */
+    store.subscribe(() => {
+      for (const t of toasts(store)) {
+        if (t.dedupeKey !== 'book-persist-restructure:b1') continue;
+        said++;
+        store.dispatch(notificationsSlice.actions.dismissToast((t as unknown as { id: string }).id));
+      }
+    });
+    putBookState.mockRejectedValue(pending());
+    edit(store);
+    await advance(500 + 7000);
+    edit(store);
+    await advance(500 + 7000);
+    expect(said).toBe(1);
+
+    putBookState.mockReset().mockResolvedValue(undefined);
+    edit(store);
+    await advance(500);
+    putBookState.mockRejectedValue(pending());
+    edit(store);
+    await advance(500 + 7000);
+    expect(said).toBe(2);
+
+    store.dispatch(uiSlice.actions.openBook({ id: 'b2', status: 'complete' } as never));
+    await advance(7000);
+    const afterLeaving = said;
+    store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'complete' } as never));
+    flush(store);
+    await advance(7000);
+    expect(afterLeaving).toBe(3);
+    await vi.runAllTimersAsync();
+    restore();
+  });
+
+  it('a change the server has finished since ends it: the next pending one is said again', async () => {
+    const { store, restore } = setup();
+    putBookState.mockRejectedValueOnce(pending()).mockRejectedValueOnce(stale());
+    edit(store);
+    await advance(500 + 1000);
+    store.dispatch(notificationsSlice.actions.dismissByKey('book-persist-restructure:b1'));
+    putBookState.mockRejectedValueOnce(pending()).mockResolvedValue(undefined);
+    edit(store);
+    await advance(500 + 1000);
+    expect(toasts(store).filter((t) => t.dedupeKey === 'book-persist-restructure:b1')).toHaveLength(1);
+    restore();
+  });
+
+  it('any other refusal is still dropped after one send', async () => {
+    const { store, restore } = setup();
+    rejectCapped(
+      Object.assign(new Error('Book state PUT failed (409): no'), { code: 'take_repair_pending' }),
+    );
+    edit(store);
+    await advance(500 + 7000);
+
+    expect(putBookState).toHaveBeenCalledTimes(1);
+    expect(toasts(store)).toEqual([]);
+    expect(flush(store)).toBeNull();
+    restore();
+  });
+});
+
+/* #7044 — after a chapter change failed on this page, every sentence send carries the
+   tokens the page read, the first one included, until the sentences are read again. */
+describe('a failed chapter change bases every sentence save (#7044)', () => {
+  const tok = (rev: string) => ({ sentences: rev, mergedAwayKeys: `${rev}-m` });
+  const stale = () =>
+    Object.assign(new Error('Book state PUT failed (409): stale'), {
+      code: 'stale_revision',
+      fields: ['sentences'],
+    });
+
+  function setup() {
+    const store = configureStore({
+      reducer: {
+        manuscript: manuscriptSlice.reducer,
+        ui: uiSlice.reducer,
+        notifications: notificationsSlice.reducer,
+        cast: (s: unknown = { characters: [] }) => s,
+        changeLog: (s: unknown = { events: [] }) => s,
+        bookMeta: bookMetaSlice.reducer,
+      } as never,
+      preloadedState: {
+        ui: { stage: { kind: 'ready', bookId: 'b1', view: 'cast', currentChapterId: 3, openProfileId: null } },
+        manuscript: {
+          ...manuscriptSlice.getInitialState(),
+          sentences: [{ id: 1, chapterId: 3, text: 'Hello.', characterId: 'narrator' }],
+        },
+        bookMeta: { draft: null, saved: { b1: { title: 'The Northern Star' } }, prosodyEnabled: {} },
+      } as never,
+      middleware: (gDM) => gDM().concat(persistenceMiddleware),
+    });
+    return store;
+  }
+  type S = ReturnType<typeof setup>;
+  const edit = (store: S, text = 'Hello there.') =>
+    store.dispatch(manuscriptActions.setSentenceText({ chapterId: 3, sentenceId: 1, text }));
+  const stamp = (store: S) => store.dispatch(beginFullRead('b1')) as unknown as number;
+  const read = (store: S, rev: string, readSeq = stamp(store), only?: 'manuscript'[]) =>
+    store.dispatch(learnSliceRevisions('b1', { manuscript: tok(rev) }, readSeq, only));
+  const fail = (store: S) => store.dispatch(noteFailedChapterChange('b1'));
+  const base = (call: number) => putBookState.mock.calls[call][1].baseRevision;
+
+  it('the first send carries the tokens the page had', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    fail(store);
+    edit(store);
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+  });
+
+  it('a save already queued carries them too', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    edit(store);
+    fail(store);
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+  });
+
+  it('so does a newer edit that replaces a kept save', async () => {
+    const store = setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    read(store, 'rev1');
+    fail(store);
+    rejectCapped(new Error('Book state PUT failed (503): down'));
+    edit(store);
+    await advance(500 + 7000);
+    putBookState.mockReset().mockResolvedValue(undefined);
+    edit(store, 'Newer.');
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+    err.mockRestore();
+  });
+
+  it('stale_revision: one toast, the book is marked to be read again, nothing stays queued', async () => {
+    const store = setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    read(store, 'rev1');
+    fail(store);
+    putBookState.mockRejectedValueOnce(stale());
+    edit(store);
+    await advance(500 + 7000);
+    const state = store.getState() as {
+      notifications: { toasts: unknown[] };
+      bookMeta: { needsFullRead?: Record<string, number> };
+    };
+    expect(putBookState).toHaveBeenCalledTimes(1);
+    expect(state.notifications.toasts).toHaveLength(1);
+    expect(state.bookMeta.needsFullRead?.b1).toBeGreaterThan(0);
+    expect(store.dispatch(flushBookPersistence('b1') as never)).toBeNull();
+    err.mockRestore();
+  });
+
+  /* The page was told a change is unfinished: a server start may finish it at any time. */
+  it('a restructure_pending answer marks the page: a later edit carries the revision', async () => {
+    const store = setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    read(store, 'rev1');
+    rejectCapped(
+      Object.assign(new Error('Book state PUT failed (409): unfinished'), { code: 'restructure_pending' }),
+    );
+    edit(store);
+    await advance(500 + 7000);
+    expect(base(0)).toBeUndefined();
+    putBookState.mockReset().mockResolvedValue(undefined);
+    edit(store, 'Newer.');
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+    err.mockRestore();
+  });
+
+  it('after a full read the next first send carries no base', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    fail(store);
+    read(store, 'rev2');
+    edit(store);
+    await advance(500);
+    expect(putBookState).toHaveBeenCalledTimes(1);
+    expect(base(0)).toBeUndefined();
+  });
+
+  it('a save queued before that full read keeps the old base', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    fail(store);
+    edit(store);
+    read(store, 'rev2');
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+  });
+
+  it('a token-only read changes neither the mark nor the base', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    fail(store);
+    edit(store);
+    read(store, 'rev2', stamp(store), ['manuscript']);
+    putBookState.mockResolvedValue({ revision: tok('saved') });
+    await advance(500);
+    edit(store, 'Again.');
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+    /* The mark stands: the next save is based on what the first one wrote. */
+    expect(base(1)).toEqual(tok('saved'));
+  });
+
+  it('a full read issued before the failure does not end the mark', async () => {
+    const store = setup();
+    read(store, 'rev1');
+    const early = stamp(store);
+    fail(store);
+    read(store, 'rev1', early);
+    edit(store);
+    await advance(500);
+    expect(base(0)).toEqual(tok('rev1'));
+  });
+
+  /* A save that had to finish a chapter change is refused: the page's sentences are the old
+     ones until its read is on screen. The refusal of a save without a revision names every
+     field; the page has none to match them with. */
+  describe('a refused save marks the page until its sentences are read again', () => {
+    let err: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => err.mockRestore());
+
+    it('an edit made before that read is on screen carries the old revision, and so does a third', async () => {
+      const store = setup();
+      read(store, 'rev1');
+      putBookState.mockRejectedValue(stale());
+      edit(store);
+      await advance(500);
+      expect(base(0)).toBeUndefined();
+      edit(store, 'Newer.');
+      await advance(500);
+      expect(base(1)).toEqual(tok('rev1'));
+      edit(store, 'Newest.');
+      await advance(500);
+      expect(base(2)).toEqual(tok('rev1'));
+      /* The read lands: the next edit is a first send again. */
+      putBookState.mockResolvedValue(undefined);
+      read(store, 'rev2');
+      edit(store, 'After.');
+      await advance(500);
+      expect(base(3)).toBeUndefined();
+    });
+
+    it('an edit made while the first save is under way carries it too', async () => {
+      const store = setup();
+      read(store, 'rev1');
+      let refuse!: (e: unknown) => void;
+      putBookState.mockReturnValueOnce(new Promise((_r, reject) => (refuse = reject)));
+      edit(store);
+      await advance(500);
+      edit(store, 'Newer.');
+      putBookState.mockRejectedValue(stale());
+      refuse(stale());
+      await advance(500);
+      expect(putBookState).toHaveBeenCalledTimes(2);
+      expect(base(1)).toEqual(tok('rev1'));
+    });
+
+    /* A re-send carries a revision, so its refusal names what moved. */
+    it('so does an edit after a refused save that carried a revision', async () => {
+      const store = setup();
+      read(store, 'rev1');
+      putBookState.mockRejectedValueOnce(new Error('Failed to fetch')).mockRejectedValue(stale());
+      edit(store);
+      await advance(500 + 1000);
+      expect(base(1)).toEqual(tok('rev1'));
+      edit(store, 'Newer.');
+      await advance(500);
+      expect(base(2)).toEqual(tok('rev1'));
+    });
+
+    it('a refused cast save leaves the sentence saves as they were', async () => {
+      const store = setup();
+      read(store, 'rev1');
+      putBookState.mockRejectedValueOnce(stale()).mockResolvedValue(undefined);
+      store.dispatch({ type: 'cast/setCharacters' });
+      await advance(500);
+      edit(store);
+      await advance(500);
+      expect(putBookState.mock.calls.map((c) => c[1].slice)).toEqual(['cast', 'manuscript']);
+      expect(base(1)).toBeUndefined();
+    });
+  });
+
+  it("another book's failed change leaves this book's save as it was", async () => {
+    const store = setup();
+    read(store, 'rev1');
+    store.dispatch(noteFailedChapterChange('b2'));
+    edit(store);
+    await advance(500);
+    expect(Object.keys(putBookState.mock.calls[0][1]).sort()).toEqual(['patch', 'slice']);
   });
 });
