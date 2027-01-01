@@ -74,7 +74,16 @@ import {
   withoutQwenSlot,
   withoutVoiceLink,
 } from '../workspace/borrowed-voice-link.js';
-import { carryLent, dropLink, lendDesign } from '../workspace/linked-voice.js';
+import {
+  carryLent,
+  dropLink,
+  lendDesign,
+  lentOf,
+  lentUuidOf,
+  markFilled,
+  ownValue,
+  type LinkedVoice,
+} from '../workspace/linked-voice.js';
 import {
   clearSplitFrom,
   isDeclineSeparatedVoiceSync,
@@ -1038,9 +1047,37 @@ async function storeLinkedVoice(bookDir: string, characterId: string, key: strin
     );
     const voiced = !!next.overrideTtsVoices?.qwen && !hasMyVoiceQwenSlot(next);
     if (!voiced || qwenStorageKey(next, characterId) !== key) throw new DesignVoiceChangedError();
-    cast.characters[at] = next;
+    cast.characters[at] = await lentCopy(cast.characters[at], next);
     await writeJsonAtomic(castJsonPath(bookDir), cast);
   });
+}
+
+/* #6391 -- `filled`, the row `before` with the voice of the character she follows stored on it:
+   what was copied is lent. */
+async function lentCopy(before: CastCharacter, filled: CastCharacter): Promise<CastCharacter> {
+  const { bookId, characterId } = (before as FollowerRow).matchedFrom ?? {};
+  if (!bookId || !characterId) return filled;
+  const load = createWorkspaceCastLoader({ failClosed: true });
+  const lender = (await load(bookId))?.find((c) => c.id === characterId);
+  return markFilled(before, filled, lender?.voiceUuid);
+}
+
+/* #6391 -- the designed row `row` once a base design landed on the key `name`. In a confirmed book a
+   lent Qwen voice stays lent; where the design moved her to another key (off a My voice), the slot
+   takes it in the same write. In an unconfirmed book the design is her own. The same object when
+   there is nothing to write. */
+function asDesigned<T extends CastCharacter>(row: T, name: string, confirmed: boolean): T {
+  if (!confirmed) {
+    const mark = (row as { linkedVoice?: LinkedVoice }).linkedVoice;
+    return mark?.slots?.qwen || mark?.voiceUuid ? ownValue(row, 'qwen') : row;
+  }
+  /* A lent uuid with no slot beside it: the mark names the slot the drawer's Save puts there. */
+  if (!row.overrideTtsVoices?.qwen && lentUuidOf(row)) return lendDesign(row, row.voiceUuid!);
+  if (!lentOf(row).slots.includes('qwen')) return row;
+  const held = normaliseCastCharacter(row) as T;
+  const { libraryUuid: _entry, provenance: _from, ...slot } = held.overrideTtsVoices!.qwen!;
+  if (slot.name === name) return row;
+  return carryLent(row, { ...held, overrideTtsVoices: { ...held.overrideTtsVoices, qwen: { ...slot, name } } });
 }
 
 /* #6391 -- `next`, `before` moved onto a copy of its voice: what was lent stays lent. A row whose
@@ -3579,6 +3616,8 @@ async function landStagedDesign(
   /** #6597 -- the uuid step made the key. A mint stamps every row on the link id, so the rows that
       keep their voice still have to move off it. */
   minted?: boolean,
+  /** #6391 -- the book's cast is confirmed. */
+  confirmed = true,
 ): Promise<{ voiceId: string; url: string; voiceUuid?: string }> {
   const audition = (voiceName: string) =>
     voiceSampleFileName({ cacheScope: p.sampleVoiceId, modelKey: p.modelKey, text: calibrationText, voiceName });
@@ -3647,19 +3686,30 @@ async function landStagedDesign(
       }
     });
     const tests = sharing ? await shareTests(p.bookDir, p.characterId) : undefined;
-    if (p.persistSlot && !p.emotion && !p.preview && cast) {
-      let slotted = false;
-      /* #6391 -- the slot never goes onto another character's kept voice on the same key. */
-      const stranger = await strangersTo({ bookDir: p.bookDir, characterId: p.characterId }, { design: true });
-      const apart = await apartFromOrigin({ bookDir: p.bookDir, characterId: p.characterId }, true); // #6604
-      const characters = cast.characters.map((c) => {
-        if (c.overrideTtsVoices?.qwen || characterHasClonedSlot(c) || qwenStorageKey(c, c.id) !== base) return c;
-        if (c.id !== p.characterId && (borrowsVoiceLink(c, cast.characters) || apart(c, p.bookDir))) return c; // #6243
-        if (stranger(c, p.bookDir)) return c;
-        slotted = true;
-        return { ...c, overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { name: voiceId } } };
+    if (!p.emotion && !p.preview && cast) {
+      let changed = false;
+      let characters = cast.characters;
+      if (p.persistSlot) {
+        /* #6391 -- the slot never goes onto another character's kept voice on the same key. */
+        const stranger = await strangersTo({ bookDir: p.bookDir, characterId: p.characterId }, { design: true });
+        const apart = await apartFromOrigin({ bookDir: p.bookDir, characterId: p.characterId }, true); // #6604
+        characters = characters.map((c) => {
+          if (c.overrideTtsVoices?.qwen || characterHasClonedSlot(c) || qwenStorageKey(c, c.id) !== base) return c;
+          if (c.id !== p.characterId && (borrowsVoiceLink(c, cast.characters) || apart(c, p.bookDir))) return c; // #6243
+          if (stranger(c, p.bookDir)) return c;
+          changed = true;
+          const next = { ...c, overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { name: voiceId } } };
+          /* #6391 -- a uuid that came through the link takes the slot with it. */
+          return confirmed && lentUuidOf(c) ? lendDesign(next, c.voiceUuid!) : next;
+        });
+      }
+      characters = characters.map((c) => {
+        if (c.id !== p.characterId) return c;
+        const next = asDesigned(c, voiceId, confirmed);
+        changed ||= next !== c;
+        return next;
       });
-      if (slotted) await writeCast(p.bookDir, { ...cast, characters });
+      if (changed) await writeCast(p.bookDir, { ...cast, characters });
     }
     if (sharing) await shareFirstDesign({ ...p, seriesFilter: shareSeries }, sharing, row as MarkedCharacter, voiceId, others, writeCast, tests);
     const landedAudition = audition(voiceId);
@@ -3925,7 +3975,7 @@ export async function designQwenVoiceForCharacter(p: DesignQwenVoiceParams): Pro
       let landed: Awaited<ReturnType<typeof landStagedDesign>>;
       try {
         const minted = watcher.key !== keyBeforeStep;
-        landed = await landStagedDesign(p, voiceId, calibrationText, watcher, variantBaseRev, shareSeries, !!movedFrom, minted);
+        landed = await landStagedDesign(p, voiceId, calibrationText, watcher, variantBaseRev, shareSeries, !!movedFrom, minted, confirmed);
       } catch (err) {
         if (err instanceof SeriesCloneRefusedError) {
           err.voiceUuid = uuid;
@@ -4540,6 +4590,16 @@ qwenVoiceRouter.post(
         answerFailure(e);
         return 'answered';
       }
+      /* #6391 -- asked before any file moves, and only for a row with a link mark. */
+      let confirmed = true;
+      if ((character as BorrowableRow).linkedVoice) {
+        try {
+          confirmed = await bookCastConfirmedOrRetry(located.bookDir);
+        } catch (e) {
+          answerFailure(e);
+          return 'answered';
+        }
+      }
       /* Nothing at the real key yet: this promote writes its first real file. */
       const firstFile = !(await exists(qwenVoicePtPath(realVoiceId)));
       const redesign = !firstFile || (await replacesVoice(realVoiceId));
@@ -4570,9 +4630,11 @@ qwenVoiceRouter.post(
           console.error('[qwen-voice] could not drop the copy record from a kept voice', e),
         );
       });
-      /* #6886 -- after the files: until this write she plays the clone, from then on the design. */
-      if (clone) {
-        const characters = fresh.characters!.map((c) => (c === character ? withKeptOverClone(c, clone, realVoiceId) : c));
+      /* #6886 -- after the files: until this write she plays the clone, from then on the design.
+         #6391 -- the slot name and the link mark go in the same write. */
+      const kept = asDesigned(clone ? withKeptOverClone(character, clone, realVoiceId) : character, realVoiceId, confirmed);
+      if (kept !== character) {
+        const characters = fresh.characters!.map((c) => (c === character ? kept : c));
         try {
           await writeJsonAtomic(castJsonPath(located.bookDir), { ...fresh, characters });
         } catch (e) {
@@ -4581,7 +4643,11 @@ qwenVoiceRouter.post(
           for (const path of [qwenVoicePtPath, qwenVoiceSidecarPath])
             await (firstFile ? rename : copyFile)(path(realVoiceId), path(previewVoiceId)).catch(() => {});
           answerFailure(
-            new RetryableForkError('The new voice could not be saved, so the character keeps the one she had. Try again.'),
+            new RetryableForkError(
+              clone || firstFile
+                ? 'The new voice could not be saved, so the character keeps the one she had. Try again.'
+                : 'The new voice could not be saved completely. Try again.',
+            ),
           );
           return 'answered';
         }
@@ -4839,7 +4905,7 @@ qwenVoiceRouter.delete(
       if (qwenSlot?.variants && emotion in qwenSlot.variants) {
         delete qwenSlot.variants[emotion as Exclude<Emotion, 'neutral'>];
         if (Object.keys(qwenSlot.variants).length === 0) delete qwenSlot.variants;
-        cast.characters[at] = character;
+        cast.characters[at] = await lentCopy(cast.characters[at], character);
         await writeJsonAtomic(castJsonPath(located.bookDir), cast);
       }
       return true;

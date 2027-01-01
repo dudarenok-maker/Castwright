@@ -82,6 +82,7 @@ import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
+import { carryLent, type LinkedVoice } from '../workspace/linked-voice.js';
 import {
   apartFromOrigin,
   notWrittenWith,
@@ -1668,7 +1669,14 @@ export async function applyOverrideToCastFiles(
       }
       /* #6283 — a voice chosen for one row by its own id is that row's: a later
          write to the shared id must not overwrite it. */
-      return typeof onlyBook === 'object' ? withOwnVoice(replacement) : replacement;
+      /* #6391 -- writing the Qwen name the row already has, on it or named in its mark, is not a
+         new choice: what was lent stays lent, the engine this write sets included. */
+      const had =
+        normalised.overrideTtsVoices?.qwen?.name ??
+        (original as BorrowableRow & { linkedVoice?: LinkedVoice }).linkedVoice?.slots?.qwen?.name;
+      const written =
+        override?.engine === 'qwen' && had === override.name ? carryLent(original, replacement) : replacement;
+      return typeof onlyBook === 'object' ? withOwnVoice(written) : written;
     },
     onlyBook,
   );
