@@ -281,7 +281,7 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > series link, a `voiceId`, a `voiceUuid`, a slot in `overrideTtsVoices` or the old
 > `overrideTtsVoice`. A `voiceId` that is the row's own id is none (the app writes it when a link is
 > removed), nor is `voiceState`. No difference (`voicesDiffer`): a voice on only one row; a voice
-> that is part of the other's, with the same link; an engine or a persona that only one row holds.
+> that is part of the other's, such as the same voice without the series link; an engine or a persona that only one row holds.
 > An engine does differ from an unlinked voice that is for other engines only.
 > - Joined rows lose none of it: the row that holds most of the voice stays, also when the other has
 >   more lines or is `tuned`, and it takes an engine or a persona that only the other holds.

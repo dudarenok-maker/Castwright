@@ -444,7 +444,7 @@ describe('overlayPlanOntoCast', () => {
       ['a series voice and a picked one', series, vb, 'apart'],
       ['two different series voices', series, { ...series, matchedFrom: { bookId: 'bk-0', characterId: 'y' } }, 'apart'],
       ['the same series voice', series, series, 'joined'],
-      ['a series voice, and the same voice without the link', { ...series, matchedFrom: null, ...tuned }, series, 'apart'],
+      ['a series voice, and the same voice without the link', { ...series, matchedFrom: null, ...tuned }, series, 'joined'],
       ['two voice ids', { voiceId: 'x', ...tuned }, { voiceId: 'y' }, 'apart'],
       ['two voice uuids', { voiceUuid: 'x', ...tuned }, { voiceUuid: 'y' }, 'apart'],
       ['two engines', { ttsEngine: 'kokoro', ...tuned }, { ttsEngine: 'coqui' }, 'apart'],

@@ -536,7 +536,7 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     ['engines beside one voice', { ...slot('v1'), ttsEngine: 'kokoro' }, { ...slot('v1'), ttsEngine: 'qwen' }],
     ['personas', { voiceStyle: 'warm' }, { voiceStyle: 'gruff' }],
     ['an engine, and a voice for another engine', { ttsEngine: 'kokoro' }, slot('v1')],
-    ['the link of one voice', { ...link('x'), ...slot('v1') }, slot('v1')],
+    ['a linked voice, and one without the link that holds more', { ...link('x'), ...slot('v1') }, { ...slot('v1'), voiceUuid: 'u' }],
     ['voices for two engines beside a shared one', { overrideTtsVoices: { qwen: { name: 'v1' }, kokoro: { name: 'k1' } } }, { ...slot('v1'), voiceId: 'lib-1' }],
   ])('%s differ: nothing is joined, and one question', (_label, a, b) => {
     for (const rows of [[row('p1', a), row('p2', b)], [row('p2', b), row('p1', a)]]) {
@@ -591,6 +591,12 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     const mine = { ttsEngine: 'qwen', voiceStyle: 'warm' };
     const rows = [row('p1', { ...mine, voiceState: 'tuned', lines: 9 }), row('p2', slot('v1'))];
     for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p2', ...slot('v1'), ...mine }]);
+  });
+
+  it('the same voice with and without the link: the linked row stays, also with fewer lines, and nobody is asked', () => {
+    const series = { ...link('x'), voiceId: 'x', ...slot('v1') };
+    const rows = [row('p1', { ...slot('v1'), voiceState: 'tuned', lines: 9 }), row('p2', series)];
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r).toMatchObject({ cast: [{ id: 'p2', ...series }], questions: [] });
   });
 
   it('two rows with one link: the one that holds more of the voice stays', () => {

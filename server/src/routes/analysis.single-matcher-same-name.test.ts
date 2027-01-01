@@ -1068,6 +1068,23 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       expect(readSuggestions(b.bookDir)).toEqual([]);
     });
 
+    it('the same voice, on one entry with its series link: one entry with link and voice, and no question', async () => {
+      const siblings: string[] = [];
+      const b = book();
+      try {
+        const from = mkSibling(b, [entry('pell-x', 'female', 'sv')], siblings);
+        const linked = { matchedFrom: { bookId: from, characterId: 'pell-x', bookTitle: 'Book One', confidence: 1 }, voiceId: 'pell-x' };
+        const rows = [{ ...entry('pell-m', 'female', 'sv'), lines: 9 }, { ...entry('pell-f', 'neutral', 'sv'), ...linked, voiceState: 'reused' }];
+        writeFileSync(join(b.bookDir, '.audiobook', 'cast.json'), JSON.stringify({ characters: [NARR, ...rows] }));
+        await analyse(b);
+        expect(entries(b).map((e) => e[2])).toEqual(['sv']);
+        expect(readCast(b.bookDir).find((c) => c.id !== 'narrator')).toMatchObject({ id: 'pell-f', matchedFrom: { bookId: from, characterId: 'pell-x' }, voiceId: 'pell-x' });
+        expect(readSuggestions(b.bookDir)).toEqual([]);
+      } finally {
+        for (const d of siblings) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    });
+
     it('found under new ids in every analysis: one more entry, and then no more', async () => {
       const b = book(entry('pell-m', 'male', 'mv'), entry('pell-f', 'neutral', 'fv'));
       for (let i = 0; i < 3; i++) {

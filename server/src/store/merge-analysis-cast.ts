@@ -214,13 +214,14 @@ function voiceOf(c: CastRecord): Record<string, unknown> {
 const voiceSize = (c: CastRecord): number => Object.keys(voiceOf(c)).length;
 
 /** #7033 - two rows with different voices, engines or personas, or `a` refuses the series voice of `b`
-    (the caller asks in both orders). No difference: no voice beside any, a voice that is part of the other's (with the
-    same link), or an engine or a persona that only one of them holds. An engine does differ from a voice that is for other engines only, unless that
-    voice came with a link: then the user's engine stays beside it (#6889). */
+    (the caller asks in both orders). No difference: a voice that is part of the other's (no voice is
+    part of any), or an engine or a persona that only one of them holds. An engine does differ from a
+    voice that is for other engines only, unless that voice came with a link: then the user's engine
+    stays beside it (#6889). */
 function voicesDiffer(a: CastRecord, b: CastRecord): boolean {
   const [x, y] = [voiceOf(a), voiceOf(b)];
   const partOf = (p: Record<string, unknown>, q: Record<string, unknown>): boolean =>
-    !Object.keys(p).length || ['link', ...Object.keys(p)].every((k) => isDeepStrictEqual(p[k], q[k]));
+    Object.keys(p).every((k) => isDeepStrictEqual(p[k], q[k]));
   const refuses = b.matchedFrom != null && refusesLink(a, b);
   const engines = (c: CastRecord, voice: object): unknown[] => {
     if (c.ttsEngine) return [c.ttsEngine];
@@ -250,15 +251,17 @@ function partsByVoice<T extends CastRecord>(group: ReadonlyArray<T>): T[][] {
 }
 
 /** Collapse same-normalised-name rows in a prior cast to one survivor each so
-    the carryover merge cannot re-add a voiced duplicate. Narrator rows, notLinkedTo-separated pairs and groups holding both
-    a male and a female row are never collapsed; the dropped rows' names/aliases fold onto the survivor (never the
+    the carryover merge cannot re-add a voiced duplicate. Narrator rows,
+    notLinkedTo-separated pairs and groups holding both a male and a female row are never
+    collapsed; the dropped rows' names/aliases fold onto the survivor (never the
     survivor's own name). Rows whose voices, engines or personas differ stay apart and come back as
     `questions` (#7033), unless the pair is answered; rows linked to different earlier entries are
-    such rows (#6889), and so is one that refuses the series voice of the other. A voice only one row holds is kept: that row survives, or the survivor takes
-    its series link and voice (`giveSeriesVoice`). So is an engine or a persona only one row holds.
+    such rows (#6889), and so is one that refuses the series voice of the other. A voice only one row
+    holds is kept: that row survives, or the survivor takes its series link and voice
+    (`giveSeriesVoice`). So is an engine or a persona only one row holds.
     The survivor takes a known gender over `neutral` when none of them has audio. Returns a new
-    array (original order, survivor at the first member's slot) + a dropped-row log for the change-log + the id
-    retirements this collapse performed (each dropped row's id, superseded by
+    array (original order, survivor at the first member's slot) + a dropped-row log for the
+    change-log + the id retirements this collapse performed (each dropped row's id, superseded by
     the survivor's id). Input is not mutated. */
 export function dedupePriorCastByName<T extends CastRecord>(
   priorCast: ReadonlyArray<T>,
