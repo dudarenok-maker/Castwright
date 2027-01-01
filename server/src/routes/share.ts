@@ -13,8 +13,9 @@
    missing or malformed file resets to an empty table without throwing.
 
    GET resolution path: load the slug table → look up the bookId → find the
-   most-recent successful M4B export under the book's exports dir → stream
-   that file with `Content-Type: audio/mp4`. If no M4B export exists yet,
+   newest finished M4B export whose file is still there, from the same records
+   as the export list (export/export-records.ts) → stream that file with
+   `Content-Type: audio/mp4`. If there is none,
    we 409 with `error: 'no_m4b_ready'` so the share-link UI can surface a
    "Build an M4B first" message rather than the 404 a casual reader would
    read as "broken link." */
@@ -23,15 +24,21 @@ import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import { attachmentDisposition } from '../util/content-disposition.js';
-import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { customAlphabet } from 'nanoid';
 import { findBookByBookId } from '../workspace/scan.js';
 import { peekBook } from '../workspace/book-op-lock.js';
-import { WORKSPACE_ROOT, dotAudiobook } from '../workspace/paths.js';
+import { FS_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
+import { WORKSPACE_ROOT } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { bookInUseHandler } from './book-in-use.js';
+import {
+  readExportRecords,
+  resolveArtifactPath,
+  type BookExportJob,
+} from '../export/export-records.js';
 
 /* Crockford-style base32: 0-9 + A-Z minus I, L, O, U.  No vowels, no easily-
    confused letters; uppercase only (the URL surface case-folds anyway).
@@ -69,50 +76,33 @@ async function writeShareLinks(value: ShareLinksJson): Promise<void> {
   await writeJsonAtomic(shareLinksPath(), value);
 }
 
-/* Mirrors the BookExportJob shape we read off-disk; we only need a few
-   fields so we keep this loose rather than importing the export route's
-   internal interface. */
-interface ExportManifestForShare {
-  id: string;
-  bookId: string;
-  format: 'mp3-zip' | 'm4b' | 'mp3-folder';
-  status: 'queued' | 'in_progress' | 'done' | 'failed' | 'cancelled';
-  filename: string;
-  completedAt?: string | null;
-  createdAt: string;
+/** The file of the newest finished M4B export that is still on disk, or a null
+    `path`; `unread` says that a record could not be read, so null may be wrong.
+    Like the export list and the download, it serves what is at the record's file
+    name, and does not ask whether chapters changed since. */
+async function findLatestM4b(
+  bookDir: string,
+  bookId: string,
+): Promise<{ path: string | null; unread: boolean }> {
+  let unread = false;
+  const finishedAt = (job: BookExportJob): number =>
+    Date.parse(job.completedAt ?? job.createdAt) || 0;
+  const records = await readExportRecords(bookDir, bookId, () => (unread = true));
+  if (!records) unread = true;
+  const done = (records ?? [])
+    .map((r) => r.job)
+    .filter((job) => job.format === 'm4b' && job.status === 'done' && typeof job.filename === 'string')
+    .sort((a, b) => finishedAt(b) - finishedAt(a));
+  for (const job of done) {
+    const path = resolveArtifactPath(bookDir, job);
+    const file = await stat(path).catch(() => null);
+    if (file?.isFile()) return { path, unread };
+  }
+  return { path: null, unread };
 }
 
-/** Walk a book's exports dir and return the path to the most-recent
-    successful M4B file. Returns null when nothing is ready. */
-async function findLatestM4b(bookDir: string): Promise<string | null> {
-  const exportsRoot = join(dotAudiobook(bookDir), 'exports');
-  if (!existsSync(exportsRoot)) return null;
-  let entries: string[] = [];
-  try {
-    entries = await readdir(exportsRoot);
-  } catch {
-    return null;
-  }
-  let best: { path: string; ts: string } | null = null;
-  for (const name of entries) {
-    const manifestFile = join(exportsRoot, name, 'manifest.json');
-    if (!existsSync(manifestFile)) continue;
-    try {
-      const raw = await readFile(manifestFile, 'utf8');
-      const job = JSON.parse(raw) as ExportManifestForShare;
-      if (job.format !== 'm4b' || job.status !== 'done') continue;
-      const artifact = join(exportsRoot, name, job.filename);
-      if (!existsSync(artifact)) continue;
-      const ts = job.completedAt ?? job.createdAt;
-      if (!best || ts > best.ts) {
-        best = { path: artifact, ts };
-      }
-    } catch {
-      /* Corrupt manifest — skip. */
-    }
-  }
-  return best?.path ?? null;
-}
+/* A scanner or the export's own write holds a record for a moment. */
+const UNREAD_RETRY_MS = 200;
 
 export const shareRouter = Router();
 
@@ -174,7 +164,15 @@ sharePublicRouter.get('/share/:slug', async (req: Request, res: Response) => {
   const located = await findBookByBookId(entry.bookId);
   if (!located) return res.status(404).json({ error: 'book_not_found' });
 
-  const m4bPath = await findLatestM4b(located.bookDir);
+  let found = await findLatestM4b(located.bookDir, located.state.bookId);
+  if (!found.path && found.unread) {
+    await sleep(UNREAD_RETRY_MS);
+    found = await findLatestM4b(located.bookDir, located.state.bookId);
+    if (!found.path && found.unread) {
+      return res.status(503).json({ error: FS_FAILURE_REQUEST_ERROR });
+    }
+  }
+  const m4bPath = found.path;
   if (!m4bPath) {
     return res.status(409).json({
       error: 'no_m4b_ready',
@@ -191,9 +189,9 @@ sharePublicRouter.get('/share/:slug', async (req: Request, res: Response) => {
         'Content-Disposition': attachmentDisposition(`${located.state.title}.m4b`),
         'Cache-Control': 'no-cache',
       },
-      /* The M4B lives under the book's `.audiobook/exports/` dir. Express 5's
-         send defaults dotfiles:'ignore', which 404s any path with a
-         dot-segment (Express 4's res.sendFile served it) — allow it. */
+      /* `m4bPath` is server-computed, but the workspace itself may lie under a
+         folder with a dot, and `send` defaults to dotfiles:'ignore', which
+         404s any path with a dot-segment. */
       dotfiles: 'allow',
     },
     (err) => {
