@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { mergeSeriesCast } from './merge-series-cast';
+import { mergeSeriesCast, voiceAllowedInBook } from './merge-series-cast';
 import type { Character } from './types';
+import { languageStates } from '../../server/src/test-utils/language-states';
 import { linkedSeries, sharedFileStates } from '../../server/src/test-utils/revoice-states';
 
 const char = (over: Partial<Character> & { id: string }): Character =>
@@ -944,5 +945,106 @@ describe('mergeSeriesCast: others on the file of a row that does not play it (#6
     const wren = mergeSeriesCast([two], [one, three], 'b2').find((r) => r.members!.some((m) => m.id === 'wren' && !m.sourceBookId))!;
     const named = (wren.designReaches ?? []).filter((c) => c.sourceBookId === 'b3').map((c) => `3:${c.id}`);
     expect(named).toEqual(changes);
+  });
+});
+
+/* #7053 - the server's rule: a designed voice is for one language, and no language differs from none. */
+describe('voiceAllowedInBook', () => {
+  const designed = char({ id: 'd', overrideTtsVoices: { qwen: { name: 'qwen-d' } } });
+  const readyMade = char({ id: 'r', overrideTtsVoices: { kokoro: { name: 'am_onyx' } } });
+  const cloned = char({
+    id: 'c',
+    overrideTtsVoices: { qwen: { name: 'qwen-c', provenance: 'cloned' } },
+  });
+  const myVoice = char({
+    id: 'm',
+    overrideTtsVoices: { qwen: { name: 'qwen-m', libraryUuid: 'lib-1' } },
+  });
+  /* [the voice's book, the book it is offered in, may a design cross] */
+  const pairs: Array<[string | undefined, string | undefined, boolean]> = [
+    ['en', 'en', true],
+    ['en', 'ru', false],
+    ['ru', 'en', false],
+    ['en', undefined, true],
+    [undefined, 'ru', true],
+    [undefined, undefined, true],
+    ['', 'ru', true],
+    ['en', '  ', true],
+    ['en-US', 'en', true],
+    ['en', 'en-GB', true],
+    [' RU-ru ', 'ru', true],
+    ['en-US', 'ru-RU', false],
+  ];
+
+  it.each(pairs)('a designed voice of a %j book in a %j book: %s', (from, to, allowed) => {
+    expect(voiceAllowedInBook(designed, from, to)).toBe(allowed);
+  });
+
+  it.each(pairs)('any other voice of a %j book is allowed in a %j book', (from, to) => {
+    for (const c of [readyMade, cloned, myVoice]) expect(voiceAllowedInBook(c, from, to)).toBe(true);
+  });
+
+  it('reads the old singular Qwen pick as a design', () => {
+    const old = { ...char({ id: 'o' }), overrideTtsVoice: { engine: 'qwen', name: 'qwen-o' } };
+    expect(voiceAllowedInBook(old, 'en', 'ru')).toBe(false);
+  });
+});
+
+/* #7053 -- the server's half is in voice-override-linked.voiceless-source.test.ts. */
+describe('mergeSeriesCast over books of two languages (#7053)', () => {
+  const ids = ['b1', 'b2', 'b3'];
+  const merged = (name: string) => {
+    const state = languageStates(ids).find((s) => s.name === name)!;
+    const [first, ...rest] = state.books;
+    const siblings = rest.map((b, i) => ({
+      ...(b.row as unknown as Character),
+      sourceBookId: ids[i + 1],
+      sourceBookLanguage: b.language,
+    }));
+    const rows = mergeSeriesCast([first.row as unknown as Character], siblings, ids[0], first.language);
+    return { state, rows };
+  };
+
+  it.each(languageStates(ids).map((s) => s.name))('carries and marks what the save changes: %s', (name) => {
+    const { state, rows } = merged(name);
+    const [row] = rows;
+    expect(row.overrideTtsVoices?.qwen?.name).toBe(state.carried);
+    const marks = {
+      someWithoutVoice: row.someWithoutVoice,
+      voicesDifferNoneHere: row.voicesDifferNoneHere,
+      clonedNoneHere: row.clonedNoneHere,
+    };
+    expect(Object.fromEntries(Object.entries(marks).filter(([, v]) => v))).toEqual(state.marks);
+  });
+
+  it('is one row over both languages', () => {
+    expect(merged('opened in English, Russian has none').rows).toHaveLength(1);
+  });
+
+  it('does not count an English row as one an approve also reaches', () => {
+    const { rows } = merged('an English row an approve would reach');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].alsoReaches).toBeUndefined();
+  });
+
+  it('nor from a book with no language set, whose design is told as Russian', () => {
+    const state = languageStates(ids).find((s) => s.name === 'an English row an approve would reach')!;
+    const [, russian, english] = state.books;
+    const [row] = mergeSeriesCast(
+      [{ ...russian.row, notLinkedTo: [] } as unknown as Character],
+      [
+        { ...russian.row, sourceBookId: ids[1], sourceBookLanguage: 'ru' },
+        { ...english.row, sourceBookId: ids[2], sourceBookLanguage: 'en' },
+      ] as unknown as Character[],
+      ids[0],
+    );
+    expect(row.designLanguages).toEqual(['ru']);
+    expect(row.alsoReaches).toBeUndefined();
+  });
+
+  it('does not count an English row as one a new design reaches', () => {
+    const { rows } = merged('an English row on the file a design would write');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].designReaches).toBeUndefined();
   });
 });
