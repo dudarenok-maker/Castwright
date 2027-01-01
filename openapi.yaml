@@ -5583,8 +5583,10 @@ paths:
             (a reorder, a merge, a split, or a removal that renumbers) and
             `baseRevision` does not name `sentences`, the write is refused as
             `stale_revision`; one that names it is judged as usual. A rename,
-            an include/exclude toggle or a title refresh renumbers nothing and
-            refuses nothing. `restructure_pending` — the change could not be
+            a title refresh or an include/exclude toggle renumbers nothing and
+            refuses nothing, unless the toggle re-attaches a sentence of an
+            unknown chapter or removes an empty chapter that comes before
+            sentences. `restructure_pending` — the change could not be
             finished (a file is held by another program, or a job is registered
             for the book), so the sentences were not written; `error` is a
             fixed, path-free sentence to show as is.

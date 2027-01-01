@@ -387,3 +387,103 @@ describe('a sentence save after a stopped chapter change (#7044)', () => {
     expect(spy.stateReads).toBe(2);
   });
 });
+
+/* An exclude moves no line, whatever numbers the lines carry. */
+describe('a sentence save after a stopped exclude, in a book with gaps in its line numbers', () => {
+  const line = (chapterId: number, id: number, text: string) => ({ id, chapterId, characterId: 'narr', text });
+  const others = [
+    line(2, 1, 'Beta first.'),
+    line(2, 2, 'Beta second.'),
+    line(3, 1, 'Gamma first.'),
+    line(3, 2, 'Gamma second.'),
+    line(3, 3, 'Gamma third.'),
+  ];
+  /* Chapter one as the manuscript view leaves it. */
+  const GAPS = {
+    // The new piece takes the book's highest number + 1.
+    'a split line': [line(1, 1, 'Alpha'), line(1, 4, 'first.'), line(1, 2, 'Alpha second.')],
+    'merged lines': [line(1, 1, 'Alpha first. Alpha second.'), line(1, 3, 'Alpha third.')],
+    'the first line used as the title': [line(1, 2, 'Alpha second.'), line(1, 3, 'Alpha third.')],
+  };
+  const exclude = () =>
+    request(app)
+      .post(`/api/books/${bookId}/chapters/exclude`)
+      .send({ chapterIds: [2], excluded: true });
+  const onDisk = () =>
+    (JSON.parse(readFileSync(inBook('manuscript-edits.json'), 'utf8')) as { sentences: unknown[] })
+      .sentences;
+  const seed = (sentences: unknown[]): void =>
+    writeFileSync(inBook('manuscript-edits.json'), JSON.stringify({ sentences }));
+  const put = (sentences: unknown[], baseRevision?: unknown) =>
+    request(app)
+      .put(`/api/books/${bookId}/state`)
+      .send({ slice: 'manuscript', patch: { sentences }, baseRevision });
+  const stopExclude = async (): Promise<void> => {
+    spy.holdWrite = true;
+    expect((await exclude()).status).toBeGreaterThanOrEqual(400);
+    spy.holdWrite = false;
+    expect(existsSync(journalPath())).toBe(true);
+  };
+
+  describe.each(Object.entries(GAPS))('%s', (_name, first) => {
+    const sentences = [...first, ...others];
+    const edited = sentences.map((s, i) => (i === 0 ? { ...s, characterId: 'sam' } : s));
+
+    it('the exclude leaves every line and its number as it was', async () => {
+      seed(sentences);
+      expect((await exclude()).status).toBe(200);
+      expect(onDisk()).toEqual(sentences);
+    });
+
+    it.each(['without', 'with'])('takes the next save %s a revision', async (how) => {
+      seed(sentences);
+      const base = await pageBase();
+      await stopExclude();
+
+      const res = await put(edited, how === 'with' ? base : undefined);
+
+      expect(res.status).toBe(200);
+      expect(onDisk()).toEqual(edited);
+      expect(existsSync(journalPath())).toBe(false);
+    });
+  });
+
+  /* The line of an unknown chapter is attached to a chapter, so it does move. */
+  it('refuses that save when the exclude re-attaches a line of an unknown chapter', async () => {
+    const sentences = [...GAPS['merged lines'], ...others, line(9, 1, 'Stray.')];
+    seed(sentences);
+    await pageBase();
+    await stopExclude();
+
+    const res = await put(sentences);
+
+    expect(res.body.code).toBe('stale_revision');
+    expect(onDisk()).toContainEqual(expect.objectContaining({ chapterId: 3, text: 'Stray.' }));
+    expect(onDisk()).not.toContainEqual(expect.objectContaining({ chapterId: 9 }));
+  });
+
+  /* Chapter two has no lines and no text, so the exclude removes it. */
+  it('refuses that save when the exclude removes an empty chapter before others', async () => {
+    const { getOrHydrateManuscript } = await import('../store/manuscripts.js');
+    (await getOrHydrateManuscript(MANUSCRIPT_ID))!.chapterHints[1]!.body = '';
+    const sentences = [...GAPS['merged lines'], ...others.filter((s) => s.chapterId === 3)];
+    seed(sentences);
+    await pageBase();
+    spy.holdWrite = true;
+    const stop = await request(app)
+      .post(`/api/books/${bookId}/chapters/exclude`)
+      .send({ chapterIds: [1], excluded: true });
+    spy.holdWrite = false;
+    expect(stop.status).toBeGreaterThanOrEqual(400);
+
+    const res = await put(sentences);
+
+    expect(res.body.code).toBe('stale_revision');
+    expect(chapterIds()).toEqual([1, 2]);
+    expect(onDisk()).toContainEqual(expect.objectContaining({ chapterId: 2, text: 'Gamma first.' }));
+  });
+  const chapterIds = (): number[] =>
+    (JSON.parse(readFileSync(inBook('state.json'), 'utf8')) as { chapters: { id: number }[] }).chapters.map(
+      (c) => c.id,
+    );
+});
