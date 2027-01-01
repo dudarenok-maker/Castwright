@@ -3,6 +3,7 @@
    GET  /api/books/:bookId/export/portable
         → 200 application/zip with the bundle bytes.
         → Content-Disposition: attachment; filename="<book-title>.portable.zip"
+          (a non-ASCII name also comes as filename*=UTF-8''…, RFC 6266).
         → X-Backup-Missing-Cast (#6714): only when the cast was confirmed but
           the bundle has no cast.json: `older-copy-kept` | `no-older-copy`.
         → 409 with { error: 'state_unreadable', message } when state.json is
