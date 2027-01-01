@@ -82,7 +82,7 @@ import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
-import { apartFromOrigin, notWrittenWith, type ApartTest, type WriteOrigin } from '../workspace/series-voice-group.js';
+import { apartFromOrigin, notWrittenWith, otherLanguageThan, type ApartTest, type WriteOrigin } from '../workspace/series-voice-group.js';
 import { hadCast } from '../workspace/had-cast.js';
 import { onRecheck } from '../workspace/rename-optional.js';
 import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
@@ -1417,8 +1417,8 @@ export async function applyOverrideToCastFiles(
   /* #4948 -- the row the write starts at (a design job, the drawer's Save, the pick). A
      row kept apart from it is neither scanned for a clone nor written, for every engine
      and for a clear (series-voice-group.ts). #6609 -- for a Qwen voice, nor is a stranger to
-     it, or a row on another voice when it is linked and had one. Omit: every match, as
-     before. */
+     it, or a row on another voice when it is linked and had one; #7011 -- for a designed one,
+     nor is a row in a book of another language. Omit: every match, as before. */
   origin?: WriteOrigin,
   /* #6891 -- no My voices entry and no voice file answer to the name: only a row it already
      belongs to takes it. */
@@ -1489,11 +1489,13 @@ export async function applyOverrideToCastFiles(
   const skipped: Array<{ bookDir: string; characterId: string; reason: string }> = [];
   const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
   const leftAlone = await leftAloneBySave(override?.engine, origin);
+  const otherLanguage: ApartTest =
+    designedUuid && !libraryName && origin ? await otherLanguageThan(origin.bookDir) : () => false;
   const updated = await forEachMatchingCastCharacter(
     voiceId,
     seriesFilter,
     (original, dir, borrowed) => {
-      if (apart(original, dir) || leftAlone(original, dir)) return original;
+      if (apart(original, dir) || leftAlone(original, dir) || otherLanguage(original, dir)) return original;
       const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
       /* #4948 -- the drawer's Save of a My voices entry on a row that only follows a link: it has
          no voice to be left on, so it takes the slot. */
