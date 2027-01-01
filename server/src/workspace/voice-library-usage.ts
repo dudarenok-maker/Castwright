@@ -28,6 +28,7 @@ import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError
 import { OR_DELETE_IF_IMPORTED, REPLACE_DAMAGED_BOOK } from '../routes/failure-remediations.js';
 import { SavedVoicesDamagedError } from './saved-voices.js';
 import { readHeldCast, wasAnalysed } from './voice-uuid-fork.js';
+import { waitingVoicesHidden, WaitingVoicesHiddenError } from './voices-waiting.js';
 import { findManuscriptFile } from './scan.js';
 import { castLeftProof } from './had-cast.js';
 import { hasSlot, withoutDeadSlots, withoutQwenSlot } from './borrowed-voice-link.js';
@@ -62,6 +63,8 @@ const UNREADABLE_NOW = (t: string) =>
   `"${t}" could not be read just now, so this voice was not deleted. Try again in a moment.`;
 const UNREADABLE = {
   busy: UNREADABLE_NOW,
+  hidden: (t: string) =>
+    `The saved voices of "${t}" could not be read, so this voice was not deleted. Try again in a moment. If you see this again, analyse that book, without the saved voices if it asks.`,
   cast: (t: string) =>
     `The cast of "${t}" is damaged, so this voice was not deleted. Re-parse that book, ${OR_DELETE_IF_IMPORTED}, then try again.`,
   missing: (t: string) =>
@@ -119,15 +122,26 @@ const showsAnalysis = async (bookDir: string, manuscriptId: string): Promise<boo
    cache, as a restored snapshot or a re-parse leaves it; beside a cache it is an old one
    and cast.json is hidden.
    `seen`: an earlier look found a cast or a sign of analysis ('found'), or could not read
-   the book or refused it ('refused'), so finding nothing now is not "no users". */
+   the book or refused it ('refused'), so finding nothing now is not "no users".
+   A book noted as having voices waiting throws when neither file shows a row (#7007). */
 async function readRows(bookDir: string, state: BookStateJson, recheck = true, seen?: 'found' | 'refused') {
   let held: Awaited<ReturnType<typeof readHeldCast<CastJson>>>;
   try {
     held = await readHeldCast<CastJson>(bookDir, recheck);
   } catch (e) {
-    const why = e instanceof SavedVoicesDamagedError ? 'waiting' : isBadJson(e) ? 'cast' : 'busy';
+    const why =
+      e instanceof SavedVoicesDamagedError
+        ? 'waiting'
+        : e instanceof WaitingVoicesHiddenError
+          ? 'hidden'
+          : isBadJson(e)
+            ? 'cast'
+            : 'busy';
     throw new BookUnreadableError(why, bookDir, state.title, e);
   }
+  /* The note as the walk read it: `readHeldCast` reads state.json again, and a read that
+     fails there finds no note. */
+  if (waitingVoicesHidden(state, held.cast, null)) throw new BookUnreadableError('hidden', bookDir, state.title);
   const refuse = (why: 'busy' | 'cast' | 'missing'): never => {
     assertBookDirStillThere(bookDir);
     throw new BookUnreadableError(why, bookDir, state.title);
