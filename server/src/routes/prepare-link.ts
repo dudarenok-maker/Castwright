@@ -17,6 +17,7 @@ import { normaliseCastCharacter } from '../tts/normalise-cast-character.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { asLinkTarget, hasSlot, withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import {
+  lendDeclined,
   lentOf,
   oldLent,
   ownValue,
@@ -35,12 +36,13 @@ export type Row = Parameters<typeof takeFromLink>[0] & {
   declinedVoiceFrom?: string[];
 };
 
-/** A My voices entry could not be read. The message is for the user: answer it with a 503. */
+export const LINK_VOICE_UNREADABLE =
+  "Couldn't read this voice's details just now, so the link wasn't saved. Try again in a moment.";
+
+/** A My voices entry could not be read: answer `LINK_VOICE_UNREADABLE` with a 503. */
 export class LinkVoiceUnreadableError extends Error {
   constructor() {
-    super(
-      "Couldn't read this voice's details just now, so the link wasn't saved. Try again in a moment.",
-    );
+    super(LINK_VOICE_UNREADABLE);
     this.name = 'LinkVoiceUnreadableError';
   }
 }
@@ -58,6 +60,8 @@ export interface PrepareLinkInput {
   /** A hand link (decision 14): it replaces a never saved voice of hers whose file is missing. The
       automatic match and the follow step leave such a voice on her. */
   byHand: boolean;
+  /** A hand link back to the book she declined (decision 18): her designed Qwen voice is lent. */
+  declined?: boolean;
   /** Her row as a render shows it, when it had to be read earlier (step 19b). */
   shown?: Row;
 }
@@ -116,7 +120,7 @@ function qwenFile(stored: Row): string | undefined {
   return row.voiceUuid || hasSlot(row) ? qwenStorageKey(row, row.id) : undefined;
 }
 
-async function rowIn(bookId: string, characterId: string): Promise<Row | undefined> {
+export async function rowIn(bookId: string, characterId: string): Promise<Row | undefined> {
   try {
     const book = await findBookByBookId(bookId);
     if (!book) return undefined;
@@ -184,11 +188,14 @@ export async function prepareLink(input: PrepareLinkInput): Promise<Prepared> {
         ...row.overrideTtsVoices,
         qwen: { name: `qwen-${row.voiceUuid}` },
       };
+    } else if (!cloneAhead) {
+      delete row.voiceUuid; // decision 14: a hand link replaces a voice with no file
     }
   }
 
   /* 3. No slot that names a voice it only borrowed and whose file is gone. */
   row = (await withoutDeadSlots(rows.map((c, i) => (i === at ? row : c))))[at];
+  if (input.declined) row = lendDeclined(row, { bookId: target.bookId, characterId: target.characterId });
 
   const undos: Array<() => Promise<void>> = [];
   const undo = async (): Promise<void> => {

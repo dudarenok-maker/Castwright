@@ -174,6 +174,12 @@ export function takeFromLink<T extends Row>(
   }
 
   const lent = lentOf(row);
+  /* Nobody else's voice is put beside a clone: no gap is filled and no engine set. What came
+     through the old link is still replaced or removed. */
+  const holdsClone = (Object.keys(slots) as TtsEngine[]).some(
+    (e) =>
+      hasVoice(slots[e]) && (hasClonedProvenance(next, e) || hasClonedProvenance(context.shown, e)),
+  );
   const engines = new Set([
     ...Object.keys(slots),
     ...Object.keys(source.overrideTtsVoices ?? {}),
@@ -181,7 +187,7 @@ export function takeFromLink<T extends Row>(
   const own = [...engines].filter((e) => hasVoice(slots[e]) && !lent.slots.includes(e));
   for (const engine of engines) {
     const wasLent = lent.slots.includes(engine);
-    if (own.includes(engine)) continue;
+    if (own.includes(engine) || (holdsClone && !wasLent)) continue;
     const taken = source.overrideTtsVoices?.[engine];
     if (hasVoice(taken)) {
       slots[engine] = taken;
@@ -192,7 +198,9 @@ export function takeFromLink<T extends Row>(
       continue;
     }
     if (engine !== 'qwen') continue;
-    if (hasVoice(taken) && source.voiceUuid) {
+    /* A My voice goes by its `libraryUuid`: a uuid stays only when a designed voice needs it, or
+       when it is the entry's own, which names the same file. */
+    if (hasVoice(taken) && source.voiceUuid && (!taken.libraryUuid || taken.libraryUuid === source.voiceUuid)) {
       next.voiceUuid = mark.voiceUuid = source.voiceUuid;
     } else {
       delete next.voiceUuid;
@@ -204,7 +212,10 @@ export function takeFromLink<T extends Row>(
   }
   if (next.overrideTtsVoices || Object.keys(slots).length) next.overrideTtsVoices = slots;
 
-  if (before && own.includes(before)) {
+  if (holdsClone) {
+    if (lent.ttsEngine && source.ttsEngine) next.ttsEngine = mark.ttsEngine = source.ttsEngine;
+    else if (lent.ttsEngine) delete next.ttsEngine;
+  } else if (before && own.includes(before)) {
     next.ttsEngine = before;
   } else {
     const theirs = playingEngine(source, context);
@@ -219,7 +230,7 @@ export function takeFromLink<T extends Row>(
     if (engine) next.ttsEngine = mark.ttsEngine = engine;
     else if (lent.ttsEngine) delete next.ttsEngine;
   }
-  if (lent.voiceStyle || !next.voiceStyle) {
+  if (lent.voiceStyle || (!next.voiceStyle && !holdsClone)) {
     if (source.voiceStyle) next.voiceStyle = mark.voiceStyle = source.voiceStyle;
     else if (lent.voiceStyle) delete next.voiceStyle;
   }
@@ -324,6 +335,24 @@ const designedQwen = (row: Row): Slot | undefined => {
   const slot = row.overrideTtsVoices?.qwen;
   return slot?.name && !slot.libraryUuid && !hasClonedProvenance(row, 'qwen') ? slot : undefined;
 };
+
+/** Plan 317 decision 18: a hand link back to the book the row declined. Her designed Qwen voice
+    counts as lent, also one designed after "Don't reuse". A My voice and a clone stay hers. The
+    mark needs a link to hang on: a declined row has none, so `from` stands in until the caller
+    writes the new one. */
+export function lendDeclined<T extends Row>(row: T, from: Source): T {
+  const slot = designedQwen(row);
+  if (!slot) return row;
+  const linked = row.matchedFrom?.bookId && row.matchedFrom.characterId;
+  const next: T = linked ? { ...row } : { ...row, matchedFrom: { ...from } };
+  const mark: LinkedVoice = markedForItsLink(next)
+    ? structuredClone(next.linkedVoice!)
+    : { from: { bookId: next.matchedFrom!.bookId!, characterId: next.matchedFrom!.characterId! } };
+  if (next.voiceUuid) mark.voiceUuid = next.voiceUuid;
+  else delete mark.voiceUuid;
+  (mark.slots ??= {}).qwen = slotMark(slot);
+  return { ...next, linkedVoice: mark };
+}
 
 /** The mark for a row saved before the mark existed, or `undefined`. `source` is the row of the
     character it is linked to. Only one designed file rendered by both rows proves that the link

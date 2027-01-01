@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { TtsEngine } from '../tts/model-keys.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import {
+  lendDeclined,
   carryLent,
   dropLink,
   hasOwnVoiceMark,
@@ -263,6 +264,57 @@ describe('takeFromLink: a My voice she had only through the old link, and a clon
     expect(next.overrideTtsVoices).toBeUndefined();
     expect(next.voiceUuid).toBeUndefined();
     expect(next.linkedVoice).toEqual({ from: BOB });
+  });
+});
+
+describe('takeFromLink: nothing of another character is put beside a clone', () => {
+  const coqui = { name: 'xtts-real', libraryUuid: 'lib-123', provenance: 'cloned' as const };
+
+  it('fills no gap and sets no engine or persona on a row that holds a clone', () => {
+    const row: Row = { id: 'x', overrideTtsVoices: { coqui } };
+    const next = takeFromLink(row, bob(), BOB, context(row));
+    expect(next.overrideTtsVoices).toEqual({ coqui });
+    expect(next.voiceUuid).toBeUndefined();
+    expect(next.ttsEngine).toBeUndefined();
+    expect(next.voiceStyle).toBeUndefined();
+    expect(next.linkedVoice).toEqual({ from: BOB });
+  });
+
+  it('still replaces what came through the old link', () => {
+    const row = lentA({ overrideTtsVoices: { qwen: A, coqui } });
+    const next = takeFromLink(row, bob(), BOB, context(row));
+    expect(next.overrideTtsVoices).toEqual({ qwen: B, coqui });
+    expect(next.voiceUuid).toBe('b');
+    expect(next.voiceStyle).toBe('bob persona');
+  });
+});
+
+describe('takeFromLink: a uuid beside a My voice', () => {
+  it('takes the My voice without the uuid, and writes none in the mark', () => {
+    const mine = { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' as const };
+    const row: Row = { id: 'x', voiceUuid: 'old' };
+    const next = takeFromLink(row, bob({ overrideTtsVoices: { qwen: mine } }), BOB, context(row));
+    expect(next.overrideTtsVoices).toEqual({ qwen: mine });
+    expect(next.voiceUuid).toBeUndefined();
+    expect(next.linkedVoice?.voiceUuid).toBeUndefined();
+  });
+});
+
+describe('lendDeclined', () => {
+  const own: Row = { id: 'x', voiceUuid: 't', overrideTtsVoices: { qwen: T } };
+
+  it('a designed voice on a row with no link becomes lent, so the link takes it', () => {
+    const lent = lendDeclined(own, BOB);
+    expect(lentOf(lent).slots).toEqual(['qwen']);
+    expect(takeFromLink(lent, bob(), BOB, context(own)).voiceUuid).toBe('b');
+  });
+
+  it.each([
+    ['a My voice', { name: 'qwen-lib', libraryUuid: 'lib', provenance: 'designed' as const }],
+    ['a clone', { name: 'qwen-c', libraryUuid: 'c', provenance: 'cloned' as const }],
+  ])('%s stays hers', (_what, qwen) => {
+    const row: Row = { ...own, overrideTtsVoices: { qwen } };
+    expect(lendDeclined(row, BOB)).toBe(row);
   });
 });
 

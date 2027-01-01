@@ -201,7 +201,7 @@ vi.mock('../../workspace/state-migrate.js', async (importOriginal) => {
 });
 
 /* Lets one test hold a file open against its rename: by the end of the source's name, or by a part
-   of the destination's path. */
+   of the destination's path (a whole path counts too). */
 const renameFault = vi.hoisted(() => ({ suffix: '', dest: '' }));
 vi.mock('../../workspace/atomic-rename.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../workspace/atomic-rename.js')>();

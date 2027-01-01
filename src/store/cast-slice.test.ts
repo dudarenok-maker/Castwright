@@ -658,14 +658,14 @@ describe('castSlice — applyManualMatch (POST /cast/link-prior response)', () =
   /* #6304 — the reply the real route sends (cast-link-prior.test.ts) applied to each browser row. */
   it.each(copiedSlots.cases)(
     'merges the slots the link copied under the row\'s own, on a row with $name (#6304)',
-    ({ before, after }) => {
+    ({ before, after, reply }) => {
       const overrides = before ? { overrideTtsVoices: before as Character['overrideTtsVoices'] } : {};
       const next = castSlice.reducer(
         baseState([makeChar('wren', overrides), makeChar('wren_b', overrides)]),
         castActions.applyManualMatch({
           characterId: 'wren',
           matchedFrom: { bookId: 'b1', characterId: 'hart', bookTitle: 'Book One', confidence: 1 },
-          voice: { ...copiedSlots.reply, movedCharacterIds: ['wren_b'] },
+          voice: { ...(reply ?? copiedSlots.reply), movedCharacterIds: ['wren_b'] },
         }),
       );
       expect(next.characters[0].overrideTtsVoices).toEqual(after);

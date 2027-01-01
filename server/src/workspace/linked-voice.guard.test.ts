@@ -245,8 +245,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'the generated persona, through withGeneratedPersona (linked-voice.ts).',
   },
   'routes/cast-link-prior.ts': {
-    writes: 13,
-    why: 'the hand link: voice, link and merged source written without the mark. Steps 15-18b replace the voice writes with takeFromLink, steps 19a-24 the follower moves.',
+    writes: 9,
+    why: 'the hand link: the voice comes from takeFromLink (linked-voice.ts); here are the link itself, the casts written, the answer, and the rows that move back after a "Don\'t reuse". Steps 19a-24 replace that follower move.',
   },
   'routes/cast-merge-suggestions.ts': {
     writes: 1,
@@ -289,8 +289,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'merges description, gender, age, tone and aliases of two rows; each keeps its own voice.',
   },
   'routes/prepare-link.ts': {
-    writes: 2,
-    why: 'a uuid that came through the link is dropped, and a voice never saved gets its slot as her own.',
+    writes: 3,
+    why: 'a uuid that came through the link is dropped, as is one of a never saved voice with no file on a hand link; a never saved voice that has one gets its slot as her own.',
   },
   'routes/qwen-voice.ts': {
     writes: 66,
@@ -401,7 +401,7 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'not a cast row: fields of a chapter take.',
   },
   'workspace/linked-voice.ts': {
-    writes: 37,
+    writes: 43,
     why: 'the module itself: the mark and the rows its functions return.',
   },
   'workspace/preserve-cast-voices.ts': {
