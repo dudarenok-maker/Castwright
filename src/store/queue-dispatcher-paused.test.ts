@@ -542,6 +542,27 @@ describe('#6598 a render request that got no answer', () => {
     expect(queueEntries).toEqual([]);
   });
 
+  it('claimed again meanwhile: the page stops asking, the new render reports', async () => {
+    answerGeneration = async (n) => {
+      if (n > 1) return new Promise<Response>(() => {}); // still rendering
+      rendering.add('a1');
+      mark('a1', 'in_progress');
+      throw lost();
+    };
+    const store = makeStore(1);
+    seed(store, [entry('a1', 1)]);
+    await pass(5000);
+    const asked = () =>
+      vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith('/complete')).length;
+    expect(asked()).toBe(2);
+
+    seed(store, [entry('a1', 1)]);
+    await pass(20_000);
+
+    expect(generationBodies).toHaveLength(2);
+    expect(asked()).toBe(2);
+  });
+
   it('removed from the queue meanwhile, without audio: the row stays as it was', async () => {
     vi.spyOn(api, 'getChapterAudio').mockRejectedValue(new Error('404'));
     answerGeneration = async () => {
