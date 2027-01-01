@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useBlocker } from 'react-router';
 import { useAppSelector } from '../store';
-import { onHeldEntry } from '../lib/history-index';
+import { isReturnToHeldEntry } from '../lib/history-index';
 import { DelayedSpinner } from './delayed-spinner';
 
 /** Mounted beside Layout (routes/index.tsx): `useBlocker` needs the data router. */
@@ -18,7 +18,7 @@ export function MergeCover() {
 function Cover() {
   /* Back and forward would leave the book; `inert` does not reach them. The move back to the
      book's own entry (lib/history-index.ts) is let through. */
-  const blocker = useBlocker(({ historyAction }) => historyAction === 'POP' && !onHeldEntry());
+  const blocker = useBlocker(({ historyAction }) => historyAction === 'POP' && !isReturnToHeldEntry());
   useEffect(() => {
     if (blocker.state === 'blocked') blocker.reset();
   }, [blocker]);
