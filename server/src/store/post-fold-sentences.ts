@@ -14,6 +14,18 @@ const spoken = (text: unknown): string =>
     .replace(/\s+/g, ' ')
     .trim();
 const times = (text: string, part: string): number => text.split(part).length - 1;
+const joined = (lines: readonly { text?: unknown }[]): string =>
+  spoken(lines.map((s) => s?.text).join(' '));
+
+function byChapter<S extends { chapterId?: unknown }>(lines: readonly S[]): Map<unknown, S[]> {
+  const chapters = new Map<unknown, S[]>();
+  for (const s of lines) {
+    const own = chapters.get(s?.chapterId);
+    if (own) own.push(s);
+    else chapters.set(s?.chapterId, [s]);
+  }
+  return chapters;
+}
 
 /* The saved lines without those an earlier analysis left behind. The one rule of both readers,
    GET /state and the loader below. A line stays when its id is in the cache, or above the
@@ -35,14 +47,22 @@ export function withoutOutdatedLines<
   const keep = new Set(
     saved.filter((s) => typeof s?.id !== 'number' || cacheIds.has(s.id) || s.id > maxCacheId),
   );
-  for (const s of saved) {
-    if (keep.has(s)) continue;
-    const take = cached.filter((c) => c.chapterId === s.chapterId);
-    const text = spoken(s.text);
-    if (!text || (s.id as number) <= highest(take)) continue;
-    const held = saved.filter((k) => k?.chapterId === s.chapterId && keep.has(k));
-    const has = times(spoken(held.map((k) => k.text).join(' ')), text);
-    if (has === 0 || has < times(spoken(take.map((c) => c.text).join(' ')), text)) keep.add(s);
+  const takes = byChapter(cached);
+  for (const [chapterId, lines] of byChapter(saved)) {
+    const take = takes.get(chapterId) ?? [];
+    const limit = highest(take);
+    const takeText = joined(take);
+    const held = (): string => joined(lines.filter((k) => keep.has(k)));
+    let heldText = held();
+    for (const s of lines) {
+      if (keep.has(s)) continue;
+      const text = spoken(s.text);
+      if (!text || (s.id as number) <= limit) continue;
+      const has = times(heldText, text);
+      if (has > 0 && has >= times(takeText, text)) continue;
+      keep.add(s);
+      heldText = held();
+    }
   }
   return saved.filter((s) => keep.has(s));
 }
