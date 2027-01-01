@@ -2034,11 +2034,331 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       await seedFullVoiceArtifacts('no-cast');
       const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
       rmSync(paths.castJsonPath(book));
+      writeFileSync(join(book, '.audiobook', 'cast-id-history.json'), '{}');
 
       await refused(await request(app).delete('/api/voice-library/no-cast'), 'no-cast', MISSING);
 
       unconfirm(book);
       expect((await request(app).delete('/api/voice-library/no-cast')).body).toEqual({ deleted: true });
+    });
+
+    /* #7027 -- a backup made by 1.18.0 brings in a confirmed book with no cast.json and no
+       analysed lines, only the chapters' audio. It never had characters here. */
+    it.each([
+      ['nothing else', {}],
+      ['its segments', { 'audio/01-one.segments.json': '{}' }],
+    ] as const)('a confirmed book from an old backup, with %s, has no users', async (_what, files) => {
+      await seedFullVoiceArtifacts('old-backup');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      rmSync(paths.castJsonPath(book));
+      mkdirSync(join(book, 'audio'), { recursive: true });
+      for (const [name, bytes] of Object.entries(files)) writeFileSync(join(book, name), bytes);
+
+      expect((await request(app).delete('/api/voice-library/old-backup')).body).toEqual({ deleted: true });
+    });
+
+    it.each([
+      ['analysed lines', 'manuscript-edits.json', '{"sentences":[{}]}'],
+      ['a damaged list of lines', 'manuscript-edits.json', '{"sentences":['],
+      ['an empty list of lines', 'manuscript-edits.json', '{"sentences":[]}'],
+      ['an empty waiting file', 'cast-reuse-carryover.json', '{"characters":[]}'],
+    ])('a confirmed book with no cast.json but %s refuses', async (_what, name, bytes) => {
+      await seedFullVoiceArtifacts('proof');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      rmSync(paths.castJsonPath(book));
+      writeFileSync(join(book, '.audiobook', name), bytes);
+
+      await refused(await request(app).delete('/api/voice-library/proof'), 'proof', MISSING);
+    });
+
+    /* #7027 -- a re-parse writes the waiting file and the next analysis leaves it there. In a
+       confirmed book it is an old one: the voices are in the cast.json that cannot be seen. */
+    it.each([
+      ['does not name', [{ id: 'wren', name: 'Wren' }]],
+      ['names', [onLibraryVoice('wren', 'Wren', 'old-file')]],
+    ])(
+      'a hidden cast.json beside an old waiting file that %s the voice refuses the delete',
+      async (_what, carried) => {
+        const artifacts = await seedFullVoiceArtifacts('old-file');
+        const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', [
+          onLibraryVoice('wren', 'Wren', 'old-file'),
+        ]);
+        writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: carried }));
+        renameSync(paths.castJsonPath(book), `${paths.castJsonPath(book)}.away`);
+        mkdirSync(join(dir, '.analysis-cache'), { recursive: true });
+        writeFileSync(join(dir, '.analysis-cache', 'm_book-three.json'), '{"chapters":{}}');
+
+        await refused(await request(app).delete('/api/voice-library/old-file'), 'old-file', MISSING);
+        expect(existsSync(artifacts.ptPath)).toBe(true);
+        expect(waitingRows(book)).toEqual(carried);
+      },
+    );
+
+    /* #7027 -- the analysis cache is outside the book folder. Its being there is the sign. */
+    function analysisCache(manuscriptId: string) {
+      const path = join(dir, '.analysis-cache', `${manuscriptId}.json`);
+      mkdirSync(join(dir, '.analysis-cache'), { recursive: true });
+      writeFileSync(path, '{"chapters":{}}');
+    }
+    /* Waiting, in a book that still says its cast was confirmed. */
+    function waitingBookConfirmed(uuid: string) {
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: [waitingWren(uuid)] }));
+      rmSync(paths.castJsonPath(book));
+      return book;
+    }
+    it.each([
+      ['both cast.json and the lines are gone', true],
+      ['cast.json is gone and there never were lines', false],
+    ])('a confirmed book with an analysis cache refuses when %s', async (_what, hadLines) => {
+      const artifacts = await seedFullVoiceArtifacts('cached');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', [
+        onLibraryVoice('wren', 'Wren', 'cached'),
+      ]);
+      const edits = join(book, '.audiobook', 'manuscript-edits.json');
+      if (hadLines) writeFileSync(edits, '{"sentences":[{}]}');
+      analysisCache('m_book-three');
+      rmSync(paths.castJsonPath(book));
+      rmSync(edits, { force: true });
+
+      await refused(await request(app).delete('/api/voice-library/cached'), 'cached', MISSING);
+      expect(existsSync(artifacts.ptPath)).toBe(true);
+    });
+
+    it('cast.json and the lines going away between the list and the yes refuse the delete', async () => {
+      const { artifacts, book } = await analysedUser('listed');
+      analysisCache('m_book-three');
+      const asked = await request(app).delete('/api/voice-library/listed');
+      expect(asked.body.usageDigest).toBeTruthy();
+      rmSync(paths.castJsonPath(book));
+      rmSync(join(book, '.audiobook', 'manuscript-edits.json'));
+
+      const res = await request(app).delete(`/api/voice-library/listed?confirm=1&usageDigest=${asked.body.usageDigest}`);
+
+      await refused(res, 'listed', MISSING);
+      expect(existsSync(artifacts.ptPath)).toBe(true);
+    });
+
+    it('an analysis cache hidden at the first look is found at the second', async () => {
+      const { book } = await analysedUser('blink');
+      analysisCache('m_book-three');
+      rmSync(paths.castJsonPath(book));
+      rmSync(join(book, '.audiobook', 'manuscript-edits.json'));
+      Object.assign(fsFault, { hidden: 'm_book-three.json' });
+
+      await refused(await request(app).delete('/api/voice-library/blink'), 'blink', MISSING);
+      expect(fsFault.hidden).toBe('');
+    });
+
+    it('an analysis cache seen at the first look and hidden at the second still refuses', async () => {
+      await seedFullVoiceArtifacts('faded');
+      waitingBookConfirmed('faded');
+      analysisCache('m_book-three');
+      Object.assign(fsFault, { hidden: 'm_book-three.json', skip: 1, hiddenTimes: 9 });
+      try {
+        await refused(await request(app).delete('/api/voice-library/faded'), 'faded', MISSING);
+      } finally {
+        Object.assign(fsFault, { hidden: '', skip: 0, hiddenTimes: 1 });
+      }
+    });
+
+    it('an analysis cache hidden for one look while the voice is cleared refuses the delete', async () => {
+      const { artifacts, book } = await analysedUser('wink');
+      writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: [waitingWren('older')] }));
+      analysisCache('m_book-three');
+      const asked = await request(app).delete('/api/voice-library/wink');
+      const res = await atRead(
+        paths.castJsonPath(book),
+        3,
+        () => {
+          away(paths.castJsonPath(book))();
+          Object.assign(fsFault, { hidden: 'm_book-three.json' });
+        },
+        () => request(app).delete(`/api/voice-library/wink?confirm=1&usageDigest=${asked.body.usageDigest}`),
+      );
+      expect(fsFault.hidden).toBe('');
+      await kept(res, 'wink', artifacts.ptPath);
+    });
+
+    it('a state.json missing at the first look only, with no cast at the second, refuses', async () => {
+      const { artifacts, book } = await analysedUser('tardy');
+      const later = writeBookOnDisk(dir, 'Zzz', 'S', 'Later', 'later', [{ id: 'bob', name: 'Bob' }]);
+      const state = paths.stateJsonPath(book);
+      renameSync(state, `${state}.away`);
+      /* The walk reads the later book's cast after its first look at this one. */
+      const res = await atRead(
+        paths.castJsonPath(later),
+        1,
+        () => {
+          renameSync(`${state}.away`, state);
+          rmSync(paths.castJsonPath(book));
+          rmSync(join(book, '.audiobook', 'manuscript-edits.json'));
+        },
+        () => request(app).delete('/api/voice-library/tardy'),
+      );
+      await refused(res, 'tardy', MISSING);
+      expect(existsSync(artifacts.ptPath)).toBe(true);
+    });
+
+    it('a folder that never had a state.json blocks nothing', async () => {
+      await seedFullVoiceArtifacts('stray');
+      const folder = join(dir, 'books', 'Della Renwick', 'The Hollow Tide', 'Notes');
+      mkdirSync(join(folder, '.audiobook'), { recursive: true });
+      writeFileSync(join(folder, 'notes.txt'), 'x');
+
+      expect((await request(app).delete('/api/voice-library/stray')).body).toEqual({ deleted: true });
+    });
+
+    it.each([
+      ['no manuscriptId', undefined],
+      ['one that is no file name', 'a/b'],
+    ])('a confirmed book with no cast.json and %s refuses', async (_what, manuscriptId) => {
+      await seedFullVoiceArtifacts('odd');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      rmSync(paths.castJsonPath(book));
+      const path = paths.stateJsonPath(book);
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), manuscriptId }));
+
+      await refused(await request(app).delete('/api/voice-library/odd'), 'odd', MISSING);
+    });
+
+    /* #7027 -- what goes out of reach while the check runs. `act` runs just before the `nth` read
+       of `path`, once. */
+    async function atRead(path: string, nth: number, act: () => unknown, send: () => request.Test) {
+      const stateIo = await import('../workspace/state-io.js');
+      const actual = await vi.importActual<typeof import('../workspace/state-io.js')>('../workspace/state-io.js');
+      let reads = 0;
+      const spy = vi.mocked(stateIo.readJson).mockImplementation(async (p: string) => {
+        if (p === path && ++reads === nth) await act();
+        return actual.readJson(p);
+      });
+      try {
+        const res = await send();
+        expect(reads).toBeGreaterThanOrEqual(nth);
+        return res;
+      } finally {
+        spy.mockImplementation(actual.readJson);
+      }
+    }
+    const away = (path: string) => () => renameSync(path, `${path}.away`);
+    async function analysedUser(uuid: string) {
+      const artifacts = await seedFullVoiceArtifacts(uuid);
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', [
+        onLibraryVoice('wren', 'Wren', uuid),
+      ]);
+      writeFileSync(join(book, '.audiobook', 'manuscript-edits.json'), '{"sentences":[{}]}');
+      return { artifacts, book };
+    }
+    const kept = async (res: request.Response, uuid: string, ptPath: string) => {
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body.code).toBe('scan_blind');
+      expect(await vl.readEntry(uuid)).not.toBeNull();
+      expect(existsSync(ptPath)).toBe(true);
+    };
+
+    it.each([
+      ['the book folder is renamed', (book: string) => book],
+      ['.audiobook goes out of reach', (book: string) => join(book, '.audiobook')],
+    ])('%s between the reads of state.json and cast.json: refused', async (_what, gone) => {
+      const { artifacts, book } = await analysedUser('gone');
+      const res = await atRead(paths.castJsonPath(book), 1, away(gone(book)), () =>
+        request(app).delete('/api/voice-library/gone'),
+      );
+      await kept(res, 'gone', artifacts.ptPath);
+    });
+
+    it('lines seen at the first look and hidden at the second still refuse', async () => {
+      const { artifacts, book } = await analysedUser('once');
+      away(paths.castJsonPath(book))();
+      const res = await atRead(
+        paths.castJsonPath(book),
+        2,
+        away(join(book, '.audiobook', 'manuscript-edits.json')),
+        () => request(app).delete('/api/voice-library/once'),
+      );
+      await kept(res, 'once', artifacts.ptPath);
+    });
+
+    it('an empty cast.json read at the first look and hidden at the second still refuses', async () => {
+      const artifacts = await seedFullVoiceArtifacts('emptied');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      const path = paths.castJsonPath(book);
+      const res = await atRead(path, 2, away(path), () => request(app).delete('/api/voice-library/emptied'));
+      await kept(res, 'emptied', artifacts.ptPath);
+    });
+
+    it('a waiting file read at the first look and hidden at the second still refuses', async () => {
+      const artifacts = await seedFullVoiceArtifacts('waited');
+      const book = waitingBook([waitingWren('waited')]);
+      const path = paths.castReuseCarryoverJsonPath(book);
+      const res = await atRead(path, 2, away(path), () => request(app).delete('/api/voice-library/waited'));
+      await kept(res, 'waited', artifacts.ptPath);
+    });
+
+    /* The yes reads the book three times: the usage list, the clearing's walk, the clearing. */
+    it.each([
+      [true, true, MISSING],
+      [false, true, BUSY],
+      /* A book with no bookId is cleared with no book-op. */
+      [false, false, BUSY],
+    ])(
+      'the cast and lines hidden when the voice is cleared from them (confirmed: %s, bookId: %s) refuse the delete',
+      async (confirmed, hasId, sentence) => {
+        const { artifacts, book } = await analysedUser('late');
+        if (!confirmed) unconfirm(book);
+        if (!hasId) {
+          const path = paths.stateJsonPath(book);
+          writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), bookId: undefined }));
+        }
+        const asked = await request(app).delete('/api/voice-library/late');
+        const res = await atRead(
+          paths.castJsonPath(book),
+          3,
+          () => {
+            away(paths.castJsonPath(book))();
+            away(join(book, '.audiobook', 'manuscript-edits.json'))();
+          },
+          () => request(app).delete(`/api/voice-library/late?confirm=1&usageDigest=${asked.body.usageDigest}`),
+        );
+        await kept(res, 'late', artifacts.ptPath);
+        expect(res.body.error).toBe(sentence);
+      },
+    );
+
+    /* #7027 -- a book a move put behind the clearing walk is looked at again, with two looks. */
+    it('a moved book whose list of lines is hidden for one look refuses the delete', async () => {
+      const artifacts = await seedFullVoiceArtifacts('moved');
+      writeBookOnDisk(dir, 'Aaa', 'S', 'User', 'user', [onLibraryVoice('wren', 'Wren', 'moved')]);
+      writeBookOnDisk(dir, 'Zzz', 'S', 'Sibling', 'sibling', []); // keeps Zzz/S from being pruned
+      const old = writeBookOnDisk(dir, 'Zzz', 'S', 'Old', 'old', []);
+      rmSync(paths.castJsonPath(old));
+      const lock = await import('../workspace/book-op-lock.js');
+      const asked = await request(app).delete('/api/voice-library/moved');
+      const behind = join(dir, 'books', 'Aaa', 'S', 'Old');
+      /* Read 1 of the user's cast is the confirm's own usage list, read 2 the clearing walk. */
+      const res = await atRead(
+        paths.castJsonPath(join(dir, 'books', 'Aaa', 'S', 'User')),
+        2,
+        async () => {
+          writeFileSync(join(old, '.audiobook', 'manuscript-edits.json'), '{"sentences":[]}');
+          await lock.withBookOp('old', (b) => lock.moveBookFolder(b, behind, (fresh) => fresh));
+          Object.assign(fsFault, { hidden: join('Aaa', 'S', 'Old', '.audiobook', 'manuscript-edits.json') });
+        },
+        () => request(app).delete(`/api/voice-library/moved?confirm=1&usageDigest=${asked.body.usageDigest}`),
+      );
+      expect(fsFault.hidden).toBe(''); // the one hidden look was taken
+      await kept(res, 'moved', artifacts.ptPath);
+    });
+
+    it('an empty cast.json beside a waiting file: its characters are listed', async () => {
+      await seedFullVoiceArtifacts('empty-cast');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: [waitingWren('empty-cast')] }));
+      analysisCache('m_book-three');
+
+      const res = await request(app).delete('/api/voice-library/empty-cast');
+
+      expect((res.body.usage as Array<{ characterId: string }>).map((u) => u.characterId)).toEqual(['wren']);
     });
 
     it('a cast.json or state.json hidden at the first look is read at the second', async () => {

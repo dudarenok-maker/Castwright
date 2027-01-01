@@ -144,7 +144,7 @@ export const differentLanguage = (a: string | undefined, b: string | undefined):
    analysed, so both are hidden, not one never written. No import writes any of the files below the
    manuscript into a folder that has neither (a sample load copies cast.json before them).
    Without a manuscript the library lists, the folder is what a delete left when it could not remove
-   an open file, or a Kindle book: it is not in the library, so nobody could delete it there. */
+   an open file: it is not in the library, so nobody could delete it there. */
 const wasAnalysed = (dir: string): boolean =>
   !!findManuscriptFile(dir) &&
   (existsSync(manuscriptEditsJsonPath(dir)) ||
@@ -203,9 +203,9 @@ interface OtherBook {
 
 /* #6597 -- the rows of a book, from the file they are in now: cast.json, or, when it is
    absent or has no characters (the book waits to be analysed again), the reuse carryover
-   (`waiting`). `absent`: there is no cast.json. In a confirmed book that means it is hidden, and a
-   carryover beside it is an old one: a re-parse writes it and nothing removes it after the next
-   analysis. Throws when the file that decides cannot be read, or is a damaged carryover
+   (`waiting`). `absent`: there is no cast.json. In a confirmed book that may mean it is hidden and the
+   carryover is left from an earlier re-parse (nothing removes it after the next analysis), so the
+   My voices delete also asks for the book's analysis cache (voice-library-usage.ts). Throws when the file that decides cannot be read, or is a damaged carryover
    (#6868, `readSavedVoices`). `recheck`: false for the link
    walk, which reads the books one after another and would wait once or twice for each with no
    cast. */
