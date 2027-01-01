@@ -4257,7 +4257,13 @@ qwenVoiceRouter.post(
       return res.status(404).json({ error: `Character "${characterId}" not found.` });
     }
     /* #6821 -- the voice an emotion is made from is the one she speaks with, through her link too. */
-    const character = emotion ? await withLinkedVoice(stored) : stored;
+    let character: CastCharacter;
+    try {
+      character = emotion ? await withLinkedVoice(stored) : stored;
+    } catch (e) {
+      if (answerBookInUse(res, e)) return; // #6919 -- the linked book is held
+      throw e;
+    }
 
     /* #4948 -- refused before the persona step, which can write cast.json. A clone keeps its
        own refusal below. */

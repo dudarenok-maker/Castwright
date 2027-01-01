@@ -358,6 +358,36 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
     expect(readRow('Book Two').overrideTtsVoices.coqui).toEqual(coqui);
   });
 
+  /* A row whose link lends no Qwen voice, so the route looks the linked book up once more. */
+  const noVoiceToLend = () => {
+    writeBook('Book One', 1, [{ id: 'wren', name: 'Wren', role: 'character', color: 'violet' }]);
+    writeBook('Book Two', 2, [
+      row({ ...linkTo('Book One'), ttsEngine: 'qwen', overrideTtsVoices: { coqui: { name: 'Ana' } } }),
+    ]);
+    return join(bookDir('Book One'), '.audiobook', 'state.json');
+  };
+
+  it('the re-voice check: held after the first read -> "in use", nothing saved (#6919)', async () => {
+    const state = noVoiceToLend();
+    const before = readRow('Book Two');
+    held.from.set(state, 1);
+
+    const res = await angry('Book Two');
+
+    expect(res.status).toBe(503);
+    expect(readRow('Book Two')).toEqual(before);
+  });
+
+  it('the re-voice check: held at one look only -> its usual refusal (#6919)', async () => {
+    const state = noVoiceToLend();
+    held.once.add(state);
+
+    const res = await angry('Book Two');
+
+    expect(res.status).not.toBe(503);
+    expect(res.body.error).toContain('cannot be found');
+  });
+
   it('is answered "in use" while the linked book is held (#6919)', async () => {
     writeBook('Book One', 1, [designed('k')]);
     writeBook('Book Two', 2, [row({ ...linkTo('Book One'), overrideTtsVoice: { engine: 'qwen', name: 'qwen-old' } })]);

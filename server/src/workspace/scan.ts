@@ -1139,13 +1139,7 @@ export async function findBookByManuscriptId(manuscriptId: string): Promise<{
   title: string;
   state: BookStateJson;
 } | null> {
-  try {
-    return await findBookBy((state) => state.manuscriptId === manuscriptId);
-  } catch (err) {
-    /* Its callers still take a held book for a missing one, as before: #6924. */
-    if (err instanceof BookLookupHeldError) return null;
-    throw err;
-  }
+  return findBookBy((state) => state.manuscriptId === manuscriptId);
 }
 
 /** Each event in `.audiobook/change-log.json` for a single book, paired with

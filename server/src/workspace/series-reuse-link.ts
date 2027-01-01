@@ -408,7 +408,9 @@ export async function linkSeriesReuseAtAnalysis(
   }
   if (priorVoices.length === 0) return 0;
 
-  const castLoader = options.castLoader ?? createWorkspaceCastLoader({ failClosed: true });
+  /* #6919 -- a held source book leaves its voice copy out; the render follows the link. */
+  const castLoader =
+    options.castLoader ?? createWorkspaceCastLoader({ failClosed: true, leaveOutHeld: true });
   let linked = 0;
   /* #6243 — a borrowed voice id says nothing about who the row is. Read before the pass links any row. */
   const ownKeys = new Map(characters.map((c) => [c, voiceLinkId(c, characters)]));

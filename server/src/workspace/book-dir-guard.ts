@@ -22,6 +22,7 @@ import { existsSync } from 'node:fs';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import { stateJsonPath } from './paths.js';
 import { getOrHydrateManuscript, removeManuscript } from '../store/manuscripts.js';
+import { BookLookupHeldError } from './book-state-unreadable.js';
 import type { BookStateJson } from './scan.js';
 
 /* #2196 review fix (🟠) — a TRANSIENT .audiobook/state.json read failure (a
@@ -158,8 +159,15 @@ export async function tryResolveVerifiedBookDir(ctx: {
   candidateBookDir: string | null;
   identityBearing?: boolean;
 }): Promise<string | null> {
-  const result = await resolveVerifiedBookDir(ctx);
-  return result.status === 'ok' ? result.bookDir : null;
+  try {
+    const result = await resolveVerifiedBookDir(ctx);
+    return result.status === 'ok' ? result.bookDir : null;
+  } catch (err) {
+    /* #6919 -- a held book is not a dead one, but this variant's callers only skip. */
+    if (!(err instanceof BookLookupHeldError)) throw err;
+    console.warn(`[book-dir-guard] book is in use; write skipped for ${JSON.stringify(ctx.manuscriptId)}`);
+    return null;
+  }
 }
 
 /** Run `fn(bookDir)` only against a verified bookDir. On an unresolvable path,

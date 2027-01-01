@@ -200,6 +200,7 @@ import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { castAsRendered, castVoicesAfterWrite, dropBorrowedVoices } from '../tts/cast-as-rendered.js';
 import { findClonedVoiceIdsAmongMatches } from './voices.js';
 import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 
 export const bookStateRouter = Router();
 
@@ -573,7 +574,10 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
     /* #6259 — serve the rows as a render sees them (after the tokens above, which
        describe the bytes on disk). */
     if (cast?.characters && Array.isArray(cast.characters)) {
-      cast.characters = await castAsRendered(cast.characters as CastCharacter[]);
+      cast.characters = await castAsRendered(
+        cast.characters as CastCharacter[],
+        createWorkspaceCastLoader({ failClosed: true, leaveOutHeld: true }),
+      );
     }
 
     /* #2040 Wave 3 review round 1 IMPORTANT — loaded as its OWN statement
@@ -902,7 +906,12 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
        analyzer route also calls getOrHydrateManuscript, but it short-
        circuits on whatever is already in the store, so the poisoned record
        persisted through the analysis run. */
-    const rec = await getOrHydrateManuscript(state.manuscriptId);
+    /* #6919 -- the counts are a label: a held book leaves them out of this one answer. */
+    const rec = await getOrHydrateManuscript(state.manuscriptId).catch((err: unknown) => {
+      if (!(err instanceof BookLookupHeldError)) throw err;
+      console.warn(`[book-state] manuscript of ${JSON.stringify(state.bookId)} is in use; counts left out`);
+      return undefined;
+    });
     const manuscript = rec ? { wordCount: rec.wordCount, format: rec.format } : null;
 
     /* fe-16 — per-character render-time fallback engine, aggregated across the

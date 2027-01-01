@@ -96,9 +96,14 @@ describe('findBookByBookId with a held state.json', () => {
   });
 });
 
-describe('findBookByManuscriptId until step 2 (#6924)', () => {
-  it('still answers null for a held book', async () => {
+describe('findBookByManuscriptId with a held state.json', () => {
+  it('held at both looks -> the path-free error', async () => {
     held.always.add(seed('One'));
-    expect(await scan.findBookByManuscriptId('m-One')).toBeNull();
+    await expect(scan.findBookByManuscriptId('m-One')).rejects.toBeInstanceOf(BookStateUnreadableError);
+  });
+
+  it('held at the first look only -> found', async () => {
+    held.once.add(seed('One'));
+    expect((await scan.findBookByManuscriptId('m-One'))?.title).toBe('One');
   });
 });

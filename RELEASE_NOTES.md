@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A book whose files are briefly in use by another program is no longer reported as missing.** A virus scanner or sync program could cause it. Castwright now looks again, then asks you to try again, and no voice from that book is swapped for another one. (#6919)
 - **A voice you design is now shared only with books of the series in the same language.** A voice speaks one language, so an English design could end up reading the same character in a Russian book. Each language now has its own voice for a character. If two languages share one today, designing the character again in one of them leaves the other as it is. A character that got a voice in the wrong language needs a new design in that book. (#7011)
 - **A book's chapters and sentences now stay together when Castwright cannot read the book's main file.** After you change chapters, bringing that file back from the saved copy gives you the new chapter list, and exporting a book backup or choosing “Back up now” asks you to try again instead of saving an older chapter list beside newer sentences. The automatic backup skips such a book until its file can be read again. (#6929, #6928)
 - **Account now says which snapshots are from a different import of a book.** If you delete a book and import it again, the old snapshots are still listed. They are now marked, and restoring one asks you first. In that question the keyboard starts on Cancel, Escape closes it, and a double click does not answer it. (#7018)

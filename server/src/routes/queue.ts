@@ -48,6 +48,7 @@ import {
   type QueueScope,
 } from '../workspace/queue-io.js';
 import { resolveChapterEngineStamp } from '../workspace/queue-engine-stamp.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 import { parseReviewRequest, INVALID_REVIEW } from './review-request.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 
@@ -137,6 +138,7 @@ queueRouter.post('/enqueue', async (req: Request, res: Response) => {
      engine(s) and warn on a multi-TTS chapter when dual-model mode is off.
      Best-effort: a resolver throw / missing cast leaves the fields off (legacy
      / unknown) rather than failing the enqueue. */
+  const heldLogged = new Set<string>();
   await Promise.all(
     inputs.map(async (input) => {
       try {
@@ -146,6 +148,11 @@ queueRouter.post('/enqueue', async (req: Request, res: Response) => {
           input.multiTts = stamp.multiTts;
         }
       } catch (e) {
+        /* #6919 -- one line per held book, not one per queued chapter. */
+        if (e instanceof BookLookupHeldError) {
+          if (heldLogged.has(input.bookId)) return;
+          heldLogged.add(input.bookId);
+        }
         console.warn(`[queue] engine-stamp failed for "${input.id}"`, e);
       }
     }),

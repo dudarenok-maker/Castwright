@@ -9,6 +9,7 @@
 
 import { stat } from 'node:fs/promises';
 import { findBookByBookId } from '../workspace/scan.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 import { castJsonPath, qwenVoicePtPath } from '../workspace/paths.js';
 import { voiceFileGone } from '../workspace/borrowed-voice-link.js';
 import { isRowDesigning } from './design-lock.js';
@@ -24,8 +25,13 @@ import { markLinkedCloneSlots } from './mark-linked-clone-slots.js';
 
 /** A memoised CastLoader over the workspace: bookId → that book's characters.
     `failClosed` is for the paths that SAVE a copy of the voice; render-time
-    hydration keeps the fail-open default (see mark-linked-clone-slots.ts). */
-export function createWorkspaceCastLoader({ failClosed = false }: { failClosed?: boolean } = {}): CastLoader {
+    hydration keeps the fail-open default (see mark-linked-clone-slots.ts).
+    A held source book fails the load, so that nothing renders or saves the row with
+    another voice (#6919); `leaveOutHeld` is for the reads that only show or label. */
+export function createWorkspaceCastLoader({
+  failClosed = false,
+  leaveOutHeld = false,
+}: { failClosed?: boolean; leaveOutHeld?: boolean } = {}): CastLoader {
   /* The running read, not its result: a cast's rows are hydrated side by side (#6259). */
   const cache = new Map<string, Promise<ReuseHydratable[] | null>>();
   const read = async (bookId: string) => {
@@ -46,7 +52,11 @@ export function createWorkspaceCastLoader({ failClosed = false }: { failClosed?:
            since a saved copy outlives the transient read error. */
         if (chars) await markLinkedCloneSlots(chars, undefined, { failClosed });
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof BookLookupHeldError) {
+        if (!leaveOutHeld) throw err;
+        console.warn(`[cast-loader] book ${JSON.stringify(bookId)} is in use; its voices are left out`);
+      }
       chars = null;
     }
     return chars;

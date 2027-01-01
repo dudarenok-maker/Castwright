@@ -196,4 +196,11 @@ describe('the revisions poll over several books', () => {
     expect(Object.keys(res.body.errors)).toEqual([book.bookId]);
     expect(Object.keys(res.body.byBookId)).toEqual([other.bookId]);
   });
+
+  it('a book held at the first look only is answered like the others', async () => {
+    held.once.add(book.state);
+    const res = await request(app).get(`/api/revisions?bookIds=${book.bookId},${other.bookId}`);
+    expect(res.body.errors).toBeUndefined();
+    expect(Object.keys(res.body.byBookId).sort()).toEqual([other.bookId, book.bookId].sort());
+  });
 });
