@@ -296,6 +296,43 @@ describe('useKeyBinding: Space on a control (#7005)', () => {
     expect(play).toHaveBeenCalledTimes(1);
   });
 
+  /* A click elsewhere takes the focus from a picked-up handle; Space still drops it. */
+  it('leaves Space to a drag that the focus has left', async () => {
+    const { play, user } = setup('<button id="c" aria-roledescription="sortable">x</button>');
+    const handle = document.getElementById('c')!;
+    handle.setAttribute('aria-pressed', 'true');
+    await user.click(screen.getByText('page'));
+    await user.keyboard(' ');
+    expect(play).not.toHaveBeenCalled();
+    handle.removeAttribute('aria-pressed');
+    await user.keyboard(' ');
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  /* Opened with the mouse, Tab inside it, Escape: the Escape ends what Tab started. */
+  it('a key other than Tab or an arrow ends what Tab started', async () => {
+    const { play, press: pressed, user, control } = setup('<button id="c">x</button><input id="in">');
+    const field = document.getElementById('in')!;
+    await user.click(control);
+    await user.tab();
+    expect(field).toHaveFocus();
+    field.addEventListener('keydown', (e) => e.key === 'Escape' && control.focus());
+    await user.keyboard('{Escape}');
+    expect(control).toHaveFocus();
+    pressed.mockClear();
+    await user.keyboard(' ');
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(pressed).not.toHaveBeenCalled();
+  });
+
+  it('a press on what is inside a button counts as a press on the button', async () => {
+    const { play, user, tabTo } = setup('<button id="c"><span>icon</span></button>');
+    await tabTo();
+    await user.click(screen.getByText('icon'));
+    await user.keyboard(' ');
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
   it('a link with a role keeps Space for its own handler', async () => {
     const { play, user, tabTo } = setup('<a id="c" href="#x" role="menuitem">x</a>');
     await tabTo();

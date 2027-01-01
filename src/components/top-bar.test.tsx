@@ -263,6 +263,13 @@ describe.each([
     expect(click).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves every other key alone', () => {
+    const click = open();
+    const help = link();
+    for (const key of ['Tab', 'Enter', 'a']) fireEvent.keyDown(help, { key });
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it('follows it no second time while Space is held, or when the player took the key', () => {
     const click = open();
     fireEvent.keyDown(link(), { key: ' ', repeat: true });

@@ -316,13 +316,6 @@ interface TopBarProps {
   onOpenQueue?: () => void;
 }
 
-/* Per-book tab order mirrors the actual workflow (fe-46 — voice design
-   precedes manuscript review): Cast → Manuscript → Generate → Listen are the
-   book-scoped steps in the order you do them. Log and Voices trail as the
-   cross-cutting controls, with Voices LAST because it's the cross-book voice
-   library — a global destination, not a per-book step. The guided tour and the
-   cast-first landing already follow this order; this strip is the last surface
-   that needed to catch up. */
 /* #7005 — a menu entry reacts to Space, and a browser does not press a link with it. A Space the
    player has taken arrives `defaultPrevented`. */
 function followOnSpace(e: ReactKeyboardEvent<HTMLAnchorElement>) {
@@ -331,6 +324,13 @@ function followOnSpace(e: ReactKeyboardEvent<HTMLAnchorElement>) {
   if (!e.repeat) e.currentTarget.click();
 }
 
+/* Per-book tab order mirrors the actual workflow (fe-46 — voice design
+   precedes manuscript review): Cast → Manuscript → Generate → Listen are the
+   book-scoped steps in the order you do them. Log and Voices trail as the
+   cross-cutting controls, with Voices LAST because it's the cross-book voice
+   library — a global destination, not a per-book step. The guided tour and the
+   cast-first landing already follow this order; this strip is the last surface
+   that needed to catch up. */
 const TABS: Array<{ id: View; label: string }> = [
   { id: 'cast', label: 'Cast' },
   { id: 'manuscript', label: 'Manuscript' },

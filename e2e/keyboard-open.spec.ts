@@ -437,6 +437,16 @@ test.describe('Space on the player’s controls', () => {
     await page.keyboard.press('Space');
     await expect(handle(page)).not.toHaveAttribute('aria-pressed', 'true');
     await stays(page, 'Play');
+    /* Picked up, then a click elsewhere: Space still drops it, and does not also play. */
+    await handle(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(handle(page)).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('restructure-position-1').click();
+    await expect(handle(page)).not.toBeFocused();
+    await expect(handle(page)).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Space');
+    await expect(handle(page)).not.toHaveAttribute('aria-pressed', 'true');
+    await stays(page, 'Play');
     /* Tab back to it, from the text beside it: now Space picks the chapter up, and drops it. */
     await page.getByTestId('restructure-position-1').click();
     await page.keyboard.press('Shift+Tab');

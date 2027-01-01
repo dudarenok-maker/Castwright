@@ -53,8 +53,8 @@ export function normalizeKeyEvent(e: KeyboardEvent): string | null {
    load, before any shortcut is bound. */
 const reachedByPointer = new WeakSet<Element>();
 let lastMove: 'keys' | 'pointer' | null = null;
-/* Whether the key going down now reached a sortable that is picked up (dnd-kit's attributes): its
-   Space drops it, so the shortcut stays out. Read on the way down, before the drop. */
+/* Whether a sortable is picked up (dnd-kit's attributes) as Space goes down: Space drops it,
+   wherever the focus is, so the shortcut stays out. Read on the way down, before the drop. */
 let keyDropsSortable = false;
 
 /* What Space presses. Not a tick box or radio: the shortcut skips every input anyway. */
@@ -71,8 +71,8 @@ if (typeof window !== 'undefined') {
     (e) => {
       lastMove = e.key === 'Tab' || e.key.startsWith('Arrow') ? 'keys' : null;
       keyDropsSortable =
-        e.target instanceof Element &&
-        e.target.matches('[aria-roledescription][aria-pressed="true"]');
+        e.key === ' ' &&
+        document.querySelector('[aria-roledescription][aria-pressed="true"]') !== null;
     },
     true,
   );
@@ -135,8 +135,9 @@ export function useKeyBinding(
     function takes(e: KeyboardEvent): boolean {
       if (e.metaKey || e.ctrlKey || e.altKey) return false;
       if (normalizeKeyEvent(e) !== key) return false;
+      if (key === 'Space' && keyDropsSortable) return false;
       const control = key === 'Space' ? spaceControl(e.target) : null;
-      if (control) return reachedByPointer.has(control) && !keyDropsSortable;
+      if (control) return reachedByPointer.has(control);
       return !isTextEntryTarget(e.target);
     }
     function onKey(e: KeyboardEvent): void {
