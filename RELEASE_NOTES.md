@@ -3,6 +3,7 @@
 **What's new in 1.19.0**
 
 - **A paused queue now stays paused, also with a second tab open.** A chapter the other tab tries to start waits in the queue until you resume, and is not marked as failed. A chapter that was cut off by a lost connection is picked up again by itself when the connection is back. (#6598)
+- **A share link now gives the audiobook.** Opening one answered that no M4B was built, also right after you had built it. (#7080)
 - **A character’s profile that you close now stays closed.** On a slow computer it could open again by itself, most often right after the page was reloaded. In the same way, a quick click on another tab, or a quick Back, could be lost while a page was still loading, and going straight back to the page you had just left could be ignored. (#7025, #7074)
 - **A book with a Russian title can be backed up again.** “Full backup” failed for any title in Cyrillic or another non-Latin script, and making a share clip from such a chapter could stop Castwright. (#7075)
 - **A voice is no longer deleted from under a book whose details file has gone missing.** If that book's cast still uses the voice, Castwright deletes nothing and tells you the way out. (#7037)
