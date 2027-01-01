@@ -317,7 +317,7 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
   hasAudio: (id: string) => boolean;
   /** #6889 - persist only: each analyzer row before the dedup, with the id of the row it was merged
       `into` (its own id when it was not). */
-  analysed?: ReadonlyArray<{ id: string; into: string }>;
+  analysed?: ReadonlyArray<{ id: string; name: string; into: string }>;
 }): {
   characters: Array<C | PriorRow>;
   ledger: RunAddedLedger;
@@ -457,7 +457,8 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
        them that are among the merged ones. */
     const members = (input.analysed ?? []).filter((x) => into.includes(x.into));
     const nameKey = normaliseNameKey(cur.name as string);
-    const namesakes = current.filter((r) => normaliseNameKey(r.name as string) === nameKey);
+    const isNamesake = (r: { id: string; name?: unknown }) => normaliseNameKey(r.name as string) === nameKey;
+    const namesakes = current.filter(isNamesake);
     const sameName = namesakes.filter((r) => members.some((x) => x.id === r.id));
     /* #6853 - a series link and its voice move together. A row this run or the main run added
        without them takes them from the namesake merged into it, while that row still holds the same
@@ -494,25 +495,26 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
       out.gender = row.gender;
     }
     /* #6889 - the user corrected the gender of one of the merged rows: the entry that has the lines
-       takes it, and so does every other of these rows that stays on disk, so the next run start can
-       join them. Only rows of one name: a short and a full name may be two people. Two different
-       corrections are two people as well: nothing changes. So are a `male` and a `female` row of
-       that name that nobody corrected, merged now or not: a third row does not say which it is. And when that
-       join would lose a voice, an engine or a persona, the rows stay as they are (`joinLosesVoice`). */
+       takes it, and so does the other row when it stays on disk, so the next run start can join
+       them. Only when the name has exactly two entries: with a third, two of them may be a man and
+       a woman, and the correction does not say who is who. An analyzer row of that name that is not
+       on disk counts too. Two different corrections are two people as well: nothing changes. And
+       when that join would lose a voice, an engine or a persona, the rows stay as they are
+       (`joinLosesVoice`). */
+    const people = new Set([...namesakes, ...(input.analysed ?? []).filter(isNamesake)].map((x) => x.id));
+    const other = people.size === 2 ? sameName.find((r) => r.id !== target) : undefined;
     const isCorrected = (r: PriorRow) => genderCorrected(input.ledger[r.id] ?? input.otherLedger?.[r.id], r);
     const corrected = new Set(sameName.filter(isCorrected).map((r) => r.gender));
-    const others = new Set(namesakes.filter((r) => !isCorrected(r)).map((r) => r.gender));
-    const twoPeople = others.has('male') && others.has('female');
-    if (corrected.size === 1 && !twoPeople && !isNarratorId(target) && !ids.some(input.hasAudio)) {
+    if (other && corrected.size === 1 && !isNarratorId(target) && !ids.some(input.hasAudio)) {
       const [gender] = corrected;
-      const takers = sameName.filter((r) => r.id !== target && r.gender !== gender && isRunRow(r.id) && !untouchedRow(r));
-      const after = namesakes.map((r) => (r.id === target ? { ...out, gender } : takers.includes(r) ? { ...r, gender } : r));
+      const takes = other.gender !== gender && isRunRow(other.id) && !untouchedRow(other);
+      const after = [{ ...out, gender }, takes ? { ...other, gender } : other] as PriorRow[];
       const untouchedId = (id: string) => untouchedRow(currentById.get(id) as PriorRow);
-      if (!joinLosesVoice(after as PriorRow[], currentBookId, untouchedId)) {
+      if (!joinLosesVoice(after, currentBookId, untouchedId)) {
         out.gender = gender;
-        for (const r of takers) {
-          written.set(r.id, { ...r, gender });
-          if (ledger[r.id]) ledger[r.id] = withWrittenGender(ledger[r.id], r, { gender });
+        if (takes) {
+          written.set(other.id, after[1] as Rec);
+          if (ledger[other.id]) ledger[other.id] = withWrittenGender(ledger[other.id], other, { gender });
         }
       }
     }

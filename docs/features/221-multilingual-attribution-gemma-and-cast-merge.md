@@ -256,12 +256,17 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   same `giveSeriesVoice` rule. A refusal on any unlinked row of the group stops it.
 > - A gender the user corrected on either row goes to the row that has the lines, and to the other
 >   one if that stays on disk, so the next clean-up can join the two. Two different corrections leave
->   both rows as they are. So does a `male` and a `female` row of that name that nobody corrected:
->   they are two people, and a third row the user corrects does not say which one it is. Every row of
->   that name on disk counts here, also one this analysis did not find. Nobody takes the gender either when
->   the clean-up would then join rows and lose a voice (picked, old format or from the series), an engine or a persona
->   that only the dropped row holds, or when the rows are linked to different earlier entries (`joinLosesVoice`):
->   those rows stay as they are. With a voice on only one row the join goes on and keeps it. Only between rows of one name (`normaliseNameKey`): a short and a full name
+>   both rows as they are. Only when the name has exactly two entries (owner decision, 2027-01-01):
+>   every row of that name on disk counts, also one this analysis did not find, and so does an
+>   analyzer row of that name that is not on disk. With three or more, two of them may be a man and a
+>   woman, and the correction does not say who is who, so no other row takes it. Known limit: after
+>   an interrupted run the corrected gender can then stay on a row without lines, as before #6889.
+>   No other row takes the gender either when the clean-up would then join the two and lose a voice
+>   (picked, old format or from the series), an engine or a persona that only the dropped row holds,
+>   or when the rows are linked to different earlier entries (`joinLosesVoice`): they stay as they
+>   are. A voice on only one row does not stop the join when the clean-up would keep that row. It
+>   does when the clean-up would keep the other one, for example when the user edited both and the
+>   voice is on the one without lines. Only between rows of one name (`normaliseNameKey`): a short and a full name
 >   that an analysis joined may be two people, and no clean-up joins those rows. Corrected means: the gender on disk is not the one the app last wrote,
 >   which the row's ledger entry records (`LedgerEntry.gender`, `genderCorrected`). What the analyzer
 >   says now does not count, because it can change by itself. A row without that record (no run added

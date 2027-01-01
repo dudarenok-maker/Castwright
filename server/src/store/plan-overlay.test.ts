@@ -37,7 +37,7 @@ const overlay = (o: {
   current: PriorRow[]; roster: Row[]; plan: MatchPlan; ledger?: RunAddedLedger;
   resolve?: (id: string) => string | null; historyStatus?: 'ok' | 'absent' | 'degraded'; mode?: 'snapshot' | 'persist';
   knownRunIds?: string[]; hasAudio?: (id: string) => boolean;
-  analysed?: Array<{ id: string; into: string }>;
+  analysed?: Array<{ id: string; name: string; into: string }>;
 }) =>
   overlayPlanOntoCast({
     current: o.current, roster: applyMatchPlan(o.roster, o.plan, o.current).characters, plan: o.plan,
@@ -328,8 +328,8 @@ describe('overlayPlanOntoCast', () => {
           ),
         hasAudio: o.hasAudio ?? (() => false),
         analysed: [
-          { id: 'newt', into: 'newt' },
-          { id: 'newt-2', into: 'newt' },
+          { id: 'newt', name: 'Newt', into: 'newt' },
+          { id: 'newt-2', name: 'Newt', into: 'newt' },
         ],
       }).characters.map((c) => (c as Record<string, unknown>).gender);
 
@@ -378,28 +378,55 @@ describe('overlayPlanOntoCast', () => {
       expect(genders(o)).toEqual(['male', 'male']);
     });
 
-    /* `male` and `female` under one name are two people, and a third entry does not say which it is. */
+    /* #6889 - with three entries of one name, two of them may be a man and a woman: a corrected gender
+       then goes to nobody. `merged`: the analyzer rows the dedup joined into the first of them;
+       `apart`: analyzer rows that stayed on their own. */
+    const spread = (disk: PriorRow[], written: Record<string, string>, merged: string[], apart: string[] = [], name = 'Newt') => {
+      const nameOf = (id: string) => (id === 'newt-3' ? name : 'Newt');
+      return overlayPlanOntoCast({
+        current: disk.map((r) => ({ ...r, name: nameOf(r.id) })),
+        roster: [merged[0], ...apart].map((id) => ({ id, name: nameOf(id), gender: 'neutral' })),
+        plan: planOf(...[...merged, ...apart].map((id) => nw(id))),
+        resolve: same, historyStatus: 'ok', currentBookId: BOOK, mode: 'persist', hasAudio: () => false,
+        ledger: Object.fromEntries(
+          disk.filter((r) => written[r.id]).map((r) => [r.id, { state: 'added-once' as const, gender: written[r.id] }]),
+        ),
+        analysed: [...merged.map((id) => ({ id, name: nameOf(id), into: merged[0] })), ...apart.map((id) => ({ id, name: nameOf(id), into: id }))],
+      }).characters.map((c) => (c as Record<string, unknown>).gender);
+    };
+    const MAN_WOMAN = { newt: 'male', 'newt-2': 'female', 'newt-3': 'neutral' };
+    const ALL_MALE = { newt: 'male', 'newt-2': 'male', 'newt-3': 'male' };
+    it.each<[string[], Record<string, string>, string[]]>([
+      /* One correction. */
+      [['male', 'female', 'male'], MAN_WOMAN, ['newt', 'newt-2', 'newt-3']],
+      [['male', 'female', 'female'], MAN_WOMAN, ['newt', 'newt-2', 'newt-3']],
+      [['male', 'female', 'male'], MAN_WOMAN, ['newt-2', 'newt-3']],
+      [['male', 'female', 'female'], MAN_WOMAN, ['newt', 'newt-3']],
+      [['male', 'female', 'male'], ALL_MALE, ['newt', 'newt-2', 'newt-3']],
+      [['male', 'female', 'male'], ALL_MALE, ['newt', 'newt-2']],
+      /* Two corrections, one of them on an entry that was not merged. */
+      [['male', 'neutral', 'female'], MAN_WOMAN, ['newt', 'newt-3']],
+      [['neutral', 'female', 'male'], MAN_WOMAN, ['newt-2', 'newt-3']],
+      [['male', 'male', 'female'], MAN_WOMAN, ['newt', 'newt-3']],
+    ])('three entries of one name, %j, the app wrote %j, merged %j: nobody takes a gender', (genders3, written, merged) => {
+      const disk = ['newt', 'newt-2', 'newt-3'].map((id, i): PriorRow => ({ id, name: 'Newt', gender: genders3[i] }));
+      expect(spread(disk, written, merged)).toEqual(genders3);
+    });
+
+    /* `newt-3` is not on disk (an earlier run dropped it, or it is new), but this analysis found it. */
     it.each([
-      ['male', ['newt', 'newt-2', 'newt-3']],
-      ['female', ['newt', 'newt-2', 'newt-3']],
-      ['male', ['newt-2', 'newt-3']],
-      ['female', ['newt', 'newt-3']],
-    ])('a third entry corrected to %s, when a man and a woman of that name are on disk, corrects nobody (merged: %j)', (gender, merged) => {
-      const disk: PriorRow[] = [...rows('male', 'female'), { id: 'newt-3', name: 'Newt', gender }];
-      const written: Record<string, string> = { newt: 'male', 'newt-2': 'female', 'newt-3': 'neutral' };
-      const run = (current: PriorRow[]) =>
-        overlayPlanOntoCast({
-          current, roster: [{ id: merged[0], name: 'Newt', gender: 'neutral' }],
-          plan: planOf(...merged.map((id) => nw(id))),
-          resolve: same, historyStatus: 'ok', currentBookId: BOOK, mode: 'persist', hasAudio: () => false,
-          ledger: Object.fromEntries(current.map((r) => [r.id, { state: 'added-once' as const, gender: written[r.id] }])),
-          analysed: merged.map((id) => ({ id, into: merged[0] })),
-        }).characters.map((c) => (c as Record<string, unknown>).gender);
-      expect(run(disk)).toEqual(['male', 'female', gender]);
-      /* With that man or woman under another name there are two entries: the correction reaches the other. */
-      const outside = disk.find((r) => r.gender === gender)!.id;
-      const two = disk.map((r) => (r.id === outside && !merged.includes(outside) ? { ...r, name: 'Newt Arden' } : r));
-      expect(run(two)).toEqual(merged.includes(outside) ? ['male', 'female', gender] : [gender, gender, gender]);
+      ['merged with the two', ['newt', 'newt-2', 'newt-3'], [], []],
+      ['a row of its own', ['newt', 'newt-2'], ['newt-3'], ['neutral']],
+    ])('two entries on disk and a third analyzer row of the name, %s: nobody takes a gender', (_label, merged, apart, extra) => {
+      const disk = rows('male', 'female');
+      expect(spread(disk, ALL_MALE, merged, apart)).toEqual(['male', 'female', ...extra]);
+      /* Under another name it does not count. */
+      expect(spread(disk, ALL_MALE, merged, apart, 'Newt Arden')).toEqual(['female', 'female', ...extra]);
+    });
+
+    it('a third entry on disk with another name does not count', () => {
+      const disk = [...rows('male', 'female'), { id: 'newt-3', name: 'Newt Arden', gender: 'male' }];
+      expect(spread(disk, ALL_MALE, ['newt', 'newt-2'], [], 'Newt Arden')).toEqual(['female', 'female', 'male']);
     });
 
     /* Two entries of opposite genders, one of them corrected: joined only when no voice is lost. */
@@ -410,6 +437,7 @@ describe('overlayPlanOntoCast', () => {
     const tuned = { voiceState: 'tuned' };
     it.each<[string, object, object, 'joined' | 'apart']>([
       ['two picked voices', { ...va, ...tuned }, vb, 'apart'],
+      ['two picked voices, and nobody has lines', { ...va, ...tuned, lines: 0 }, vb, 'apart'],
       ['a picked voice and an old-format one', { ...va, ...tuned }, old, 'apart'],
       ['an old-format voice and a picked one', { ...old, ...tuned }, vb, 'apart'],
       ['a picked voice and a series voice', { ...va, ...tuned }, series, 'apart'],
@@ -427,6 +455,7 @@ describe('overlayPlanOntoCast', () => {
       ['a voice on the second only', {}, vb, 'joined'],
       ['a series voice on the first only', series, {}, 'joined'],
       ['a voice on the first only, which the clean-up would drop', va, {}, 'apart'],
+      ['an empty voice map on the second only', tuned, { overrideTtsVoices: {} }, 'joined'],
       ['no voice', {}, {}, 'joined'],
     ])('a gender corrected on the second entry, %s', (_label, a, b, expected) => {
       const [x, y] = rows('male', 'female');
@@ -445,19 +474,11 @@ describe('overlayPlanOntoCast', () => {
     });
 
     /* An entry nobody edited keeps the clean-up waiting, and by then the lines may have moved. */
-    it('a voice on the corrected entry only, next to an edited one and one nobody edited: whoever has more lines, it stays', () => {
+    it('a persona on the corrected entry only, next to one nobody edited: whoever has more lines, it stays', () => {
       const [x, y] = rows('male', 'female');
-      const third = { id: 'newt-3', name: 'Newt', gender: 'neutral' } as PriorRow;
-      const o = { disk: [{ ...x, lines: 0, ...tuned }, { ...y, lines: 9, ...vb, ...tuned }, third], touched: ['newt', 'newt-2'] };
-      expect(genders({ ...o, written: ['male', 'male', 'neutral'] as unknown as [string, string] })[0]).toBe('male');
-    });
-
-    it('a third entry of the name that would be joined too and lose its voice: nobody takes the gender', () => {
-      const [x, y] = rows('male', 'female');
-      const third = (v: object) => ({ id: 'newt-3', name: 'Newt', gender: 'neutral', ...v }) as PriorRow;
-      const o = { touched: ['newt', 'newt-2', 'newt-3'], written: ['male', 'male', 'neutral'] as unknown as [string, string] };
-      expect(genders({ ...o, disk: [x, { ...y, ...vb, ...tuned }, third(va)] })[0]).toBe('male');
-      expect(genders({ ...o, disk: [x, { ...y, ...vb, ...tuned }, third({})] })[0]).toBe('female');
+      const o = { disk: [{ ...x, lines: 0 }, { ...y, lines: 9, voiceStyle: 'warm' }], written: ['male', 'male'] as [string, string] };
+      expect(genders({ ...o, touched: ['newt-2'] })[0]).toBe('male');
+      expect(genders({ ...o, touched: ['newt', 'newt-2'] })[0]).toBe('female');
     });
 
     it('a gender the user cleared is not a correction', () => {
@@ -485,7 +506,7 @@ describe('overlayPlanOntoCast', () => {
           roster: [{ id: 'newt', name: 'Newt', gender: 'male' }],
           plan: planOf(nw('newt'), nw('newt-2')),
           resolve: same, historyStatus: 'ok', currentBookId: BOOK, mode: 'persist', hasAudio: () => false,
-          analysed: [{ id: 'newt', into: 'newt' }, { id: 'newt-2', into: 'newt' }],
+          analysed: [{ id: 'newt', name: 'Newt', into: 'newt' }, { id: 'newt-2', name: 'Newt', into: 'newt' }],
         }).ledger;
       expect(run([], {}).newt).toMatchObject({ state: 'run-owned', gender: 'male' });
       /* `newt-2` was corrected; `newt` got that gender from the app. */
@@ -519,14 +540,14 @@ describe('overlayPlanOntoCast', () => {
 
     it('the narrator takes no corrected gender', () => {
       const out = overlayPlanOntoCast({
-        current: [{ id: 'narrator', name: 'Narrator', gender: 'neutral' }, { id: 'newt', name: 'Newt', gender: 'female' }],
-        roster: [{ id: 'narrator', name: 'Narrator', gender: 'neutral' }],
+        current: [{ id: 'narrator', name: 'Newt', gender: 'neutral' }, { id: 'newt', name: 'Newt', gender: 'female' }],
+        roster: [{ id: 'narrator', name: 'Newt', gender: 'neutral' }],
         plan: planOf(nw('narrator'), nw('newt')),
         resolve: same, historyStatus: 'ok', currentBookId: BOOK, mode: 'persist', hasAudio: () => false,
         ledger: { narrator: { state: 'added-once', gender: 'neutral' }, newt: { state: 'added-once', gender: 'male' } },
         analysed: [
-          { id: 'narrator', into: 'narrator' },
-          { id: 'newt', into: 'narrator' },
+          { id: 'narrator', name: 'Newt', into: 'narrator' },
+          { id: 'newt', name: 'Newt', into: 'narrator' },
         ],
       });
       expect(out.characters[0]).toMatchObject({ id: 'narrator', gender: 'neutral' });
@@ -547,7 +568,7 @@ describe('overlayPlanOntoCast', () => {
       ledger: ledger ?? Object.fromEntries(current.map((r) => [r.id, { state: 'run-owned' as const, fp: fp(r) }])),
       plan: planOf(nw('n1', 'newt'), nw('n2', 'newt')),
       roster: [{ id: 'n1', name: 'Newt', ...voice }],
-      analysed: current.map((r) => ({ id: r.id, into: 'newt' })),
+      analysed: current.map((r) => ({ id: r.id, name: 'Newt', into: 'newt' })),
     }).characters[0] as Record<string, unknown>;
   };
   const plain: PriorRow = { id: 'newt', name: 'Newt' };
@@ -618,7 +639,7 @@ describe('overlayPlanOntoCast', () => {
       ledger: Object.fromEntries(current.map((r) => [r.id, { state: 'added-once' as const }])),
       plan: planOf(nw('n1', 'newt'), nw('n2', 'newt')),
       roster: [{ id: 'n1', name: 'Newt Arden', ...voice }],
-      analysed: ['newt', ...rows.map((r) => r.id)].map((id) => ({ id, into: 'newt' })),
+      analysed: [{ id: 'newt', name }, ...rows].map((r) => ({ id: r.id, name: r.name as string, into: 'newt' })),
     }).characters[0] as Record<string, unknown>;
   };
   const NAMES = [['Newt', 'Newt Arden'], ['Newt Arden', 'Newt']];

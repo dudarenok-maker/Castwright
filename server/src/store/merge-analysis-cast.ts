@@ -16,6 +16,7 @@ import { pairKey } from './cast-merge-suggestions.js';
 import {
   declinesLinkOf,
   giveSeriesVoice,
+  hasPickedVoice,
   sameSeriesEntry,
   takesKnownGender,
   unionKeepingUserMarks,
@@ -363,35 +364,34 @@ export function dedupePriorCastByName<T extends CastRecord>(
   return { cast, dropped, retirements, questions };
 }
 
-/** #6889 - would the clean-up above join some of `rows` and lose a voice, an engine or a persona
-    that only the dropped row holds? On a row nobody edited (`untouched`) those fields are the
+/** #6889 - would the clean-up above join these two rows and lose a voice, an engine or a persona
+    that only the dropped one holds? On a row nobody edited (`untouched`) those fields are the
     analyzer's own, unless they came with a series link; an engine or a persona from there may give
     way to the user's. Also true for rows linked to different earlier entries, which it asks about.
-    The clean-up prefers the row with more lines, so every row that may have them is tried: those
-    that have lines now, or all of them next to an untouched row, which makes the clean-up wait. */
+    The clean-up prefers the row with more lines. That is the one with lines now, but next to an
+    untouched row the clean-up waits, and by then it may be either. */
 export function joinLosesVoice(
   rows: ReadonlyArray<CastRecord>,
   currentBookId: string | undefined,
   untouched: (id: string) => boolean,
 ): boolean {
-  const withLines = rows.some((r) => untouched(r.id)) ? [] : rows.filter((r) => Number(r.lines) > 0);
+  const withLines = rows.filter((r) => Number(r.lines) > 0);
   const link = (c: CastRecord): unknown => withCharacterId(c.matchedFrom, c.id);
-  return (withLines.length ? withLines : rows).some((lead) => {
+  return (withLines.length === 1 && !rows.some((r) => untouched(r.id)) ? withLines : rows).some((lead) => {
     const { cast, retirements, questions } = dedupePriorCastByName(
       rows.map((r) => ({ ...r, lines: r === lead ? 1 : 0 })),
       currentBookId,
     );
+    if (!retirements.length) return questions.length > 0;
+    const gone = rows.find((r) => r.id === retirements[0].from) as CastRecord;
+    const kept: CastRecord = cast[0];
+    const own = !untouched(gone.id);
+    if (!own && !gone.matchedFrom) return false;
+    if (gone.matchedFrom && !sameSeriesEntry(link(gone), link(kept))) return true;
+    const lost = (k: string): boolean => !isDeepStrictEqual(gone[k], kept[k]);
     return (
-      questions.length > 0 ||
-      retirements.some(({ from, to }) => {
-        const gone = rows.find((r) => r.id === from) as CastRecord;
-        const kept = cast.find((r) => r.id === to) as CastRecord;
-        const own = !untouched(from);
-        if (!own && !gone.matchedFrom) return false;
-        if (gone.matchedFrom && !sameSeriesEntry(link(gone), link(kept))) return true;
-        const keys = ['voiceId', 'voiceUuid', 'overrideTtsVoices', 'overrideTtsVoice', ...(own ? ['ttsEngine', 'voiceStyle'] : [])];
-        return keys.some((k) => !!gone[k] && !isDeepStrictEqual(gone[k], kept[k]));
-      })
+      ['voiceId', 'voiceUuid', 'overrideTtsVoices', 'overrideTtsVoice'].some((k) => hasPickedVoice({ [k]: gone[k] }) && lost(k)) ||
+      (own && ['ttsEngine', 'voiceStyle'].some((k) => !!gone[k] && lost(k)))
     );
   });
 }

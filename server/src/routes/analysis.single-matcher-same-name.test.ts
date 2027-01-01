@@ -725,6 +725,14 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       expect(now.map((c) => [c.id, c.gender, (c.overrideTtsVoices as { qwen: { name: string } } | undefined)?.qwen.name])).toEqual(expected);
     });
 
+    it('a gender corrected on a second entry with an empty voice map reaches the entry that has the lines', async () => {
+      const b = await analysed(rows('male', 'male'), true);
+      await edit(b, 'pell-a', { color: 'magenta' });
+      await edit(b, 'pell-b', { gender: 'female', overrideTtsVoices: {} });
+      await runSubsetRetry(b, rows('male', 'male'));
+      expect(entries(b)[0]).toEqual(['pell-a', 'female', 9]);
+    });
+
     it('a gender corrected to neutral on the second entry is not lost', async () => {
       const b = await analysed(rows('male', 'male'), true);
       await edit(b, 'pell-b', { gender: 'neutral' });
@@ -777,15 +785,16 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       readCast(b.bookDir)
         .filter((c) => c.id !== 'narrator')
         .map((c) => [c.id, c.gender, (c.overrideTtsVoices as { qwen?: { name: string } } | undefined)?.qwen?.name ?? null, c.lines]);
-    const edited = async (corrected: string, voices: boolean) => {
+    const voice = (v: string) => ({ voiceState: 'tuned', overrideTtsVoices: { qwen: { name: v } } });
+    const save = async (change: Record<string, Row>) => {
       const b = seed([], undefined, 'The hall was quiet.\n\nNothing moved.');
       await analyse(b, 'main', FIRST);
-      const voice = (v: string) => (voices ? { voiceState: 'tuned', overrideTtsVoices: { qwen: { name: v } } } : {});
-      const change: Record<string, Row> = { 'pell-a': voice('va'), 'pell-b': voice('vb'), 'pell-c': { gender: corrected } };
       const cast = readCast(b.bookDir).map((c) => ({ ...c, ...change[c.id as string] }));
       expect((await putCast(mkApp(), b.bookId, cast)).status).toBe(200);
       return b;
     };
+    const edited = (corrected: string, voices: boolean) =>
+      save({ ...(voices ? { 'pell-a': voice('va'), 'pell-b': voice('vb') } : {}), 'pell-c': { gender: corrected } });
     const all = (corrected: string, voices: boolean) => [
       ['pell-a', 'male', voices ? 'va' : null, 4],
       ['pell-b', 'female', voices ? 'vb' : null, 4],
@@ -822,6 +831,30 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       else await analyse(b, kind, once, undefined, true);
       for (let i = 0; i < 2; i++) await analyse(b, 'main', FIRST, undefined, true);
       expect(entries(b)).toEqual(all(corrected, true));
+    });
+
+    /* Two of the three corrected, and once the analyzer does not find one of those. */
+    it.each<[string, Record<string, Row>, string[], Found]>([
+      ['the woman to neutral, the third to female', { 'pell-b': { gender: 'neutral' }, 'pell-c': { gender: 'female' } }, ['male', 'neutral', 'female'], { 2: null }],
+      ['the man to neutral, the third to male', { 'pell-a': { gender: 'neutral' }, 'pell-c': { gender: 'male' } }, ['neutral', 'female', 'male'], { 1: null }],
+      [
+        'the woman to neutral, the third to female, and only the man has a voice',
+        { 'pell-a': voice('va'), 'pell-b': { gender: 'neutral' }, 'pell-c': { gender: 'female' } },
+        ['male', 'neutral', 'female'],
+        { 2: 'neutral', 3: null },
+      ],
+      ['the woman to male, the third to female', { 'pell-b': { gender: 'male' }, 'pell-c': { gender: 'female' } }, ['male', 'male', 'female'], { 2: null }],
+    ])('two corrections, %s: nobody else changes', async (_label, change, genders, once) => {
+      const b = await save(change);
+      const chapters = Object.keys(once).map(Number);
+      const expected = genders.map((g, i) => [IDS[i + 1], g, i === 0 && change['pell-a']?.voiceState ? 'va' : null]);
+      const now = () => entries(b).map((e) => e.slice(0, 3));
+      await analyse(b, 'subset', { ...FIRST, ...once }, chapters);
+      expect(now()).toEqual(expected);
+      await analyse(b, 'subset', FIRST, chapters);
+      expect(now()).toEqual(expected);
+      await analyse(b, 'main', FIRST, undefined, true);
+      expect(entries(b)).toEqual(expected.map((e) => [...e, 4]));
     });
   });
 

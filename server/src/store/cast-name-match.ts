@@ -146,7 +146,7 @@ export function refusesLink(r: Rec, from: Rec): boolean {
 
 /** #6889 — a voice somebody picked for the row. An engine, a persona or `voiceState` alone is
     none: every profile save writes `voiceState: 'tuned'`. */
-function hasPickedVoice(r: Rec): boolean {
+export function hasPickedVoice(r: Rec): boolean {
   return (
     !!(r.voiceId || r.voiceUuid || r.overrideTtsVoice) ||
     Object.keys((r.overrideTtsVoices as object | null | undefined) ?? {}).length > 0

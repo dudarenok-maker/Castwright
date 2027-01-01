@@ -1771,7 +1771,7 @@ function plannedPersistArgs(a: {
       ? []
       : [...planSuggestionsFor(plan, a.roster, a.prior), ...pruneSuggestionsToRoster(a.dd.suggestions, a.roster)],
     driftRefused,
-    analysed: a.dd.preDedupRoster.map((c) => ({ id: c.id, into: a.dd.rewrites[c.id] ?? c.id })),
+    analysed: a.dd.preDedupRoster.map((c) => ({ ...c, into: a.dd.rewrites[c.id] ?? c.id })),
     ...(a.ledgers.kind === 'main'
       ? { ledger: a.cache.addedRows ?? {}, runAddedPairs: a.cache.runAddedPairs ?? [] }
       : {
