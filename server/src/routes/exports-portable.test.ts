@@ -465,7 +465,10 @@ describe('GET /export/portable: cast and text corrections (#6396)', () => {
     [1, 409],
   ])('never packs stale edits when look %i misses the journal (#6714)', async (skip, status) => {
     plantUnfinishedChapterChange();
-    fsMock.hidden = { name: 'restructure-edits-journal.json', times: 1, skip };
+    /* Counted from the job's body: registering the job looks for the journal too (#7044). */
+    jobMock.afterRegistration = () => {
+      fsMock.hidden = { name: 'restructure-edits-journal.json', times: 1, skip };
+    };
     const res = await exportZip();
     expect(fsMock.hidden.times).toBe(0); // the fault fired
     expect(res.status).toBe(status);
