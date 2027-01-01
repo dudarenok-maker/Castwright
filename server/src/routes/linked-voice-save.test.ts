@@ -2180,13 +2180,13 @@ describe('a save marks what it fills', () => {
     expect(herRow().matchedFrom.byHand).toBeUndefined();
   });
 
-  it('a save that changes the link marks nothing', async () => {
+  it('a first link made by a save: every filled value is lent, and the link is not by hand', async () => {
     books(bobDesigned(), { ...row('wren', { name: 'Wren', voiceStyle: undefined }) });
 
     await saveWren({ voiceId: 'bob', voiceState: 'reused', matchedFrom: from(BOB, 'bob') });
 
     expect(herRow().overrideTtsVoices.qwen.name).toBe('qwen-bob-uuid');
-    expect(herRow().linkedVoice).toBeUndefined();
+    expect(herRow().linkedVoice).toEqual(filledMark());
     expect(herRow().matchedFrom.byHand).toBeUndefined();
   });
 
