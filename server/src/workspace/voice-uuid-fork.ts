@@ -152,8 +152,8 @@ export const waitingVoicesNoted = (dir: string): Promise<boolean> =>
    analysed, so both are hidden, not one never written. No import writes any of the files below the
    manuscript into a folder that has neither (a sample load copies cast.json before them).
    Without a manuscript the library lists, the folder is what a delete left when it could not remove
-   an open file, or a Kindle book: it is not in the library, so nobody could delete it there. */
-const wasAnalysed = (dir: string): boolean =>
+   an open file: it is not in the library, so nobody could delete it there. */
+export const wasAnalysed = (dir: string): boolean =>
   !!findManuscriptFile(dir) &&
   (existsSync(manuscriptEditsJsonPath(dir)) ||
     existsSync(castReuseCarryoverJsonPath(dir)) ||
@@ -213,11 +213,12 @@ interface OtherBook {
 
 /* #6597 -- the rows of a book, from the file they are in now: cast.json, or, when it is
    absent or has no characters (the book waits to be analysed again), the reuse carryover
-   (`waiting`). `absent`: there is no cast.json. In a confirmed book that means it is hidden, and a
-   carryover beside it is an old one: a re-parse writes it and nothing removes it after the next
-   analysis. Throws when the file that decides cannot be read, or is a damaged carryover
-   (#6868, `readSavedVoices`). Throws `WaitingVoicesHiddenError` when neither file shows a row of a
-   book noted as having voices waiting (#7007). `recheck`: false for the link
+   (`waiting`). `absent`: there is no cast.json. In a confirmed book that may mean it is hidden and the
+   carryover is left from an earlier re-parse (nothing removes it after the next analysis), so the
+   My voices delete also asks for the book's analysis cache (voice-library-usage.ts). Throws when the
+   file that decides cannot be read, or is a damaged carryover (#6868, `readSavedVoices`). Throws
+   `WaitingVoicesHiddenError` when neither file shows a row of a book noted as having voices waiting
+   (#7007). `recheck`: false for the link
    walk, which reads the books one after another and would wait once or twice for each with no
    cast. */
 export async function readHeldCast<T extends { characters?: unknown[] }>(
@@ -741,8 +742,16 @@ export const hasOwnMark = (row: CastRow): boolean =>
 /* What a group's copy is recorded for: its marked row. */
 export const groupRootId = (bookId: string, characterId: string): string => `${bookId}|${characterId}`;
 
-/* #7011 -- or the language whose rows it was made for. */
-const languageGroupId = (language: string): string => `language ${language}`;
+/* #7011 -- or the language whose rows it was made for. #7060 -- `apartIn`: a book whose series (a
+   standalone book: itself) names the group too. A key from a row with no voiceUuid is only
+   `qwen-<character id>`, which two series can each use for a different person. A retry looks for a
+   finished move under this id again. The author and series can be edited before that retry; the
+   series can then end on two ids, both with the old sound. */
+const languageGroupId = (language: string, apartIn?: OtherBook): string => {
+  if (!apartIn) return `language ${language}`;
+  const { series, bookId } = apartIn;
+  return `language ${language} ${JSON.stringify(series ? [series.author, series.series] : [bookId])}`;
+};
 export const isLanguageGroup = (group: VoiceGroup): boolean => !!group.departed?.startsWith('language ');
 
 /* #3992 — the character vanished (deleted, merged away) between an early read and
@@ -1199,14 +1208,15 @@ export async function planVoiceGroups(
   const has = (g: VoiceGroup, dir: string, id: string): boolean =>
     g.members.some((m) => rowKey(m.dir, m.characterId) === rowKey(dir, id));
 
-  /* #7011 -- the rows on the writer's file in books of another language, one group for each language:
-     they keep the voice they have. Not those that a group of `taken` moves. */
+  /* #7011 -- the rows on the writer's file in books of another language, one group for each language
+     (#7060: and series, when the writer has no voiceUuid): they keep the voice they have. Not those
+     that a group of `taken` moves. */
   const languageGroups = (taken: VoiceGroup[] = []): VoiceGroup[] => {
     const key = keyOf(writer);
     const groups = new Map<string, VoiceGroup>();
     for (const book of books) {
       if (!differentLanguage(self.language, book.language)) continue;
-      const departed = languageGroupId(book.language!);
+      const departed = languageGroupId(book.language!, writer.voiceUuid ? undefined : book);
       for (const row of book.rows) {
         /* On the file, or on the copy that a move which stopped half way made of it. */
         const moved = copyGroupOf(key)(keyOf(row)) === departed;
@@ -1232,7 +1242,10 @@ export async function planVoiceGroups(
     const keys = members.map((m) => keyOf(at(m).rows.find((c) => c.id === m.characterId)!));
     const kept = { ...group, members, movedTo: keys.find((k) => k !== group.key) };
     if (group.departed || !stays(group.members[0])) return kept;
-    return { ...kept, departed: languageGroupId(self.language!), members: members.map((m) => ({ ...m, unlinked: true })) };
+    /* The row the others followed stays on the key, so it says what kind of key that is. */
+    const root = at(group.members[0]).rows.find((c) => c.id === group.members[0].characterId)!;
+    const departed = languageGroupId(self.language!, root.voiceUuid ? undefined : self);
+    return { ...kept, departed, members: members.map((m) => ({ ...m, unlinked: true })) };
   };
 
   const withOutside = (group: VoiceGroup): VoiceGroups => {

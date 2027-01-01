@@ -2034,7 +2034,9 @@ export interface paths {
          *     should download the whole chapter MP3.
          *
          *     Response is `audio/mpeg` with `Content-Disposition: attachment;
-         *     filename="<chapter-slug>-clip-<start>s.mp3"`.
+         *     filename="<chapter-slug>-clip-<start>s.mp3"`. A name that is not
+         *     plain ASCII has a stand-in in `filename` and the real name in
+         *     `filename*=UTF-8''…` (RFC 6266).
          */
         get: operations["getChapterClip"];
         put?: never;
@@ -2985,8 +2987,8 @@ export interface paths {
         };
         /**
          * Public-facing M4B proxy for a share slug
-         * @description Plan 67 — resolves the slug to the book's most-recent
-         *     successful M4B export and streams the bytes. Mounted at the
+         * @description Plan 67 — resolves the slug to the book's newest finished M4B
+         *     export whose file is still there, and streams the bytes. Mounted at the
          *     app root (not under `/api`) so the URL reads like a share link
          *     in a chat paste. Responses:
          *       - 200: streams `audio/mp4` (the M4B file) with a
@@ -2997,8 +2999,9 @@ export interface paths {
          *       - 404 `book_not_found`: slug resolved but the book has
          *         been removed from the workspace.
          *       - 409 `no_m4b_ready`: book is on file but no M4B export
-         *         has finished yet. Surfaces "Build an M4B first" rather
-         *         than a misleading 404.
+         *         has finished yet, or its file was deleted since. Says to build
+         *         the M4B rather than a misleading 404.
+         *       - 503: an export record could not be read just now; try again.
          */
         get: operations["getBookShareDownload"];
         put?: never;
@@ -14472,7 +14475,7 @@ export interface operations {
             /** @description Zip bundle */
             200: {
                 headers: {
-                    /** @description attachment; filename="<slug>.portable.zip" */
+                    /** @description attachment; filename="<slug>.portable.zip". A name that is not plain ASCII has a stand-in in `filename` and the real name in `filename*=UTF-8''…` (RFC 6266). */
                     "Content-Disposition"?: string;
                     /** @description Present only when the bundle lacks a confirmed cast. Says whether an earlier copy was on disk and was kept. */
                     "X-Backup-Missing-Cast"?: "older-copy-kept" | "no-older-copy";
@@ -14692,6 +14695,13 @@ export interface operations {
             };
             /** @description No M4B export ready for this book */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An export record could not be read just now */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

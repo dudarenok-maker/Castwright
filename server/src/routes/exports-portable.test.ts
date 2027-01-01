@@ -1085,3 +1085,72 @@ describe('POST /api/import/portable', () => {
     }
   });
 });
+
+/* #7075 -- Node refuses a header value outside Latin-1, and the title goes into one. */
+describe('the download name of a backup (#7075)', () => {
+  const ru = 'Ночной дозор';
+  const hostile = 'Say "Yes"; a\\b\nline 🎉 Ночь';
+  const statePath = (): string => join(bookDir, '.audiobook', 'state.json');
+  const cast = (): string => join(bookDir, '.audiobook', 'cast.json');
+  let stateBefore: string;
+  beforeAll(() => {
+    stateBefore = readFileSync(statePath(), 'utf8');
+    writeFileSync(cast(), '{"characters":[{"id":"narrator"}]}');
+  });
+  afterAll(() => {
+    writeFileSync(statePath(), stateBefore);
+    rmSync(cast());
+  });
+
+  async function download(title: string) {
+    writeFileSync(statePath(), JSON.stringify({ ...JSON.parse(stateBefore), title }));
+    return request(app)
+      .get(`/api/books/${encodeURIComponent(bookId)}/export/portable`)
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (c: Buffer) => chunks.push(c));
+        response.on('end', () => callback(null, Buffer.concat(chunks)));
+      });
+  }
+
+  it.each([
+    { kind: 'Russian', title: ru, plain: '______-_____', real: 'ночной-дозор' },
+    {
+      kind: 'hostile',
+      title: hostile,
+      plain: 'say-yes-a-b-line-____',
+      real: 'say-yes-a-b-line-ночь',
+    },
+  ])('answers 200 with both names for a $kind title', async ({ title, plain, real }) => {
+    const res = await download(title);
+    expect(res.status).toBe(200);
+    expect(res.headers['content-disposition']).toBe(
+      `attachment; filename="${plain}.portable.zip"; filename*=UTF-8''${encodeURIComponent(real)}.portable.zip`,
+    );
+  });
+
+  it('leaves the header of an English title as it was', async () => {
+    const res = await download(TITLE);
+    expect(res.headers['content-disposition']).toBe(
+      'attachment; filename="portable-test-book.portable.zip"',
+    );
+  });
+
+  it('imports a full backup of a Russian book again', async () => {
+    const res = await download(ru);
+    expect(res.status).toBe(200);
+    const zipPath = join(workspaceRoot, 'russian-upload.zip');
+    writeFileSync(zipPath, res.body as Buffer);
+    const imported = await request(app).post('/api/import/portable').attach('file', zipPath);
+    expect(imported.status).toBe(201);
+    const target = imported.body.targetPath as string;
+    try {
+      const state = JSON.parse(readFileSync(join(target, '.audiobook', 'state.json'), 'utf8'));
+      expect(state.title).toContain(ru);
+      expect(existsSync(join(target, 'audio', '01-chapter-one.mp3'))).toBe(true);
+    } finally {
+      rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+});

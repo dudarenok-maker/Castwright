@@ -165,6 +165,7 @@ import { buildCastResolver } from '../store/cast-resolve.js';
 import { isSupportedLanguage, supportedLanguages } from '../tts/language-registry.js';
 import { normaliseBookLanguage } from '../tts/language.js';
 import { parseManuscript, UnsupportedFormatError, UnusableMediaError } from '../parsers/index.js';
+import { storedManuscriptName } from '../parsers/extensions.js';
 import {
   CHAPTER_TITLE_PARSER_VERSION,
   MANUSCRIPT_EXTRACTOR_VERSION,
@@ -207,17 +208,6 @@ const manuscriptUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024 },
 });
-
-/* On-disk extension for each parsed manuscript format. Mirrors import.ts's
-   EXT_BY_FORMAT so a replaced manuscript keeps the canonical "manuscript.<ext>"
-   name. */
-const REPLACE_EXT_BY_FORMAT: Record<string, string> = {
-  markdown: 'md',
-  plaintext: 'txt',
-  epub: 'epub',
-  pdf: 'pdf',
-  mobi: 'mobi',
-};
 
 /* Denormalise the bespoke (qwen) voice onto any REUSED character before the
    cast persist (srv-14). The auto-match apply path stamps `matchedFrom` +
@@ -2369,7 +2359,7 @@ bookStateRouter.post(
         /* #4217: explicit user action: the current extractor version + stamp (owner decision). */
         extractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
       });
-      const newFile = `manuscript.${REPLACE_EXT_BY_FORMAT[parsed.format] ?? 'txt'}`;
+      const newFile = storedManuscriptName(parsed.format, req.file.originalname);
       safeSegment(newFile);
       const upload = req.file.buffer;
 
