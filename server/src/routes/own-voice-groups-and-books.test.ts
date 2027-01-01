@@ -108,9 +108,10 @@ describe('a design while a holder’s state.json or folder goes missing mid-scan
     return res;
   }
 
+  /* #7011 -- one read more than before comes first: what language the book is in. */
   it.each([
-    ['design', 2],
-    ['Keep', 0],
+    ['design', 3],
+    ['Keep', 1],
   ] as const)('%s: renamed after its cast is read, the request is refused', async (route, skip) => {
     const res = await run(route, skip, 'renamed');
     expect(res.status, JSON.stringify(res.body)).toBe(409);
