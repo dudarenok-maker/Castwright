@@ -15,7 +15,7 @@ import { notLinkedToId } from './not-linked-to-scope.js';
 import { pairKey } from './cast-merge-suggestions.js';
 import {
   declinesLinkOf,
-  giveSeriesVoice,
+  SERIES_VOICE_FIELDS,
   refusesLink,
   hasPickedVoice,
   takesKnownGender,
@@ -195,13 +195,13 @@ function groupHasDismissal(group: ReadonlyArray<CastRecord>, dismissed: Readonly
 }
 
 /** #7033 - what the row holds of a voice, by field and by engine. Without the fields that are empty,
-    and without a `voiceId` that is the row's own id, which is no voice (`hasPickedVoice`). */
+    and without the own id of a row that has no link, which is no voice (`hasPickedVoice`). */
 function voiceOf(c: CastRecord): Record<string, unknown> {
   const link = withCharacterId(c.matchedFrom, c.id) as { bookId?: unknown; characterId?: unknown } | null | undefined;
   const old = c.overrideTtsVoice as { engine: string; name: string } | null | undefined;
   const fields = {
     link: typeof link?.bookId === 'string' ? [link.bookId, link.characterId] : link,
-    voiceId: c.voiceId === c.id ? undefined : c.voiceId,
+    voiceId: c.voiceId === c.id && !link ? undefined : c.voiceId,
     voiceUuid: c.voiceUuid,
     ...(old ? { [old.engine]: { name: old.name } } : {}),
     ...(c.overrideTtsVoices as object | null | undefined),
@@ -210,7 +210,7 @@ function voiceOf(c: CastRecord): Record<string, unknown> {
 }
 
 /** #7033 - how many of those the voice has. Among rows whose voices do not differ, the one with the
-    most holds all that the others hold. */
+    most holds all that the others hold. It says whose fields to copy, never which row stays. */
 const voiceSize = (c: CastRecord): number => Object.keys(voiceOf(c)).length;
 
 /** #7033 - two rows with different voices, engines or personas, or `a` refuses the series voice of `b`
@@ -257,8 +257,8 @@ function partsByVoice<T extends CastRecord>(group: ReadonlyArray<T>): T[][] {
     survivor's own name). Rows whose voices, engines or personas differ stay apart and come back as
     `questions` (#7033), unless the pair is answered; rows linked to different earlier entries are
     such rows (#6889), and so is one that refuses the series voice of the other. A voice only one row
-    holds is kept: that row survives, or the survivor takes its series link and voice
-    (`giveSeriesVoice`). So is an engine or a persona only one row holds.
+    holds is kept: the survivor takes it when it came with a link, else that row survives. An engine
+    or a persona only one row holds, and what one voice lacks of the other, go to the survivor.
     The survivor takes a known gender over `neutral` when none of them has audio. Returns a new
     array (original order, survivor at the first member's slot) + a dropped-row log for the
     change-log + the id retirements this collapse performed (each dropped row's id, superseded by
@@ -349,11 +349,10 @@ export function dedupePriorCastByName<T extends CastRecord>(
   }
 
   for (const group of collapsible) {
-    /* #7033 - never a row that holds less of the voice, also when it is `tuned` or has more lines. A
-       row without any may stay when the voice came with a link: it takes both below. */
-    const most = Math.max(...group.map(voiceSize));
-    const picked = group.some((c) => c.matchedFrom == null && hasPickedVoice(c));
-    const stays = group.filter((c) => voiceSize(c) === most || (voiceSize(c) === 0 && !picked));
+    /* #7033 - the row that holds most of the voice. The one that stays takes from it what it lacks.
+       Only a voice that did not come with a link stays on a row that has it. */
+    const [full] = [...group].sort((x, y) => voiceSize(y) - voiceSize(x));
+    const stays = group.filter((c) => full.matchedFrom != null || voiceStrength(c) === voiceStrength(full));
     let best = stays[0];
     for (const row of stays.slice(1)) {
       if (outranks(row, best)) best = row;
@@ -395,14 +394,14 @@ export function dedupePriorCastByName<T extends CastRecord>(
       });
       if (row.id !== best.id) retirements.push({ from: row.id, to: best.id });
     }
-    /* #6889 - checked on the row as it was: the unions below also hold the marks of the row that
-       gives the voice, which are not a refusal of it. */
     const survivor: CastRecord = { ...best };
-    const linked = group
-      .filter((c) => typeof (c.matchedFrom as { bookId?: unknown } | null | undefined)?.bookId === 'string')
-      .sort((x, y) => voiceSize(y) - voiceSize(x) || priorVoiceRank(y) - priorVoiceRank(x));
-    if (linked.length) giveSeriesVoice(survivor, linked[0]);
-    /* #7033 - the rows that hold an engine, or a persona, hold the same one. */
+    if (voiceSize(best) < voiceSize(full)) {
+      for (const k of SERIES_VOICE_FIELDS) if (full[k] != null) survivor[k] = full[k];
+      /* Not an own id that is no voice: of the dropped row, or beside the link it takes. */
+      survivor.voiceId = voiceOf(full).voiceId;
+      if (voiceSize(best) > 0 || ['locked', 'tuned'].includes(String(best.voiceState))) survivor.voiceState = best.voiceState;
+    }
+    /* The rows that hold an engine, or a persona, hold the same one. */
     for (const k of ['ttsEngine', 'voiceStyle']) survivor[k] ||= group.find((c) => c[k])?.[k];
     const known = group.find((c) => c.gender === 'male' || c.gender === 'female')?.gender;
     const takes = takesKnownGender(best, known, group.map((c) => c.id), opts.hasAudio ?? (() => true));

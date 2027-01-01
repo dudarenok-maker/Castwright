@@ -961,7 +961,7 @@ restores that pair's edges.
 - the two members share a dismissal record;
 - a member is in `skipIds`;
 - the group holds both a `male` and a `female` row (added by #6853; `neutral` alone does not refuse);
-- the voices, engines or personas of the rows differ, or one refuses the series voice of the other (#7033; it then returns a question for them).
+- the voices, engines or personas of the rows differ, or one has "Don't reuse" for the series voice of the other (#7033; it then returns a question for them).
   Since #6889 that held for links to different earlier entries only. Details in
   [plan 221](../221-multilingual-attribution-gemma-and-cast-merge.md), Wave C.
 

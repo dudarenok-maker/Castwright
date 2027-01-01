@@ -252,8 +252,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > on the changed row.
 > **Edits after a stopped run or a failed chapter, as of #6889:**
 > - The run-start clean-up can keep the edited row, which has no voice, and drop the linked one (every
->   profile save writes `voiceState: 'tuned'`). The row that stays then takes the dropped row's link and voice, by the
->   same `giveSeriesVoice` rule. A refusal on any unlinked row of the group stops the join (#7033).
+>   profile save writes `voiceState: 'tuned'`). The row that stays then takes the dropped row's link and voice, and
+>   keeps its lock, `tuned`, engine and persona. "Don't reuse" on any unlinked row of the group stops the join (#7033).
 > - A gender the user corrected on either row goes to the row that has the lines, and to the other
 >   one if that stays on disk, so the next clean-up can join the two. Two different corrections leave
 >   both rows as they are. Only when the name has exactly two entries (owner decision, 2027-01-01):
@@ -262,7 +262,7 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   woman, and the correction does not say who is who, so no other row takes it. Known limit: after
 >   an interrupted run the corrected gender can then stay on a row without lines, as before #6889.
 >   No other row takes the gender either when the clean-up would then ask about the two, because their
->   voices, engines or personas differ or one refuses the series voice of the other
+>   voices, engines or personas differ or one has "Don't reuse" for the series voice of the other
 >   (`joinLosesVoice`): they stay as they are. A voice, an engine or a persona on only one row
 >   does not stop the join, because the clean-up keeps it (#7033). Only between rows of one name (`normaliseNameKey`): a short and a full name
 >   that an analysis joined may be two people, and no clean-up joins those rows. Corrected means: the gender on disk is not the one the app last wrote,
@@ -279,14 +279,18 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > or the user picked it. The heal adds the suggestion when none is open and the pair is not answered.
 > If the suggestions cannot be read, nothing is merged and nothing is written to them. A voice is a
 > series link, a `voiceId`, a `voiceUuid`, a slot in `overrideTtsVoices` or the old
-> `overrideTtsVoice`. A `voiceId` that is the row's own id is none (the app writes it when a link is
-> removed), nor is `voiceState`. No difference (`voicesDiffer`): a voice on only one row; a voice
+> `overrideTtsVoice`. On a row without a link, a `voiceId` that is the row's own id is none (it stays behind when a link is
+> removed). On a linked row it counts: it is the earlier character's id, often the same as the row's own. `voiceState` is no voice. No difference (`voicesDiffer`): a voice on only one row; a voice
 > that is part of the other's, such as the same voice without the series link; an engine or a persona that only one row holds.
 > An engine does differ from an unlinked voice that is for other engines only.
-> - Joined rows lose none of it: the row that holds most of the voice stays, also when the other has
->   more lines or is `tuned`, and it takes an engine or a persona that only the other holds.
-> - A series voice that the unlinked row refuses ("Don't reuse", "not the same person") is a difference
->   too. Before, it was dropped when the clean-up kept that row.
+> - Joined rows lose none of it. The row that stays is the one it was before #7033: `locked`, then `tuned`, then a
+>   designed voice, then a link, and at a tie more lines. It takes the link, the voice, the engine and the persona
+>   it lacks from the other rows, and keeps its id, its lock and its profile. One exception: a voice that
+>   did not come with a link stays on a row that has it. Known limit: when only one row has such a voice,
+>   a lock or a profile edit on the other one is lost.
+> - A series voice for which the unlinked row has "Don't reuse" is a difference too. Before, it was dropped
+>   when the clean-up kept that row. A row marked "not the same person" as the other, or as its
+>   earlier entry, is not joined and not asked about here, as before #7033.
 > - Three or more rows: when two of them differ, only rows that hold exactly the same are joined, and
 >   every other pair gets a question. Two voices and a row without one are three questions, because
 >   nothing says whose the third row is.
@@ -328,7 +332,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   entries when she was.
 > The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
 > holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
-> A `neutral` and a known-gender row are still merged there.
+> A `neutral` and a known-gender row are still merged there, unless their voices, engines or personas
+> differ (#7033).
 > **A known gender over `neutral` on a row that is already on disk (#6889):** the heal, a merge the
 > user makes or accepts (`performCastMerge`) and a run-added row take it only while there is no audio
 > of any of the merged rows (`takesKnownGender`), because the change would raise `Gender` drift on

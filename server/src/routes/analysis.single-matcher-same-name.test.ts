@@ -1078,11 +1078,62 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         writeFileSync(join(b.bookDir, '.audiobook', 'cast.json'), JSON.stringify({ characters: [NARR, ...rows] }));
         await analyse(b);
         expect(entries(b).map((e) => e[2])).toEqual(['sv']);
-        expect(readCast(b.bookDir).find((c) => c.id !== 'narrator')).toMatchObject({ id: 'pell-f', matchedFrom: { bookId: from, characterId: 'pell-x' }, voiceId: 'pell-x' });
+        expect(readCast(b.bookDir).find((c) => c.id !== 'narrator')).toMatchObject({ id: 'pell-m', voiceState: 'tuned', matchedFrom: { bookId: from, characterId: 'pell-x' }, voiceId: 'pell-x' });
         expect(readSuggestions(b.bookDir)).toEqual([]);
       } finally {
         for (const d of siblings) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
+    });
+
+    /* #7117 - the usual ids of a recurring character: the earlier book's id, and `voiceId`, are its own. */
+    describe('a recurring character and its duplicate, both linked to the earlier one', () => {
+      const siblings: string[] = [];
+      afterEach(() => {
+        for (const d of siblings.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      });
+      const voiced = { voiceUuid: 'u-sv', ttsEngine: 'qwen' };
+      const series = () => {
+        const b = book();
+        return { b, from: mkSibling(b, [{ ...entry('pell-arden', 'male', 'sv'), ...voiced }], siblings) };
+      };
+      const mine = { role: 'the old miller', color: 'eliza', description: 'Mine.' };
+      const real = (b: HarnessBook) => readCast(b.bookDir).filter((c) => c.id !== 'narrator');
+      const finds = (b: HarnessBook) =>
+        run(b.manuscriptId, b.bookDir, kind, {
+          roster: [NARR, found('pell-arden', 'male'), found('pell', 'neutral')],
+          speakerId: ['pell-arden', 'pell'],
+        });
+
+      it.each(['locked', 'tuned', 'reused'].flatMap((state) => [[state, false], [state, true]] as const))(
+        'the %s one stays with its own fields (duplicate first: %s)',
+        async (voiceState, reversed) => {
+          const { b, from } = series();
+          const linked = { ...voiced, matchedFrom: { bookId: from, characterId: 'pell-arden', bookTitle: 'Book One', confidence: 1 }, voiceId: 'pell-arden' };
+          const rows: Row[] = [
+            { ...entry('pell-arden', 'male', 'sv'), ...linked, ...mine, voiceState, lines: 40 },
+            { ...entry('pell', 'male', 'sv'), ...linked, voiceState: 'reused', lines: 1 },
+          ];
+          if (reversed) rows.reverse();
+          writeFileSync(join(b.bookDir, '.audiobook', 'cast.json'), JSON.stringify({ characters: [NARR, ...rows] }));
+          await finds(b);
+          expect(real(b)).toMatchObject([{ id: 'pell-arden', voiceState, ...mine, ...linked }]);
+          expect(real(b)).toHaveLength(1);
+          expect(readSuggestions(b.bookDir)).toEqual([]);
+        },
+      );
+
+      it('locked and edited after a stopped analysis of a new book: it stays, over two more analyses', async () => {
+        const { b } = series();
+        setPhase1Hook(abortAtFirstPhase1());
+        await finds(b).catch(() => undefined);
+        setPhase1Hook(undefined);
+        expect(real(b).map((c) => c.id)).toEqual(['pell-arden', 'pell']);
+        const edited = readCast(b.bookDir).map((c) => (c.id === 'pell-arden' ? { ...c, ...mine, voiceState: 'locked' } : c));
+        expect((await putCast(mkApp(), b.bookId, edited)).status).toBe(200);
+        for (let i = 0; i < 2; i++) await finds(b);
+        expect(real(b)).toMatchObject([{ id: 'pell-arden', voiceState: 'locked', ...mine, overrideTtsVoices: { qwen: { name: 'sv' } } }]);
+        expect(real(b)).toHaveLength(1);
+      });
     });
 
     it('found under new ids in every analysis: one more entry, and then no more', async () => {

@@ -147,10 +147,11 @@ export function refusesLink(r: Rec, from: Rec): boolean {
 
 /** #6889 — a voice somebody picked for the row. An engine, a persona or `voiceState` alone is
     none: every profile save writes `voiceState: 'tuned'`. Nor is a `voiceId` that is the row's own
-    id (#7033): the app writes that itself, when it removes a series link. */
+    id (#7033), on a row without a series link: the app leaves that behind when it removes one. On a
+    linked row it is the earlier character's id, often the same one. */
 export function hasPickedVoice(r: Rec): boolean {
   return (
-    !!((r.voiceId && r.voiceId !== r.id) || r.voiceUuid || r.overrideTtsVoice) ||
+    !!((r.voiceId && (r.voiceId !== r.id || r.matchedFrom)) || r.voiceUuid || r.overrideTtsVoice) ||
     Object.keys((r.overrideTtsVoices as object | null | undefined) ?? {}).length > 0
   );
 }

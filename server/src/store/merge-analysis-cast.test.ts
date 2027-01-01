@@ -581,10 +581,31 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     }
   });
 
-  it('the same voice, and one row holds another engine\'s too: that one stays, also with fewer lines', () => {
+  it('a linked voice on the row without the edits: the row with the edits stays, and is `tuned` or `locked` still', () => {
+    const series = { ...link('p2'), voiceId: 'p2', ...slot('v1') };
+    for (const voiceState of ['tuned', 'locked']) {
+      const rows = [row('p1', { voiceState, role: 'mine' }), row('p2', { ...series, voiceState: 'reused', lines: 9 })];
+      for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p1', role: 'mine', voiceState, ...series }]);
+    }
+  });
+
+  it.each([
+    ['the same voice, fuller on the other', { ...slot('v1') }, { ...slot('v1'), voiceUuid: 'u' }],
+    ['no voice on either', {}, {}],
+  ])('%s: the row that stays keeps its voice state', (_label, a, b) => {
+    const rows = [row('p2', { ...b, voiceState: 'generated' }), row('p1', { ...a, voiceState: 'reused', lines: 9 })];
+    expect(heal(rows).cast).toMatchObject([{ id: 'p1', voiceState: 'reused', ...b }]);
+  });
+
+  it('a row that no one edited takes the voice state with the linked voice', () => {
+    const rows = [row('p1', { voiceState: 'reused', lines: 9 }), row('p2', { ...link('x'), voiceState: 'generated' })];
+    expect(heal(rows).cast).toMatchObject([{ id: 'p1', voiceState: 'generated', ...link('x') }]);
+  });
+
+  it('the same voice, and one row holds another engine\'s too: the row with the edits stays and takes that', () => {
     const two = { overrideTtsVoices: { qwen: { name: 'v1' }, kokoro: { name: 'k1' } } };
     const rows = [row('p1', { ...slot('v1'), voiceState: 'tuned', lines: 9 }), row('p2', two)];
-    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p2', ...two }]);
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p1', voiceState: 'tuned', ...two }]);
   });
 
   it('an engine and a persona that only the dropped row holds go to the one that stays', () => {
@@ -593,15 +614,59 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p2', ...slot('v1'), ...mine }]);
   });
 
-  it('the same voice with and without the link: the linked row stays, also with fewer lines, and nobody is asked', () => {
+  it('the same voice with and without the link: the row with the edits stays, takes the link, and nobody is asked', () => {
     const series = { ...link('x'), voiceId: 'x', ...slot('v1') };
     const rows = [row('p1', { ...slot('v1'), voiceState: 'tuned', lines: 9 }), row('p2', series)];
-    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r).toMatchObject({ cast: [{ id: 'p2', ...series }], questions: [] });
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r).toMatchObject({ cast: [{ id: 'p1', voiceState: 'tuned', ...series }], questions: [] });
   });
 
-  it('two rows with one link: the one that holds more of the voice stays', () => {
+  it('two rows with one link: the one with the edits stays, and takes what it lacks of the voice', () => {
     const rows = [row('p1', { ...link('x'), voiceId: 'x', voiceState: 'tuned', lines: 9 }), row('p2', { ...link('x'), voiceId: 'x', ...slot('v1') })];
-    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p2', ...slot('v1') }]);
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p1', voiceState: 'tuned', ...slot('v1') }]);
+  });
+
+  /* #7117 - the series linker writes the earlier character's id as `voiceId`: usually the row's own. */
+  describe('a linked row whose `voiceId` is its own id, beside a duplicate', () => {
+    const series = { ...link('p1'), voiceId: 'p1', voiceUuid: 'u', ...slot('v1') };
+    it.each([
+      ['locked', series],
+      ['tuned', series],
+      ['reused', series],
+      ['tuned', { ...series, matchedFrom: undefined }],
+      ['tuned', { ...series, ttsEngine: 'qwen', overrideTtsVoice: { engine: 'qwen', name: 'v1' } }],
+    ])('%s, duplicate %j: the real one stays, and nobody is asked', (voiceState, twin) => {
+      const rows = [row('p1', { ...series, voiceState, role: 'mine', lines: 40 }), row('p2', { ...twin, voiceState: 'reused', role: 'found' })];
+      for (const r of [heal(rows), heal([...rows].reverse())]) {
+        expect(r).toMatchObject({ cast: [{ id: 'p1', ...series, voiceState, role: 'mine', lines: 40 }], questions: [] });
+        expect(r.cast).toHaveLength(1);
+      }
+    });
+
+    it('beside a third row with another voice: the two are joined, and one question is left', () => {
+      const rows = [row('p1', { ...series, lines: 40 }), row('p2', series), row('p3', slot('v2'))];
+      const r = heal(rows);
+      expect(r.cast.map((c) => c.id)).toEqual(['p1', 'p3']);
+      expect(r.questions.filter((q) => ![q.a, q.b].includes('p2'))).toHaveLength(1);
+    });
+  });
+
+  it('a duplicate whose `voiceId` names the other row holds no more than it: the other one stays', () => {
+    const rows = [row('p1', { ...slot('v1'), voiceState: 'tuned', lines: 40 }), row('p2', { ...slot('v1'), voiceId: 'p1' })];
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p1', voiceState: 'tuned', ...slot('v1') }]);
+  });
+
+  it.each([
+    ['of the dropped row', { ...slot('v1') }, { ...slot('v1'), voiceUuid: 'u', voiceId: 'p2' }],
+    ['of the row that stays, which takes a link', { voiceId: 'p1' }, { ...link('x'), ...slot('v1') }],
+  ])('an own id that is no voice, %s, is not a `voiceId` afterwards', (_label, a, b) => {
+    const { cast } = heal([row('p1', { ...a, voiceState: 'tuned' }), row('p2', b)]);
+    expect(cast).toMatchObject([{ id: 'p1', ...slot('v1') }]);
+    expect(cast[0].voiceId).toBeUndefined();
+  });
+
+  it('the row that stays keeps a mark of its voice which the fuller row lacks', () => {
+    const rows = [row('p1', { ...slot('v1'), voiceId: 'w', sharedVoiceId: 'w', voiceState: 'tuned' }), row('p2', { ...slot('v1'), voiceId: 'w', voiceUuid: 'u' })];
+    expect(heal(rows).cast).toMatchObject([{ id: 'p1', voiceId: 'w', sharedVoiceId: 'w', voiceUuid: 'u' }]);
   });
 
   it('a tuned row without a voice takes the fuller of two linked ones', () => {

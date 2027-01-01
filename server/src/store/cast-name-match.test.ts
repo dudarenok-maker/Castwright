@@ -20,6 +20,8 @@ describe('hasPickedVoice', () => {
   /* #7033 - the app writes the row's own id as its `voiceId` when it removes a series link. */
   it.each([
     [{ id: 'n', voiceId: 'n' }, false],
+    /* The series linker writes the earlier character's id, usually the same one. */
+    [{ id: 'n', voiceId: 'n', matchedFrom: { bookId: 'A', characterId: 'n' } }, true],
     [{ id: 'n', voiceId: 'lib-1' }, true],
   ])('%j: %s', (row, picked) => {
     expect(hasPickedVoice(row)).toBe(picked);
