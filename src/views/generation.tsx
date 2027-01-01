@@ -426,9 +426,10 @@ export function GenerationView({
     s.ui.stage.kind === 'ready' ? s.ui.stage.currentChapterId : null,
   );
   const [searchParams] = useSearchParams();
-  /* #4310 pass 2 — this effect runs before ReadyRoute hydrates the stage from a
-     URL edited in place, so also require the stage chapter to agree with the
-     URL's, or its first run scrolls to the old chapter. */
+  /* #4310 pass 2 — this effect's first run after a URL is edited in place still
+     holds the stage from before ReadyRoute hydrated it, so also require the
+     stage chapter to agree with the URL's, or that run scrolls to the old
+     chapter. */
   const chapterNamedInUrl =
     parseChapterParam(searchParams.get('chapter')) === currentChapterId && currentChapterId != null;
   /* #4212 — a reload rehydrates the stage straight to the URL's chapter, so
