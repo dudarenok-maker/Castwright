@@ -125,7 +125,7 @@ beforeEach(async () => {
     synthCalls += 1;
     return okResult();
   };
-  rmSync(audioDir, { recursive: true, force: true });
+  rmSync(audioDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(audioDir, { recursive: true });
   await seedQueue(false);
 });
