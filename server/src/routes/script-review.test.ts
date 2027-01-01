@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import type { Analyzer } from '../analyzer/index.js';
+import { held } from '../test-utils/held-state.js';
 import { _setUserSettingsCacheForTest, _resetUserSettingsCache, USER_SETTINGS_PATH } from '../workspace/user-settings.js';
 import { analyzerEndpointSchema } from '../workspace/analyzer-endpoints.js';
 import { _resetEndpointBusyForTest, isEndpointBusy } from '../analyzer/analyzer-concurrency.js';
@@ -66,7 +67,15 @@ const { runReview, engineState, selectAnalyzerForPhaseMock, warmOllamaModelMock,
 
 /* #3710 F5 — lets one test make the manuscript hydrate throw, to exercise a failure between
    the warm-fail endpoint switch and the review's try/finally. */
-const { hydrateState } = vi.hoisted(() => ({ hydrateState: { throwNext: false } }));
+/* #6919 -- `holdNext` holds the book's state.json for the length of that one lookup. */
+const { hydrateState } = vi.hoisted(() => ({
+  hydrateState: { throwNext: false, holdNext: null as { path: string; once: boolean } | null },
+}));
+vi.mock('../workspace/state-migrate.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/state-migrate.js')>();
+  const { heldRead } = await import('../test-utils/held-state.js');
+  return { ...actual, readStateJsonWithRecovery: heldRead(actual.readStateJsonWithRecovery) };
+});
 vi.mock('../store/manuscripts.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../store/manuscripts.js')>();
   return {
@@ -75,6 +84,13 @@ vi.mock('../store/manuscripts.js', async (importOriginal) => {
       if (hydrateState.throwNext) {
         hydrateState.throwNext = false;
         throw new Error('hydrate exploded');
+      }
+      const hold = hydrateState.holdNext;
+      if (hold) {
+        hydrateState.holdNext = null;
+        actual.removeManuscript(args[0]);
+        (hold.once ? held.once : held.always).add(hold.path);
+        return actual.getOrHydrateManuscript(...args).finally(() => held.clear());
       }
       return actual.getOrHydrateManuscript(...args);
     },
@@ -1413,6 +1429,36 @@ describe('POST /api/books/:bookId/script-review', () => {
       _resetUserSettingsCache();
       _resetEndpointBusyForTest();
     }
+  });
+});
+
+describe('script review with the book held at the manuscript lookup (#6919)', () => {
+  const review = async (once: boolean) => {
+    writeBook(SENTENCES);
+    runReview.mockResolvedValue({ ops: [] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    hydrateState.holdNext = { path: join(workspaceRoot, 'books', AUTHOR, SERIES, BOOK, '.audiobook', 'state.json'), once };
+    try {
+      const res = await request(app).post(`/api/books/${bookId}/script-review`).send({});
+      expect(hydrateState.holdNext).toBeNull();
+      return { events: parseSse(res.text), warned: warn.mock.calls.filter((c) => String(c[0]).includes('structural evidence')) };
+    } finally {
+      hydrateState.holdNext = null;
+      warn.mockRestore();
+    }
+  };
+
+  it('held at both looks -> reviews without the evidence and logs once', async () => {
+    const { events, warned } = await review(false);
+    expect(events.filter((e) => e.kind === 'error')).toEqual([]);
+    expect(runReview).toHaveBeenCalled();
+    expect(warned).toHaveLength(1);
+  });
+
+  it('held at the first look only -> reviews with it, nothing logged', async () => {
+    const { events, warned } = await review(true);
+    expect(events.filter((e) => e.kind === 'error')).toEqual([]);
+    expect(warned).toHaveLength(0);
   });
 });
 

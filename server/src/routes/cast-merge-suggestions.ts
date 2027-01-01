@@ -33,6 +33,7 @@ import {
 } from '../workspace/file-lock.js';
 import { performCastMerge, didCastMergeApply } from './cast-merge.js';
 import { castIdentityBusyRefusal } from './book-state.js';
+import { bookInUseHandler } from './book-in-use.js';
 
 export const castMergeSuggestionsRouter = Router();
 
@@ -231,3 +232,6 @@ castMergeSuggestionsRouter.post(
     return outcome;
   },
 );
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+castMergeSuggestionsRouter.use(bookInUseHandler());

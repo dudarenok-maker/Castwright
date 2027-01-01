@@ -9,6 +9,7 @@
 
 import { stat } from 'node:fs/promises';
 import { findBookByBookId } from '../workspace/scan.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 import { castJsonPath, qwenVoicePtPath } from '../workspace/paths.js';
 import { voiceFileGone } from '../workspace/borrowed-voice-link.js';
 import { isRowDesigning } from './design-lock.js';
@@ -26,17 +27,24 @@ import { markLinkedCloneSlots } from './mark-linked-clone-slots.js';
 /** A memoised CastLoader over the workspace: bookId → that book's characters.
     `failClosed` is for the paths that SAVE a copy of the voice; render-time
     hydration keeps the fail-open default (see mark-linked-clone-slots.ts). */
-export function createWorkspaceCastLoader({ failClosed = false }: { failClosed?: boolean } = {}): CastLoader {
+export function createWorkspaceCastLoader({
+  failClosed = false,
+}: { failClosed?: boolean } = {}): CastLoader {
   /* The running read, not its result: a cast's rows are hydrated side by side (#6259). */
   const cache = new Map<string, Promise<ReuseHydratable[] | null>>();
   const read = async (bookId: string) => {
     let chars: ReuseHydratable[] | null = null;
     try {
-      const located = await findBookByBookId(bookId);
-      if (located) {
-        const cast = await readJson<{ characters?: ReuseHydratable[] }>(
-          castJsonPath(located.bookDir),
-        );
+      const bookDir = await findBookByBookId(bookId).then(
+        (located) => located?.bookDir,
+        (err: unknown) => {
+          if (!(err instanceof BookLookupHeldError)) throw err;
+          /* #6919 -- only state.json is held: the cast beside it still gives the row its voice. */
+          return err.bookDir;
+        },
+      );
+      if (bookDir) {
+        const cast = await readJson<{ characters?: ReuseHydratable[] }>(castJsonPath(bookDir));
         chars = cast?.characters ?? null;
         /* #5811 — relabel a linked copy of a cloned voice (#5766) on the SOURCE
            characters before they are memoised, so the resolver's terminal-source

@@ -474,3 +474,28 @@ describe('#5001 a 409 design_in_progress body maps to AnalysisError(server sente
     expect((err as InstanceType<typeof AnalysisError>).code).toBe('design_in_progress');
   });
 });
+
+/* #6919 -- a held book answers 503 before the stream opens, with a sentence to show. */
+describe.each([
+  ['realAnalyseManuscript', false],
+  ['realRunAnalysisForChapters', true],
+])('%s — a book that is in use', (_name, subset) => {
+  it("rejects with the server's sentence", async () => {
+    const { api, AnalysisError } = await import('./api');
+    const sentence = "The book's state file could not be read right now.";
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      statusText: 'Service Unavailable',
+      body: null,
+      text: () => Promise.resolve(JSON.stringify({ error: sentence })),
+    } as unknown as Response);
+    const run = subset ? api.runAnalysisForChapters('mns-1', [1], {}) : api.analyseManuscript('mns-1', {});
+    const err = await run.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(AnalysisError);
+    expect((err as Error).message).toBe(sentence);
+  });
+});

@@ -4,6 +4,7 @@
 
    Toggle with VITE_USE_MOCKS=true (.env.development). */
 
+import { BookInUseError, bookInUseSentence } from './book-read';
 import type {
   BackupSnapshot,
   AppInfo,
@@ -463,7 +464,8 @@ export interface SeriesRosterResponse {
    confirmed book in the same (author, series). Distinct from getSeriesRoster's
    thin entries — the rebaseline modal needs the same shape getBookState
    returns so it can merge series-mates onto the anchor cast (merge-series-cast.ts).
-   Each character also carries `sourceBookId`/`sourceBookTitle` provenance. */
+   Each character also carries `sourceBookId`/`sourceBookTitle` provenance, and
+   `sourceBookLanguage` when that book sets one. */
 export interface SeriesCastResponse {
   characters: import('./types').Character[];
   /* Titles of the series' books that cannot be read (#6601). An older server does not send it. */
@@ -2785,10 +2787,12 @@ async function realGetBookState(
 ): Promise<BookStateResponse | null> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/state`, { signal });
   if (res.status === 404) return null;
-  if (!res.ok)
-    throw new Error(
-      `Book state fetch failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+  if (!res.ok) {
+    const body = await res.text();
+    const inUse = bookInUseSentence(res.status, body);
+    if (inUse) throw new BookInUseError(inUse);
+    throw new Error(`Book state fetch failed (${res.status}): ${body || res.statusText}`);
+  }
   return res.json();
 }
 
@@ -3807,7 +3811,7 @@ async function realAnalyseManuscript(
       'chapters_restructuring',
     ]);
     if (refusal) throw refusal;
-    throw new AnalysisError(msg, ANALYSIS_STREAM_FAILED);
+    throw new AnalysisError(bookInUseSentence(res.status, body) ?? msg, ANALYSIS_STREAM_FAILED);
   }
   if (!res.body) throw new AnalysisError(`Analysis stream failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
 
@@ -6802,7 +6806,10 @@ async function realRunAnalysisForChapters(
     const body = await res.text().catch(() => '');
     const refusal = analysisRefusalFromBody(res.status, body, ['main_analysis_running', 'chapters_restructuring']);
     if (refusal) throw refusal;
-    throw new AnalysisError(`Subset analysis failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
+    throw new AnalysisError(
+      bookInUseSentence(res.status, body) ?? `Subset analysis failed (${res.status}).`,
+      ANALYSIS_STREAM_FAILED,
+    );
   }
   if (!res.body) throw new AnalysisError(`Subset analysis failed (${res.status}).`, ANALYSIS_STREAM_FAILED);
 

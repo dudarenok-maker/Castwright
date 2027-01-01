@@ -57,6 +57,7 @@ import { isLockAcquisitionTimeout, LOCK_CONTENTION_REQUEST_ERROR } from '../work
 import { hasPendingForChapter } from '../workspace/revisions-store.js';
 import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
+import { bookInUseHandler } from './book-in-use.js';
 
 /** Disk shape mirror of `ChapterPeaksFile` in `server/src/tts/mp3.ts`.
  *  Kept narrow + local so this route doesn't reach across the TTS module
@@ -502,3 +503,6 @@ chapterAudioRouter.post(
     return res.status(204).end();
   },
 );
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+chapterAudioRouter.use(bookInUseHandler('message'));

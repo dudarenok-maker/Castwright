@@ -60,7 +60,9 @@ one function. Every later step works in the prior cast's id space.
    with merge suggestions to each candidate.** There is no guessing:
    mergeCore's "exactly one voiced, so that one" shortcut is dropped (owner,
    2026-11-06). Suggestions stay open across runs until answered. A dismissal
-   is durable, so the pair is never suggested again.
+   is durable, so the pair is never suggested again. One exception since #6893
+   (owner, 2026-12-31): a known gender that exactly one same-name candidate has
+   picks that one (plan 291, *Global Constraints*).
 8. **Start fresh keeps the user's decisions** (owner, 2026-11-06). Merges,
    declines, dismissals and series links survive it. Start fresh discards the
    analysis cache and the per-sentence edits, and re-runs the analyzer.
@@ -215,6 +217,9 @@ For each fresh row `r`:
      question. "Created as `new`" is recorded on the suggestion itself: each
      stored suggestion names its `newRow` (the row a run created) and its
      `candidate`, so a prior row never qualifies by accident.
+     Before that, since #6893: a `male` or `female` row joins the only T2
+     candidate of its gender, unless another row of the run has it or would
+     pick it too.
    - **None:** `new`, with no suggestion.
    - **Id/name conflict:** T1 picks live X by id, but `r.name` T2-matches a
      different row Y and matches none of X's names or aliases. Treat it as two
