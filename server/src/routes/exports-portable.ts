@@ -50,10 +50,10 @@ import {
   withBookOpRetry,
 } from '../workspace/book-op-lock.js';
 import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
-import { bookJobKinds, runBookJob } from '../workspace/book-jobs.js';
+import { runBookJob } from '../workspace/book-jobs.js';
 import {
   PendingRestructureJournalError,
-  consumeRestructureEditsJournal,
+  finishPendingRestructure,
 } from '../workspace/restructure-edits-journal.js';
 import { requestFailureMessage } from '../workspace/file-lock.js';
 import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
@@ -113,11 +113,9 @@ portableExportRouter.get('/:bookId/export/portable', async (req: Request, res: R
              found a moment ago under this lock came from the main file. */
           let state = read ?? book.state;
           let files = await readPortableSnapshot(book.bookDir, state.chapters);
-          /* Replaying under another job would rewrite the files that job uses.
-             This export's own registration is one of the kinds. */
           if (files.pendingJournal) {
-            if (bookJobKinds(book.bookId).length > 1) throw new PendingRestructureJournalError();
-            await consumeRestructureEditsJournal(book);
+            /* This export's own registration is one of the jobs. */
+            await finishPendingRestructure(book, { ownJobs: 1 });
             /* #6856 -- the state read above may be the older copy, and the bundle
                must not mix it with the replayed edits. */
             const current = await readBookStateOrThrow(book.bookDir, readCurrentStateJson).catch(
