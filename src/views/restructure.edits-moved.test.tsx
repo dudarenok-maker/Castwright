@@ -365,3 +365,36 @@ describe('#3507 a restructure keeps a skipped no-text chapter done', () => {
     expect(store.getState().chapters.chapters[1]).toMatchObject({ state: 'done', skippedNoText: true });
   });
 });
+
+/* #7044 -- a chapter change that fails is not read back, so the page still holds the
+   token of the file it read. A save the server then cannot take yet is re-sent against
+   that token, and the server can refuse it as out of date. */
+describe('#7044 a failed chapter change leaves the page on its old base', () => {
+  it('shows the error, and the re-sent sentence save carries the old token', async () => {
+    const store = makeStore();
+    learn(store, 'rev1');
+    apiMock.refreshChapterTitles.mockRejectedValue(new Error('The chapter change could not be finished.'));
+    render(
+      <Provider store={store}>
+        <RestructureView bookId="b1" />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByTestId('restructure-refresh-titles'));
+    fireEvent.click(await screen.findByTestId('restructure-confirm-apply'));
+    expect(await screen.findByText('The chapter change could not be finished.')).toBeTruthy();
+    expect(apiMock.getBookState).not.toHaveBeenCalled();
+
+    const sent: { baseRevision?: Record<string, string> }[] = [];
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    apiMock.putBookState.mockReset().mockImplementation(async (_id: string, w: (typeof sent)[number]) => {
+      sent.push(w);
+      if (sent.length === 1) {
+        throw Object.assign(new Error('Book state PUT failed (409): busy'), { code: 'restructure_pending' });
+      }
+    });
+    store.dispatch(manuscriptSlice.actions.setSentenceText({ chapterId: 1, sentenceId: 1, text: 'Edited.' }));
+    await waitFor(() => expect(sent).toHaveLength(2), { timeout: 3000 });
+    expect(sent[1].baseRevision).toEqual(tok('rev1'));
+    errSpy.mockRestore();
+  });
+});

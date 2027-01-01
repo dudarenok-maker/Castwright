@@ -10,7 +10,8 @@
    - `corrupt`: it was read but is truncated, is not JSON, or has the wrong shape
      (no `characters` array) - a retry can never fix it, so the copy promises none.
    `savedVoices` (#6862): the file was not cast.json but the one the voices wait in after a
-   Re-parse, so the copy names the voices. A damaged one (#6868) has a failure code of its own:
+   Re-parse, so the copy names the voices. A damaged one (#6868), or one missing although the book
+   notes voices waiting (#7007), has a failure code of its own:
    it is the only one the analysis screen offers "Analyse without the saved voices" for.
    All messages are fixed and path-free: they reach a client over SSE. None says "before
    changing anything" (#6862): a Start fresh has already cleared the old analysis when the cast

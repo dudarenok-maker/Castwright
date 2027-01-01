@@ -11,6 +11,7 @@ import {
   audioDir,
   bookDirByDisplay,
   castJsonPath,
+  castReuseCarryoverJsonPath,
   changeLogJsonPath,
   coverImagePath,
   dotAudiobook,
@@ -27,6 +28,7 @@ import { recheckWait } from './rename-optional.js';
 import { BookLookupHeldError } from './book-state-unreadable.js';
 import { ensureChapterUuids } from './chapter-uuid.js';
 import { withBookLock } from './book-lock.js';
+import { hasCastRows, voicesAreWaiting } from './voices-waiting.js';
 import { canonicalDirKey, isUnaddressedDir } from './book-dir-key.js';
 import {
   analysisCompleteFor,
@@ -87,6 +89,10 @@ export interface BookStateJson {
       stamped in the same write (R6-5). Never cleared; every writer that spreads
       the state it read keeps it. */
   relabelJid?: string;
+  /** #7007: voices wait in cast-reuse-carryover.json (a re-parse left them there and no
+      analysis has written cast.json from them yet), so they are known of while that file is
+      hidden. Absent means no. Server-only; `PUT /state` keeps what is on disk. */
+  voicesWaiting?: true;
   chapters: Array<{
     id: number;
     title: string;
@@ -738,17 +744,18 @@ function mtimeMs(path: string): number {
 
 /** `scanBook` for each folder. #7017 — a state.json that could not be read may be held by
  *  another program for a moment: such books get one more look, after one wait for all of
- *  them. A damaged file is not looked at again. */
+ *  them. A damaged file is not looked at again. `repairNotes`: see `repairVoicesNote`. */
 async function scanBooks(
   folders: Array<[author: string, series: string, title: string]>,
+  repairNotes = false,
 ): Promise<Array<LibraryBook | null>> {
   const rows: Array<LibraryBook | null> = [];
   const held: number[] = [];
   for (const [i, folder] of folders.entries()) {
-    rows.push(await scanBook(...folder, () => held.push(i)));
+    rows.push(await scanBook(...folder, repairNotes, () => held.push(i)));
   }
   if (held.length > 0) await recheckWait();
-  for (const i of held) rows[i] = await scanBook(...folders[i]);
+  for (const i of held) rows[i] = await scanBook(...folders[i], repairNotes);
   return rows;
 }
 
@@ -756,6 +763,7 @@ async function scanBook(
   author: string,
   series: string,
   title: string,
+  repairNotes: boolean,
   onHeld?: () => void,
 ): Promise<LibraryBook | null> {
   const bookDir = bookDirByDisplay(author, series, title);
@@ -838,6 +846,24 @@ async function scanBook(
       castVoiceIds = [...voiceIds];
     } catch {
       /* ignore; counts stay at 0 */
+    }
+  }
+
+  /* #7007 -- both filters cost no read of a book with a readable cast and no note. */
+  if (repairNotes && state) {
+    const add =
+      !state.voicesWaiting &&
+      !state.castConfirmed &&
+      castCharacterCount === 0 &&
+      existsSync(castReuseCarryoverJsonPath(bookDir));
+    const remove = state.voicesWaiting === true && castCharacterCount > 0;
+    /* `state` may be a backup's; then the next scan does it. */
+    if ((add || remove) && (await readMainState(stateJson))) {
+      try {
+        await repairVoicesNote(bookDir, state.bookId ?? canonicalDirKey(bookDir), stateJson, add);
+      } catch {
+        /* best-effort -- the next scan retries. */
+      }
     }
   }
 
@@ -1045,6 +1071,7 @@ export async function scanLibrary(): Promise<LibraryResponse> {
         s.titles.map((title): [string, string, string] => [a.authorName, s.seriesName, title]),
       ),
     ),
+    true,
   );
   for (const { authorName, seriesDirs } of tree) {
     const seriesList: LibrarySeries[] = [];
@@ -1326,6 +1353,36 @@ type ChapterHealPatch = {
    *  the lock instead of trusting a copy computed before the wait. */
   fromSegments?: boolean;
 };
+
+/* #7007 -- state.json itself: `null` when it is absent or cannot be read, never a `.bak.N` served
+   for it. The note's repair must not write an older copy over the book's own file. */
+const readMainState = (path: string) => readJson<BookStateJson>(path).catch(() => null);
+
+/** #7007 -- give a book re-parsed by an older version its `voicesWaiting` note (`add`), or
+ *  take away one beside a cast with rows. Same locks as the other heals, and everything is
+ *  decided again under them: an analysis or a re-parse may have run since the scan looked.
+ *  A waiting file that cannot be read, or is damaged, may hold voices and counts. */
+async function repairVoicesNote(
+  bookDir: string,
+  lockKey: string,
+  stateJson: string,
+  add: boolean,
+): Promise<void> {
+  await withBookLock(lockKey, async () => {
+    const unaddressed = isUnaddressedDir(bookDir);
+    await updateStateJsonLocked(stateJson, async () => {
+      /* Not the recovering read handed in: what is written is built on the main file. */
+      const fresh = await readMainState(stateJson);
+      if (!fresh || unaddressed || !!fresh.voicesWaiting === add) return null;
+      const placed = await hasCastRows(bookDir);
+      if (add) {
+        if (fresh.castConfirmed || placed || !(await voicesAreWaiting(bookDir))) return null;
+        return { ...fresh, voicesWaiting: true };
+      }
+      return placed ? { ...fresh, voicesWaiting: undefined } : null;
+    });
+  });
+}
 
 /** Persist self-heal fills as a locked, fresh-read merge (#3400). A heal reads
  *  state.json outside any lock and used to write it back whole, reverting a

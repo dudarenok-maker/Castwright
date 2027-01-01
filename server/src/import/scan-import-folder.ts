@@ -111,6 +111,7 @@ import {
   savedVoicesTextDamaged,
   setAsideDamagedSavedVoices,
 } from '../workspace/saved-voices.js';
+import { hasCastRows, noteAfterSwap } from '../workspace/voices-waiting.js';
 import { onRecheck } from '../workspace/rename-optional.js';
 import { readJson } from '../workspace/state-io.js';
 import { updateStateAtDir } from '../workspace/book-state-update.js';
@@ -608,6 +609,8 @@ async function importOpenBundle(
          bundle's chapter list, and a fresh import keeps the bundle's own marker
          when it carries the edits the marker describes (#6396). */
       sentencesPredateChapters = false,
+      /* #7007 -- as with the marker above, only the caller decides. */
+      voicesWaiting?: true,
     ): Promise<void> =>
       writeFile(
         stateJsonPath(stage),
@@ -626,6 +629,7 @@ async function importOpenBundle(
                (undefined is not serialised), whatever the bundle's state.json
                carries. */
             sentencesPredateChapters: sentencesPredateChapters ? (true as const) : undefined,
+            voicesWaiting,
           },
           null,
           2,
@@ -750,6 +754,7 @@ async function importOpenBundle(
           title,
           manuscriptId,
           edits !== undefined && state.sentencesPredateChapters === true,
+          bundleWaits || (!voiceRows && carryoverDamaged) ? true : undefined,
         );
         await mkdir(dirname(bookDir), { recursive: true });
         /* Placed under the target's state-json lock too (#3625: every bundle
@@ -791,6 +796,9 @@ async function importOpenBundle(
     /* A cast with no characters is no cast to replace the local one with (#6940), and neither is
        a damaged carryover (#6868). */
     const bundleHasCast = voiceRows !== undefined;
+    /* #7007 -- the bundle's own voices are the waiting ones: rows in its carryover, none in
+       its cast.json. */
+    const bundleWaits = voiceRows?.name === 'cast-reuse-carryover.json';
     const restores = bundleHasCast || editsRel !== undefined;
 
     /* 'overwrite' into an existing folder, under the claim: re-check the target
@@ -847,7 +855,22 @@ async function importOpenBundle(
         const editsPredate = restores
           ? editsRel !== undefined || editsMayHoldSentences(localEdits)
           : swapLeavesStaleEvidence(localEdits, state, live);
-        await writeStagedState(bookId, baseTitle, manuscriptId, editsPredate);
+        /* #7007 -- a bundle with a cast replaces the local cast files, so the note is
+           settled after step 2; until then either side keeps it. Without one the local
+           files stay (or a damaged carryover joins them), and they decide. */
+        const noted = live?.voicesWaiting === true;
+        let voicesWaiting: true | undefined;
+        if (bundleHasCast) {
+          voicesWaiting = noted || bundleWaits ? true : undefined;
+        } else if (carryoverDamaged) {
+          /* Step 2 places it in a book with no voices of its own. A local file that cannot
+             be read stops the import here, before anything is written. */
+          await hasLocalVoices(targetDir);
+          voicesWaiting = (await hasCastRows(targetDir)) ? undefined : true;
+        } else {
+          voicesWaiting = await noteAfterSwap(targetDir, noted);
+        }
+        await writeStagedState(bookId, baseTitle, manuscriptId, editsPredate, voicesWaiting);
         /* #3703 -- the manuscript on disk is becoming the bundle's, so a local
            restructure's hints describe another book's bodies and can still
            validate (same uuid sequence, same manuscript bytes). The hints file
@@ -963,13 +986,18 @@ async function importOpenBundle(
         }
         if (restores) {
           /* The bundle's own marker describes the edits it carries, so it stays. */
-          if (editsRel === undefined || state.sentencesPredateChapters !== true) {
-            await updateStateAtDir(targetDir, (fresh) =>
-              fresh.sentencesPredateChapters
-                ? { ...fresh, sentencesPredateChapters: undefined }
-                : null,
-            );
-          }
+          const staleMarker = editsRel === undefined || state.sentencesPredateChapters !== true;
+          await updateStateAtDir(targetDir, (fresh) => {
+            const unmark = staleMarker && !!fresh.sentencesPredateChapters;
+            /* #7007 -- the bundle's cast is in place, so nothing waits. */
+            const unnote = bundleHasCast && !bundleWaits && !!fresh.voicesWaiting;
+            if (!unmark && !unnote) return null;
+            return {
+              ...fresh,
+              ...(unmark ? { sentencesPredateChapters: undefined } : {}),
+              ...(unnote ? { voicesWaiting: undefined } : {}),
+            };
+          });
           await replaceTakesFromBundle(handle, bundleTakes);
         }
         return {

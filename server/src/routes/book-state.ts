@@ -32,11 +32,13 @@ import {
   listenProgressJsonPath,
   listenStatsJsonPath,
   manuscriptEditsJsonPath,
+  restructureEditsJournalPath,
   queueJsonPath,
   slug,
   stateJsonPath,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
+import { voicesAreWaiting } from '../workspace/voices-waiting.js';
 import { ABSENT, UNREADABLE, readJsonWithStatus } from '../workspace/cast-fingerprint.js';
 import { setAsideDamagedSavedVoices } from '../workspace/saved-voices.js';
 import { onRecheck } from '../workspace/rename-optional.js';
@@ -63,6 +65,10 @@ import {
 } from '../workspace/file-lock.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
+import {
+  PendingRestructureJournalError,
+  finishPendingRestructure,
+} from '../workspace/restructure-edits-journal.js';
 import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
 import { honouredEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import {
@@ -714,9 +720,14 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
         if (cachedSentences.length > 0) {
           const cacheIds = new Set<number>();
           let maxCacheId = 0;
+          /* #7044 -- a chapter with no line in the edits (excluded, then a re-analysis) sets no
+             limit: the page cannot number a new piece above what it cannot see. */
+          const inEdits = new Set(
+            (edits.sentences as Array<{ chapterId?: number }>).map((s) => s?.chapterId),
+          );
           for (const s of cachedSentences) {
             cacheIds.add(s.id);
-            if (s.id > maxCacheId) maxCacheId = s.id;
+            if (inEdits.has(s.chapterId) && s.id > maxCacheId) maxCacheId = s.id;
           }
           const filtered = (edits.sentences as Array<{ id?: number }>).filter((s) => {
             if (typeof s?.id !== 'number') return true; // malformed entries pass through; toolchain can deal
@@ -1338,6 +1349,21 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
         if (!parsed.success) {
           return { status: 400, body: { error: `Malformed manuscript patch: ${parsed.error.message}` } };
         }
+        /* #7044 -- a stopped chapter change is finished first: any write of the
+           sentences would make its replay drop the journal. Before the book lock,
+           as the replay takes it. A write failure that leaves the journal is the
+           same refusal as a file it could not read. */
+        const renumbered = await finishPendingRestructure(book).catch((err: unknown) => {
+          if (err instanceof PendingRestructureJournalError) throw err;
+          if (!existsSync(restructureEditsJournalPath(bookDir))) throw err;
+          console.warn('[book-state] the pending chapter change could not be finished', err);
+          throw new PendingRestructureJournalError();
+        });
+        /* The page's sentences may carry the old chapter numbers. With a base for them
+           the check below judges; without one nothing else would. */
+        if (renumbered && baseRevision?.sentences === undefined) {
+          throw new StaleRevisionError([...MANUSCRIPT_REVISION_FIELDS]);
+        }
         const editsPath = manuscriptEditsJsonPath(bookDir);
         const refusal = await withBookLock(book.bookId, async () => {
           /* readJson itself already returns null for a missing file — do NOT
@@ -1735,6 +1761,10 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
     if (e instanceof TakeRepairPendingError) {
       return res.status(409).json({ error: e.message, code: e.code });
     }
+    /* #7044 -- its sentence is fixed and path-free. */
+    if (e instanceof PendingRestructureJournalError) {
+      return res.status(409).json({ error: e.message, code: 'restructure_pending' });
+    }
     /* Plan 289 -- a conditional write carrying a stale field. Fixed, path-free
        sentence; nothing was written. `fields` are names from the slice's fixed
        field list (they come from `staleFields`), never values, paths or lock text. */
@@ -1985,6 +2015,9 @@ async function applyReparse(
     });
   }
 
+  /* #7007 -- asked once the arm above has written the waiting file, or left an older one. */
+  const voicesWaiting = await voicesAreWaiting(bookDir);
+
   /* #3400 pass 8 — the `state.json` write is its OWN book-locked step, taken
      AFTER the cast / audio / revisions work above (never while holding `cast`:
      the global order is `cast` -> `book`, see workspace/book-lock.ts). The
@@ -2054,6 +2087,9 @@ async function applyReparse(
             /* #4217: explicit user action: the current extractor version + stamp (owner decision). */
             manuscriptExtractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
             castConfirmed: false,
+            /* Only ever added here: a note already there stays until an analysis has
+               placed the voices, also while the file is out of sight. */
+            ...(voicesWaiting ? { voicesWaiting: true as const } : {}),
             /* Plan 289 — a wipe: every revision token of the book moves, so a kept
                or retrying save built before it is refused. */
             editEpoch: mintEditEpoch(),

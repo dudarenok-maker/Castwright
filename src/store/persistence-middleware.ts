@@ -401,7 +401,8 @@ export interface BookFlushOutcome {
    run. */
 export const FLUSH_RETRY_DELAYS_MS = [1000, 2000, 4000];
 /* A 4xx is a deliberate refusal (analysis running, path collision, consent);
-   it will not change in seven seconds, so it is never re-sent. */
+   it will not change in seven seconds, so it is never re-sent. The one
+   exception is a manuscript save's `restructure_pending` (#7044). */
 const PUT_REFUSED_RE = /^Book state PUT failed \(4\d\d\)/;
 const FLUSH_FAILED_MESSAGE =
   "Some changes to this book couldn't be saved. Check your connection and try again.";
@@ -413,6 +414,11 @@ const STALE_MESSAGE =
   "Some changes to this book weren't saved: it was changed elsewhere since you made them.";
 const staleMessage = (title: string) =>
   `Your changes to "${title}" weren't saved: the book was changed elsewhere since you made them.`;
+
+/* #7044 — the server could not finish an interrupted chapter change, so it took
+   no sentences. Temporary: the save is kept, and `sentence` (the server's) says why. */
+const pendingMessage = (sentence: string, title?: string) =>
+  title ? `Your changes to "${title}" aren't saved yet. ${sentence}` : sentence;
 
 const FLUSH_BOOK = 'persistence/flushBook';
 /* PR #4103 pass 1 C1 (B3) — `sendKeptCast`: the cast gate's rise flush also sends a cast
@@ -538,6 +544,22 @@ export const noteDroppedMerge = (
   bookId: string,
   answer: 'unanswered' | 'mayHaveMerged' | 'notMerged',
 ) => ({ type: DROPPED_MERGE, payload: { bookId, answer } });
+/* #7044 — a chapter change of the book failed on this page, or a save was answered
+   `restructure_pending`. The server may still finish it (its
+   next start, an export, another change), and then the page's chapter numbers are old. While
+   marked, every manuscript send carries the tokens the page read, the first one included. Ends
+   only with a read that replaces the sentences on screen, stamped after the failure: Layout's
+   full read does it through `learnSliceRevisions`, other re-reads say `noteSentencesReread`.
+   Not reducer actions. */
+const FAILED_CHANGE = 'persistence/failedChapterChange';
+export const noteFailedChapterChange = (bookId: string) => ({ type: FAILED_CHANGE, payload: bookId });
+const HAS_FAILED_CHANGE = 'persistence/hasFailedChapterChange';
+export const hasFailedChapterChange = (bookId: string) => ({ type: HAS_FAILED_CHANGE, payload: bookId });
+const SENTENCES_REREAD = 'persistence/sentencesReread';
+export const noteSentencesReread = (bookId: string, readSeq: number) => ({
+  type: SENTENCES_REREAD,
+  payload: { bookId, readSeq },
+});
 const LEARNED_SLICES: StateSlice[] = ['state', 'cast', 'manuscript', 'changeLog'];
 
 /* #4013 — the `state` fields drawn on a designed cover. */
@@ -593,6 +615,19 @@ export const persistenceMiddleware: Middleware = (store) => {
   const dropped = new Map<string, { open: number; since: number }>();
   const mayPredateMerge = (bookId: string, slice: StateSlice) =>
     dropped.has(bookId) && (slice === 'cast' || slice === 'manuscript');
+  /* #7044 — per book, the `clock` reading of the latest failed or pending chapter change. */
+  const failedChange = new Map<string, number>();
+  /* The books whose pending change has been said; forgotten when a sentence save gets an answer
+     that ends it, or another book is opened. */
+  const pendingSaid = new Set<string>();
+  const endFailedChange = (bookId: string, readSeq: number) => {
+    const since = failedChange.get(bookId);
+    if (since === undefined || readSeq <= since) return;
+    failedChange.delete(bookId);
+    /* A save queued before this read was built from the sentences it replaces. */
+    const key = flushKey(bookId, 'manuscript');
+    for (const e of outbox.get(key)?.values() ?? []) e.base ??= { ...known.get(key) };
+  };
 
   /* The token fields a unit's value carries: its own name on `state`, the
      build's defined fields on a whole-slice unit. An undefined value is not
@@ -749,8 +784,9 @@ export const persistenceMiddleware: Middleware = (store) => {
   /* C2 / C5 / C6 — one key's send loop. Each attempt re-snapshots the outbox,
      so a value built meanwhile rides it; after a server answer, what is left
      goes at once unless a debounce timer is pending (that timer sends it, so
-     typing still coalesces). A transport failure (network / 5xx) is retried
-     at +1 s, +2 s, +4 s, then given up on. */
+     typing still coalesces). A transport failure (network / 5xx), or a
+     manuscript save's `restructure_pending` (#7044), is retried at +1 s, +2 s,
+     +4 s, then given up on. */
   const run = async (bookId: string, slice: StateSlice): Promise<{ slice: StateSlice; ok: boolean }> => {
     const key = flushKey(bookId, slice);
     const box = boxOf(key);
@@ -765,7 +801,8 @@ export const persistenceMiddleware: Middleware = (store) => {
         ok = false;
         break;
       }
-      const doubted = mayPredateMerge(bookId, slice);
+      const doubted =
+        mayPredateMerge(bookId, slice) || (slice === 'manuscript' && failedChange.has(bookId));
       const sent = new Map(Array.from(box, ([u, e]) => [u, { value: e.value, based: doubted || !!e.base, handler: e.handler }]));
       const knownAtSend = { ...known.get(key) };
       const base: SliceRevision = Object.assign(
@@ -785,6 +822,7 @@ export const persistenceMiddleware: Middleware = (store) => {
           Object.keys(base).length > 0 ? { slice, patch, baseRevision: base } : { slice, patch },
         )) as PutStateResponse | undefined;
         failures = 0;
+        if (slice === 'manuscript') pendingSaid.delete(bookId);
         /* C4 — learn only the fields this request carried: the revision also
            covers fields it did not write, which may hold an outside write the
            screen never showed (R1). A 200 with no revision (an older server)
@@ -821,6 +859,8 @@ export const persistenceMiddleware: Middleware = (store) => {
         if (slice === 'state' && COVER_FIELDS.some((f) => sent.has(f))) void refreshCoverUrl(bookId);
       } catch (err) {
         console.error(`[persist] PUT /api/books/${bookId}/state slice=${slice} failed`, err);
+        const pending =
+          slice === 'manuscript' && (err as { code?: unknown } | null)?.code === 'restructure_pending';
         if (isStaleRefusal(err)) {
           /* Plan 289 (D2, C6) — the server wrote nothing: a field it names was
              changed elsewhere since this unit's base. Only a based unit can be
@@ -835,14 +875,21 @@ export const persistenceMiddleware: Middleware = (store) => {
              (`refused`), so a later details commit does not send it again
              (#3784 P1). */
           failures = 0;
+          if (slice === 'manuscript') pendingSaid.delete(bookId);
           const named = (err as { fields?: unknown }).fields;
           const based = Array.from(sent.keys()).filter((u) => sent.get(u)!.based);
           const hit = based.filter(
             (u) => Array.isArray(named) && fieldsOf(u, sent.get(u)!.value).some((f) => named.includes(f)),
           );
-          /* No unit carried a base (the server cannot send this): the refusal is
-             final for the whole send, or the same send would repeat forever. */
+          /* No unit carried a base: the server can refuse that too, when it first
+             had to finish a stopped chapter change (#7044). The refusal is final
+             for the whole send, or the same send would repeat forever. */
           const dropped = (hit.length > 0 ? hit : based.length > 0 ? based : Array.from(sent.keys())).filter(holds);
+          /* #7044 — the page's sentences are out of date until the read below is on screen:
+             an edit made from them is sent with the revision they were read at. */
+          if (slice === 'manuscript' && (based.length === 0 || dropped.length > 0)) {
+            failedChange.set(bookId, ++clock);
+          }
           if (dropped.length > 0) {
             const handler = dropped.map((u) => box.get(u)!.handler).find(Boolean);
             for (const u of dropped) box.delete(u);
@@ -878,7 +925,7 @@ export const persistenceMiddleware: Middleware = (store) => {
           store.dispatch(castActions.latchAnalysisEra({ bookId }));
           store.dispatch(requestCastRehydrate(bookId));
           ok = false;
-        } else if (PUT_REFUSED_RE.test(err instanceof Error ? err.message : String(err))) {
+        } else if (!pending && PUT_REFUSED_RE.test(err instanceof Error ? err.message : String(err))) {
           /* A deliberate refusal (analysis running, path collision, consent): it
              will not change on a re-send. A book-meta commit whose entries all
              still hold their sent values is rolled back, restoring the draft
@@ -906,6 +953,18 @@ export const persistenceMiddleware: Middleware = (store) => {
             ok = false;
           }
         } else {
+          /* #7044 — `restructure_pending` comes here too: kept and re-sent like a
+             failed connection. The server may finish the change at any time from
+             now, so the book is marked as after a failed change. */
+          if (pending) {
+            failedChange.set(bookId, ++clock);
+            if (!pendingSaid.has(bookId)) {
+              pendingSaid.add(bookId);
+              const sentence = (err as Error).message.replace(/^Book state PUT failed \(\d+\): /, '');
+              const title = savedTitleOf(store.getState() as PersistableRootState, bookId);
+              toast(pendingMessage(sentence, title), `book-persist-restructure:${bookId}`);
+            }
+          }
           /* C3 — a re-send of a value is checked against the revision its first
              failed send was made against, so the server refuses it if the book
              moved on. A unit a newer build replaced is a live edit: no base. */
@@ -938,10 +997,13 @@ export const persistenceMiddleware: Middleware = (store) => {
           const s = store.getState() as PersistableRootState;
           const title = savedTitleOf(s, bookId);
           const handler = Array.from(sent.values(), (x) => x.handler).find(Boolean);
-          toast(
-            handler ? handler.message(err, title) : title ? flushFailedMessage(title) : FLUSH_FAILED_MESSAGE,
-            handler?.dedupeKey ?? `book-persist-failed:${bookId}`,
-          );
+          /* A pending chapter change has had its toast; the connection is fine. */
+          if (!pending) {
+            toast(
+              handler ? handler.message(err, title) : title ? flushFailedMessage(title) : FLUSH_FAILED_MESSAGE,
+              handler?.dedupeKey ?? `book-persist-failed:${bookId}`,
+            );
+          }
           if (bookIdFromState(s) === bookId) {
             for (const h of new Set(Array.from(sent.values(), (x) => x.handler))) {
               if (!h?.rollback) continue;
@@ -1015,6 +1077,19 @@ export const persistenceMiddleware: Middleware = (store) => {
 
     if (type === BEGIN_FULL_READ) return ++clock;
 
+    if (type === FAILED_CHANGE) {
+      failedChange.set(a.payload as string, ++clock);
+      return result;
+    }
+
+    if (type === HAS_FAILED_CHANGE) return failedChange.has(a.payload as string);
+
+    if (type === SENTENCES_REREAD) {
+      const { bookId: readBook, readSeq } = a.payload as { bookId: string; readSeq: number };
+      endFailedChange(readBook, readSeq);
+      return result;
+    }
+
     if (type === KNOWN_REVISION) {
       const { bookId: readBook, slice } = a.payload as { bookId: string; slice: StateSlice };
       return { ...known.get(flushKey(readBook, slice)) };
@@ -1048,7 +1123,10 @@ export const persistenceMiddleware: Middleware = (store) => {
       };
       /* C4 — every field the read covers, except one a PUT landed on since the
          read was stamped. */
+      if (!only) endFailedChange(readBook, readSeq);
       for (const slice of only ?? LEARNED_SLICES) {
+        /* #7044 — a token-only read must not hand a marked book's save a newer base. */
+        if (slice === 'manuscript' && failedChange.has(readBook)) continue;
         const key = flushKey(readBook, slice);
         /* #6866 — a save queued before this read was built from the rows it replaces. */
         if (!only && mayPredateMerge(readBook, slice)) {
@@ -1112,6 +1190,7 @@ export const persistenceMiddleware: Middleware = (store) => {
     ) {
       store.dispatch(bookMetaActions.cancelDraft());
     }
+    if (bookId !== null && bookId !== lastOpenBookId) pendingSaid.clear();
     if (bookId !== null) lastOpenBookId = bookId;
 
     if (type === FLUSH_BOOK && typeof a.payload === 'string') {
