@@ -773,3 +773,170 @@ describe('the cast save after the link', () => {
     },
   );
 });
+
+/* Plan 317, "The automatic match": a link made by hand stays. The server sees a match as a cast save
+   in which `matchedFrom` changed. */
+describe('the automatic match leaves a link made by hand alone', () => {
+  const getRows = async (): Promise<Row[]> => {
+    const got = await request(app).get(`/api/books/${bookId(THREE)}/state`);
+    expect(got.status).toBe(200);
+    return got.body.cast.characters;
+  };
+  const putRows = async (characters: Row[]) => {
+    const put = await request(app)
+      .put(`/api/books/${bookId(THREE)}/state`)
+      .send({ slice: 'cast', patch: { characters } });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+  };
+  /** The row as the page sends it after a match to the old Wren: link, id and voice are hers. */
+  const matchedToWren = (r: Row): Row => ({
+    ...r,
+    voiceId: 'wren',
+    voiceState: 'reused',
+    voiceUuid: 'a-uuid',
+    ttsEngine: 'qwen',
+    voiceStyle: 'a stale persona',
+    overrideTtsVoices: { qwen: slot('a-uuid') },
+    matchedFrom: { ...from(ONE), bookTitle: ONE, confidence: 0.9 },
+    matchFactors: [],
+  });
+  const visit = async () =>
+    putRows((await getRows()).map((r) => (r.id === 'wren' ? matchedToWren(r) : r)));
+  const held = () => {
+    const r = readRow(THREE, 'wren');
+    return {
+      link: [r.matchedFrom?.bookId, r.matchedFrom?.characterId],
+      voiceId: r.voiceId,
+      voiceUuid: r.voiceUuid,
+      ttsEngine: r.ttsEngine,
+      voiceStyle: r.voiceStyle,
+      slots: r.overrideTtsVoices,
+    };
+  };
+  /** An old hand link: a full link to Bob, his voice on her row, no mark and no flag. */
+  const oldHandLink = () =>
+    row('wren', {
+      name: 'Wren',
+      voiceId: 'bob',
+      voiceUuid: 'b-uuid',
+      voiceState: 'reused',
+      voiceStyle: 'bob persona',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: slot('b-uuid') },
+      ...linkedTo(TWO, 'bob'),
+    });
+  const START: Record<string, () => Promise<void>> = {
+    'a link made by hand': async () => {
+      library(lentA(), bob());
+      await linked();
+    },
+    'an old full link with no flag and no mark': async () => library(oldHandLink(), bob()),
+  };
+
+  describe.each(Object.entries(START))('%s', (_name, start) => {
+    it('row 14: a changed link in a cast save changes nothing', async () => {
+      await start();
+      const before = held();
+
+      await visit();
+
+      expect(held()).toEqual(before);
+      expect(await plays(THREE, 'wren')).toBe('B-VOICE');
+    });
+
+    it('survives three visits to the confirm step, and has its mark and the flag', async () => {
+      await start();
+      const before = held();
+
+      for (let i = 0; i < 3; i++) {
+        await visit();
+        await putRows(await getRows());
+      }
+
+      expect(held()).toEqual(before);
+      const r = readRow(THREE, 'wren');
+      expect(r.matchedFrom.byHand).toBe(true);
+      expect(r.linkedVoice.from).toEqual(from(TWO, 'bob'));
+    });
+
+    it('can still be removed by a save with no link', async () => {
+      await start();
+
+      await putRows(
+        (await getRows()).map((r) => {
+          if (r.id !== 'wren') return r;
+          const { matchedFrom: _gone, ...rest } = r;
+          return rest;
+        }),
+      );
+
+      expect(readRow(THREE, 'wren').matchedFrom).toBeUndefined();
+    });
+
+    it('is not touched by the link pass of an analysis, which has a better match', async () => {
+      await start();
+      const { linkSeriesReuseAtAnalysis } = await import('../workspace/series-reuse-link.js');
+      const rows = readRows(THREE);
+      const before = structuredClone(rows);
+
+      expect(await linkSeriesReuseAtAnalysis(bookId(THREE), rows as never)).toBe(0);
+
+      expect(rows).toEqual(before);
+    });
+  });
+
+  it('a link of an analysis, marked and with no flag, still moves', async () => {
+    library(lentA({ ...linkedTo(TWO, 'bob'), linkedVoice: { from: from(TWO, 'bob') } }), bob());
+
+    await visit();
+
+    expect(readRow(THREE, 'wren').matchedFrom).toMatchObject(from(ONE));
+  });
+
+  it('a second hand link moves the link', async () => {
+    library(lentA(), bob());
+    await linked();
+
+    await linked(ONE, 'wren');
+
+    expect(readRow(THREE, 'wren').matchedFrom).toMatchObject({ ...from(ONE), byHand: true });
+    expect(await plays(THREE, 'wren')).toBe('A-VOICE');
+  });
+
+  it('a character added from the roster by hand keeps her link', async () => {
+    library(lentA(), bob());
+    const res = await post(THREE, 'add-from-roster', {
+      targetBookId: bookId(TWO),
+      targetCharacterId: 'bob',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const added = res.body.character;
+    expect(added.matchedFrom.byHand).toBe(true);
+
+    await putRows(
+      (await getRows()).map((r) => (r.id === added.id ? matchedToWren(r) : r)),
+    );
+
+    expect(readRow(THREE, added.id).matchedFrom).toMatchObject({
+      ...from(TWO, 'bob'),
+      byHand: true,
+    });
+  });
+
+  it('the clean-up still removes an outdated link by hand, and she keeps her voice', async () => {
+    library(lentA(), bob());
+    await linked();
+    /* Bob's book now comes after hers, so the link is out of date. */
+    writeBook(TWO, 5, [bob()]);
+    const { staleReuseLinkKeys, applyStaleLinkPrune } = await import(
+      '../workspace/series-reuse-link.js'
+    );
+    const rows = readRows(THREE) as never as Parameters<typeof applyStaleLinkPrune>[0];
+
+    expect(await applyStaleLinkPrune(rows, await staleReuseLinkKeys(bookId(THREE), rows))).toBe(1);
+
+    const r = rows[0] as Row;
+    expect(r.matchedFrom).toBeUndefined();
+    expect(readPt(r.overrideTtsVoices.qwen.name)).toBe('B-VOICE');
+  });
+});

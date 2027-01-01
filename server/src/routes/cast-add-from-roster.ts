@@ -14,7 +14,7 @@
      (atomic-rename). New id, name + gender + ageRange + role copied from
      target. voiceId preserved from target. voiceState = 'reused'.
      matchedFrom = { bookId: targetBookId, characterId: targetCharacterId,
-     bookTitle, confidence: 1 }.
+     bookTitle, confidence: 1, byHand: true }.
    - No mutation on the TARGET book's cast.json. The user is picking an
      EXISTING prior-book entry by name as-is; we have no new alias info
      to teach the matcher. Different from link-prior where the local
@@ -52,6 +52,7 @@ type PersistedCharacter = CharacterOutput & {
     characterId: string;
     bookTitle: string;
     confidence: number;
+    byHand?: boolean;
   } | null;
   gender?: 'male' | 'female' | 'neutral';
   ageRange?: 'child' | 'teen' | 'adult' | 'elderly';
@@ -160,6 +161,8 @@ castAddFromRosterRouter.post(
           characterId: targetCharacterId,
           bookTitle: targetLocated.state.title,
           confidence: 1,
+          /* Plan 317 — the user picked her: the automatic match leaves this link alone. */
+          byHand: true,
         },
       };
 

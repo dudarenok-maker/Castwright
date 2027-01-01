@@ -200,15 +200,16 @@ vi.mock('../../workspace/state-migrate.js', async (importOriginal) => {
   };
 });
 
-/* Lets one test hold a file open against its rename. */
-/* `suffix` matches the file renamed, `dest` the file it was to replace. */
+/* Lets one test hold a file open against its rename: by the end of the source's name, or by a part
+   of the destination's path (a whole path counts too). */
 const renameFault = vi.hoisted(() => ({ suffix: '', dest: '' }));
 vi.mock('../../workspace/atomic-rename.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../workspace/atomic-rename.js')>();
   return {
     ...actual,
     renameWithRetry: (src: string, dest: string): Promise<void> =>
-      (renameFault.suffix && src.endsWith(renameFault.suffix)) || dest === renameFault.dest
+      (renameFault.suffix && src.endsWith(renameFault.suffix)) ||
+      (renameFault.dest && dest.includes(renameFault.dest))
         ? Promise.reject(Object.assign(new Error('held open'), { code: 'EACCES' }))
         : actual.renameWithRetry(src, dest),
   };
@@ -368,6 +369,7 @@ function setupOwnVoiceApp() {
     const { castCopyVoiceRouter } = await import('../cast-copy-voice.js');
     const { castDeclineVoiceLinkRouter } = await import('../cast-decline-voice-link.js');
     const { castLinkPriorRouter } = await import('../cast-link-prior.js');
+    const { castAddFromRosterRouter } = await import('../cast-add-from-roster.js');
     const { castAliasesRouter } = await import('../cast-aliases.js');
     const { voiceLibraryRouter } = await import('../voice-library.js');
     const { bookStateRouter } = await import('../book-state.js');
@@ -387,6 +389,7 @@ function setupOwnVoiceApp() {
       castCopyVoiceRouter,
       castDeclineVoiceLinkRouter,
       castLinkPriorRouter,
+      castAddFromRosterRouter,
       castAliasesRouter,
       bookStateRouter,
       revisionsRouter,

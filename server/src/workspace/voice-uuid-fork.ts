@@ -419,7 +419,7 @@ type MatchedFrom = { bookId?: string; characterId?: string } | null | undefined;
    (`declined`: the decline's `fromBookId` plus X's `declinedVoiceFrom`) is never a
    follower, however a link cycle reaches it (Confirm's auto-match links an earlier
    book to a later one too). It cuts the chain there, and it holds the voice. */
-async function chainFollowers(
+export async function chainFollowers(
   selfDir: string,
   character: { id: string },
   holds: VoiceHolds,

@@ -265,8 +265,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'the cast save puts back what an unlink or a move of a link must not lose, and keeps lent values apart from her own. Steps 15-18b (automatic match) change the link moves.',
   },
   'routes/cast-save-marks.ts': {
-    writes: 5,
-    why: 'the cast save marks what it filled and sets byHand on a link that gets its first mark.',
+    writes: 8,
+    why: 'the cast save marks what it filled and sets byHand on a link that gets its first mark, and keeps the link and voice on disk when a save names another character for a link made by hand (keepHandLinks copies disk values only).',
   },
   'routes/cast-series-patch.ts': {
     writes: 2,
@@ -323,6 +323,10 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
   'routes/voice-style.ts': {
     writes: 1,
     why: 'the input of the persona generator; it saves through cast-design.ts.',
+  },
+  'routes/voice-follow.ts': {
+    writes: 7,
+    why: 'what a follower plays is stored on her before the character she follows moves: lent through markFilled, her own under a `{ from }` mark on a locked row; a first mark sets byHand.',
   },
   'routes/voices.ts': {
     writes: 20,

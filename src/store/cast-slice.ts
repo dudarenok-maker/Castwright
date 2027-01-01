@@ -859,6 +859,9 @@ export const castSlice = createSlice({
         c.voiceId = voiceId ?? c.voiceId;
         c.voiceState = 'reused';
         delete c.ownVoiceId; // #6283 — the link puts the row back on the linked voice
+        /* Plan 317 — a mark here is the old link's. Without one this full link reads as made
+           by hand, which the automatic match leaves alone. */
+        delete c.linkedVoice;
       }
       if (profile) {
         if (profile.evidence !== undefined) c.evidence = profile.evidence;
@@ -1073,7 +1076,9 @@ export const castSlice = createSlice({
        through to matchedFrom so the confirm view's override toggle has a
        stable handle on the library record (POST /api/library-cast/override).
        A locked or tuned character is returned untouched (#3842): a recorded
-       matchedFrom would make the server hydrate the other book's voice onto it. */
+       matchedFrom would make the server hydrate the other book's voice onto it.
+       So is a link the user made by hand (plan 317): one flagged `byHand`, or a
+       full link with no mark, which is how an old hand link looks. */
     applyVoiceMatches: (s, a: PayloadAction<VoiceMatchResponse>) => {
       const { matches } = a.payload;
       const byId = Object.fromEntries((matches || []).map((m) => [m.characterId, m]));
@@ -1081,6 +1086,8 @@ export const castSlice = createSlice({
         const m = byId[c.id];
         if (!m || !m.candidates?.length) return c;
         if (c.voiceState === 'locked' || c.voiceState === 'tuned') return c;
+        if (c.matchedFrom?.byHand) return c;
+        if (c.matchedFrom?.bookId && c.matchedFrom.characterId && !c.linkedVoice) return c;
         /* #3992 — never re-link a row to a book it declined ("Don't reuse"). The
            server already drops these from the response; this keeps a stale or
            third-party response from re-linking a row the client knows is declined. */

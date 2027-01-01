@@ -199,7 +199,7 @@ import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { castAsRendered, castVoicesAfterWrite, dropBorrowedVoices } from '../tts/cast-as-rendered.js';
-import { keepOwnAndLent, markSaveFills } from './cast-save-marks.js';
+import { keepHandLinks, keepOwnAndLent, markSaveFills } from './cast-save-marks.js';
 import { getCachedUserSettings } from '../workspace/user-settings.js';
 import { engineForModelKey } from '../tts/model-keys.js';
 import { findClonedVoiceIdsAmongMatches } from './voices.js';
@@ -1316,7 +1316,7 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           const links = dropped ?? { rows: new Map(), discard: async () => {} };
           const kept = keptLinks(links, existing);
           const { patch, held } = dropBorrowedVoices(
-            withKeptLinks(body.patch, existing, kept),
+            withKeptLinks(keepHandLinks(body.patch, existing), existing, kept),
             existing,
           );
           let toWrite: ReturnType<typeof stripDerivedCharacterFields>;

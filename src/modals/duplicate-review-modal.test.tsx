@@ -329,6 +329,19 @@ describe('DuplicateReviewModal — link mirror only into the book it was made in
     expect(row?.matchedFrom?.bookId).toBe('ns');
   });
 
+  it('the merged profile reaches the open row without a reload (#6391)', async () => {
+    const profile = { description: 'A lighthouse keeper.', evidence: [{ quote: 'Keep it lit.' }] };
+    linkSpy.mockResolvedValue({ ...linked, profile });
+    const pair = buildPair();
+    const onClose = vi.fn();
+    const { store } = renderModal(pair, onClose, { openBookId: 'sb', castCharacters: [pair.b.character as Character] });
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    const row = store.getState().cast.characters.find((c) => c.id === 'v_eliza_sb');
+    expect(row?.description).toBe(profile.description);
+    expect(row?.evidence).toEqual(profile.evidence);
+  });
+
   it('another book is open with a same-id row: nothing is mirrored into it', async () => {
     linkSpy.mockResolvedValue(linked);
     const pair = buildPair();

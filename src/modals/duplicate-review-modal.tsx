@@ -153,6 +153,7 @@ export function DuplicateReviewModal({
             characterId: loserChar.id,
             matchedFrom: res.matchedFrom,
             voiceId: res.voiceId,
+            profile: res.profile,
           }),
         );
       }

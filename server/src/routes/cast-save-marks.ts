@@ -1,6 +1,7 @@
 /* Plan 317: what a cast save with an unchanged link records about the voice that came through it.
    Such a save changes no voice: it fills empty values from the linked row and marks what it
-   filled. A save that changes the link is left alone. */
+   filled. A save that changes the link is left alone here; `keepHandLinks` has already undone the
+   change for a link made by hand. */
 import { hydrateCharacterVoice, resolveReusedVoiceFields } from '../tts/hydrate-reused-voice.js';
 import type { CastLoader } from '../tts/hydrate-reused-voice.js';
 import { normaliseCastCharacter } from '../tts/cast-as-rendered.js';
@@ -33,6 +34,48 @@ const sameAs = (link: Link | null | undefined, other: Link | null | undefined): 
   !!link.characterId &&
   link.bookId === other?.bookId &&
   link.characterId === other.characterId;
+
+/* The link and the voice, which stay together. */
+const LINK_AND_VOICE = [
+  'matchedFrom',
+  'matchFactors',
+  'voiceId',
+  'voiceUuid',
+  'voiceState',
+  'ttsEngine',
+  'overrideTtsVoice',
+  'overrideTtsVoices',
+  'voiceStyle',
+] as const;
+
+/* Made by hand, or from before values were marked: an old hand link has no flag. */
+const madeByHand = (row: Row): boolean =>
+  !!row.matchedFrom?.byHand ||
+  (!!row.matchedFrom?.bookId && !!row.matchedFrom.characterId && !row.linkedVoice);
+
+/** Before anything else reads the patch: a save that names another character for a link made by
+    hand (the automatic match, or a page from before the link) keeps the link and the voice on disk.
+    A row sent with no link is an unlink, and stays one. */
+export function keepHandLinks(patch: unknown, existing: unknown): unknown {
+  const rows = rowsOf(patch);
+  if (!rows) return patch;
+  const disk = new Map((rowsOf(existing) ?? []).map((r) => [r.id, r]));
+  const characters = rows.map((row) => {
+    const old = disk.get(row.id);
+    if (!old || !madeByHand(old) || !row.matchedFrom || sameAs(row.matchedFrom, old.matchedFrom)) {
+      return row;
+    }
+    const next: Record<string, unknown> = { ...row };
+    delete next.borrowedVoice;
+    for (const key of LINK_AND_VOICE) {
+      const stored = (old as unknown as Record<string, unknown>)[key];
+      if (stored === undefined) delete next[key];
+      else next[key] = stored;
+    }
+    return next as unknown as Row;
+  });
+  return { ...(patch as object), characters };
+}
 
 /* The patch with each row whose full link is the one on disk passed through `change`. */
 async function onUnchangedLinks(
