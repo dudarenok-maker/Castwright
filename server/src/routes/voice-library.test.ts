@@ -2085,12 +2085,95 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
         ]);
         writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: carried }));
         renameSync(paths.castJsonPath(book), `${paths.castJsonPath(book)}.away`);
+        mkdirSync(join(dir, '.analysis-cache'), { recursive: true });
+        writeFileSync(join(dir, '.analysis-cache', 'm_book-three.json'), '{"chapters":{}}');
 
         await refused(await request(app).delete('/api/voice-library/old-file'), 'old-file', MISSING);
         expect(existsSync(artifacts.ptPath)).toBe(true);
         expect(waitingRows(book)).toEqual(carried);
       },
     );
+
+    /* #7027 -- the analysis cache is outside the book folder. Its being there is the sign. */
+    function analysisCache(manuscriptId: string) {
+      const path = join(dir, '.analysis-cache', `${manuscriptId}.json`);
+      mkdirSync(join(dir, '.analysis-cache'), { recursive: true });
+      writeFileSync(path, '{"chapters":{}}');
+    }
+    /* Waiting, in a book that still says its cast was confirmed. */
+    function waitingBookConfirmed(uuid: string) {
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: [waitingWren(uuid)] }));
+      rmSync(paths.castJsonPath(book));
+      return book;
+    }
+    it.each([
+      ['both cast.json and the lines are gone', true],
+      ['cast.json is gone and there never were lines', false],
+    ])('a confirmed book with an analysis cache refuses when %s', async (_what, hadLines) => {
+      const artifacts = await seedFullVoiceArtifacts('cached');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', [
+        onLibraryVoice('wren', 'Wren', 'cached'),
+      ]);
+      const edits = join(book, '.audiobook', 'manuscript-edits.json');
+      if (hadLines) writeFileSync(edits, '{"sentences":[{}]}');
+      analysisCache('m_book-three');
+      rmSync(paths.castJsonPath(book));
+      rmSync(edits, { force: true });
+
+      await refused(await request(app).delete('/api/voice-library/cached'), 'cached', MISSING);
+      expect(existsSync(artifacts.ptPath)).toBe(true);
+    });
+
+    it('cast.json and the lines going away between the list and the yes refuse the delete', async () => {
+      const { artifacts, book } = await analysedUser('listed');
+      analysisCache('m_book-three');
+      const asked = await request(app).delete('/api/voice-library/listed');
+      expect(asked.body.usageDigest).toBeTruthy();
+      rmSync(paths.castJsonPath(book));
+      rmSync(join(book, '.audiobook', 'manuscript-edits.json'));
+
+      const res = await request(app).delete(`/api/voice-library/listed?confirm=1&usageDigest=${asked.body.usageDigest}`);
+
+      await refused(res, 'listed', MISSING);
+      expect(existsSync(artifacts.ptPath)).toBe(true);
+    });
+
+    it('an analysis cache hidden at the first look is found at the second', async () => {
+      const { book } = await analysedUser('blink');
+      analysisCache('m_book-three');
+      rmSync(paths.castJsonPath(book));
+      rmSync(join(book, '.audiobook', 'manuscript-edits.json'));
+      Object.assign(fsFault, { hidden: 'm_book-three.json' });
+
+      await refused(await request(app).delete('/api/voice-library/blink'), 'blink', MISSING);
+      expect(fsFault.hidden).toBe('');
+    });
+
+    it('an analysis cache seen at the first look and hidden at the second still refuses', async () => {
+      await seedFullVoiceArtifacts('faded');
+      waitingBookConfirmed('faded');
+      analysisCache('m_book-three');
+      Object.assign(fsFault, { hidden: 'm_book-three.json', skip: 1, hiddenTimes: 9 });
+      try {
+        await refused(await request(app).delete('/api/voice-library/faded'), 'faded', MISSING);
+      } finally {
+        Object.assign(fsFault, { hidden: '', skip: 0, hiddenTimes: 1 });
+      }
+    });
+
+    it.each([
+      ['no manuscriptId', undefined],
+      ['one that is no file name', 'a/b'],
+    ])('a confirmed book with no cast.json and %s refuses', async (_what, manuscriptId) => {
+      await seedFullVoiceArtifacts('odd');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
+      rmSync(paths.castJsonPath(book));
+      const path = paths.stateJsonPath(book);
+      writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), manuscriptId }));
+
+      await refused(await request(app).delete('/api/voice-library/odd'), 'odd', MISSING);
+    });
 
     /* #7027 -- what goes out of reach while the check runs. `act` runs just before the `nth` read
        of `path`, once. */
@@ -2166,11 +2249,20 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     });
 
     /* The yes reads the book three times: the usage list, the clearing's walk, the clearing. */
-    it.each([true, false])(
-      'the cast and lines hidden when the voice is cleared from them (confirmed: %s) refuse the delete',
-      async (confirmed) => {
+    it.each([
+      [true, true, MISSING],
+      [false, true, BUSY],
+      /* A book with no bookId is cleared with no book-op. */
+      [false, false, BUSY],
+    ])(
+      'the cast and lines hidden when the voice is cleared from them (confirmed: %s, bookId: %s) refuse the delete',
+      async (confirmed, hasId, sentence) => {
         const { artifacts, book } = await analysedUser('late');
         if (!confirmed) unconfirm(book);
+        if (!hasId) {
+          const path = paths.stateJsonPath(book);
+          writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), bookId: undefined }));
+        }
         const asked = await request(app).delete('/api/voice-library/late');
         const res = await atRead(
           paths.castJsonPath(book),
@@ -2182,6 +2274,7 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
           () => request(app).delete(`/api/voice-library/late?confirm=1&usageDigest=${asked.body.usageDigest}`),
         );
         await kept(res, 'late', artifacts.ptPath);
+        expect(res.body.error).toBe(sentence);
       },
     );
 
@@ -2214,6 +2307,7 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       await seedFullVoiceArtifacts('empty-cast');
       const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', []);
       writeFileSync(paths.castReuseCarryoverJsonPath(book), JSON.stringify({ characters: [waitingWren('empty-cast')] }));
+      analysisCache('m_book-three');
 
       const res = await request(app).delete('/api/voice-library/empty-cast');
 

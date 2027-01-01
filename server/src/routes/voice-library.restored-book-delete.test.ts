@@ -1,5 +1,5 @@
 /* #7027 -- three ways a confirmed book is left with no cast.json and a waiting file that holds its
-   voices, and the way out the refused delete names: re-parse the book. And the old backup the issue
+   voices: a delete reads that file, as the book has no analysis cache. And the old backup the issue
    is about. All through the real routes. */
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -149,19 +149,13 @@ const WAYS: Record<string, (book: Book) => Promise<void>> = {
 };
 
 describe('#7027 — a confirmed book left with only its waiting file', () => {
-  it.each(Object.keys(WAYS))('after %s the delete names the way out, and it works', async (way) => {
+  it.each(Object.keys(WAYS))('after %s the delete answers from that file', async (way) => {
     const book = await analysedBook(way);
     await WAYS[way](book);
     expect(existsSync(paths.castJsonPath(book.dir))).toBe(false);
     expect(existsSync(paths.castReuseCarryoverJsonPath(book.dir))).toBe(true);
     expect(JSON.parse(readFileSync(paths.stateJsonPath(book.dir), 'utf8')).castConfirmed).toBe(true);
 
-    const refused = await remove(book.unused);
-    expect(refused.status).toBe(409);
-    expect(refused.body.error).toContain(`The cast of "${book.title}" is missing`);
-    expect(refused.body.error).toContain('re-parse that book');
-
-    expect((await reparse(book)).status).toBe(200);
     expect((await remove(book.unused)).body).toEqual({ deleted: true });
     const listed = await remove(book.used);
     expect(listed.body.usage.map((u: { characterId: string }) => u.characterId)).toEqual(['wren']);
