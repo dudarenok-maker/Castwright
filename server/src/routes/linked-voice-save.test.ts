@@ -2878,3 +2878,214 @@ describe('step 9: a link that goes takes its mark with it', () => {
     expect(await lent(WREN)).toEqual(NOTHING_LENT);
   });
 });
+
+/* Step 11: a row that gets an id, or the first design of the character she follows, keeps a lent
+   voice marked as lent. */
+
+const lentSlots = async (title: string, id = 'wren'): Promise<string[]> => {
+  const { lentOf } = await import('../workspace/linked-voice.js');
+  return lentOf(readRow(title, id) as never).slots;
+};
+
+/** Mints the first uuid of the row's voice and writes no voice over it: a preview never Kept. */
+async function mintOnly(title: string, id: string) {
+  const res = await post(title, `${id}/design-voice`, {
+    modelKey: QWEN_KEY,
+    sampleVoiceId: id,
+    persona: 'a dark voice',
+    preview: true,
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+}
+
+const legacyBob = (extra: Row = {}) => row('bob', { name: 'Bob', voiceId: 'bob', ...extra });
+const legacySlot = (): Row => ({
+  ttsEngine: 'qwen',
+  overrideTtsVoices: { qwen: { name: 'qwen-bob' } },
+});
+const lentLegacy = (): Row => ({
+  ...legacySlot(),
+  ...markOfBob({ ttsEngine: 'qwen', slots: { qwen: { name: 'qwen-bob' } } }),
+});
+
+describe('step 11: a voice that gets an id stays lent', () => {
+  it('through a series mint: the follower is lent before and after, on the same file', async () => {
+    writePt('qwen-bob', 'BOB-VOICE');
+    writeBook(BOB, 1, [legacyBob(legacySlot())]);
+    writeBook(WREN, 2, [linkedWren(lentLegacy())]);
+    expect(await lentSlots(WREN)).toEqual(['qwen']);
+
+    await mintOnly(BOB, 'bob');
+
+    const uuid = readRow(BOB, 'bob').voiceUuid;
+    expect(uuid).toBeDefined();
+    expect(readRow(WREN, 'wren').voiceUuid).toBe(uuid);
+    expect(await lentSlots(WREN)).toEqual(['qwen']);
+    expect(readRow(WREN, 'wren').linkedVoice).toMatchObject({
+      voiceUuid: uuid,
+      slots: { qwen: { name: `qwen-${uuid}` } },
+    });
+    expect(await plays(WREN, 'wren')).toBe('BOB-VOICE');
+    expect(await plays(BOB, 'bob')).toBe('BOB-VOICE');
+  });
+
+  it('through a mint in one book: both rows stay lent, on one file', async () => {
+    writePt('qwen-bob', 'BOB-VOICE');
+    writeBook(BOB, 1, [legacyBob(legacySlot())]);
+    writeBook(WREN, 2, [
+      linkedWren(lentLegacy()),
+      linkedWren({ ...lentLegacy(), id: 'wrennie', name: 'Wrennie' }),
+    ]);
+    stateOf(WREN, { isStandalone: true });
+    expect(await lentSlots(WREN)).toEqual(['qwen']);
+
+    await mintOnly(WREN, 'wren');
+
+    const uuid = readRow(WREN, 'wren').voiceUuid;
+    expect(uuid).toBeDefined();
+    expect(readRow(WREN, 'wrennie').voiceUuid).toBe(uuid);
+    expect(await lentSlots(WREN)).toEqual(['qwen']);
+    expect(await lentSlots(WREN, 'wrennie')).toEqual(['qwen']);
+    expect(await plays(WREN, 'wren')).toBe('BOB-VOICE');
+    expect(await plays(WREN, 'wrennie')).toBe('BOB-VOICE');
+  });
+
+  it.each([
+    ['with a mark', () => markOfBob({})],
+    ['on an old link with none', () => ({})],
+  ])('a follower with no Qwen slot has the uuid in her mark, %s', async (_name, mark) => {
+    writePt('qwen-bob', 'BOB-VOICE');
+    writeBook(BOB, 1, [legacyBob(legacySlot())]);
+    writeBook(WREN, 2, [linkedWren(mark())]);
+
+    await mintOnly(BOB, 'bob');
+
+    const uuid = readRow(BOB, 'bob').voiceUuid;
+    expect(uuid).toBeDefined();
+    expect(readRow(WREN, 'wren').voiceUuid).toBe(uuid);
+    expect(readRow(WREN, 'wren').linkedVoice).toMatchObject({ voiceUuid: uuid });
+  });
+
+  it.each([
+    ['a designed voice', () => ({ ...legacySlot(), ...markOfBob({}) })],
+    [
+      'a ready-made voice beside a lent one',
+      () => ({
+        ttsEngine: 'qwen',
+        overrideTtsVoices: { qwen: { name: 'qwen-bob' }, kokoro: { name: 'af_heart' } },
+        ...markOfBob({ slots: { qwen: { name: 'qwen-bob' } } }),
+      }),
+    ],
+  ])('her own value stays own through a mint: %s', async (_name, hers) => {
+    writePt('qwen-bob', 'BOB-VOICE');
+    writeBook(BOB, 1, [legacyBob(legacySlot())]);
+    writeBook(WREN, 2, [linkedWren(hers())]);
+    const before = await lentSlots(WREN);
+
+    await mintOnly(BOB, 'bob');
+
+    expect(await lentSlots(WREN)).toEqual(before);
+  });
+});
+
+/** The drawer's Save of the design just made on `id`. */
+async function saveDesign(title: string, id: string) {
+  const r = readRow(title, id);
+  const res = await request(app)
+    .put(`/api/voices/${r.voiceId ?? id}/override`)
+    .send({
+      override: { engine: 'qwen', name: `qwen-${r.voiceUuid}` },
+      scope: 'series',
+      bookId: bookId(title),
+      characterId: id,
+      voiceBefore: null,
+    });
+  expect([200, 204], JSON.stringify(res.body)).toContain(res.status);
+}
+
+const FIRST_DESIGNS: Record<string, (title: string, id: string) => Promise<void>> = {
+  'the drawer design': async (title, id) => {
+    const res = await designInPlace(title, id);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  },
+  'Design full cast': async (title, id) => {
+    const res = await post(title, 'design', { modelKey: QWEN_KEY, characterIds: [id] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  },
+  'a preview and Keep': async (title, id) => {
+    const staged = await post(title, `${id}/design-voice`, {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: id,
+      persona: 'a dark voice',
+      preview: true,
+    });
+    expect(staged.status, JSON.stringify(staged.body)).toBe(200);
+    const kept = await post(title, `${id}/promote-voice`, {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: id,
+      previewVoiceId: staged.body.voiceId,
+    });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+  },
+};
+
+/** `firstMark`: her link had no mark before, so it is now set as made by hand. */
+const expectLentDesign = async (title: string, firstMark = false) => {
+  const her = readRow(title, 'wren');
+  expect(her.voiceUuid).toBeDefined();
+  expect(her.linkedVoice).toMatchObject({
+    from: { bookId: bookId(BOB), characterId: 'bob' },
+    voiceUuid: her.voiceUuid,
+    slots: { qwen: { name: `qwen-${her.voiceUuid}` } },
+  });
+  expect(her.matchedFrom.byHand).toBe(firstMark ? true : undefined);
+};
+
+describe.each(Object.entries(FIRST_DESIGNS))('step 11: a first design, %s', (_way, design) => {
+  it.each([
+    ['with a mark', () => markOfBob({})],
+    ['on an old link with none', () => ({})],
+  ])('of the character she follows reaches her as lent, %s', async (_name, mark) => {
+    writeBook(BOB, 1, [legacyBob()]);
+    writeBook(WREN, 2, [linkedWren(mark())]);
+
+    await design(BOB, 'bob');
+
+    expect(readRow(WREN, 'wren').voiceUuid).toBe(readRow(BOB, 'bob').voiceUuid);
+    await expectLentDesign(WREN, _name === 'on an old link with none');
+    expect(readRow(BOB, 'bob').linkedVoice).toBeUndefined();
+
+    await saveDesign(BOB, 'bob');
+
+    expect(await lentSlots(WREN)).toContain('qwen');
+    expect(await plays(WREN, 'wren')).toBe(await plays(BOB, 'bob'));
+  });
+
+  it.each([
+    ['he has no voice', {}],
+    ['he has only a ready-made voice, which he lent her', kokoro('af_bella')],
+  ])('made on her is shared with him and lent on her: %s', async (_when, his) => {
+    const lent = 'overrideTtsVoices' in his ? { slots: { kokoro: { name: 'af_bella' } } } : {};
+    writeBook(BOB, 1, [legacyBob(his)]);
+    writeBook(WREN, 2, [linkedWren({ ...his, ...markOfBob(lent) })]);
+
+    await design(WREN, 'wren');
+    await saveDesign(WREN, 'wren');
+
+    expect(readRow(BOB, 'bob').voiceUuid).toBe(readRow(WREN, 'wren').voiceUuid);
+    await expectLentDesign(WREN);
+    expect(await lentSlots(WREN)).toContain('qwen');
+    expect(readRow(BOB, 'bob').linkedVoice).toBeUndefined();
+    expect(await plays(WREN, 'wren')).toBe(await plays(BOB, 'bob'));
+  });
+});
+
+it('step 11: a same-id row with no link gets no mark from a first design', async () => {
+  writeBook(BOB, 1, [legacyBob()]);
+  writeBook(WREN, 2, [row('wren', { name: 'Bob', voiceId: 'bob' })]);
+
+  await FIRST_DESIGNS['the drawer design'](BOB, 'bob');
+
+  expect(readRow(WREN, 'wren').voiceUuid).toBe(readRow(BOB, 'bob').voiceUuid);
+  expect(readRow(WREN, 'wren').linkedVoice).toBeUndefined();
+});

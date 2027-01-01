@@ -291,6 +291,23 @@ export function carryLent<T extends Row>(before: Row, next: T): T {
   return { ...next, linkedVoice: mark };
 }
 
+/** `row`, a linked row that was given the designed voice `uuid` together with the character she
+    follows, or with another row: the uuid and the Qwen slot are lent. The slot is named even when it
+    is not on the row yet, because the drawer's Save puts it there. A link's first mark also sets the
+    link as made by hand. A row with no link is returned as it is. */
+export function lendDesign<T extends Row>(row: T, uuid: string): T {
+  const { bookId, characterId } = row.matchedFrom ?? {};
+  if (!bookId || !characterId) return row;
+  const present = markedForItsLink(row);
+  const mark: LinkedVoice = present
+    ? structuredClone(row.linkedVoice!)
+    : { from: { bookId, characterId } };
+  mark.voiceUuid = uuid;
+  (mark.slots ??= {}).qwen = { name: `qwen-${uuid}` };
+  if (present) return { ...row, linkedVoice: mark };
+  return { ...row, linkedVoice: mark, matchedFrom: { ...row.matchedFrom, byHand: true } };
+}
+
 /** A designed voice on Qwen: not a clone and not a My voice. */
 const designedQwen = (row: Row): Slot | undefined => {
   const slot = row.overrideTtsVoices?.qwen;

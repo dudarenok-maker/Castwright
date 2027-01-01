@@ -74,7 +74,7 @@ import {
   withoutQwenSlot,
   withoutVoiceLink,
 } from '../workspace/borrowed-voice-link.js';
-import { carryLent, dropLink } from '../workspace/linked-voice.js';
+import { carryLent, dropLink, lendDesign } from '../workspace/linked-voice.js';
 import {
   clearSplitFrom,
   isDeclineSeparatedVoiceSync,
@@ -2564,6 +2564,41 @@ export function requireDesignVoiceUuid(
   return uuid;
 }
 
+/* #6391 -- a linked row a uuid mint stamped, to be asked whether the uuid came through its link. */
+interface StampedFollower {
+  dir: string;
+  id: string;
+}
+
+type FollowerRow = CastCharacter & { matchedFrom?: { bookId?: string; characterId?: string } | null };
+
+/* #6391 -- a linked row with no Qwen slot that a mint gave the uuid of the character she follows has
+   that uuid in her mark: it came through the link. Asked once every book of the mint is written. A
+   failure is only logged: the mint has landed. */
+async function lendFollowedUuid(followers: StampedFollower[], uuid: string): Promise<void> {
+  if (followers.length === 0) return;
+  const load = createWorkspaceCastLoader();
+  for (const { dir, id } of followers) {
+    try {
+      await withCastLock(dir, async () => {
+        const cast = await readJson<CastFile>(castJsonPath(dir));
+        const at = cast?.characters?.findIndex((c) => c.id === id) ?? -1;
+        if (!cast || at < 0) return;
+        const row = cast.characters[at] as FollowerRow;
+        const { bookId, characterId } = row.matchedFrom ?? {};
+        if (!bookId || !characterId || row.voiceUuid !== uuid) return;
+        if (normaliseCastCharacter(row).overrideTtsVoices?.qwen) return;
+        const followed = (await load(bookId))?.find((c) => c.id === characterId);
+        if (followed?.voiceUuid !== uuid) return;
+        cast.characters[at] = lendDesign(row, uuid);
+        await writeJsonAtomic(castJsonPath(dir), cast);
+      });
+    } catch (e) {
+      console.error('[qwen-voice] could not mark a minted id as lent', e);
+    }
+  }
+}
+
 /* PR #4007 pass 11 — stamp `uuid` onto the designing row under its book's cast
    lock (re-read inside it); with `sameBookLinkId`, also onto the same book's
    uuid-less rows on that link id that are the same person (#6597). A row that gained a uuid meanwhile keeps it,
@@ -2578,7 +2613,8 @@ async function stampOwnRow(
   const apart = await apartFromOrigin({ bookDir, characterId }, true); // #6604
   const stranger: ApartTest =
     sameBookLinkId === undefined ? () => false : await strangerToOrigin({ bookDir, characterId });
-  return withCastLock(bookDir, async () => {
+  const followers: StampedFollower[] = [];
+  const answer = await withCastLock(bookDir, async () => {
     const fresh = await readJson<CastFile>(castJsonPath(bookDir));
     const idx = fresh?.characters?.findIndex((c) => c.id === characterId) ?? -1;
     if (!fresh || idx === -1) return undefined;
@@ -2592,12 +2628,16 @@ async function stampOwnRow(
       if (i === idx || (sameBookLinkId !== undefined && (c.voiceId ?? c.id) === sameBookLinkId)) {
         const stamped = { ...c, voiceUuid: uuid };
         if (rekey) refreshVariantCopies(c, rekey.from, rekey.to, rekey.prints, rekey.copied);
-        fresh.characters[i] = rekey ? withRekeyedVariants(stamped, rekey.from, rekey.to) : stamped;
+        const next = rekey ? withRekeyedVariants(stamped, rekey.from, rekey.to) : stamped;
+        fresh.characters[i] = keepLent(c, next);
+        if ((c as BorrowableRow).matchedFrom) followers.push({ dir: bookDir, id: c.id });
       }
     }
     await writeJsonAtomic(castJsonPath(bookDir), fresh);
     return uuid;
   });
+  await lendFollowedUuid(followers, uuid);
+  return answer;
 }
 
 /* srv-43 — ensure a character has an immutable voiceUuid BEFORE its bespoke
@@ -2769,12 +2809,14 @@ async function mintSeriesVoiceUuid(
     const apart = await apartFromOrigin({ bookDir, characterId });
     /* #6597 -- an equal link id alone ties nobody to the designing row (plan 317, rows 51 to 57). */
     const stranger = await strangerToOrigin({ bookDir, characterId });
+    const followers: StampedFollower[] = [];
     const stamp = (c: CastCharacter, dir: string): CastCharacter => {
       if (c.voiceUuid || apart(c, dir) || stranger(c, dir)) return c;
       refreshVariantCopies(c, legacyKey, `qwen-${uuid}`, prints, copied);
       stampedInBook = true;
       noteMintedKey(dir, c.id, legacyKey, `qwen-${uuid}`);
-      return withRekeyedVariants({ ...c, voiceUuid: uuid }, legacyKey, `qwen-${uuid}`);
+      if ((c as BorrowableRow).matchedFrom) followers.push({ dir, id: c.id });
+      return keepLent(c, withRekeyedVariants({ ...c, voiceUuid: uuid }, legacyKey, `qwen-${uuid}`));
     };
     try {
       await forEachMatchingCastCharacter(linkId, seriesFilter, stamp, undefined, () => {
@@ -2804,6 +2846,7 @@ async function mintSeriesVoiceUuid(
       /* stampOwnRow wrote nothing (the row is gone, or already holds another uuid)
          and the walk stamped no book: no row names the copies. */
       if (!stampedFirst && stamped !== uuid) await removeFiles(copied);
+      await lendFollowedUuid(followers, uuid);
       return stamped;
     } catch (e) {
       if (!stampedFirst) await removeFiles(copied);
@@ -2869,7 +2912,8 @@ async function mintBookVoiceUuid(bookDir: string, characterId: string, recordSep
         if (stranger(before[i], bookDir)) continue;
         if ((freshCast.characters[i].voiceId ?? freshCast.characters[i].id) === linkId) {
           const stamped = { ...freshCast.characters[i], voiceUuid: uuid };
-          freshCast.characters[i] = hasBase ? withRekeyedVariants(stamped, legacyKey, `qwen-${uuid}`) : stamped;
+          const next = hasBase ? withRekeyedVariants(stamped, legacyKey, `qwen-${uuid}`) : stamped;
+          freshCast.characters[i] = keepLent(freshCast.characters[i], next);
           dirty = true;
         }
       }
@@ -3428,14 +3472,17 @@ async function shareFirstDesign(
   };
   const stamp = (c: MarkedCharacter, dir: string): MarkedCharacter => {
     noteMintedKey(dir, c.id, legacyKey, `qwen-${share.uuid}`); // #6897, as the mint's walk does
-    return {
+    const next = {
       ...c,
       voiceUuid: share.uuid,
       ...(p.persistSlot
         ? { overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { ...c.overrideTtsVoices?.qwen, name: voiceId } } }
         : {}),
     };
+    /* #6391 -- a linked row that is given this design has it as lent. */
+    return lendDesign(keepLent(c, next), share.uuid);
   };
+  let shared = false;
   const books = [
     { dir: p.bookDir, otherBook: false },
     ...others
@@ -3460,9 +3507,23 @@ async function shareFirstDesign(
         return stamp(c as MarkedCharacter, dir);
       });
       if (changed) await writeCast(dir, { ...cast, characters });
+      shared ||= changed;
     } catch (e) {
       console.error('[qwen-voice] could not share a first design with a linked book', e);
     }
+  }
+  /* #6391 -- the row the design was made on has it as lent too when it is linked and another row was
+     written with it. */
+  if (!shared || !(landed as BorrowableRow).matchedFrom) return;
+  try {
+    const cast = await readJson<CastFile>(castJsonPath(p.bookDir));
+    if (!cast?.characters) return;
+    const characters = cast.characters.map((c) =>
+      c.id === landed.id && c.voiceUuid === share.uuid ? lendDesign(c as FollowerRow, share.uuid) : c,
+    );
+    await writeCast(p.bookDir, { ...cast, characters });
+  } catch (e) {
+    console.error('[qwen-voice] could not mark a first design as lent', e);
   }
 }
 
