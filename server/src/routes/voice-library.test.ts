@@ -2204,7 +2204,10 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     describe('a folder with no state.json', () => {
       const STATELESS =
         `"${TITLE}" could not be read just now, so this voice was not deleted. Try again in a moment. ` +
-        'If the library keeps showing it as "Not set up", delete it there (add its manuscript as a new book first if you want to keep it).';
+        'If the library keeps showing it as "Not set up", delete it there. To keep its text, add its manuscript as a new book first; finished audio is not kept.';
+      const DAMAGED_DETAILS =
+        `The details of "${TITLE}" are damaged, so this voice was not deleted. Import a full backup (.zip) of that book, ` +
+        'or its manuscript, then delete the damaged book in the library and try again.';
       const uses = (uuid: string) => [onLibraryVoice('wren', 'Wren', uuid)];
       const bookWith = (characters: object[]) =>
         writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', characters);
@@ -2295,6 +2298,71 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
         await refused(await remove('unread'), 'unread', STATELESS);
       });
 
+      /* A state file or backup that is there but gives no state: the library says "State unreadable". */
+      it.each([
+        ['a torn state.json.bak.1', 'bak', '{"bookId":'],
+        ['an empty state.json.bak.1', 'bak', ''],
+        ['a zero-filled state.json.bak.1', 'bak', '\0'.repeat(64)],
+        ['a state.json holding null', 'main', 'null'],
+      ])('with %s it names the damaged details', async (_what, which, bytes) => {
+        await seedFullVoiceArtifacts('torn');
+        const state = paths.stateJsonPath(bookWith(uses('torn')));
+        rmSync(state);
+        writeFileSync(which === 'main' ? state : `${state}.bak.1`, bytes);
+
+        await refused(await remove('torn'), 'torn', DAMAGED_DETAILS);
+      });
+
+      it('a null or scalar row is skipped: a use beside it still refuses', async () => {
+        await seedFullVoiceArtifacts('rows');
+        loseState(bookWith([null, 5, ...uses('rows')] as object[]));
+
+        await refused(await remove('rows'), 'rows', STATELESS);
+      });
+
+      it('a null or scalar row is skipped: with no use it blocks nothing', async () => {
+        await seedFullVoiceArtifacts('rows-free');
+        loseState(bookWith([null, 5, { id: 'bob', name: 'Bob' }] as object[]));
+
+        await deleted('rows-free');
+      });
+
+      /* `audio` is a file: the segments cannot be listed. */
+      it.each([
+        ['a damaged cast.json', true],
+        ['no trace of an analysis', false],
+      ])('with an audio that cannot be listed and %s', async (_what, analysed) => {
+        await seedFullVoiceArtifacts('listing');
+        const book = bookWith([]);
+        loseState(book);
+        if (analysed) writeFileSync(paths.castJsonPath(book), '{');
+        else rmSync(paths.castJsonPath(book));
+        writeFileSync(join(book, 'audio'), 'x');
+
+        if (analysed) await refused(await remove('listing'), 'listing', STATELESS);
+        else await deleted('listing');
+      });
+
+      it('with an audio whose listing fails and no cast.json it refuses', async () => {
+        await seedFullVoiceArtifacts('held-audio');
+        const book = bookWith([]);
+        loseState(book);
+        rmSync(paths.castJsonPath(book));
+        mkdirSync(join(book, 'audio'), { recursive: true });
+
+        const fs = await import('node:fs');
+        const real = await vi.importActual<typeof import('node:fs')>('node:fs');
+        vi.mocked(fs.readdirSync).mockImplementation(((p: string, o: never) => {
+          if (String(p) === join(book, 'audio')) throw Object.assign(new Error('mock EPERM'), { code: 'EPERM' });
+          return real.readdirSync(p, o);
+        }) as unknown as typeof fs.readdirSync);
+        try {
+          await refused(await remove('held-audio'), 'held-audio', STATELESS);
+        } finally {
+          vi.mocked(fs.readdirSync).mockImplementation(real.readdirSync);
+        }
+      });
+
       it('a manuscript with no trace of an analysis blocks nothing', async () => {
         await seedFullVoiceArtifacts('fresh');
         const book = bookWith([]);
@@ -2322,6 +2390,24 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
 
         await deleted('leftover');
       });
+    });
+
+    it('a null or scalar row in a book with its state.json is skipped, and kept in the file', async () => {
+      await seedFullVoiceArtifacts('null-row');
+      await seedFullVoiceArtifacts('null-free');
+      const book = writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', [
+        null,
+        5,
+        onLibraryVoice('wren', 'Wren', 'null-row'),
+      ] as object[]);
+
+      expect((await request(app).delete('/api/voice-library/null-free')).body).toEqual({ deleted: true });
+      const asked = await request(app).delete('/api/voice-library/null-row');
+      expect((asked.body.usage as Array<{ characterId: string }>).map((u) => u.characterId)).toEqual(['wren']);
+      const yes = await request(app).delete(`/api/voice-library/null-row?confirm=1&usageDigest=${asked.body.usageDigest}`);
+      expect(yes.body, JSON.stringify(yes.body)).toEqual({ deleted: true });
+      const rows = (JSON.parse(readFileSync(paths.castJsonPath(book), 'utf8')) as { characters: unknown[] }).characters;
+      expect(rows.slice(0, 2)).toEqual([null, 5]);
     });
 
     it('a folder that never had a state.json blocks nothing', async () => {

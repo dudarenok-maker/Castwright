@@ -40,9 +40,11 @@ beforeAll(async () => {
   const { backupRouter } = await import('./backup.js');
   const { portableExportRouter, portableImportRouter } = await import('./exports-portable.js');
   const { voiceLibraryRouter } = await import('./voice-library.js');
+  const { libraryRouter } = await import('./library.js');
   app = express();
   app.use(express.json());
   app.use('/api', importRouter);
+  app.use('/api/library', libraryRouter);
   app.use('/api/books', bookStateRouter);
   app.use('/api/books', backupRouter);
   app.use('/api/books', portableExportRouter);
@@ -176,6 +178,53 @@ describe('#7027 — a confirmed book left with only its waiting file', () => {
     expect((await request(app).delete(`/api/books/${book.bookId}`)).status).toBe(204);
     expect(existsSync(book.dir)).toBe(false);
     expect((await remove(book.used)).body).toEqual({ deleted: true });
+  });
+
+  const row = async (bookId: string) => {
+    const res = await request(app).get('/api/library');
+    const books = (res.body.authors as Array<{ series: Array<{ books: Array<{ bookId: string; status: string }> }> }>)
+      .flatMap((a) => a.series)
+      .flatMap((s) => s.books);
+    return books.find((b) => b.bookId === bookId);
+  };
+
+  it.each([
+    ['a torn state.json.bak.1', 'its manuscript', 'Torn Manuscript', '.bak.1', '{"bookId":'],
+    ['a state.json holding null', 'its manuscript', 'Null Manuscript', '', 'null'],
+    ['a torn state.json.bak.1', 'a full backup', 'Torn Backup', '.bak.1', '{"bookId":'],
+    ['a state.json holding null', 'a full backup', 'Null Backup', '', 'null'],
+  ])('with %s the way out named for "State unreadable" works: %s', async (_what, way, title, suffix, bytes) => {
+    const book = await analysedBook(title);
+    const zip = way === 'a full backup' ? await fullBackup(book, false) : '';
+    const state = paths.stateJsonPath(book.dir);
+    for (const file of [state, `${state}.bak.1`]) rmSync(file, { force: true });
+    writeFileSync(`${state}${suffix}`, bytes);
+
+    expect((await row(book.bookId))?.status).toBe('unreadable');
+    const refused = await remove(book.used);
+    expect(refused.body.error, JSON.stringify(refused.body)).toContain(`The details of "${title}" are damaged`);
+
+    /* What the sentence says: import it, then delete the damaged book. */
+    let made: request.Response;
+    if (zip) made = await request(app).post('/api/import/portable').attach('file', zip);
+    else {
+      const staged = await request(app).post('/api/import').send({ text: `# Chapter One\n\n${title}.\nTwo.\n` });
+      const create = (name: string) =>
+        request(app)
+          .post('/api/books')
+          .send({ tempId: staged.body.tempId, author: 'A', series: title, title: name, seriesPosition: 1, language: 'en' });
+      made = await create(title);
+      /* The damaged folder holds the title: the confirm screen takes the suggested one. */
+      if (made.body.error === 'slug_collision') made = await create(made.body.suggestedTitle as string);
+    }
+    expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+    expect((await request(app).delete(`/api/books/${book.bookId}`)).status).toBe(204);
+    expect(existsSync(book.dir)).toBe(false);
+    /* What is left no longer refuses: an unused voice goes, and one the backup's cast uses is listed. */
+    expect((await remove(book.unused)).body).toEqual({ deleted: true });
+    const after = await remove(book.used);
+    if (zip) expect(after.body.usage.map((u: { characterId: string }) => u.characterId), JSON.stringify(after.body)).toEqual(['wren']);
+    else expect(after.body).toEqual({ deleted: true });
   });
 
   it('a book imported from a 1.18.0 backup, and opened, does not block a delete', async () => {

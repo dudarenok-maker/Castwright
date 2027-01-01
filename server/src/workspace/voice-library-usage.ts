@@ -71,7 +71,7 @@ const UNREADABLE = {
   state: (t: string) =>
     `The details of "${t}" are damaged, so this voice was not deleted. ${REPLACE_DAMAGED_BOOK}`,
   stateless: (t: string) =>
-    `${UNREADABLE_NOW(t)} If the library keeps showing it as "Not set up", delete it there (add its manuscript as a new book first if you want to keep it).`,
+    `${UNREADABLE_NOW(t)} If the library keeps showing it as "Not set up", delete it there. To keep its text, add its manuscript as a new book first; finished audio is not kept.`,
 };
 
 /** A book that may use the voice could not be read. `sentence` names it and carries
@@ -147,24 +147,39 @@ async function readRows(bookDir: string, state: BookStateJson, recheck = true, s
   return held;
 }
 
+/* One look at the rows of a folder with no state.json: undefined when none can be read. The
+   walk takes two, around the one wait all books share. */
+const lookAtRows = (bookDir: string): Promise<Row[] | undefined> =>
+  readHeldCast<CastJson>(bookDir, false).then(
+    ({ cast }) => (Array.isArray(cast?.characters) ? cast.characters : undefined),
+    () => undefined,
+  );
+
+/* A listing that fails hides whether segments are there, so it counts; a file named `audio`
+   holds none. */
+function mayBeAnalysed(bookDir: string): boolean {
+  try {
+    return wasAnalysed(bookDir);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== 'ENOTDIR';
+  }
+}
+
 /* #7037 -- a listed folder with no state.json at either look. With no manuscript the library
    lists, it is no book, or what a delete left behind: it blocks nothing. Else its cast is read
    anyway and refuses when it uses the voice. A cast that cannot be read, or is not there,
-   refuses only a folder shown to have been analysed. */
-async function refuseIfStatelessUses(bookDir: string, voiceUuid: string): Promise<void> {
+   refuses only a folder shown to have been analysed. The sentence follows what the library
+   shows: with a state file or backup there, "State unreadable"; with neither, "Not set up". */
+async function refuseIfStatelessUses(bookDir: string, voiceUuid: string, earlier?: Row[]): Promise<void> {
   if (!findManuscriptFile(bookDir)) return;
-  let rows: Row[] | undefined;
-  try {
-    const { cast } = await readHeldCast<CastJson>(bookDir);
-    if (Array.isArray(cast?.characters)) rows = cast.characters;
-  } catch {
-    /* unreadable: the proof decides */
-  }
+  const rows = (await lookAtRows(bookDir)) ?? earlier;
   const blocks = rows
     ? rows.some((c) => withoutLibraryVoice(c, voiceUuid) !== null)
-    : wasAnalysed(bookDir) || (await castLeftProof(bookDir));
+    : mayBeAnalysed(bookDir) || (await castLeftProof(bookDir));
   if (!blocks) return;
-  throw new BookUnreadableError('stateless', bookDir, basename(bookDir));
+  const state = stateJsonPath(bookDir);
+  const why = existsSync(state) || existsSync(`${state}.bak.1`) ? 'state' : 'stateless';
+  throw new BookUnreadableError(why, bookDir, basename(bookDir));
 }
 
 /* `run` over `items`, a few at a time, answers in order. */
@@ -207,7 +222,7 @@ async function* walkCasts(voiceUuid: string, track?: WalkTrack): AsyncGenerator<
   const finishMoveGuard = beginMoveGuard();
   const startEpoch = bookMoveState().epoch;
   if (track) await markDuplicateBookIds(track);
-  const again: Array<{ bookDir: string; state: BookStateJson | null; seen?: 'found' | 'refused' }> = [];
+  const again: Array<{ bookDir: string; state: BookStateJson | null; seen?: 'found' | 'refused'; rows?: Row[] }> = [];
   for (const authorName of listDirsStrict(BOOKS_ROOT)) {
     for (const seriesName of listDirsStrict(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirsStrict(join(BOOKS_ROOT, authorName, seriesName))) {
@@ -222,14 +237,17 @@ async function* walkCasts(voiceUuid: string, track?: WalkTrack): AsyncGenerator<
             return null;
           }));
         if (state && held?.cast?.characters?.length && !held.waiting) yield { bookDir, state, cast: held.cast };
-        else again.push({ bookDir, state, seen: !state || unread ? 'refused' : held?.cast ? 'found' : undefined });
+        else {
+          const seen = !state || unread ? 'refused' : held?.cast ? 'found' : undefined;
+          again.push({ bookDir, state, seen, rows: state ? undefined : await lookAtRows(bookDir) });
+        }
       }
     }
   }
   if (again.length > 0) await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
   const late = await fewAtATime(again, async (b) => {
     const state = b.state ?? (await readState(b.bookDir));
-    if (!state) await refuseIfStatelessUses(b.bookDir, voiceUuid);
+    if (!state) await refuseIfStatelessUses(b.bookDir, voiceUuid, b.rows);
     const cast = state && (await readRows(b.bookDir, state, false, b.seen)).cast;
     return state && cast?.characters?.length ? { bookDir: b.bookDir, state, cast } : null;
   });
@@ -252,6 +270,7 @@ async function* walkCasts(voiceUuid: string, track?: WalkTrack): AsyncGenerator<
     the voice's own file (`qwenStorageKey`). The `voiceUuid` goes with the Qwen
     slot, or the next design would write the deleted voice's file. */
 function withoutLibraryVoice(row: Row, voiceUuid: string): Row | null {
+  if (!row) return null; // a `null` row in a hand-edited or damaged cast
   let next = row;
   const slots = Object.entries(row.overrideTtsVoices ?? {});
   const kept = slots.filter(([, slot]) => slot?.libraryUuid !== voiceUuid);
@@ -271,7 +290,8 @@ function withoutLibraryVoice(row: Row, voiceUuid: string): Row | null {
     usage report — 409s with this list unless the caller confirms it. */
 export async function scanLibraryVoiceUsage(voiceUuid: string): Promise<LibraryVoiceUsage[]> {
   const books: Array<{ state: BookStateJson; rows: Row[] }> = [];
-  for await (const { state, cast } of walkCasts(voiceUuid)) books.push({ state, rows: cast.characters ?? [] });
+  for await (const { state, cast } of walkCasts(voiceUuid))
+    books.push({ state, rows: (cast.characters ?? []).filter(Boolean) });
   const uses = (row: Row): boolean => withoutLibraryVoice(row, voiceUuid) !== null;
   if (!books.some((b) => b.rows.some(uses))) return []; // nor does a link lead to it
 
