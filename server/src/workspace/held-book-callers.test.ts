@@ -81,7 +81,7 @@ beforeAll(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
-}, 300_000);
+}, 120_000);
 
 afterAll(() => {
   vi.restoreAllMocks();

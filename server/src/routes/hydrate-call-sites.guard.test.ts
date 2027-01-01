@@ -115,23 +115,27 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
 
   it('series-cast.ts: one FAIL-CLOSED loader for all the books, which mostly share a source (#6259)', () => {
     const src = readFileSync(join(__dirname, 'series-cast.ts'), 'utf8');
-    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([['{ failClosed: true }']]);
-    expect(src).toContain('const load = createWorkspaceCastLoader({ failClosed: true });');
+    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([
+      ['{ failClosed: true, leaveOutHeld: true }'],
+    ]);
+    expect(src).toContain('const load = createWorkspaceCastLoader({ failClosed: true, leaveOutHeld: true });');
     expect(callsTo(src, 'castAsRendered').map((args) => args[1])).toEqual(['load']);
   });
 
   it('voices.ts: hydrates through the one workspace loader it creates, never one of its own', () => {
     const src = readFileSync(join(__dirname, 'voices.ts'), 'utf8');
-    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([[]]);
+    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([['{ leaveOutHeld: true }']]);
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([['cast.characters', 'reuseLoader']]);
-    expect(src).toContain('const reuseLoader = createWorkspaceCastLoader();');
+    expect(src).toContain('const reuseLoader = createWorkspaceCastLoader({ leaveOutHeld: true });');
   });
 
   it('series-reuse-link.ts: the analysis-time link defaults to the FAIL-CLOSED workspace loader', () => {
     const src = readFileSync(join(__dirname, '..', 'workspace', 'series-reuse-link.ts'), 'utf8');
-    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([['{ failClosed: true }']]);
-    expect(src).toContain(
-      'const castLoader = options.castLoader ?? createWorkspaceCastLoader({ failClosed: true });',
+    expect(callsTo(src, 'createWorkspaceCastLoader')).toEqual([
+      ['{ failClosed: true, leaveOutHeld: true }'],
+    ]);
+    expect(src).toMatch(
+      /const castLoader =\s+options\.castLoader \?\? createWorkspaceCastLoader\(\{ failClosed: true, leaveOutHeld: true \}\);/,
     );
   });
 

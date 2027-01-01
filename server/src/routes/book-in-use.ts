@@ -2,6 +2,7 @@
 
 import type { NextFunction, Request, Response } from 'express';
 import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
+import { requestFailureMessageFs } from '../workspace/file-lock.js';
 
 /** Answer `err` with 503 when the lookup by id found the book's file held; false for any other,
  *  and once the response has started. `key` is the route's own error field. */
@@ -11,7 +12,8 @@ export function answerBookInUse(
   key: 'error' | 'message' = 'error',
 ): boolean {
   if (!(err instanceof BookLookupHeldError) || res.headersSent) return false;
-  res.status(503).json({ [key]: err.message });
+  /* The seam keeps this sentence as it is; the 5xx guard (#3702) wants every message through it. */
+  res.status(503).json({ [key]: requestFailureMessageFs(err, err.message) });
   return true;
 }
 
