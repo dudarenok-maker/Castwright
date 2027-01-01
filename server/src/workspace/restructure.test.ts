@@ -1005,6 +1005,28 @@ describe('applySentenceRemap (#4227)', () => {
     expect(applySentenceRemap(sentences, result.remap)).toEqual(result.sentences);
   });
 
+  it('an unchanged chapter keeps its ids; one that takes in an orphan counts again (#7092)', () => {
+    const state = makeState([1, 2].map((id) => ({ id, title: `T${id}` })));
+    const hints = makeHints([1, 2].map((id) => ({ id, title: `T${id}`, body: 'b' })));
+    const sentences = [
+      s(1, 1, 'narr', 'a'),
+      s(9, 1, 'narr', 'a tail'),
+      s(3, 1, 'narr', 'c'),
+      s(1, 2, 'narr', 'd'),
+      s(8, 2, 'narr', 'd tail'),
+      s(4, 7, 'narr', 'stray'),
+    ];
+    const result = applyReorder(state, hints, sentences, { order: [2, 1] });
+    expect(result.sentences.map((x) => [x.chapterId, x.id, x.text])).toEqual([
+      [1, 1, 'd'],
+      [1, 2, 'd tail'],
+      [1, 3, 'stray'],
+      [2, 1, 'a'],
+      [2, 9, 'a tail'],
+      [2, 3, 'c'],
+    ]);
+  });
+
   it('R6 identity: a rename rebuilds the input unchanged', () => {
     const sentences = input();
     const result = applyRename(chapters(), hintsFor(), sentences, { chapterId: 1, title: 'Renamed' });
@@ -1184,6 +1206,13 @@ describe('applyRefreshTitles honours titleSynthesized (#3628)', () => {
     const ch = result.state.chapters[0];
     expect(ch.title).toBe('The Long Road Home');
     expect('titleSynthesized' in ch).toBe(false);
+  });
+
+  it('first-line promotion takes the first line stored, not the lowest number (#7092)', () => {
+    const { state, hints } = oneChapter(true);
+    const pieces = [s(9, 1, 'narr', 'The Long Road Home'), s(2, 1, 'narr', 'A Later Line')];
+    const result = applyRefreshTitles(state, hints, pieces, opts({ useFirstLine: true }));
+    expect(result.state.chapters[0].title).toBe('The Long Road Home');
   });
 
   it('parser-aligned pass does not replace an unflagged generic title', () => {

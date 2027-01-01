@@ -2552,9 +2552,9 @@ describe('restructure carries mergedAwayKeys where sentence ids are unchanged (#
     expect(readKeys()).toEqual(['1:3', '2:3', '3:3']);
   });
 
-  it('drops a tombstone in a chapter whose live ids the op renumbered (a gap shifts them)', async () => {
-    // chapter 1 has ids 1,3 live (2 merged away): the remap renumbers 3 -> 2,
-    // so a surviving "1:2" would shadow the live sentence.
+  it('a chapter with a gap keeps its ids through a reorder, and its tombstone (#7092)', async () => {
+    // chapter 1 has ids 1,3 live (2 merged away): its rendered audio names line 3
+    // by that id, so 3 stays 3 and "1:2" still names no live sentence.
     seedTombstones(['1:2', '2:3'], [
       { id: 1, chapterId: 1, characterId: 'narr', text: 'a' },
       { id: 3, chapterId: 1, characterId: 'narr', text: 'c' },
@@ -2562,9 +2562,16 @@ describe('restructure carries mergedAwayKeys where sentence ids are unchanged (#
       { id: 2, chapterId: 2, characterId: 'narr', text: 'f' },
       { id: 1, chapterId: 3, characterId: 'narr', text: 'g' },
     ]);
-    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [1, 2, 3] });
+    const res = await request(app).post(`/api/books/${bookId}/chapters/reorder`).send({ order: [2, 1, 3] });
     expect(res.status).toBe(200);
-    expect(readKeys()).toEqual(['2:3']);
+    expect(readEdits().sentences.map((s) => `${s.chapterId}:${s.id} ${s.text}`)).toEqual([
+      '1:1 e',
+      '1:2 f',
+      '2:1 a',
+      '2:3 c',
+      '3:1 g',
+    ]);
+    expect(readKeys()).toEqual(['1:3', '2:2']);
   });
 
   it('leaves manuscript-edits.json without a mergedAwayKeys field when it had none', async () => {

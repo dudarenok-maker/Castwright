@@ -7,9 +7,9 @@
    longer sentences should be found in its own parse piece, not in another one.
 
    All score arithmetic is integer and every tie-break is by index, so the check
-   is deterministic. File order of the sentences is never used (A5): a split
-   sentence's later pieces get a book-wide `maxId + 1` id and sort to the
-   chapter's end. Calibrated read-only on every analysed book in the operator's
+   is deterministic. File order of the sentences is never used (A5): before #7092
+   a chapter change moved a split sentence's later pieces to the chapter's end.
+   Calibrated read-only on every analysed book in the operator's
    workspace; see the plan's "Calibration". */
 
 import { AUDIO_TAGS } from '../parsers/audio-tags.js';

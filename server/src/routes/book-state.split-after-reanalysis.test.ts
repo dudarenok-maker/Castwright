@@ -42,7 +42,9 @@ const TITLES = ['Chapter One', 'Chapter Two', 'Chapter Three'];
 /* Chapters of 8, 4 and 5 lines. */
 const LINES = [8, 4, 5].map((count, c) =>
   Array.from({ length: count }, (_, i) =>
-    i === 0 ? '"The plan is set." Silence followed.' : `Clock ${c + 1} tick ${i + 1} ran on quietly.`,
+    i === 0
+      ? '"The plan is set." Silence followed.'
+      : `Clock ${c + 1} tick ${i + 1} ran on quietly.`,
   ),
 );
 
@@ -75,7 +77,8 @@ afterEach(async () => {
 });
 
 afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  if (workspaceRoot)
+    rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
   if (originalCoverageRetries === undefined) delete process.env.STAGE2_COVERAGE_RETRIES;
   else process.env.STAGE2_COVERAGE_RETRIES = originalCoverageRetries;
@@ -89,8 +92,20 @@ const nova: CharacterOutput = {
   evidence: [{ quote: 'The plan is set.' }],
 };
 
-/* A three-chapter book past Confirm: stage1, a cast and a take for every chapter. */
-async function seedBook(label: string, takes?: SentenceOutput[][], edits?: SentenceOutput[]) {
+/* The page's slice, by path: it is outside this package's rootDir, so tsc must not follow. */
+const pageSlice = () =>
+  import(
+    /* @vite-ignore */ new URL('../../../src/store/manuscript-slice.ts', import.meta.url).href
+  );
+
+/* A book past Confirm: stage1, a cast and a take for every chapter. */
+async function seedBook(
+  label: string,
+  takes?: SentenceOutput[][],
+  edits?: SentenceOutput[],
+  chapters = TITLES.length,
+) {
+  const titles = TITLES.slice(0, chapters);
   const manuscriptId = `test-sar-${label}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const title = `Split After Reanalysis ${label}`;
   const bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, title);
@@ -110,7 +125,7 @@ async function seedBook(label: string, takes?: SentenceOutput[][], edits?: Sente
       manuscriptFile: 'manuscript.md',
       castConfirmed: true,
       language: 'en',
-      chapters: TITLES.map((t, i) => ({
+      chapters: titles.map((t, i) => ({
         id: i + 1,
         title: t,
         slug: `0${i + 1}-${t.toLowerCase().replace(' ', '-')}`,
@@ -122,9 +137,9 @@ async function seedBook(label: string, takes?: SentenceOutput[][], edits?: Sente
   );
   writeFileSync(
     join(bookDir, 'manuscript.md'),
-    TITLES.map((t, i) => `# ${t}\n\n${LINES[i].join('\n\n')}\n`).join('\n'),
+    titles.map((t, i) => `# ${t}\n\n${LINES[i].join('\n\n')}\n`).join('\n'),
   );
-  const lines = LINES.map((chapter, i) =>
+  const lines = LINES.slice(0, chapters).map((chapter, i) =>
     chapter.map((text, n) => ({ id: n + 1, chapterId: i + 1, characterId: 'nova', text })),
   );
   writeFileSync(
@@ -135,8 +150,8 @@ async function seedBook(label: string, takes?: SentenceOutput[][], edits?: Sente
   await saveAnalysisCache(manuscriptId, {
     version: 2,
     confirmReached: true,
-    stage1: { characters: [nova], chapters: TITLES.map((t, i) => ({ id: i + 1, title: t })) },
-    chapterCast: Object.fromEntries(TITLES.map((_, i) => [i + 1, [nova]])),
+    stage1: { characters: [nova], chapters: titles.map((t, i) => ({ id: i + 1, title: t })) },
+    chapterCast: Object.fromEntries(titles.map((_, i) => [i + 1, [nova]])),
     chapters: Object.fromEntries((takes ?? lines).map((take, i) => [i + 1, take])),
   } as never);
   seeded.push(manuscriptId);
@@ -150,14 +165,20 @@ async function seedBook(label: string, takes?: SentenceOutput[][], edits?: Sente
   const url = `/api/books/${bookId}`;
   const load = async () => {
     const res = await request(app).get(`${url}/state`);
-    expect({ status: res.status, body: res.status === 200 ? '' : res.body }).toEqual({ status: 200, body: '' });
+    expect({ status: res.status, body: res.status === 200 ? '' : res.body }).toEqual({
+      status: 200,
+      body: '',
+    });
     page = res.body.manuscriptEdits.sentences;
   };
   const save = async () => {
     const res = await request(app)
       .put(`${url}/state`)
       .send({ slice: 'manuscript', patch: { sentences: page } });
-    expect({ status: res.status, body: res.status === 200 ? '' : res.body }).toEqual({ status: 200, body: '' });
+    expect({ status: res.status, body: res.status === 200 ? '' : res.body }).toEqual({
+      status: 200,
+      body: '',
+    });
   };
   /* Cut a line in two and save; the new piece is numbered above every line the page has. */
   const split = async (chapterId: number, id: number) => {
@@ -175,8 +196,13 @@ async function seedBook(label: string, takes?: SentenceOutput[][], edits?: Sente
     return newId;
   };
   const change = async (path: string, body: unknown) => {
-    const res = await request(app).post(`${url}/chapters/${path}`).send(body as object);
-    expect({ status: res.status, body: res.status === 200 ? '' : res.body }).toEqual({ status: 200, body: '' });
+    const res = await request(app)
+      .post(`${url}/chapters/${path}`)
+      .send(body as object);
+    expect({ status: res.status, body: res.status === 200 ? '' : res.body }).toEqual({
+      status: 200,
+      body: '',
+    });
     await load();
   };
   /* What a render does to the cache before it starts. */
@@ -189,11 +215,51 @@ async function seedBook(label: string, takes?: SentenceOutput[][], edits?: Sente
         .map((c: { id: number }) => c.id),
     });
   };
-  return { bookId, manuscriptId, bookDir, onDisk, load, save, split, change, render, page: () => page };
+  /* What the open page does with a finished re-analysis, by its own reducer; then its next save. */
+  const merge = async (result: unknown) => {
+    const { manuscriptSlice: slice, manuscriptActions: actions } = await pageSlice();
+    const held = slice.reducer(
+      undefined,
+      actions.hydrateFromBookState({ state: { bookId, manuscriptId, title }, sentences: page }),
+    );
+    page = slice
+      .reducer(held, actions.hydrateFromAnalysis(result))
+      .sentences.map((x: SentenceOutput) => ({ ...x }));
+    await save();
+  };
+  /* A chapter as the page reads it after a reload. The script review reads the same lines. */
+  const reloaded = async (chapterId: number) => {
+    await load();
+    const { loadPostFoldSentencesByChapter } = await import('../store/post-fold-sentences.js');
+    const own = page.filter((x) => x.chapterId === chapterId);
+    expect((await loadPostFoldSentencesByChapter(manuscriptId, bookDir)).get(chapterId)).toEqual(
+      own,
+    );
+    return own
+      .map((x) => x.text)
+      .join(' ')
+      .replace(/\s+/g, ' ');
+  };
+  return {
+    bookId,
+    manuscriptId,
+    bookDir,
+    editsPath,
+    onDisk,
+    load,
+    save,
+    split,
+    change,
+    render,
+    merge,
+    reloaded,
+    page: () => page,
+  };
 }
 
-/* A subset re-analysis of chapter one; the stub answers with its first `count` lines. */
-async function reanalyseChapterOne(manuscriptId: string, bookDir: string, count: number) {
+/* A subset re-analysis of a chapter; the stub answers with its first `count` lines. Returns what
+   the page gets. */
+async function reanalyse(manuscriptId: string, bookDir: string, count: number, target = 1) {
   const { runSubsetAnalyzerJob } = await import('./analysis.js');
   const { getOrHydrateManuscript } = await import('../store/manuscripts.js');
   const record = (await getOrHydrateManuscript(manuscriptId))!;
@@ -229,7 +295,7 @@ async function reanalyseChapterOne(manuscriptId: string, bookDir: string, count:
   };
   g.__sar_selection = selection;
 
-  const events: Array<{ kind: string }> = [];
+  const events: Array<{ kind: string; response?: unknown }> = [];
   const keepAlive = setInterval(() => {}, 100_000);
   clearInterval(keepAlive);
   const job = {
@@ -255,11 +321,12 @@ async function reanalyseChapterOne(manuscriptId: string, bookDir: string, count:
     res: { end: () => {} } as unknown as import('express').Response,
     keepAlive,
   });
-  const toRun = record.chapterHints.filter((h) => h.id === 1);
+  const toRun = record.chapterHints.filter((h) => h.id === target);
   await runSubsetAnalyzerJob(job, record, selection, selection, toRun, false);
-  expect(events.filter((e) => e.kind === 'result' || e.kind === 'error').map((e) => e.kind)).toEqual([
-    'result',
-  ]);
+  expect(
+    events.filter((e) => e.kind === 'result' || e.kind === 'error').map((e) => e.kind),
+  ).toEqual(['result']);
+  return events.find((e) => e.kind === 'result')!.response;
 }
 
 type Book = Awaited<ReturnType<typeof seedBook>>;
@@ -307,28 +374,31 @@ const CASES: Array<[string, number, (book: Book) => Promise<unknown>]> = [
 ];
 
 describe('a split line after an exclude and a re-analysis (#7044)', () => {
-  it.each(CASES)('%s: the new piece survives a reload and the next save', async (name, count, before) => {
-    const book = await seedBook(name.replace(/\W+/g, '-'));
-    await book.load();
-    await before(book);
+  it.each(CASES)(
+    '%s: the new piece survives a reload and the next save',
+    async (name, count, before) => {
+      const book = await seedBook(name.replace(/\W+/g, '-'));
+      await book.load();
+      await before(book);
 
-    await reanalyseChapterOne(book.manuscriptId, book.bookDir, count);
-    /* The excluded chapter's lines are gone from the edits. */
-    expect([...new Set(book.onDisk().map((s) => s.chapterId))].sort()).toEqual([1, 2]);
+      await reanalyse(book.manuscriptId, book.bookDir, count);
+      /* The excluded chapter's lines are gone from the edits. */
+      expect([...new Set(book.onDisk().map((s) => s.chapterId))].sort()).toEqual([1, 2]);
 
-    await book.load();
-    await book.split(2, 2);
-    const piece = 'ran on quietly.';
-    const pieces = () => book.page().filter((s) => s.chapterId === 2 && s.text === piece);
-    expect(pieces()).toHaveLength(1);
+      await book.load();
+      await book.split(2, 2);
+      const piece = 'ran on quietly.';
+      const pieces = () => book.page().filter((s) => s.chapterId === 2 && s.text === piece);
+      expect(pieces()).toHaveLength(1);
 
-    await book.load();
-    expect(pieces()).toHaveLength(1);
-    book.page()[0]!.characterId = 'narrator';
-    await book.save();
+      await book.load();
+      expect(pieces()).toHaveLength(1);
+      book.page()[0]!.characterId = 'narrator';
+      await book.save();
 
-    expect(book.onDisk().filter((s) => s.chapterId === 2 && s.text === piece)).toHaveLength(1);
-  });
+      expect(book.onDisk().filter((s) => s.chapterId === 2 && s.text === piece)).toHaveLength(1);
+    },
+  );
 
   /* Chapter three has no line in the edits. Its cached numbers set no limit, but a line it
      still caches the number of is kept as before. */
@@ -349,5 +419,82 @@ describe('a split line after an exclude and a re-analysis (#7044)', () => {
 
     /* 4 is in no cached chapter and below the highest, so it is still dropped. */
     expect(book.page().map((s) => s.id)).toEqual([1, 2, 3, 5, 9]);
+  });
+});
+
+/* #7092 -- a moved chapter keeps its numbers, so a piece can lie below the highest cached one. */
+describe('an older piece of a split line and a re-analysis of its chapter (#7092)', () => {
+  const whole = (chapter: number) => LINES[chapter].join(' ');
+
+  it('survives when its chapter was moved before the re-analysis', async () => {
+    const book = await seedBook('older-piece-moved');
+    await book.load();
+    await book.split(1, 2);
+    await book.split(2, 2);
+    await book.change('reorder', { order: [2, 1, 3] });
+
+    await book.merge(await reanalyse(book.manuscriptId, book.bookDir, 8, 2));
+
+    expect(await book.reloaded(2)).toBe(whole(0));
+    expect(await book.reloaded(1)).toBe(whole(1));
+  });
+
+  it('survives when the book was rendered before the re-analysis', async () => {
+    const book = await seedBook('older-piece-rendered');
+    await book.load();
+    await book.split(1, 2);
+    await book.split(2, 2);
+    await book.render();
+
+    await book.merge(await reanalyse(book.manuscriptId, book.bookDir, 8));
+
+    expect(await book.reloaded(1)).toBe(whole(0));
+  });
+
+  /* A shorter take. The page keeps its own text for every line, so the lines past the take's end
+     are the only copy of theirs, not outdated ones. */
+  it.each([
+    ['the only chapter', 1, false],
+    ['the longest chapter', 3, false],
+    ['the longest chapter, a higher piece elsewhere', 3, true],
+  ])('a take of fewer lines: %s has its text once', async (name, chapters, piece) => {
+    const book = await seedBook(
+      `shorter-${name.replace(/\W+/g, '-')}`,
+      undefined,
+      undefined,
+      chapters,
+    );
+    await book.load();
+    if (piece) {
+      await book.split(2, 2);
+      await book.render();
+    }
+    const before = readFileSync(book.editsPath);
+
+    const result = await reanalyse(book.manuscriptId, book.bookDir, 5);
+    expect(await book.reloaded(1)).toBe(whole(0)); // the take's own lines
+
+    /* The run stopped before the edits: the take is new, the saved lines are all old. */
+    writeFileSync(book.editsPath, before);
+    expect(await book.reloaded(1)).toBe(whole(0));
+
+    await book.merge(result);
+    expect(await book.reloaded(1)).toBe(whole(0));
+  });
+
+  /* A longer take adds lines to an open page that already has their text. */
+  it('does not bring back old lines whose text the chapter has', async () => {
+    const book = await seedBook('doubled-tail');
+    await book.load();
+    await book.split(2, 2);
+    await book.render();
+    const tail = book.page().filter((s) => s.chapterId === 1 && s.id > 5);
+    await reanalyse(book.manuscriptId, book.bookDir, 5);
+    await book.load();
+    book.page().splice(5, 0, ...tail);
+    await book.save();
+    expect(book.onDisk().filter((s) => s.chapterId === 1)).toHaveLength(8);
+
+    expect(await book.reloaded(1)).toBe(whole(0));
   });
 });
