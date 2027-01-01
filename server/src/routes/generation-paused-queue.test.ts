@@ -407,12 +407,12 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
     const synth = holdSynthesis();
     await seedQueue(false, 'queued');
     const body = (await post()).text();
-    await synth.started;
-    await fetch(`${baseUrl}/api/books/${bookId}/generation/pause`, { method: 'POST' });
-    expect(synth.aborted()).toBe(true);
-    expect(isGenerationActive(bookId)).toBe(true);
-    await pause(true);
     try {
+      await synth.started;
+      await fetch(`${baseUrl}/api/books/${bookId}/generation/pause`, { method: 'POST' });
+      expect(synth.aborted()).toBe(true);
+      expect(isGenerationActive(bookId)).toBe(true);
+      await pause(true);
       await expectRefused(await post());
       expect(await entryStatus()).toBe('queued');
     } finally {
