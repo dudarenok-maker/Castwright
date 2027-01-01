@@ -33,7 +33,7 @@ import type {
   BookStateJson,
   TtsModelKey,
 } from '../lib/types';
-import { isTakeDetailsPending } from '../lib/take-details-pending';
+import { isNotAChapterFailure, isTakeDetailsPending } from '../lib/take-details-pending';
 
 /* When the SSE has produced no tick for this long while a chapter is
    in_progress, the Generate view flips that chapter to a "Stalled" amber
@@ -645,10 +645,10 @@ export const chaptersSlice = createSlice({
           }
           return;
         }
-        /* #3436, #6598 -- a refused start is not a failure: nothing ran. The row is left as the claim
+        /* #3436, #6598 -- a refused start, or a lost connection, is not a failure. The row is left as the claim
            set it and the dispatcher hands back the pre-claim row (`restoreChapterRow`), so a rendered
            chapter never reads as failed and carries no busy sentence. */
-        if (ev.errorCode === 'book-busy' || ev.errorCode === 'queue-paused') return;
+        if (isNotAChapterFailure(ev.errorCode)) return;
         const ch = s.chapters.find((c) => c.id === ev.chapterId);
         /* #5034 -- `take_details_pending`: the new take is live and only its details are still owed,
            so the row is done, the same as a reload shows it. The runner re-reads the duration. */

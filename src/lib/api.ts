@@ -19,6 +19,7 @@ import type {
   BulkRevisionsResponse,
   ChapterAudio,
   GenerationTick,
+  NotAChapterFailure,
   Character,
   Voice,
   CastVoice,
@@ -7022,9 +7023,10 @@ function realStreamGeneration({
      reason to report. Left unset for the "no idle after repeated reconnects"
      exhaustion exit (shape D), which gets its own stable default there. */
   let failureReason: string | undefined;
-  /* #3436, #6598 -- set with `failureReason` when the start was refused with a 409 that means
-     "not started": the book is busy, or the queue is paused. */
-  let failureCode: 'book-busy' | 'queue-paused' | undefined;
+  /* #3436, #6598 -- set when this is not a failure of the chapter: the start was refused with a 409
+     that means "not started" (the book is busy, or the queue is paused), or the last request of a
+     queue entry was lost on the network. */
+  let failureCode: NotAChapterFailure | undefined;
   /* Track whether the controller has aborted so the inner catch can
      distinguish "user clicked stop" (AbortError) from "fetch died mid-stream
      and we want to reconnect". */
@@ -7033,6 +7035,7 @@ function realStreamGeneration({
   });
 
   const openOnce = async (): Promise<{ shouldReconnect: boolean }> => {
+    failureCode = undefined;
     try {
       onRequest?.();
       const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/generation`, {
@@ -7095,6 +7098,9 @@ function realStreamGeneration({
       return { shouldReconnect: !cancelled && !sawIdle && sawAnyTick };
     } catch (e) {
       if ((e as { name?: string })?.name === 'AbortError') return { shouldReconnect: false };
+      /* #6598 -- an HTTP answer never lands here, so this is the network. Only the queue
+         dispatcher can find out what became of the render. */
+      if (queueEntryId) failureCode = 'connection-lost';
       /* Network error / server bounce mid-stream lands here. If we'd already
          seen ticks, reconnect — the queue likely still has work. Otherwise
          the failure is the first POST itself; recorded for the terminal

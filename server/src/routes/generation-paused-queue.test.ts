@@ -414,6 +414,18 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
     }
   }, 10_000);
 
+  it('a request that ended before its render does not count as rendering for ever', async () => {
+    await seedQueue(false, 'queued');
+    const res = await post({ queueEntryId: ENTRY_ID, modelKey: 'no-such-model' });
+    expect(await res.text()).toContain('modelKey must be');
+    expect(await entryStatus()).toBe('in_progress');
+    await pause(true);
+
+    await expectRefused(await post());
+
+    expect(await entryStatus()).toBe('queued');
+  }, 10_000);
+
   it('a request whose page left while it waited for the queue does not count as rendering for ever', async () => {
     await seedQueue(false, 'queued');
     let release!: () => void;

@@ -46,7 +46,7 @@
 
 import type { Middleware, MiddlewareAPI } from '@reduxjs/toolkit';
 import { chaptersActions, type ChaptersState } from './chapters-slice';
-import { queueActions, type QueueState } from './queue-slice';
+import { queueActions, type QueueEntry, type QueueState } from './queue-slice';
 import { completeQueueEntry, loadQueue, setQueuePaused } from './queue-thunks';
 import { selectAnalysisRunningForBook } from './analysis-substage-selectors';
 import { notificationsActions } from './notifications-slice';
@@ -56,6 +56,8 @@ import type { AppDispatch, RootState } from './index';
 import type { StreamRunner } from './generation-stream-runner';
 import type { Chapter } from '../lib/types';
 import { selectHoldsChapterRows, type LoadedBookState } from './loaded-book-slice';
+import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
+import { TAKE_DETAILS_PENDING, isNotAChapterFailure } from '../lib/take-details-pending';
 
 interface DispatcherRootState {
   ui: UiState;
@@ -89,6 +91,10 @@ const BOOK_BUSY_HOLD_MS = 5000;
    waits until one read succeeds, then stops: the server has put the entry back itself, but this page
    still shows its old entries and the pause mark. */
 const REFUSAL_RELOAD_DELAYS_MS = [0, 2000, 10000];
+
+/* #6598 -- how long the page waits before it asks what became of a render whose connection was lost,
+   and between two such questions. */
+const LOST_RENDER_ASK_MS = 2000;
 
 export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middleware {
   return (storeApi: MiddlewareAPI) => {
@@ -133,6 +139,46 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
         } catch {
           /* server still unreachable: the next wait, or the queue panel's own read */
         }
+      }
+    };
+
+    /* #6598 -- entries whose render request got no answer, and the server cannot be asked yet. While
+       there is one, nothing is claimed: the next request would most likely be lost too. */
+    const unanswered = new Set<string>();
+
+    /* #6598 -- the server may never have seen the request, or it renders the chapter, or has rendered
+       it. `requeued` puts the entry back only if nothing renders it, so ask until the entry is no
+       longer rendered: then it is `queued` and claimed again, or gone. */
+    const settleLostRender = async (
+      entryId: string,
+      bookId: string,
+      chapterId: number,
+    ): Promise<void> => {
+      unanswered.add(entryId);
+      for (;;) {
+        await new Promise((r) => setTimeout(r, LOST_RENDER_ASK_MS));
+        /* claimed again meanwhile: the new stream reports */
+        if (inFlight.has(entryId)) return;
+        let entry: QueueEntry | undefined;
+        try {
+          const { entries } = await dispatch(completeQueueEntry(entryId, { outcome: 'requeued' }));
+          entry = entries.find((e) => e.id === entryId);
+        } catch {
+          continue; // still unreachable
+        }
+        if (unanswered.delete(entryId)) tick();
+        if (entry?.status === 'in_progress') continue;
+        /* Rendered, or removed by the user: only a chapter with audio is shown as done. */
+        if (!entry && (await dispatch(refreshChapterAfterPendingTake(bookId, chapterId)))) {
+          dispatch(
+            chaptersActions.applyGenerationTick({
+              type: 'chapter_failed',
+              chapterId,
+              code: TAKE_DETAILS_PENDING,
+            }),
+          );
+        }
+        return;
       }
     };
 
@@ -192,15 +238,22 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
                `failed` is never written) and the book is held off for a while. It is exempt from the
                streak below, so a race with an analysis can never pause the queue for every book.
                #6598 -- a 409 `queue_paused` is the same, without the hold-off: the runner has marked
-               the queue paused, and Resume must start the chapter at once. */
+               the queue paused, and Resume must start the chapter at once.
+               #6598 -- nor is a lost connection, and there the page must ask what happened. */
             const bookBusy = failure.errorCode === 'book-busy';
-            const refused = bookBusy || failure.errorCode === 'queue-paused';
+            const connectionLost = failure.errorCode === 'connection-lost';
+            const refused = isNotAChapterFailure(failure.errorCode);
             if (refused && priorRow && selectHoldsChapterRows(storeApi.getState() as DispatcherRootState, bookId)) {
               dispatch(chaptersActions.restoreChapterRow(priorRow));
             }
             if (bookBusy) {
               busyHoldUntil.set(bookId, Date.now() + BOOK_BUSY_HOLD_MS);
               setTimeout(tick, BOOK_BUSY_HOLD_MS + 50);
+            }
+            if (connectionLost) {
+              void settleLostRender(entryId, bookId, chapterId);
+              dispatch(queueActions.releaseClaim(entryId));
+              continue;
             }
             void dispatch(
               completeQueueEntry(
@@ -302,7 +355,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
       /* Queue-global pause or sidecar-recycling stops NEW fills at the next
          boundary (in-flight streams finish via their own idle teardown /
          server readiness gate). */
-      if (queue.paused || queue.recycling) return;
+      if (queue.paused || queue.recycling || unanswered.size > 0) return;
 
       /* STEP 2 — fill up to N workers (chapters). Flat per-entry claim: one
          stream per claimed entry, one chapter each. Skip chapters already

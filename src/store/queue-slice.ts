@@ -65,6 +65,8 @@ export interface QueueState {
   /** `nextQueueSeq` stamp of the newest `markPaused`; a snapshot requested before it
       cannot clear the pause. */
   pauseMarkSeq?: number;
+  /** `nextQueueSeq` stamp of the newest request whose snapshot is shown. */
+  snapshotSeq?: number;
   /** Ids of the entries this page has claimed and the server still has as `queued`: it marks an
       entry only when it accepts the render (#6598). They are shown `in_progress`. */
   claimed?: string[];
@@ -109,6 +111,8 @@ export const queueSlice = createSlice({
       s.paused = stale ? s.paused || a.payload.paused : a.payload.paused;
       s.recycling = a.payload.recycling ?? false;
       s.loaded = true;
+      if (a.payload.requestSeq != null)
+        s.snapshotSeq = Math.max(s.snapshotSeq ?? 0, a.payload.requestSeq);
     },
     /** The server paused for a storm (`queue_paused`, or the storm's `chapter_failed`), or refused a
         render as paused (#6598); the next snapshot confirms it, or undoes the mark if the queue is

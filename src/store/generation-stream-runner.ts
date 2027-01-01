@@ -33,7 +33,7 @@ import { retryQueueEntry, startQueueEntry } from './queue-thunks';
 import { nextQueueSeq, queueActions } from './queue-slice';
 import { bookMetaActions } from './book-meta-slice';
 import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
-import { isTakeDetailsPending } from '../lib/take-details-pending';
+import { isNotAChapterFailure, isTakeDetailsPending } from '../lib/take-details-pending';
 import type { ActiveStreamSnapshot, ChaptersState } from './chapters-slice';
 import { selectHoldsChapterRows, type LoadedBookState } from './loaded-book-slice';
 import type { GenerationTick, TtsModelKey } from '../lib/types';
@@ -380,13 +380,8 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
     if (!handle) return;
     if (handle.startedPending) {
       handle.startedPending = false;
-      /* #3436, #6598 -- a refused start ran nothing: no "started" line, and no "failed" one either. */
-      if (
-        !(
-          ev.type === 'chapter_failed' &&
-          (ev.errorCode === 'book-busy' || ev.errorCode === 'queue-paused')
-        )
-      ) {
+      /* #3436, #6598 -- a start that was refused or got no answer: no "started" line, and no "failed" one either. */
+      if (!(ev.type === 'chapter_failed' && isNotAChapterFailure(ev.errorCode))) {
         dispatch(changeLogActions.appendLogEvent(buildGenerationStartedEvent({ chapterIds: handle.chapterIds })));
       }
       /* #6598 -- not at the claim: a `/start` that is overtaken by a refusal has no render to report. */
@@ -523,9 +518,9 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
         reason: ev.errorReason ?? 'Synthesis failed.',
         errorCode: ev.errorCode,
       });
-      /* #3436, #6598 -- a refused start ran nothing, so it has no "Chapter N failed" line (and the
+      /* #3436, #6598 -- a refusal or a lost connection has no "Chapter N failed" line (the
          dispatcher requeues the entry, so it would repeat on every new claim). */
-      if (sliceMatchesHandle && ev.errorCode !== 'book-busy' && ev.errorCode !== 'queue-paused') {
+      if (sliceMatchesHandle && !isNotAChapterFailure(ev.errorCode)) {
         const ch = after.chapters.chapters.find((c) => c.id === ev.chapterId);
         if (ch) {
           dispatch(

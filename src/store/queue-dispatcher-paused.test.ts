@@ -7,7 +7,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
-import { queueSlice, type QueueEntry } from './queue-slice';
+import { nextQueueSeq, queueSlice, type QueueEntry } from './queue-slice';
 import { chaptersSlice, chaptersActions } from './chapters-slice';
 import { loadedBookSlice } from './loaded-book-slice';
 import { holdChapterRows } from './loaded-book-slice.test-helpers';
@@ -21,6 +21,7 @@ import type { Chapter } from '../lib/types';
 import { queueDispatcherMiddleware } from './queue-dispatcher-middleware';
 import { createStreamRunner, type StreamRunner } from './generation-stream-runner';
 import { setQueuePaused } from './queue-thunks';
+import { api } from '../lib/api';
 import type { AppDispatch } from './index';
 
 const SENTENCE = 'The queue is paused, so this chapter was not started. Resume the queue to render it.';
@@ -52,6 +53,8 @@ let queueEntries: QueueEntry[] = [];
 let queuePaused = false;
 let generationBodies: Array<Record<string, unknown>> = [];
 let failedWrites: string[] = [];
+/* Entries the server renders: `/complete requeued` leaves them alone. */
+let rendering = new Set<string>();
 /* How many of the next `/complete` and plain reads of the queue answer 500. */
 let failCompletes = 0;
 let failReads = 0;
@@ -75,6 +78,7 @@ beforeEach(() => {
   queuePaused = false;
   generationBodies = [];
   failedWrites = [];
+  rendering = new Set();
   failCompletes = 0;
   failReads = 0;
   reads = 0;
@@ -124,7 +128,9 @@ beforeEach(() => {
           queueEntries = queueEntries.map((e) => (e.id === id ? { ...e, status: 'failed' } : e));
         } else if (body.outcome === 'requeued') {
           queueEntries = queueEntries.map((e) =>
-            e.id === id && e.status === 'in_progress' ? { ...e, status: 'queued' } : e,
+            e.id === id && e.status === 'in_progress' && !rendering.has(id)
+              ? { ...e, status: 'queued' }
+              : e,
           );
         } else {
           queueEntries = queueEntries.filter((e) => e.id !== id);
@@ -329,19 +335,6 @@ describe('#6598 a 409 queue_paused render refusal', () => {
     }
   });
 
-  it('a render that could not reach the server, whose /complete is lost too, starts when it is back', async () => {
-    failCompletes = 1;
-    answerGeneration = async (n) => {
-      if (n === 1) throw new TypeError('Failed to fetch');
-      return sse({ type: 'idle' });
-    };
-    const store = makeStore(1);
-    seed(store, [entry('a1', 1)]);
-
-    await vi.waitFor(() => expect(queueEntries).toEqual([]), { timeout: 1000 });
-    expect(generationBodies).toHaveLength(2);
-  });
-
   it('leaves a row hydrated after the claim alone (no pre-claim row to restore)', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -407,5 +400,225 @@ describe('#6598 a 409 queue_paused render refusal', () => {
     await vi.waitFor(() => expect(generationBodies).toHaveLength(2), { timeout: 1000 });
     expect(generationBodies[1].review).toEqual({ characterId: 'narrator' });
     expect(store.getState().ui.previewRegen).toEqual(preview);
+  });
+});
+
+/* The request, or its answer, was lost on the way: the page cannot know whether the server renders. */
+describe('#6598 a render request that got no answer', () => {
+  const lost = () => new TypeError('Failed to fetch');
+  const mark = (id: string, status: QueueEntry['status']) => {
+    queueEntries = queueEntries.map((e) => (e.id === id ? { ...e, status } : e));
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  it('never reached the server: the chapter is rendered by itself, before the next one, and never shown as failed', async () => {
+    answerGeneration = async (n) => {
+      if (n === 1) throw lost();
+      return sse({ type: 'idle' });
+    };
+    const store = makeStore(1);
+    openBook(store, [row(1), row(2)]);
+    const logBefore = store.getState().changeLog.events.length;
+    seed(store, [entry('a1', 1), entry('a2', 2)]);
+
+    await pass(100);
+    expect(store.getState().queue.entries.map((e) => e.status)).toEqual(['queued', 'queued']);
+    expect(store.getState().chapters.chapters[0]).toEqual(row(1));
+    expect(store.getState().changeLog.events).toHaveLength(logBefore);
+    await pass(5000);
+
+    expect(generationBodies.map((b) => b.queueEntryId)).toEqual(['a1', 'a1', 'a2']);
+    expect(queueEntries).toEqual([]);
+    expect(failedWrites).toEqual([]);
+  });
+
+  it('offline for a minute: a few requests, no failure stop, and everything starts when it is back', async () => {
+    let offline = true;
+    failCompletes = Infinity;
+    answerGeneration = async () => {
+      if (offline) throw lost();
+      return sse({ type: 'idle' });
+    };
+    const store = makeStore(2);
+    seed(store, three());
+
+    await pass(60_000);
+    expect(generationBodies).toHaveLength(2);
+    expect(store.getState().notifications.toasts).toEqual([]);
+    expect(store.getState().queue.paused).toBe(false);
+
+    offline = false;
+    failCompletes = 0;
+    await pass(5000);
+    expect(queueEntries).toEqual([]);
+    expect(generationBodies).toHaveLength(5);
+    expect(failedWrites).toEqual([]);
+  });
+
+  it('only the render requests are lost: one try per worker every two seconds', async () => {
+    answerGeneration = async () => {
+      throw lost();
+    };
+    const store = makeStore(1);
+    seed(store, [entry('a1', 1)]);
+
+    await pass(20_000);
+
+    expect(generationBodies.length).toBeGreaterThan(5);
+    expect(generationBodies.length).toBeLessThanOrEqual(11);
+  });
+
+  it('paused meanwhile: the chapter waits for Resume', async () => {
+    answerGeneration = async (n) => {
+      if (n > 1) return sse({ type: 'idle' });
+      queuePaused = true;
+      throw lost();
+    };
+    const store = makeStore(1);
+    seed(store, [entry('a1', 1)]);
+
+    await pass(30_000);
+    expect(generationBodies).toHaveLength(1);
+    expect(statuses()).toEqual(['queued']);
+    expect(store.getState().queue.paused).toBe(true);
+
+    await resume(store);
+    await pass(100);
+    expect(queueEntries).toEqual([]);
+  });
+
+  it('the server renders it: not started again, other chapters go on, and the row is done when it is', async () => {
+    const audio = vi.spyOn(api, 'getChapterAudio').mockResolvedValue({ durationSec: 185 } as never);
+    answerGeneration = async (n) => {
+      if (n > 1) return sse({ type: 'idle' });
+      rendering.add('a1');
+      mark('a1', 'in_progress');
+      throw lost();
+    };
+    const store = makeStore(1);
+    const first = { ...row(1), state: 'queued', progress: 0, audioRenderedAt: undefined } as Chapter;
+    openBook(store, [first, row(2)]);
+    seed(store, [entry('a1', 1), entry('a2', 2)]);
+
+    await pass(20_000);
+    expect(generationBodies.map((b) => b.queueEntryId)).toEqual(['a1', 'a2']);
+    expect(store.getState().queue.entries.map((e) => e.status)).toEqual(['in_progress']);
+    expect(audio).not.toHaveBeenCalled();
+
+    queueEntries = []; // rendered and saved
+    await pass(5000);
+    expect(generationBodies).toHaveLength(2);
+    expect(store.getState().queue.entries).toEqual([]);
+    expect(store.getState().chapters.chapters[0]).toMatchObject({ state: 'done', duration: '03:05' });
+    expect(audio).toHaveBeenCalledTimes(1);
+
+    await pass(60_000);
+    expect(audio).toHaveBeenCalledTimes(1);
+  });
+
+  it('the server gave the render up when the page was gone: it starts again', async () => {
+    answerGeneration = async (n) => {
+      if (n > 1) return sse({ type: 'idle' });
+      rendering.add('a1');
+      mark('a1', 'in_progress');
+      throw lost();
+    };
+    const store = makeStore(1);
+    seed(store, [entry('a1', 1)]);
+    await pass(10_000);
+    expect(generationBodies).toHaveLength(1);
+
+    rendering.clear();
+    await pass(5000);
+    expect(generationBodies).toHaveLength(2);
+    expect(queueEntries).toEqual([]);
+  });
+
+  it('removed from the queue meanwhile, without audio: the row stays as it was', async () => {
+    vi.spyOn(api, 'getChapterAudio').mockRejectedValue(new Error('404'));
+    answerGeneration = async () => {
+      queueEntries = [];
+      throw lost();
+    };
+    const store = makeStore(1);
+    const first = { ...row(1), state: 'queued', progress: 0 } as Chapter;
+    openBook(store, [first]);
+    seed(store, [entry('a1', 1)]);
+
+    await pass(10_000);
+
+    expect(store.getState().chapters.chapters[0]).toEqual(first);
+    expect(generationBodies).toHaveLength(1);
+  });
+
+  it('the connection goes during the render and stays away longer than the reconnects last', async () => {
+    let offline = false;
+    answerGeneration = async (n) => {
+      if (offline) throw lost();
+      if (n > 1) return sse({ type: 'idle' });
+      offline = true;
+      failCompletes = Infinity;
+      return sse({ type: 'progress', chapterId: 1, characterId: 'narrator', progress: 0.5 });
+    };
+    const store = makeStore(1);
+    openBook(store, [row(1)]);
+    seed(store, [entry('a1', 1)]);
+    await pass(18_000);
+    expect(generationBodies).toHaveLength(5); // the render and its four reconnects
+
+    offline = false;
+    failCompletes = 0;
+    await pass(5000);
+
+    expect(generationBodies).toHaveLength(6);
+    expect(queueEntries).toEqual([]);
+    expect(failedWrites).toEqual([]);
+  });
+
+  it('a server that answers 500 is a failure of the chapter, as before', async () => {
+    answerGeneration = async () => json({ error: 'broken' }, 500);
+    const store = makeStore(1);
+    seed(store, [entry('a1', 1)]);
+
+    await pass(10_000);
+
+    expect(generationBodies).toHaveLength(1);
+    expect(failedWrites).toEqual(['a1']);
+    expect(statuses()).toEqual(['failed']);
+  });
+});
+
+describe('#6598 a refusal on a reconnect is newer than the first request', () => {
+  it('a queue answer asked for between the two does not take the pause mark away', async () => {
+    let refuse!: () => void;
+    const gate = new Promise<void>((r) => (refuse = r));
+    answerGeneration = async (n) => {
+      if (n === 1)
+        return sse({ type: 'progress', chapterId: 1, characterId: 'narrator', progress: 0.5 });
+      await gate;
+      queuePaused = true;
+      return refusal();
+    };
+    const store = makeStore(1);
+    seed(store, [entry('a1', 1)]);
+    await vi.waitFor(() => expect(store.getState().queue.entries[0].status).toBe('in_progress'));
+    const between = nextQueueSeq();
+    await vi.waitFor(() => expect(generationBodies).toHaveLength(2), { timeout: 3000 });
+    refuse();
+    await vi.waitFor(() => expect(store.getState().queue.paused).toBe(true));
+
+    store.dispatch(
+      queueSlice.actions.setSnapshot({ entries: [], paused: false, requestSeq: between }),
+    );
+
+    expect(store.getState().queue.paused).toBe(true);
   });
 });

@@ -275,12 +275,19 @@ export function clearQueue(opts: { force?: boolean } = {}) {
     failures are logged, not surfaced (the run still proceeds — this only
     affects the modal's In flight / Queued label). */
 export function startQueueEntry(entryId: string) {
-  return async (dispatch: AppDispatch): Promise<QueueSnapshotResponse> => {
+  return async (
+    dispatch: AppDispatch,
+    getState: () => RootState,
+  ): Promise<QueueSnapshotResponse> => {
     const res = await queueRequest(`/api/queue/${encodeURIComponent(entryId)}/start`, {
       method: 'POST',
     });
     const snapshot = await readSnapshot(res);
-    dispatch(queueActions.setSnapshot(snapshot));
+    /* #6598 -- a chapter that fails at once sends its /complete right behind: when that is answered
+       first, this answer is the older one and would show the entry in flight again. */
+    if ((snapshot.requestSeq ?? Infinity) > (getState().queue.snapshotSeq ?? 0)) {
+      dispatch(queueActions.setSnapshot(snapshot));
+    }
     return snapshot;
   };
 }

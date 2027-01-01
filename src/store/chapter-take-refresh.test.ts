@@ -131,7 +131,7 @@ describe('refreshChapterAfterPendingTake', () => {
     getChapterAudioSpy.mockRejectedValue(new Error('offline'));
     const store = makeStore();
 
-    await expect(run(store)).resolves.toBeUndefined();
+    await expect(run(store)).resolves.toBe(false);
 
     expect(dispatched).toEqual([]);
     expect(store.getState().chapters.chapters[1].audioRenderedAt).toBe(RENDERED_AT);

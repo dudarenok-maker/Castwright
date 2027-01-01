@@ -18,7 +18,8 @@
  *   DELETE /api/queue/:entryId         — cancel a QUEUED entry (409 if in_progress)
  *
  * Queue-sole concurrency (plan-111 refactor): the dispatcher claims one entry
- * per worker and POSTs `/start` to flip it to in_progress, then POSTs
+ * per worker and POSTs its render, which marks the entry in_progress when it is
+ * accepted (`/start` confirms it on the first tick, #6598), then POSTs
  * `/complete` once that chapter's stream closes — multiple entries are
  * in_progress at once, so removal-on-completion can't go through the
  * user-facing DELETE (which still 409s on an in_progress entry so the modal's
