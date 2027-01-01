@@ -276,7 +276,9 @@ function countRawStateWrites(
    3 -> 4: findDirsByFolderId reads the state itself, not through scanBook. #6735 then
    joined tts/resolve-voice-for-copy.ts with 1 (does a stateless book's state file exist)
    and took routes/voices.ts 4 -> 5 (overrideOrigin asks whether a book with no
-   cast was confirmed) -- reads, no write site. Asserted BOTH
+   cast was confirmed) -- reads, no write site. #7037 then took voice-library-usage.ts
+   1 -> 2 (is a state file or backup there, for a folder that gives no state; a read).
+   Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
 const G3_STATE_SITES: Record<string, number> = {
   'audio/render-integrity/aggregate.ts': 1,
@@ -315,7 +317,7 @@ const G3_STATE_SITES: Record<string, number> = {
   /* #4948 — 2: the Assign picker's strict series walk reads each book's state.json. A read. */
   'workspace/series-full-cast-scan.ts': 2,
   'workspace/series-reuse-link.ts': 1,
-  'workspace/voice-library-usage.ts': 1,
+  'workspace/voice-library-usage.ts': 2,
   'workspace/voice-uuid-fork.ts': 1,
 };
 const G3_FLOOR_SITES = 35;
