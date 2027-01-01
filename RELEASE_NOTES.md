@@ -2,9 +2,9 @@
 
 **What's new in 1.19.0**
 
+- **A character’s profile that you close now stays closed.** On a slow computer it could open again by itself, most often right after the page was reloaded. In the same way, a quick click on another tab, or a quick Back, could be lost while a page was still loading, and going straight back to the page you had just left could be ignored. (#7025, #7074)
 - **A book with a Russian title can be backed up again.** “Full backup” failed for any title in Cyrillic or another non-Latin script, and making a share clip from such a chapter could stop Castwright. (#7075)
 - **A voice is no longer deleted from under a book whose details file has gone missing.** If that book's cast still uses the voice, Castwright deletes nothing and tells you the way out. (#7037)
-- **A character’s profile that you close now stays closed.** On a slow computer it could open again by itself, most often right after the page was reloaded. In the same way, a quick click on another tab, or a quick Back, could be lost while a page was still loading. (#7025)
 - **Voice files are now read as data only.** A Qwen voice file that asks to run code when it is opened is refused. Your own voices work as before. (#428)
 - **A book restored from a backup made by an older version no longer stops you deleting a voice from My voices.** Castwright said that book's cast was missing, although nothing was wrong with it. And when Castwright can tell that a book was analysed but cannot find its cast, it deletes nothing and tells you the way out. (#7027)
 - **Kindle books (.mobi, .azw3) are now treated like other books.** One whose book details were lost disappeared from the library with its files still on your disk, and deleting a half-deleted one could report success and leave them there. A Kindle book is no longer shown as having lost its manuscript. Replacing a manuscript with an .azw3 file now keeps it as .azw3, so a later re-parse reads it correctly. (#7030)
