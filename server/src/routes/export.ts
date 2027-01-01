@@ -51,6 +51,7 @@ import {
 import { renameWithRetry } from '../workspace/atomic-rename.js';
 import { findChapterAudio } from '../workspace/chapter-take.js';
 import { sanitizeIdSegment } from '../util/safe-path.js';
+import { attachmentDisposition } from '../util/content-disposition.js';
 import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import { pathForClientOrNull } from '../lan-paths.js';
 import {
@@ -721,7 +722,7 @@ exportRouter.get('/:bookId/exports/:exportId/download', async (req: Request, res
     {
       headers: {
         'Content-Type': mimeForFormat(job),
-        'Content-Disposition': `attachment; filename="${encodeURIComponent(job.filename)}"`,
+        'Content-Disposition': attachmentDisposition(job.filename),
         'Cache-Control': 'no-cache',
       },
       /* `path` is fully server-computed from a validated bookId/exportId
