@@ -48,6 +48,8 @@ export interface SeriesFullCastEntry {
   bookTitle: string;
   /** For server-side writes and checks, never for a response. */
   bookDir: string;
+  /** The book's state.json, never for a response. */
+  bookState: BookStateJson;
   character: FullCastCharacter;
 }
 
@@ -258,7 +260,7 @@ export async function scanSeriesFullCharacters(
     }
     for (const c of exact ? cast.characters : []) {
       if (!c.id) continue;
-      records.push({ bookId: state.bookId, bookTitle: state.title, bookDir, character: c });
+      records.push({ bookId: state.bookId, bookTitle: state.title, bookDir, bookState: state, character: c });
     }
   }
   if (askedIsStandalone) return { records, unreadable: [], unconfirmed: [], blind: false };

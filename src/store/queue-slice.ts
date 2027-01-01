@@ -62,9 +62,14 @@ export interface QueueState {
   /** First-load gate — true after the initial GET /api/queue completes. The
       modal renders empty-state UI vs spinner based on this. */
   loaded: boolean;
-  /** `nextQueueSeq` stamp of the last `markPaused`; a snapshot requested before it
+  /** `nextQueueSeq` stamp of the newest `markPaused`; a snapshot requested before it
       cannot clear the pause. */
   pauseMarkSeq?: number;
+  /** `nextQueueSeq` stamp of the newest request whose snapshot is shown. */
+  snapshotSeq?: number;
+  /** Ids of the entries this page has claimed and the server still has as `queued`: it marks an
+      entry only when it accepts the render (#6598). They are shown `in_progress`. */
+  claimed?: string[];
 }
 
 /* #6420 -- one counter ordering queue requests against pause marks. */
@@ -95,21 +100,46 @@ export const queueSlice = createSlice({
         requestSeq?: number;
       }>,
     ) => {
-      s.entries = a.payload.entries;
+      s.claimed = s.claimed?.filter((id) =>
+        a.payload.entries.some((e) => e.id === id && e.status === 'queued'),
+      );
+      s.entries = a.payload.entries.map((e) =>
+        s.claimed?.includes(e.id) ? { ...e, status: 'in_progress' } : e,
+      );
       /* #6420 -- a response to a request sent before the pause mark may predate the pause. */
       const stale = (a.payload.requestSeq ?? Infinity) < (s.pauseMarkSeq ?? 0);
       s.paused = stale ? s.paused || a.payload.paused : a.payload.paused;
       s.recycling = a.payload.recycling ?? false;
       s.loaded = true;
+      if (a.payload.requestSeq != null)
+        s.snapshotSeq = Math.max(s.snapshotSeq ?? 0, a.payload.requestSeq);
     },
-    /** The server paused for a storm (`queue_paused`, or the storm's `chapter_failed`); the next
-        snapshot confirms it, or undoes the mark if the server's pause write failed. */
+    /** The server paused for a storm (`queue_paused`, or the storm's `chapter_failed`), or refused a
+        render as paused (#6598); the next snapshot confirms it, or undoes the mark if the queue is
+        running (a failed pause write, or a resume since). A refusal passes the stamp of its request:
+        it says nothing about a Resume sent while it was on its way. */
     markPaused: {
       reducer: (s, a: PayloadAction<number>) => {
         s.paused = true;
-        s.pauseMarkSeq = a.payload;
+        s.pauseMarkSeq = Math.max(s.pauseMarkSeq ?? 0, a.payload);
       },
-      prepare: () => ({ payload: nextQueueSeq() }),
+      prepare: (requestSeq?: number) => ({ payload: requestSeq ?? nextQueueSeq() }),
+    },
+    /** This page claimed the entry: show it in flight until `releaseClaim`. */
+    markClaimed: (s, a: PayloadAction<string>) => {
+      s.claimed = [...(s.claimed ?? []), a.payload];
+      const entry = s.entries.find((e) => e.id === a.payload);
+      if (entry) entry.status = 'in_progress';
+    },
+    /** The claim is over: show the entry as the server has it. */
+    releaseClaim: (s, a: PayloadAction<string>) => {
+      const entry = s.entries.find((e) => e.id === a.payload);
+      if (entry && s.claimed?.includes(a.payload)) entry.status = 'queued';
+      s.claimed = s.claimed?.filter((id) => id !== a.payload);
+    },
+    /** The claim is over because the server parked the entry: the next snapshot shows it. */
+    forgetClaim: (s, a: PayloadAction<string>) => {
+      s.claimed = s.claimed?.filter((id) => id !== a.payload);
     },
     /** Mark the queue as not-yet-loaded — used when the slice is reset
         (e.g. workspace switch in future multi-workspace mode). */

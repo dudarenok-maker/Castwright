@@ -165,6 +165,8 @@ function runPruneRound(attempt: PruneAttempt, round: number): Promise<void> {
     const queueApp = express();
     queueApp.use(express.json());
     queueApp.use('/api/queue', queueRouter);
+    /* `/start` marks only an entry that is being rendered (#6598): here every one is. */
+    (await import('../workspace/rendering-queue-entry-gate.js')).setQueueEntryRenderingReader(() => true);
     const title = 'Prune Race';
     const bookId = makeBookId(AUTHOR, SERIES, title);
     const e = (id: string, bid: string, order: number) => ({

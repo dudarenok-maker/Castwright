@@ -28,6 +28,7 @@ import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { castAsRendered } from '../tts/cast-as-rendered.js';
 import { createWorkspaceCastLoader } from '../tts/hydrate-reused-voice-workspace.js';
+import { stateLanguage } from '../workspace/voice-uuid-fork.js';
 
 export const seriesCastRouter = Router();
 
@@ -47,10 +48,13 @@ seriesCastRouter.get('/:bookId/series-cast', async (req: Request, res: Response)
     const load = createWorkspaceCastLoader({ failClosed: true });
     const books = [...byBook.values()].map(async (book) => {
       const rows = await castAsRendered(book.map((r) => r.character as unknown as CastCharacter), load);
+      /* #7053 - absent when the book sets none: JSON drops an undefined value. */
+      const sourceBookLanguage = stateLanguage(book[0].bookState);
       return rows.map((c) => ({
         ...c,
         sourceBookId: book[0].bookId,
         sourceBookTitle: book[0].bookTitle,
+        sourceBookLanguage,
       }));
     });
     const characters = (await Promise.all(books)).flat();
