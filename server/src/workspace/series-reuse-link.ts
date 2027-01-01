@@ -293,7 +293,8 @@ function clearStaleLink(row: LinkableCharacter): LinkableCharacter {
     if (c.voiceState === 'reused') c.voiceState = 'generated';
     return dropLink(c as unknown as CastCharacter) as unknown as LinkableCharacter;
   }
-  c.voiceId = c.id;
+  /* A row with no id of its own gets none here: a stored id would stop the next link's. */
+  if (c.voiceId || c.voiceState === 'reused') c.voiceId = c.id;
   if (c.voiceState === 'reused') {
     c.voiceState = 'generated';
     delete c.overrideTtsVoices;

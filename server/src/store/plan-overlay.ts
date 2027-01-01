@@ -483,6 +483,8 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
     for (const [k, v] of Object.entries(row)) {
       if (otherLink && (SERIES_VOICE_FIELDS as readonly string[]).includes(k)) continue;
       if (k === 'id' || k === 'name' || k === 'aliases' || k === 'notLinkedTo' || k === 'matchedFrom') continue;
+      /* Plan 317: the mark says what its link lent, so it is not filled in without the link. */
+      if (k === 'linkedVoice') continue;
       if (k === 'voiceUuid' && slotOff) continue;
       if ((ANALYSIS_OWNED as readonly string[]).includes(k)) continue;
       if (isAbsent(out[k]) && !isAbsent(v)) out[k] = v;

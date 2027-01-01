@@ -332,6 +332,10 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     writes: 2,
     why: 'not a cast row: rows of the analysis cache.',
   },
+  'store/cast-name-match.ts': {
+    writes: 2,
+    why: 'giveSeriesVoice puts back the engine and the persona the row had before it took the link, its voice and its mark.',
+  },
   'store/cast-merge-suggestions.ts': {
     writes: 1,
     why: 'the list of rows handed to the suggestion finder.',
