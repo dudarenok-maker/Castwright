@@ -251,8 +251,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > between, the survivor has no voice only until the next one or two analyses, which put all lines
 > on the changed row.
 > **Edits after a stopped run or a failed chapter, as of #6889:**
-> - The run-start clean-up can keep the edited row and drop the linked one (every profile save writes
->   `voiceState: 'tuned'`). The row that stays then takes the dropped row's link and voice, by the
+> - The run-start clean-up can keep the edited row, which has no voice, and drop the linked one (every
+>   profile save writes `voiceState: 'tuned'`). The row that stays then takes the dropped row's link and voice, by the
 >   same `giveSeriesVoice` rule. A refusal on any unlinked row of the group stops it.
 > - A gender the user corrected on either row goes to the row that has the lines, and to the other
 >   one if that stays on disk, so the next clean-up can join the two. Two different corrections leave
@@ -261,12 +261,10 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   analyzer row of that name that is not on disk. With three or more, two of them may be a man and a
 >   woman, and the correction does not say who is who, so no other row takes it. Known limit: after
 >   an interrupted run the corrected gender can then stay on a row without lines, as before #6889.
->   No other row takes the gender either when the clean-up would then join the two and lose a voice
->   (picked, old format or from the series), an engine or a persona that only the dropped row holds,
->   or when the rows are linked to different earlier entries (`joinLosesVoice`): they stay as they
->   are. A voice on only one row does not stop the join when the clean-up would keep that row. It
->   does when the clean-up would keep the other one, for example when the user edited both and the
->   voice is on the one without lines. Only between rows of one name (`normaliseNameKey`): a short and a full name
+>   No other row takes the gender either when the clean-up would then ask about the two, because their
+>   voices, engines or personas differ, or when the row it would keep refuses the series voice of the
+>   other (`joinLosesVoice`): they stay as they are. A voice, an engine or a persona on only one row
+>   does not stop the join, because the clean-up keeps it (#7033). Only between rows of one name (`normaliseNameKey`): a short and a full name
 >   that an analysis joined may be two people, and no clean-up joins those rows. Corrected means: the gender on disk is not the one the app last wrote,
 >   which the row's ledger entry records (`LedgerEntry.gender`, `genderCorrected`). What the analyzer
 >   says now does not count, because it can change by itself. A row without that record (no run added
@@ -275,12 +273,28 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > run-start heal at the second analysis before #6853, dropping one voice. They now stay two entries,
 > both voices kept, with one merge suggestion until the user answers (owner decision, 2026-12-31).
 > This includes a link to an id that an earlier book has since merged away. The heal reads the links
-> too (#6889): rows linked to different earlier entries stay apart, and the heal adds the suggestion
-> when none is open and the pair is not answered. If the suggestions cannot be read, nothing is
-> merged and nothing is written to them. The question points at the row with a designed voice, then at
+> too (#6889), and every other voice field (#7033).
+> **Different voices stay apart, as of #7033 (owner decision, 2027-01-01):** rows of one name whose
+> voices, engines or personas differ are not joined by the heal, whether the voice came with a link
+> or the user picked it. The heal adds the suggestion when none is open and the pair is not answered.
+> If the suggestions cannot be read, nothing is merged and nothing is written to them. A voice is a
+> series link, a `voiceId`, a `voiceUuid`, a slot in `overrideTtsVoices` or the old
+> `overrideTtsVoice`. A `voiceId` that is the row's own id is none (the app writes it when a link is
+> removed), nor is `voiceState`. No difference (`voicesDiffer`): a voice on only one row; a voice
+> that is part of the other's, with the same link; an engine or a persona that only one row holds.
+> An engine does differ from an unlinked voice that is for other engines only.
+> - Joined rows lose none of it: the row that holds most of the voice stays, also when the other has
+>   more lines or is `tuned`, and it takes an engine or a persona that only the other holds. One
+>   exception, as before: a series voice that the row without a voice refuses ("Don't reuse") is
+>   dropped when the clean-up keeps that row.
+> - Three or more rows: when two of them differ, only rows that hold exactly the same are joined, and
+>   every other pair gets a question. Two voices and a row without one are three questions, because
+>   nothing says whose the third row is.
+>
+> The question points at the row with a designed voice, then at
 > one with a link or a `voiceId`, then at the better voice, then at the one with more lines.
-> Known limit: while that question is open, an analysis that finds both again under new ids adds one
-> more entry, for the `neutral` one, with questions against both. Later analyses add no more (2, 3, 3
+> Known limit: while that question is open, an analysis that finds the `neutral` one and the known
+> one again under new ids adds one more entry, for the `neutral` one, with questions against both. Later analyses add no more (2, 3, 3
 > entries with 1, 3, 3 questions; before #6893 it was 2, 4, 6 entries with 1, 6, 15 questions).
 > **A known gender picks the entry, as of #6893:** when a new analysis finds a character under a new id
 > and several entries on disk have that name, a `male` or `female` one takes the only entry of its
