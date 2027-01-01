@@ -36,8 +36,8 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ### The keyboard reaches the Help menu, the selection popover and the tag suggestions
 
-- **Three keyboard faults fixed (#7051, #7057).** The Help menu puts the focus on its first entry once per opening (it called `focus()` while the menu was still hidden). In the Manuscript's “Assign selection to” popover and among the tag suggestions of the book details, Enter and Space now act; the mouse still acts on mousedown, once. A suggestion list stays open while the focus is in it. The queue entry's “Drag to reorder” handle is no longer a Tab stop.
-- **The same two controls with the mouse (found in review).** Names and suggestions now act on click, so a right or middle button does nothing; the second click of a double click on a name is ignored. The popover is placed from its measured size: above the selection, below it when there is more room there, inside the window in both directions, and the list scrolls when neither side is tall enough.
+- **Three keyboard faults fixed (#7051, #7057).** The Help menu puts the focus on its first entry once per opening (it called `focus()` while the menu was still hidden). In the Manuscript's “Assign selection to” popover and among the tag suggestions of the book details, Enter and Space now act; the mouse acts once per click. A suggestion list stays open while the focus is in it. The queue entry's “Drag to reorder” handle is no longer a Tab stop.
+- **The same two controls with the mouse (found in review).** Names and suggestions now act on click, so a right or middle button does nothing; the second click of a double click on a name is ignored. The popover is placed from its measured size: above the selection, below it when there is more room there, inside the window in both directions, and the list scrolls when neither side is tall enough. While a text selection is being dragged the popover lets the pointer through, so the drag cannot run into it.
 
 ### One character called `neutral` in one place no longer gets two cast entries
 

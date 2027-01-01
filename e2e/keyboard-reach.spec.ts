@@ -99,6 +99,15 @@ test.describe('"Assign selection to"', () => {
 
   test.use({ viewport: { width: 1280, height: 700 } });
 
+  async function scrollToHeight(line: Locator, y: number) {
+    await line.evaluate((el, top) => {
+      let box = el.parentElement;
+      while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+      (box ?? window).scrollBy(0, el.getBoundingClientRect().top - top);
+    }, y);
+    expect(Math.abs((await line.boundingBox())!.y - y)).toBeLessThan(5);
+  }
+
   /* Selects part of a line, so that assigning it splits the line: a second assignment would
      show as a second move. `y` scrolls the line to that height first; without it the line
      stays where the chapter put it, which for sentence 3 is below the window. */
@@ -109,14 +118,7 @@ test.describe('"Assign selection to"', () => {
     if (size) await page.setViewportSize(size);
     const line = page.locator('[data-sentence-id="3"] [data-text-offset]').first();
     await expect(line).toBeVisible({ timeout: 10_000 });
-    if (y !== undefined) {
-      await line.evaluate((el, top) => {
-        let box = el.parentElement;
-        while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
-        (box ?? window).scrollBy(0, el.getBoundingClientRect().top - top);
-      }, y);
-      expect(Math.abs((await line.boundingBox())!.y - y)).toBeLessThan(5);
-    }
+    if (y !== undefined) await scrollToHeight(line, y);
     await line.evaluate((el) => {
       const range = document.createRange();
       range.setStart(el.firstChild!, 2);
@@ -192,6 +194,89 @@ test.describe('"Assign selection to"', () => {
     await page.waitForTimeout(200);
     await expect(title).toBeVisible();
     expect(await selected(page)).toBe(words);
+  });
+
+  /* A real drag, as the list opens under the moving pointer: line 1 to line 3 of a sentence that
+     is high in the window, and the same back up. */
+  for (const way of ['down', 'up'] as const) {
+    test(`dragging ${way} over three lines selects them and leaves the names open`, async ({
+      page,
+    }) => {
+      await goToConfirm(page);
+      await confirmCastAndReachManuscript(page);
+      await openChapter3(page);
+      const line = page.locator('[data-sentence-id="2"] [data-text-offset]').first();
+      await expect(line).toBeVisible({ timeout: 10_000 });
+      await scrollToHeight(line, way === 'down' ? 150 : 400);
+      /* The release is on the third line (the first, going up) through the middle of the column,
+         where the list opens; the other end is the outer end of the third or first line. */
+      const { press, release, words } = await line.evaluate((el, down) => {
+        const [first, , third] = [...el.getClientRects()];
+        const middle = first.left + 100;
+        const top = { x: down ? first.left + 1 : middle, y: first.top + first.height / 2 };
+        const bottom = { x: down ? middle : third.right - 1, y: third.top + third.height / 2 };
+        const range = document.caretRangeFromPoint(top.x, top.y)!;
+        const last = document.caretRangeFromPoint(bottom.x, bottom.y)!;
+        range.setEnd(last.startContainer, last.startOffset);
+        const [press, release] = down ? [top, bottom] : [bottom, top];
+        return { press, release, words: range.toString() };
+      }, way === 'down');
+      expect(words.length).toBeGreaterThan(20);
+      /* Along the pressed line to that column, then straight down or up, 25 px at a time. */
+      let at = press;
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      for (const next of [{ x: release.x, y: press.y }, release]) {
+        const steps = Math.ceil(Math.hypot(next.x - at.x, next.y - at.y) / 25);
+        for (let i = 1; i <= steps; i++) {
+          await page.mouse.move(
+            at.x + ((next.x - at.x) * i) / steps,
+            at.y + ((next.y - at.y) * i) / steps,
+          );
+        }
+        at = next;
+      }
+      await page.mouse.up();
+      const title = page.getByText('Assign selection to');
+      await expect(title).toBeVisible();
+      expect(await selected(page)).toBe(words);
+      const before = await snapshot(page);
+      await title.locator('xpath=..').getByRole('button').nth(1).click();
+      await expect(title).toBeHidden();
+      const after = await snapshot(page);
+      expect(after.pieces).toBeGreaterThan(before.pieces);
+      expect(after.note).toBe('1 sentence reassigned.');
+    });
+  }
+
+  /* The list lets the pointer through only while a button pressed outside it is held. */
+  const through = (popover: Locator) =>
+    popover.evaluate((el) => getComputedStyle(el).pointerEvents);
+
+  test('a button released where the page does not hear it leaves the list usable', async ({
+    page,
+  }) => {
+    const { popover } = await selectPart(page, { y: 450 });
+    const outside = { bubbles: true, button: 0, buttons: 1 };
+    await page.locator('body').dispatchEvent('pointerdown', outside);
+    expect(await through(popover)).toBe('none');
+    await page.mouse.move(5, 300); // no button is down
+    expect(await through(popover)).toBe('auto');
+    await page.locator('body').dispatchEvent('pointerdown', outside);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    expect(await through(popover)).toBe('auto');
+    await page.locator('body').dispatchEvent('pointerdown', outside);
+    await page.locator('body').dispatchEvent('pointercancel', { bubbles: true });
+    expect(await through(popover)).toBe('auto');
+    /* A press moves the focus off whatever had it: that blur is no release. */
+    await page.getByRole('button', { name: /^CH 03/ }).focus();
+    await page.locator('body').dispatchEvent('pointerdown', outside);
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    expect(await through(popover)).toBe('none');
+    await page.locator('body').dispatchEvent('pointerup', { bubbles: true });
+    /* A right button opens a menu that can swallow its release. */
+    await page.locator('body').dispatchEvent('pointerdown', { bubbles: true, button: 2 });
+    expect(await through(popover)).toBe('auto');
   });
 
   /* Inside the window, clear of the selected line. */

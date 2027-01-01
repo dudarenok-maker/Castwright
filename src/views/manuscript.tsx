@@ -2525,9 +2525,43 @@ interface SelectionPopoverProps {
 /* Space between the popover and the selection, and between it and the window's edges. */
 const POPOVER_GAP = 8;
 
+/* Whether the primary button (or a finger, or a pen) is down after a press outside `ref`: a text
+   selection may be being dragged. */
+function usePressOutside(ref: RefObject<HTMLElement | null>): boolean {
+  const [pressed, setPressed] = useState(false);
+  useEffect(() => {
+    const press = (e: globalThis.PointerEvent) => {
+      if (e.button === 0) setPressed(!ref.current?.contains(e.target as Node));
+    };
+    const release = () => setPressed(false);
+    /* A release the page never heard of shows as a move with the button up. */
+    const move = (e: globalThis.PointerEvent) => {
+      if (!(e.buttons & 1)) release();
+    };
+    const listeners = [
+      ['pointerdown', press],
+      ['pointermove', move],
+      ['pointerup', release],
+      ['pointercancel', release],
+    ] as [string, EventListener][];
+    /* On the way down, so that nothing on the page can stop them. */
+    for (const [type, listener] of listeners) window.addEventListener(type, listener, true);
+    /* Not on the way down: that would also hear an element's blur, which the press itself causes. */
+    window.addEventListener('blur', release);
+    return () => {
+      for (const [type, listener] of listeners) window.removeEventListener(type, listener, true);
+      window.removeEventListener('blur', release);
+    };
+  }, [ref]);
+  return pressed;
+}
+
 function SelectionPopover({ sel, characters, onAssign }: SelectionPopoverProps) {
   const editsLocked = useAppSelector(selectEditsLocked);
   const ref = useRef<HTMLDivElement>(null);
+  /* The list opens while a drag is still going, often where the pointer goes next. Until the
+     release it lets the pointer through, or the selection would run on into the names. */
+  const dragging = usePressOutside(ref);
   /* Above the selection, or below it when there is more room there; never past the window.
      The size is measured, as the list of names decides it. */
   useLayoutEffect(() => {
@@ -2553,7 +2587,7 @@ function SelectionPopover({ sel, characters, onAssign }: SelectionPopoverProps) 
   return (
     <div
       ref={ref}
-      style={{ position: 'fixed', zIndex: 60 }}
+      style={{ position: 'fixed', zIndex: 60, pointerEvents: dragging ? 'none' : undefined }}
       className="flex flex-col bg-white rounded-2xl border border-ink/10 shadow-card p-2 min-w-[200px] max-w-[calc(100vw-1rem)]"
       /* preventDefault on mousedown keeps the text selection alive until
             we read it inside onAssign. */
