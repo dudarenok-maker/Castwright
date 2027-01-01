@@ -207,10 +207,10 @@ export function HelpView() {
       return next;
     });
 
-  /* focusCode can hydrate AFTER mount (HelpRoute populates it via a useEffect
-     that fires post-first-render) — the useState initializer above only runs
-     once, so a late-arriving focusedCategory needs to fold into `expanded`
-     here or its group never opens. */
+  /* focusCode can hydrate AFTER mount (HelpRoute writes it once its first render
+     has committed) — the useState initializer above only runs once, so a
+     late-arriving focusedCategory needs to fold into `expanded` here or its
+     group never opens. */
   useEffect(() => {
     if (focusedCategory) {
       setExpanded((prev) => (prev.has(focusedCategory) ? prev : new Set(prev).add(focusedCategory)));
