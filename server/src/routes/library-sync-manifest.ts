@@ -27,6 +27,7 @@ import {
 } from '../workspace/sync-manifest.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { coverImageUrlFor } from '../cover/cover-url.js';
+import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
 
 export const syncManifestRouter = Router();
 
@@ -147,9 +148,13 @@ syncManifestRouter.get('/sync-manifest', async (req: Request, res: Response) => 
     });
     return sendMaybeGzip(req, res, buildSyncManifestIndex(rows, since));
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[sync-manifest] failed', e);
     res
       .status(500)
       .json({ error: requestFailureMessageFs(e, (e as Error).message || 'Failed to build sync manifest.') });
   }
 });
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+syncManifestRouter.use(bookInUseHandler());

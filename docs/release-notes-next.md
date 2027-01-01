@@ -34,6 +34,10 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ## ✨ Headline features
 
+### A held `state.json` no longer reads as a missing book
+
+- **A book whose `state.json` is held by another program is looked up twice and then reported as in use, not as missing (#6919).** Requests for that book answer 503 with a path-free sentence, and the page stops retrying after five attempts and offers "Try again". Work that only touches the held book on the side goes on: a voice borrowed from it is read from the `cast.json` beside the held file, a cast or voice save succeeds, an analysis run skips its dropped-quotes record (Start fresh stops), and lists answer the rest. A `chapter_failed` frame without a `chapterId` no longer completes the queue entry as done. A held folder that has been read before no longer makes a request for a different, missing book answer 503, and each held folder is logged once until it reads again.
+
 ### The keyboard reaches the Help menu, the selection popover and the tag suggestions
 
 - **Three keyboard faults fixed (#7051, #7057).** The Help menu puts the focus on its first entry once per opening (it called `focus()` while the menu was still hidden). In the Manuscript's “Assign selection to” popover and among the tag suggestions of the book details, Enter and Space now act; the mouse acts once per click. A suggestion list stays open while the focus is in it. The queue entry's “Drag to reorder” handle is no longer a Tab stop.

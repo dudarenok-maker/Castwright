@@ -24,6 +24,7 @@ import { borrowsVoiceLink, voiceLinkId, type BorrowableRow } from './borrowed-vo
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery, updateStateJsonLocked } from './state-migrate.js';
 import { recheckWait } from './rename-optional.js';
+import { BookLookupHeldError } from './book-state-unreadable.js';
 import { ensureChapterUuids } from './chapter-uuid.js';
 import { withBookLock } from './book-lock.js';
 import { canonicalDirKey, isUnaddressedDir } from './book-dir-key.js';
@@ -784,6 +785,7 @@ async function scanBook(
     if (!state) unreadable = true;
   }
 
+  if (state) remember(bookDir, state);
   const bookId = state?.bookId ?? makeBookId(author, series, title);
   const idFromFolder = state?.bookId == null;
   const coverGradient = state?.coverGradient ?? deterministicGradient(bookId);
@@ -1182,6 +1184,16 @@ export async function listAllChangeLogs(): Promise<BookChangeLogEvents[]> {
   return out;
 }
 
+/* #6919 -- the ids each folder's state.json last held, so that a held folder can be told from
+   the book that is looked up, and the folders already logged as unreadable. */
+const lastRead = new Map<string, BookStateJson>();
+const heldLogged = new Set<string>();
+
+function remember(dir: string, { bookId, manuscriptId }: BookStateJson): void {
+  lastRead.set(dir, { bookId, manuscriptId } as BookStateJson);
+  heldLogged.delete(dir);
+}
+
 async function findBookBy(predicate: (state: BookStateJson) => boolean): Promise<{
   bookDir: string;
   author: string;
@@ -1211,36 +1223,69 @@ async function findBookByOnce(predicate: (state: BookStateJson) => boolean): Pro
   gone: boolean;
 } | null> {
   ensureWorkspace();
+  /* A state.json that cannot be read (held by another program) says nothing
+     about whose book its folder is. It matters only when no folder matches,
+     because then "gone" is not proven (#6919). */
+  const held: BookFolder[] = [];
   for (const authorName of listDirs(BOOKS_ROOT)) {
     for (const seriesName of listDirs(join(BOOKS_ROOT, authorName))) {
       for (const titleName of listDirs(join(BOOKS_ROOT, authorName, seriesName))) {
         const dir = join(BOOKS_ROOT, authorName, seriesName, titleName);
+        const folder = { dir, author: authorName, series: seriesName, title: titleName };
         /* readStateJsonWithRecovery walks .bak.N on a corrupt main file
            so a torn write or schema-migration bug doesn't hide the book
-           from per-book routes; `.catch(() => null)` still absorbs the
-           total-loss case (no backups parsed either) — the lookup
-           silently returns null and the route layer responds 404 as
-           it would on a genuinely missing book. */
-        const raw = await readStateJsonWithRecovery(join(dir, '.audiobook', 'state.json')).catch(
-          () => null,
-        );
-        if (raw && predicate(raw)) {
-          /* Apply the same lazy backfill we run during library scan — so
-             a user opening a specific book's detail page (without going
-             through the library first) still gets the engine-drift
-             upgrade. Cheap on books that have already been upgraded:
-             the helper short-circuits to a no-op once every chapter
-             carries audioModelKey. */
-          const { state, gone } = await backfillAudioModelKeysFromSegments(dir, raw);
-          return {
-            located: { bookDir: dir, author: authorName, series: seriesName, title: titleName, state },
-            gone: gone === true,
-          };
-        }
+           from per-book routes. A file no backup can replace does not parse:
+           that folder is skipped, as one without a state.json is. */
+        const raw = await readStateJsonWithRecovery(stateJsonPath(dir)).catch((err: unknown) => {
+          if (!(err instanceof SyntaxError)) held.push(folder);
+          return null;
+        });
+        if (raw) remember(dir, raw);
+        if (raw && predicate(raw)) return located(folder, raw);
       }
     }
   }
+  if (!held.length) return null;
+  /* One wait for all of them together, not one per folder. */
+  await recheckWait();
+  let maybe = false;
+  let known: string | undefined;
+  for (const folder of held) {
+    const raw = await readStateJsonWithRecovery(stateJsonPath(folder.dir)).catch((err: unknown) => {
+      if (err instanceof SyntaxError) return null;
+      if (!heldLogged.has(folder.dir)) {
+        heldLogged.add(folder.dir);
+        console.warn('[scan] state.json read failed', err);
+      }
+      const before = lastRead.get(folder.dir);
+      if (before) {
+        if (predicate(before)) known = folder.dir;
+        maybe ||= predicate(before);
+      } else {
+        /* Never read: it may be any book. Its name does not say which: another book may have
+           been renamed into it, and a held folder's cast is used for a voice. */
+        maybe = true;
+      }
+      return null;
+    });
+    if (raw) remember(folder.dir, raw);
+    if (raw && predicate(raw)) return located(folder, raw);
+  }
+  if (maybe) throw new BookLookupHeldError(known);
   return null;
+}
+
+type BookFolder = { dir: string; author: string; series: string; title: string };
+
+async function located({ dir, author, series, title }: BookFolder, raw: BookStateJson) {
+  /* Apply the same lazy backfill we run during library scan — so
+     a user opening a specific book's detail page (without going
+     through the library first) still gets the engine-drift
+     upgrade. Cheap on books that have already been upgraded:
+     the helper short-circuits to a no-op once every chapter
+     carries audioModelKey. */
+  const { state, gone } = await backfillAudioModelKeysFromSegments(dir, raw);
+  return { located: { bookDir: dir, author, series, title, state }, gone: gone === true };
 }
 
 /** Walk every book and return its directory + parsed state.json. A thin

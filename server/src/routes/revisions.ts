@@ -30,6 +30,8 @@ import { loadSegmentsFiles, renderedSegmentVoices, type CharacterSnapshot } from
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { loadCastIdHistory } from '../store/cast-id-history.js';
 import { readEarlierNames } from '../workspace/variant-base-rev.js';
+import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
+import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 
 /* CastCharacter is imported from synthesise-chapter.ts (plan 108 R5) so the
    resolved-voice drift comparison below can reuse toVoiceLike +
@@ -256,6 +258,7 @@ revisionsRouter.get('/:bookId/revisions', async (req: Request, res: Response) =>
     if (!result) return res.status(404).json({ error: 'Book not found.' });
     res.json(result);
   } catch (e) {
+    if (answerBookInUse(res, e)) return;
     console.error('[revisions] GET failed', e);
     /* Plan 285 — curated: a store failure may carry a lock-key path. */
     res.status(500).json({ error: requestFailureMessage(e, revisionsFailureText(e, 'Failed to compute revisions.')) });
@@ -291,7 +294,8 @@ revisionsBulkRouter.get('/revisions', async (req: Request, res: Response) => {
         try {
           return [id, await getRevisionsForBook(id)] as const;
         } catch (e) {
-          console.error(`[revisions] bulk GET: book ${id} failed`, e);
+          /* #6919 -- the lookup logs a held folder once; this poll asks every two minutes. */
+          if (!(e instanceof BookLookupHeldError)) console.error(`[revisions] bulk GET: book ${id} failed`, e);
           errors[id] = "Couldn't read this book's review state.";
           return [id, null] as const;
         }
@@ -459,3 +463,6 @@ function driftId(
      shared narrator id. */
   return `drift:${ctx.bookId}:${ctx.chapterId}:${ctx.characterId}:${factor}`;
 }
+
+/* #6919 -- last: a handler with no catch of its own answers a held book here. */
+revisionsRouter.use(bookInUseHandler());
