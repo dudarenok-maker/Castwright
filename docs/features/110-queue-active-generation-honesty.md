@@ -77,8 +77,8 @@ Part A is read-side only:
   The queue-overlay selector (`selectActiveGenerationView`) already picks a
   single representative stream, so only the pill needed this.
 - **No orphaned `in_progress` entries survive a restart.** The frontend
-  dispatcher is the sole entry-lifecycle owner (POST `/start` on claim, POST
-  `/complete` on chapter-stream close) and reconciles only its in-memory
+  dispatcher drives the entry lifecycle (its accepted render marks the entry
+  `in_progress`, #6598; POST `/complete` on chapter-stream close) and reconciles only its in-memory
   `inFlight` map; a server restart / crash / browser reload empties that map
   while `.queue.json` still lists the entry as `in_progress`, so it would be
   neither re-run (FILL claims only `queued`) nor reconciled — wedging the

@@ -106,6 +106,9 @@ owner: null
      with that stored fingerprint:
      - a mismatch makes the row `added-once` (sticky, never deleted);
      - after the write, the fingerprint of what was just written is recorded.
+   - The entry also holds the gender the app last wrote on the row (#6889), kept through
+     `added-once`. Every app write that changes the gender records it, the merge route's included,
+     so a gender on disk that differs is the user's. An entry without it tells nothing.
    - The job's own rewrites (palette colour, linker stamps, aliases) therefore never read as user
      changes, and no field exclusion list is needed. Only server routes change disk mid-run
      (invariant 7), so a mismatch is a real user change, such as a route-given voice (A19).
@@ -606,11 +609,14 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
   - A joined row takes the prior value when present, else the fresh value.
   - One exception (#6853): on a row this run added and nobody has edited since (ledger
     `run-owned`, in this job's ledger or in the other job's with a matching fingerprint), a known
-    gender replaces `neutral`. An unlinked row also takes a series link and its voice as one set from
+    gender replaces `neutral`, unless there is audio of the character (#6889). An unlinked row also takes a series link and its voice as one set from
     a namesake merged into it, because the snapshot writes the row before that merge. The row may
-    have been edited, when a run added it and it holds no voice of its own and no "Don't reuse" or
-    "not the same person" mark for that entry; the namesake row must be untouched or still hold the
-    same link and voice on disk. No voice field is filled from a link the row does not end up with. Two rows
+    have been edited, when a run added it and it holds no picked voice and no "Don't reuse" or
+    "not the same person" mark for that entry (an engine, a lock or a persona the user set stays,
+    #6889, but when the linked row has another name, short against full, it takes nothing); the namesake row must be untouched or still hold the same link and voice on disk. A
+    gender the user corrected (it differs from the ledger's `gender`) on one of the merged rows of one name also reaches the row with the lines, while
+    there is no audio and exactly two entries have that name (rows on disk, plus analyzer rows of that
+    name that are not on disk), and while the clean-up would then lose no voice, engine or persona by joining them (`joinLosesVoice`) (#6889). No voice field is filled from a link the row does not end up with. Two rows
     that collapse into one keep the known gender too. Never the narrator.
   - At persist, `lines` / `scenes` are then recounted from the final sentences for every row,
     carried rows included (item 29, #4101).
@@ -703,7 +709,7 @@ export interface MatchInput {
   runToken: string; currentBookId?: string;
 }
 /** Rule-11 ledger. `fp` = fingerprint of the job's LAST write of the row; disk ≠ fp before a write → `added-once` (sticky). */
-export type LedgerEntry = { state: 'run-owned'; fp: string; by?: 'subset' } | { state: 'added-once' }; // by: R35b
+export type LedgerEntry = { state: 'run-owned'; fp: string; by?: 'subset' } | { state: 'added-once' }; // by: R35b; plus gender?: string (#6889)
 export type RunAddedLedger = Record<string, LedgerEntry>;
 export type PlannedRowInfo =
   | { kind: 'join'; priorId: string }
@@ -942,7 +948,8 @@ restores that pair's edges.
 - either member has an open suggestion;
 - the two members share a dismissal record;
 - a member is in `skipIds`;
-- the group holds both a `male` and a `female` row (added by #6853; `neutral` alone does not refuse).
+- the group holds both a `male` and a `female` row (added by #6853; `neutral` alone does not refuse);
+- the rows are linked to different earlier entries (added by #6889; it then returns a question for them).
 
 Call sites `:4823` and `:8491` pass empty `skipIds` until Task 15.
 
@@ -1774,7 +1781,7 @@ Each test asserts cast.json, per-character line counts, history and suggestions.
   - `cast-name-match.ts`
   - `merge-analysis-cast.ts` (the heal)
   - `roster-dedup.ts`
-  - `plan-overlay.ts` (**0**)
+  - `plan-overlay.ts` (0; since #6889 2, one check on rows already merged: which are of one name, for the user's gender and for a series voice beside an engine, a lock or a persona)
   - `analysis-cast-io.ts` (0)
   - `routes/analysis.ts` (only the quote normalisation at `:713`, `:726` plus listed non-identity
     occurrences)

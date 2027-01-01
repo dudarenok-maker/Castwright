@@ -1250,6 +1250,40 @@ describe('cast-merge — single matcher (#4031 Task 13)', () => {
       .send({ sourceId, targetId });
   }
 
+  /* #6889 - the merge-suggestion accept route runs the same `performCastMerge`; its own case is in
+     analysis.single-matcher-same-name.test.ts. */
+  it.each([
+    ['nobody has audio', null, 'female'],
+    ['the target has audio', 'tgt', 'neutral'],
+    ['the source has audio', 'src', 'neutral'],
+    ['somebody else has audio', 'else', 'female'],
+  ])('#6889: a `neutral` target and a female source, %s', async (_label, who, expected) => {
+    const u = uniq();
+    const at = { src: `g-src-${u}`, tgt: `g-tgt-${u}`, else: `g-else-${u}` };
+    seedRows([row(at.src, { gender: 'female' }), row(at.tgt, { gender: 'neutral' })]);
+    const audio = join(bookDir, 'audio');
+    if (who) {
+      mkdirSync(audio, { recursive: true });
+      writeFileSync(
+        join(audio, '01-one.previous.segments.json'),
+        JSON.stringify({ chapterId: 1, segments: [{ characterId: at[who as keyof typeof at], sentenceIds: [1] }] }),
+      );
+    }
+    try {
+      expect((await merge(at.src, at.tgt)).status).toBe(200);
+      expect(castRow(at.tgt)!.gender).toBe(expected);
+    } finally {
+      if (who) rmSync(audio, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it('#6889: a `neutral` target takes no gender from "Unknown male"', async () => {
+    const tgt = `g-tgt-${uniq()}`;
+    seedRows([row('unknown-male', { gender: 'male' }), row(tgt, { gender: 'neutral' })]);
+    expect((await merge('unknown-male', tgt)).status).toBe(200);
+    expect(castRow(tgt)!.gender).toBe('neutral');
+  });
+
   it("a merge unions the source's declines but never a same-book one naming either row", async () => {
     const u = uniq();
     const src = `dec-src-${u}`;

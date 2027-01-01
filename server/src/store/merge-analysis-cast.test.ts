@@ -375,6 +375,146 @@ describe('dedupePriorCastByName — male and female under one name (#6853)', () 
   });
 });
 
+describe('dedupePriorCastByName — series links and a known gender (#6889)', () => {
+  const none = { openSuggestions: [], notSamePerson: [], skipIds: new Set<string>() };
+  const quiet = { ...none, hasAudio: () => false };
+  const link = (bookId: string, characterId = 'x') => ({ matchedFrom: { bookId, characterId } });
+  const voice = (name: string) => ({ voiceState: 'tuned', voiceId: name, overrideTtsVoices: { qwen: { name } } });
+  const row = (id: string, over: Record<string, unknown> = {}): C => ({ id, name: 'Pell Arden', lines: 1, ...over });
+  const linked = (id: string, bookId: string, v: string, over: Record<string, unknown> = {}): C =>
+    row(id, { ...link(bookId), ...voice(v), ...over });
+
+  it('rows linked to different earlier entries stay apart with their voices, and are asked about', () => {
+    const prior = [linked('pell-a', 'A', 'va', { lines: 9 }), linked('pell-b', 'B', 'vb')];
+    const r = dedupePriorCastByName(prior, undefined, quiet);
+    expect(r.cast).toEqual(prior);
+    expect(r.retirements).toEqual([]);
+    expect(r.questions).toEqual([
+      { sourceId: 'pell-b', targetId: 'pell-a', a: 'pell-a', b: 'pell-b', reason: 'Same name «Pell Arden»', origin: 'dedup' },
+    ]);
+  });
+
+  it.each([
+    ['both linked to one entry', linked('pell-a', 'A', 'v'), linked('pell-b', 'A', 'v')],
+    ['only one linked', row('pell-a'), linked('pell-b', 'A', 'v')],
+    ['a link without a characterId is one to its own id', row('x', { matchedFrom: { bookId: 'A' } }), linked('pell-b', 'A', 'v')],
+  ])('%s: still one entry and no question', (_label, a, b) => {
+    const r = dedupePriorCastByName([a, b], undefined, quiet);
+    expect(r.cast).toHaveLength(1);
+    expect(r.cast[0]).toMatchObject({ ...link('A'), ...voice('v') });
+    expect(r.questions).toEqual([]);
+  });
+
+  it('two rows of one entry join, and the row of another entry stays beside them', () => {
+    const r = dedupePriorCastByName(
+      [linked('pell-a', 'A', 'va', { lines: 5 }), linked('pell-b', 'B', 'vb'), linked('pell-c', 'A', 'va')],
+      undefined,
+      quiet,
+    );
+    expect(r.cast.map((c) => c.id)).toEqual(['pell-a', 'pell-b']);
+    expect(r.retirements).toEqual([{ from: 'pell-c', to: 'pell-a' }]);
+  });
+
+  it.each([
+    ['', {}],
+    [' and a profile save made it `tuned`', { voiceState: 'tuned' }],
+  ])('no question points at the entry without link and voice, though it has the most lines%s', (_label, over) => {
+    const prior = [linked('p1', 'A', 'va', { voiceState: 'reused' }), linked('p2', 'B', 'vb', { voiceState: 'reused' }), row('p3', { lines: 9, ...over })];
+    const pairs = dedupePriorCastByName(prior, undefined, quiet).questions.map((q) => [q.sourceId, q.targetId]);
+    expect(pairs.filter((p) => p.includes('p3'))).toEqual([['p3', 'p1'], ['p3', 'p2']]);
+  });
+
+  it.each(['tuned', 'locked'])('a question points at a designed voice, not at a %s entry with a voiceId only', (voiceState) => {
+    const prior = [linked('p1', 'A', 'va', { voiceState: 'reused' }), row('p2', { ...link('B'), voiceId: 'vb', voiceState, lines: 9 })];
+    for (const cast of [prior, [...prior].reverse()]) {
+      expect(dedupePriorCastByName(cast, undefined, quiet).questions.map((q) => q.targetId)).toEqual(['p1']);
+    }
+  });
+
+  it.each([['a link', {}], ['a link and a voiceId', { voiceId: 'v' }]])('a question points at an entry with only %s, not at a tuned one with neither', (_label, over) => {
+    const prior = [row('p1', { ...link('A'), ...over }), row('p2', { ...link('B'), ...over }), row('p3', { lines: 9, voiceState: 'tuned' })];
+    const pairs = dedupePriorCastByName(prior, undefined, quiet).questions.map((q) => [q.sourceId, q.targetId]);
+    expect(pairs.filter((p) => p.includes('p3'))).toEqual([['p3', 'p1'], ['p3', 'p2']]);
+  });
+
+  it('a question points at the better voice first, then at more lines', () => {
+    const ask = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+      dedupePriorCastByName([linked('p1', 'A', 'va', a), linked('p2', 'B', 'vb', b)], undefined, quiet).questions[0].targetId;
+    expect(ask({ voiceState: 'locked' }, { lines: 9 })).toBe('p1');
+    expect(ask({}, { lines: 9 })).toBe('p2');
+  });
+
+  it.each([[true, 'neutral'], [false, 'male']])('a `neutral` of the entry that stays, set by the user: %s', (set, gender) => {
+    const prior = [row('p1', { gender: 'neutral', lines: 9 }), row('p2', { gender: 'male' })];
+    expect(dedupePriorCastByName(prior, undefined, { ...quiet, userGender: () => set }).cast[0]).toMatchObject({ id: 'p1', gender });
+  });
+
+  it.each([
+    ['answered "not the same person"', {}, { notSamePerson: [{ a: 'pell-a', b: 'pell-b', at: '' }] }],
+    ['marked as not linked', { notLinkedTo: ['pell-b'] }, {}],
+    ['written by a run that is still open', {}, { skipIds: new Set(['pell-b']) }],
+  ])('no question about a pair %s', (_label, over, opts) => {
+    const prior = [linked('pell-a', 'A', 'va', over), linked('pell-b', 'B', 'vb')];
+    const r = dedupePriorCastByName(prior, undefined, { ...quiet, ...opts });
+    expect(r.cast).toEqual(prior);
+    expect(r.questions).toEqual([]);
+  });
+
+  /* The picked engine makes the unlinked row the one that stays. */
+  it('the row that stays takes the link and voice of the dropped one, and keeps its engine', () => {
+    const r = dedupePriorCastByName(
+      [row('pell-a', { voiceState: 'tuned', ttsEngine: 'kokoro', lines: 9 }), linked('pell-b', 'A', 'v', { voiceState: 'reused' })],
+      undefined,
+      quiet,
+    );
+    expect(r.cast).toHaveLength(1);
+    expect(r.cast[0]).toMatchObject({ ...link('A'), voiceId: 'v', overrideTtsVoices: { qwen: { name: 'v' } }, ttsEngine: 'kokoro' });
+  });
+
+  it.each([
+    ['"Don\'t reuse"', { declinedVoiceFrom: ['A'] }],
+    ['"not the same person"', { notLinkedTo: [{ bookId: 'A', characterId: 'x' }] }],
+    ['a picked voice', { overrideTtsVoices: { qwen: { name: 'picked' } } }],
+  ])('the row that stays takes nothing when it holds %s', (_label, over) => {
+    const r = dedupePriorCastByName(
+      [row('pell-a', { voiceState: 'tuned', lines: 9, ...over }), linked('pell-b', 'A', 'v', { voiceState: 'reused' })],
+      undefined,
+      quiet,
+    );
+    const stays = r.cast.find((c) => c.id === 'pell-a')!;
+    expect(stays.matchedFrom).toBeUndefined();
+    expect(stays.voiceId).toBeUndefined();
+    expect(stays.overrideTtsVoices).toEqual((over as Record<string, unknown>).overrideTtsVoices);
+  });
+
+  it('a refusal on another dropped row counts too', () => {
+    const r = dedupePriorCastByName(
+      [
+        row('pell-a', { voiceState: 'tuned', lines: 9 }),
+        linked('pell-b', 'A', 'v', { voiceState: 'reused' }),
+        row('pell-c', { declinedVoiceUuids: ['u1'] }),
+      ].map((c) => (c.id === 'pell-b' ? { ...c, voiceUuid: 'u1' } : c)),
+      undefined,
+      quiet,
+    );
+    expect(r.cast.map((c) => [c.id, c.matchedFrom, c.voiceId])).toEqual([['pell-a', undefined, undefined]]);
+  });
+
+  const pair = [row('pell-a', { gender: 'neutral', lines: 9 }), row('pell-b', { gender: 'female' })];
+  it('`neutral` takes the known gender while neither has audio', () => {
+    expect(dedupePriorCastByName(pair, undefined, quiet).cast).toMatchObject([{ id: 'pell-a', gender: 'female' }]);
+  });
+
+  it.each([
+    ['the one that stays has audio', (id: string) => id === 'pell-a'],
+    ['the dropped one has audio', (id: string) => id === 'pell-b'],
+    ['nobody could tell', undefined],
+  ])('`neutral` stays when %s', (_label, hasAudio) => {
+    const { cast } = dedupePriorCastByName(pair, undefined, { ...none, hasAudio });
+    expect(cast).toMatchObject([{ id: 'pell-a', gender: 'neutral' }]);
+  });
+});
+
 describe('dedupePriorCastByName — suggestions, dismissals and the run ledger (#4031 A11)', () => {
   const pair = (): C[] => [
     { id: 'anton', name: 'Антон', voiceState: 'tuned', voiceUuid: 'U1', lines: 40 },

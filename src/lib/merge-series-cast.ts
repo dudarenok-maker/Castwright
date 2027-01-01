@@ -36,6 +36,11 @@
        the file they play. The window designs nothing for either kind of row on its own.
      - `members`: the characters the row stands for, its first one first.
 
+   #7053 - a design speaks one language: its own book's, or for a book with none, that of the other
+   rows on the voice (`languagesOf`). It is carried only to a row of that language, and books of
+   another one, which the save of a design leaves as they are, count in none of the marks.
+   `designLanguages` says which the carried design is for. Every other voice is for every book.
+
    #6604 — every row gets a `rowKey`. Two rows kept apart can share an `id`, so
    the window tells rows apart by the key; requests still use the `id`. */
 
@@ -61,6 +66,38 @@ export function qwenVoiceName(c: Character): string | undefined {
 export const hasClone = (c: Character): boolean =>
   Object.values(c.overrideTtsVoices ?? {}).some((slot) => slot?.provenance === 'cloned');
 
+/* A design: a Qwen voice that is neither a My voice nor a clone. */
+const isDesigned = (c: Character): boolean =>
+  hasSlot(c) && !c.overrideTtsVoices?.qwen?.libraryUuid && !hasClone(c);
+
+/* The server's `stateLanguage`: the primary subtag, or none. */
+const primaryLanguage = (tag: string | undefined): string | undefined =>
+  tag?.trim().toLowerCase().split('-')[0] || undefined;
+
+/** #7053 - may the voice `c` has in a book of `voiceLanguage` be used in a book of
+    `bookLanguage`? A design speaks one language; a book with none set differs from no other.
+    Every other voice is not made for a language. */
+export function voiceAllowedInBook(
+  c: Character,
+  voiceLanguage: string | undefined,
+  bookLanguage: string | undefined,
+): boolean {
+  return !isDesigned(c) || sameLanguage(voiceLanguage, bookLanguage);
+}
+
+/** #7053 - may a design for `languages` be used in a book of `bookLanguage`? */
+export function inLanguages(bookLanguage: string | undefined, languages?: string[]): boolean {
+  const language = primaryLanguage(bookLanguage);
+  return !language || !languages?.length || languages.includes(language);
+}
+
+/* A book with no language set differs from no other. */
+export function sameLanguage(a: string | undefined, b: string | undefined): boolean {
+  const from = primaryLanguage(a);
+  const to = primaryLanguage(b);
+  return !from || !to || from === to;
+}
+
 interface Node extends PersonSide {
   /** The character as the window got it, with what it takes from its link filled in. */
   c: Character;
@@ -70,14 +107,27 @@ interface Node extends PersonSide {
       `sourceBookId` (stamped by GET /series-cast). Empty when unknown (tests /
       a book outside any series); the notLinkedTo guard simply can't fire then. */
   bookId: string;
+  /** The language of that book, when it sets one. */
+  language: string | undefined;
   /** The row only borrows its link, so a design first moves it off that voice. */
   borrows: boolean;
 }
 
 /* The row plays the file of its uuid or link id: a design's, not a My voice or a clone. With no
    voice of its own it can still do so, through its link. */
-const playsDesign = ({ c }: Node): boolean =>
-  hasSlot(c) && !c.overrideTtsVoices?.qwen?.libraryUuid && !hasClone(c);
+const playsDesign = ({ c }: Node): boolean => isDesigned(c);
+
+/* #7053 - the languages the design of `n` speaks, as far as they can be told: its own book's, else
+   those of the other rows that hold the voice themselves, as one that reads it through its link
+   says nothing of the language. As the server's `booksApartFromDesign` has it. */
+function languagesOf(n: Node, all: Node[]): string[] {
+  const own = primaryLanguage(n.language);
+  if (own) return [own];
+  const name = qwenVoiceName(n.c);
+  return all.flatMap((m) =>
+    isDesigned(m.row) && qwenVoiceName(m.row) === name ? (primaryLanguage(m.language) ?? []) : [],
+  );
+}
 
 /* #6604 — the voice and the marks of one row. `nodes` are its members, the first one its own. */
 function carryVoice(
@@ -85,6 +135,7 @@ function carryVoice(
   nodes: Node[],
   hasVoice: (n: Node) => boolean,
   anchorBookId: string,
+  all: Node[],
 ): void {
   const [first] = nodes;
   if (nodes.some((n) => n.bookId === first.bookId && hasClone(n.c))) {
@@ -92,8 +143,12 @@ function carryVoice(
     else rep.clonedNoneHere = true;
     return;
   }
-  const names = new Set(nodes.map((n) => qwenVoiceName(n.c)).filter(Boolean));
-  if (names.size === 0) return;
+  /* #7053 - the voices this row may be given. */
+  const allowed = nodes.filter((n) => {
+    const languages = languagesOf(n, all);
+    return !languages.length || languages.some((l) => voiceAllowedInBook(n.c, l, first.language));
+  });
+  if (!allowed.some((n) => qwenVoiceName(n.c))) return;
 
   /* A name is a clone's when any row that has it says so. */
   const cloned = new Set(
@@ -102,14 +157,14 @@ function carryVoice(
       .map((n) => qwenVoiceName(n.c)),
   );
   /* The server takes a voice for a row without one only from a row that holds it itself. */
-  const offerable = nodes.filter((n) => {
+  const offerable = allowed.filter((n) => {
     const name = qwenVoiceName(n.row);
     return !!name && !cloned.has(name) && !hasClone(n.row);
   });
   const noneHere = !hasVoice(first);
 
   if (!hasSlot(rep)) {
-    const from = offerable[0] ?? nodes.find((n) => qwenVoiceName(n.c))!;
+    const from = offerable[0] ?? allowed.find((n) => qwenVoiceName(n.c))!;
     const slot = from.c.overrideTtsVoices?.qwen ?? { name: qwenVoiceName(from.c)! };
     rep.overrideTtsVoices = { ...rep.overrideTtsVoices, qwen: { ...slot } };
     if (from.c.ttsEngine) rep.ttsEngine = from.c.ttsEngine;
@@ -125,20 +180,34 @@ function carryVoice(
     if (rep.ttsEngine !== 'qwen') rep.linkedVoiceOnly = true;
     return;
   }
-  if (names.size > 1 || cloned.size > 0) {
+  /* #7053 - the save of a design writes no book of another language: that of the row it takes the
+     design from, which for a book with none is told by the others, last by the opened row. */
+  if (isDesigned(rep)) {
+    const holds = (n: Node) => qwenVoiceName(n.row) === carried;
+    const writer = hasSlot(first.row)
+      ? first
+      : (offerable.find((n) => holds(n) && sameLanguage(n.language, first.language)) ?? first);
+    const told = languagesOf(writer, all);
+    rep.designLanguages = told.length ? told : [primaryLanguage(first.language) ?? []].flat();
+  }
+  const written = nodes.filter((n) => inLanguages(n.language, rep.designLanguages));
+  const names = new Set(written.map((n) => qwenVoiceName(n.c)).filter(Boolean));
+  if (names.size > 1 || written.some((n) => cloned.has(qwenVoiceName(n.c)))) {
     if (noneHere) rep.voicesDifferNoneHere = true;
-  } else if (!nodes.every(hasVoice)) rep.someWithoutVoice = true;
+  } else if (!written.every(hasVoice)) rep.someWithoutVoice = true;
 }
 
 /**
  * @param anchor        the modal's target book cast (open book = redux, else fetched)
  * @param siblings      every OTHER confirmed series-mate's cast (carries sourceBookId)
  * @param anchorBookId  the anchor's bookId, so the notLinkedTo guard works across the seam
+ * @param anchorLanguage  the anchor book's language, when it sets one
  */
 export function mergeSeriesCast(
   anchor: Character[],
   siblings: Character[],
   anchorBookId = '',
+  anchorLanguage?: string,
 ): Character[] {
   /* Anchors first, so a row's first node is an anchor whenever it has one. */
   const own = anchor.map(withoutBorrowedVoice);
@@ -147,20 +216,33 @@ export function mergeSeriesCast(
     const id = c.sourceBookId ?? '';
     siblingRows.set(id, [...(siblingRows.get(id) ?? []), withoutBorrowedVoice(c)]);
   }
-  const nodeOf = (c: Character, bookId: string, bookCast: Character[]): Node => {
+  const nodeOf = (
+    c: Character,
+    bookId: string,
+    bookCast: Character[],
+    language: string | undefined,
+  ): Node => {
     const row = withoutBorrowedVoice(c);
     return {
       c,
       row,
       bookId,
+      language,
       linkId: writeKey(row, bookCast),
       nameKeys: nameKeysOf(row),
       borrows: borrowsVoiceLink(row, bookCast),
     };
   };
   const nodes: Node[] = [
-    ...anchor.map((c) => nodeOf(c, anchorBookId, own)),
-    ...siblings.map((c) => nodeOf(c, c.sourceBookId ?? '', siblingRows.get(c.sourceBookId ?? '')!)),
+    ...anchor.map((c) => nodeOf(c, anchorBookId, own, anchorLanguage)),
+    ...siblings.map((c) =>
+      nodeOf(
+        c,
+        c.sourceBookId ?? '',
+        siblingRows.get(c.sourceBookId ?? '')!,
+        c.sourceBookLanguage,
+      ),
+    ),
   ];
 
   /* PR #4109 review pass 3 -- two rows the server's group (voice-override-linked `inGroup`)
@@ -312,14 +394,32 @@ export function mergeSeriesCast(
       rep.lines = (rep.lines ?? 0) + (c.lines ?? 0);
       if (!rep.voiceStyle && c.voiceStyle) rep.voiceStyle = c.voiceStyle;
     }
-    carryVoice(rep, row, hasVoice, anchorBookId);
-    const others = (changed: (n: Node) => boolean): Character[] | undefined => {
+    carryVoice(rep, row, hasVoice, anchorBookId, nodes);
+    const others = (
+      changed: (n: Node) => boolean,
+      design: boolean,
+      languages = [primaryLanguage(first.language) ?? []].flat(),
+    ): Character[] | undefined => {
       const all = withFollowers(new Set(nodes.filter(changed)));
-      const out = nodes.filter((n) => all.has(n) && !row.includes(n));
+      /* #7053 - a design reaches no book of another language. */
+      const out = nodes.filter(
+        (n) =>
+          all.has(n) &&
+          !row.includes(n) &&
+          (!design || inLanguages(n.language, languages)),
+      );
       return out.length > 0 ? out.map((n) => n.c) : undefined;
     };
-    rep.alsoReaches = others((n) => !hasClone(n.c) && (n === first || reaches(first, n)));
-    rep.designReaches = others((n) => (n === first ? playsDesign(n) : designChanges(first, n)));
+    /* A row with no voice is approved with a new design. */
+    rep.alsoReaches = others(
+      (n) => !hasClone(n.c) && (n === first || reaches(first, n)),
+      !qwenVoiceName(rep) || isDesigned(rep),
+      rep.designLanguages,
+    );
+    rep.designReaches = others(
+      (n) => (n === first ? playsDesign(n) : designChanges(first, n)),
+      true,
+    );
     /* An anchor row keeps the plain id. */
     rep.rowKey =
       nodes.indexOf(first) >= anchor.length && idCount.get(rep.id)! > 1

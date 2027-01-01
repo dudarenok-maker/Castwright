@@ -5,7 +5,8 @@ export type Character = components['schemas']['Character'] & {
   /* Provenance stamped by GET /api/books/:bookId/series-cast onto every
      sibling character so the rebaseline modal knows which book a row came
      from (the open/anchor book's own rows carry neither field). Used by
-     mergeSeriesCast for the notLinkedTo guard + the approve home-book. */
+     mergeSeriesCast for the notLinkedTo guard + the approve home-book.
+     `sourceBookLanguage` comes with them and is declared in openapi.yaml. */
   sourceBookId?: string;
   sourceBookTitle?: string;
   /* #6604 — what tells merged rows apart: two can share `id`. Set by mergeSeriesCast, never saved. */
@@ -21,6 +22,8 @@ export type Character = components['schemas']['Character'] & {
      new design for it, before any approve. */
   members?: Character[];
   alsoReaches?: Character[];
+  /** #7053 - the languages the carried design is for; none means every book. */
+  designLanguages?: string[];
   designReaches?: Character[];
 };
 /* `phase` is a UI-only sub-state set from the `chapter_assembling`,
@@ -87,10 +90,12 @@ export type TimelineEntry = components['schemas']['TimelineEntry'];
 export type MatchFactor = components['schemas']['MatchFactor'];
 /* #3436 -- `book-busy` is CLIENT-synthesised: api.ts turns the server's 409 `book_busy` render
    refusal into a `chapter_failed` tick carrying it, so the queue dispatcher can tell "the book is
-   being analysed" from a real failure. The server never emits it, so it is not in the OpenAPI
-   `FailureCode` enum. */
+   being analysed" from a real failure. `queue-paused` (#6598) is the same for a 409 `queue_paused`.
+   `connection-lost` (#6598) says that the request got no answer, or the answer broke off, so nobody
+   knows whether the server renders. The server emits none of them, so they are not in the OpenAPI `FailureCode` enum. */
+export type NotAChapterFailure = 'book-busy' | 'queue-paused' | 'connection-lost';
 export type GenerationTick = Omit<components['schemas']['GenerationTick'], 'errorCode'> & {
-  errorCode?: components['schemas']['FailureCode'] | 'book-busy';
+  errorCode?: components['schemas']['FailureCode'] | NotAChapterFailure;
   /** #6724 — set by the stream runner, not the server: a finished chapter
       replayed as the stream opened, which this tab already showed as done. */
   replayed?: boolean;

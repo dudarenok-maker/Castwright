@@ -369,6 +369,10 @@ export interface RunOpts {
   /** Subset only. Default true: pre-seed `cache.stage1` so the subset takes the
       book-already-analysed branch. False leaves the cache as the last run left it. */
   seedCache?: boolean;
+  /** Replace the stock Phase-0 analyzer built from `fresh.roster`. */
+  phase0?: Analyzer;
+  /** Subset only: the chapters to analyse again. Default: all. */
+  chapters?: number[];
   /** Replace the stock Phase-1 analyzer built from `fresh.speakerId`. */
   phase1?: Analyzer;
   /** Main only: a Start fresh. */
@@ -392,6 +396,7 @@ export async function run(
   opts.onJob?.(job);
   const rec = getManuscript(manuscriptId);
   if (!rec) throw new Error('manuscript missing');
+  const phase0Sel = sel(opts.phase0 ?? phase0(fresh.roster), 'phase0-model');
   const phase1Sel = sel(opts.phase1 ?? phase1(fresh.speakerId), 'phase1-model');
   if (kind === 'subset') {
     if (opts.seedCache !== false) {
@@ -408,16 +413,16 @@ export async function run(
     await runSubsetAnalyzerJob(
       job,
       rec as never,
-      sel(phase0(fresh.roster), 'phase0-model'),
+      phase0Sel,
       phase1Sel,
-      rec.chapterHints,
+      rec.chapterHints.filter((c) => opts.chapters?.includes(c.id) ?? true),
       true,
       opts.analyseWithoutSavedVoices,
     );
     return events;
   }
   (globalThis as Record<string, unknown>)[PHASE1_GLOBAL] = phase1Sel;
-  await runMainAnalyzerJob(job, rec as never, sel(phase0(fresh.roster), 'phase0-model'), {
+  await runMainAnalyzerJob(job, rec as never, phase0Sel, {
     requestedFresh: opts.requestedFresh ?? false,
     allowStage1Shrink: true,
     requestedModel: undefined,
