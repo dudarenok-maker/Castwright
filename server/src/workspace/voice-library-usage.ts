@@ -28,7 +28,7 @@ import { assertBookDirStillThere, beginMoveGuard, listDirsStrict, ScanBlindError
 import { OR_DELETE_IF_IMPORTED, REPLACE_DAMAGED_BOOK } from '../routes/failure-remediations.js';
 import { SavedVoicesDamagedError } from './saved-voices.js';
 import { readHeldCast, wasAnalysed } from './voice-uuid-fork.js';
-import { WaitingVoicesHiddenError } from './voices-waiting.js';
+import { waitingVoicesHidden, WaitingVoicesHiddenError } from './voices-waiting.js';
 import { findManuscriptFile } from './scan.js';
 import { castLeftProof } from './had-cast.js';
 import { hasSlot, withoutDeadSlots, withoutQwenSlot } from './borrowed-voice-link.js';
@@ -139,6 +139,9 @@ async function readRows(bookDir: string, state: BookStateJson, recheck = true, s
             : 'busy';
     throw new BookUnreadableError(why, bookDir, state.title, e);
   }
+  /* The note as the walk read it: `readHeldCast` reads state.json again, and a read that
+     fails there finds no note. */
+  if (waitingVoicesHidden(state, held.cast, null)) throw new BookUnreadableError('hidden', bookDir, state.title);
   const refuse = (why: 'busy' | 'cast' | 'missing'): never => {
     assertBookDirStillThere(bookDir);
     throw new BookUnreadableError(why, bookDir, state.title);
