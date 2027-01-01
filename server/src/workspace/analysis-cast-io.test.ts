@@ -781,6 +781,26 @@ describe('persistPlannedCast', () => {
     expect(readFileSync(castJsonPath(bookDir), 'utf8')).toBe(before);
   });
 
+  it.each([
+    ['joins the one entry of its gender', [], 'pell-f'],
+    ['stays a new row when a planned row has that entry', ['pell-f'], null],
+  ])('#6893: a row added after Phase 0b %s', async (_label, planned, joined) => {
+    const pell = (id: string, gender: string) => row(id, 'Pell Arden', { gender });
+    writeCast([pell('pell-m', 'male'), pell('pell-f', 'female')]);
+    await persistPlannedCast(
+      persistArgs({
+        plan: planOf(...planned.map((id) => join('woman-1', id, 'name'))),
+        roster: roster(...planned.map((id) => pell(id, 'female')), pell('woman-2', 'female')),
+        sentences: sentences(...planned, 'woman-2'),
+      }),
+    );
+    const edits = JSON.parse(readFileSync(manuscriptEditsJsonPath(bookDir), 'utf8'));
+    const speaker = edits.sentences.at(-1).characterId;
+    if (joined) expect(speaker).toBe(joined);
+    else expect(['pell-m', 'pell-f']).not.toContain(speaker);
+    expect(readCast()).toHaveLength(joined ? 2 : 3);
+  });
+
   it('a bucket row created after Phase 0b persists without a throw', async () => {
     writeCast([row('alice', 'Alice')]);
     const out = await persistPlannedCast(
