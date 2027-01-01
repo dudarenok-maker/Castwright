@@ -33,6 +33,7 @@ import {
   constants as fsConstants,
   copyFileSync,
   existsSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -1077,6 +1078,12 @@ async function storeLinkedVoice(
   });
 }
 
+/* The book folders beside `bookDir`, its own among them. */
+const seriesFolderBooks = (bookDir: string): string[] =>
+  readdirSync(dirname(resolve(bookDir)), { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => join(dirname(resolve(bookDir)), d.name));
+
 /* #7011 -- a design for `writer` is about to land. A linked row with no Qwen slot speaks with her
    source's voice, and would change with it. One in a book of another language than the writer's keeps
    the voice she has now: she takes the slot her link gives her, so the group rule finds her like any
@@ -1097,6 +1104,10 @@ async function keepLinkedVoices(
     if (!(await exists(qwenVoicePtPath(spoken)))) return undefined;
     const writesSpoken = spoken === qwenStorageKey(self, self.id);
     const scan = await scanVoiceHolders(writer.bookDir, self, (y) => qwenStorageKey(y, y.id) === spoken);
+    /* #7007 -- a noted book out of sight may hold a row this step has to keep on her voice. Only in
+       a series with another language: `booksOfOtherLanguage` above asked the whole library. */
+    if (scan.waitingHidden && (await booksOfOtherLanguage(writer.bookDir, seriesFolderBooks(writer.bookDir))).size)
+      throw bookUnreadRefusal('The new voice was not saved', scan.waitingHidden);
     const home = { dir: resolve(writer.bookDir), bookId: writer.bookId, language: scan.language, rows };
     const books = [home, ...scan.books, ...scan.waiting];
     const byId = new Map(books.map((b) => [b.bookId, b]));

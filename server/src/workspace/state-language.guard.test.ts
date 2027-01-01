@@ -318,7 +318,8 @@ const G3_STATE_SITES: Record<string, number> = {
   'workspace/series-full-cast-scan.ts': 2,
   'workspace/series-reuse-link.ts': 1,
   'workspace/voice-library-usage.ts': 2,
-  'workspace/voice-uuid-fork.ts': 1,
+  /* #7007 added the existence check of noteOutOfSight, not a read. */
+  'workspace/voice-uuid-fork.ts': 2,
 };
 const G3_FLOOR_SITES = 35;
 const G3_FLOOR_FILES = 19;

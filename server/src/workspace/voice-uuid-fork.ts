@@ -43,7 +43,7 @@ import { hadCast } from './had-cast.js';
 import { bookStateLanguageOrNull, findManuscriptFile } from './scan.js';
 import { readSavedVoices } from './saved-voices.js';
 import { WaitingVoicesHiddenError } from './voices-waiting.js';
-import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
+import { ABSENT_RECHECK_MS, existsOnRecheck, onRecheck } from './rename-optional.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import type { OwnStamp } from './separated-voices.js';
@@ -89,8 +89,8 @@ export class RetryableForkError extends Error {
 
 const UNREADABLE = Symbol('unreadable');
 
-/* The ONE read of a book's state.json in this module (the state-json lock guard
-   pins its stateJsonPath( count per file). Throws like any state read; the scan of
+/* The ONE read of a book's state.json in this module (the state-language guard
+   pins its stateJsonPath( count per file; noteOutOfSight only asks whether it is there). Throws like any state read; the scan of
    OTHER books catches it, the row's own book does not. */
 export async function readBookId(dir: string): Promise<string | undefined> {
   return (await readBookIdentity(dir)).bookId;
@@ -160,6 +160,18 @@ export const wasAnalysed = (dir: string): boolean =>
     existsSync(castIdHistoryPath(dir)) ||
     (existsSync(audioDir(dir)) && readdirSync(audioDir(dir)).some((n) => n.endsWith('.segments.json'))));
 
+/* #7007 -- whether state.json is not there to carry the `voicesWaiting` note (a backup served for
+   it can be from before the note) while the folder shows an analysis. Then only a cast row or a
+   waiting file can account for the book's voices. */
+async function noteOutOfSight(dir: string): Promise<boolean> {
+  if (await existsOnRecheck(stateJsonPath(dir))) return false;
+  try {
+    return wasAnalysed(dir);
+  } catch (e) {
+    /* A listing that fails hides whether segments are there; a file named `audio` holds none. */
+    return (e as NodeJS.ErrnoException).code !== 'ENOTDIR';
+  }
+}
 /* Of a book whose cast.json two looks did not find: did it have one? */
 const castIsHidden = async (dir: string, { castConfirmed, noState }: BookIdentity): Promise<boolean> =>
   noState ? wasAnalysed(dir) : castConfirmed && (await hadCast(dir));
@@ -217,8 +229,8 @@ interface OtherBook {
    carryover is left from an earlier re-parse (nothing removes it after the next analysis), so the
    My voices delete also asks for the book's analysis cache (voice-library-usage.ts). Throws when the
    file that decides cannot be read, or is a damaged carryover (#6868, `readSavedVoices`). Throws
-   `WaitingVoicesHiddenError` when neither file shows a row of a book noted as having voices waiting
-   (#7007). `recheck`: false for the link
+   `WaitingVoicesHiddenError` when neither file shows a row of a book noted as having voices waiting,
+   or of an analysed one whose state.json is not there to say (#7007). `recheck`: false for the link
    walk, which reads the books one after another and would wait once or twice for each with no
    cast. */
 export async function readHeldCast<T extends { characters?: unknown[] }>(
@@ -232,7 +244,7 @@ export async function readHeldCast<T extends { characters?: unknown[] }>(
   if (cast?.characters?.length) return { cast, waiting: false, absent };
   const carried = await readSavedVoices<T>(dir, recheck);
   if (carried?.characters?.length) return { cast: carried, waiting: true, absent };
-  if (await waitingVoicesNoted(dir)) throw new WaitingVoicesHiddenError();
+  if ((await noteOutOfSight(dir)) || (await waitingVoicesNoted(dir))) throw new WaitingVoicesHiddenError();
   return { cast, waiting: false, absent };
 }
 
@@ -300,6 +312,11 @@ async function loadOtherBooks(
       }
     }
   }
+  /* #6795 -- a book with no state.json names no series, so its folder says which one it stops.
+     It may be a book lost for good, which must not stop the voices of the whole library. None for a
+     standalone writer, as in halfReadBook. */
+  const stopsSelf = async (dir: string): Promise<boolean> =>
+    dirname(resolve(dir)) === dirname(selfDir) && (await readBookState(selfDir))?.isStandalone !== true;
   /* #6665 -- read together: a book with no cast.json waits for its second look. Each book's
      state.json is read straight after its own cast, which keeps the gap between the two
      short; it still grows with the library. */
@@ -335,7 +352,8 @@ async function loadOtherBooks(
     }
     /* #7007 -- its waiting voices are out of sight: not read, and had characters. */
     if (held.voicesHidden) {
-      const book: UnreadableBook = identity
+      if (identity?.noState && !(await stopsSelf(dir))) continue;
+      const book: UnreadableBook = identity && !identity.noState
         ? { dir: resolve(dir), known: true, bookId: identity.bookId, series: identity.series }
         : { dir: resolve(dir), known: false };
       book.voicesHidden = true;
@@ -344,11 +362,9 @@ async function loadOtherBooks(
       lost.push(book);
       continue;
     }
-    /* #6795 -- anything could be in it, but it names no series, so its folder says which one it stops.
-       It may be a book lost for good, which must not stop the voices of the whole library. None for a
-       standalone writer, as in halfReadBook. The rows of its carryover count below wherever it is. */
+    /* #6795 -- anything could be in it. The rows of its carryover count below wherever it is. */
     if (hidden && identity!.noState) {
-      if (dirname(resolve(dir)) === dirname(selfDir) && (await readBookState(selfDir))?.isStandalone !== true) {
+      if (await stopsSelf(dir)) {
         const book = { dir: resolve(dir), known: false };
         unreadableDirs.push(book.dir);
         unreadable.push(book);
