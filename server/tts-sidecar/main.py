@@ -662,6 +662,9 @@ def _atomic_torch_save(torch: Any, obj: Any, pt_path: str) -> None:
         raise
 
 
+_QWEN_PROMPT_IMPORT_WARNED: set = set()
+
+
 def _load_qwen_voice_pt(torch: Any, pt_path: str) -> Any:
     """Read a Qwen voice .pt as data only (#428): the safe loader plus the one
     class a voice holds, so a file cannot run code. `add_safe_globals`, not the
@@ -674,8 +677,12 @@ def _load_qwen_voice_pt(torch: Any, pt_path: str) -> Any:
     moves the tensors to its model's device."""
     try:
         from qwen_tts.inference.qwen3_tts_model import VoiceClonePromptItem  # type: ignore
-    except ImportError:
-        pass  # not registered, so the safe loader refuses a voice
+    except ImportError as e:
+        # Not registered, so the safe loader refuses a voice, and its error does
+        # not say why. Logged once per cause, not per line of a book.
+        if str(e) not in _QWEN_PROMPT_IMPORT_WARNED:
+            _QWEN_PROMPT_IMPORT_WARNED.add(str(e))
+            log.warning("Could not import qwen_tts to read a voice (%s).", e, exc_info=True)
     else:
         torch.serialization.add_safe_globals([VoiceClonePromptItem])
     return torch.load(pt_path, map_location="cpu", weights_only=True)
