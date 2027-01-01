@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   IconArrowLeft,
@@ -307,6 +314,14 @@ interface TopBarProps {
   queueCount?: number;
   /** Plan 102 — click handler for the queue chip; dispatched by Layout. */
   onOpenQueue?: () => void;
+}
+
+/* #7005 — a menu entry reacts to Space, and a browser does not press a link with it. A Space the
+   player has taken arrives `defaultPrevented`. */
+function followOnSpace(e: ReactKeyboardEvent<HTMLAnchorElement>) {
+  if (e.key !== ' ' || e.defaultPrevented) return;
+  e.preventDefault();
+  if (!e.repeat) e.currentTarget.click();
 }
 
 /* Per-book tab order mirrors the actual workflow (fe-46 — voice design
@@ -736,6 +751,7 @@ function NavDrawer({
                   href="#/help"
                   role="menuitem"
                   data-testid="nav-drawer-link-help"
+                  onKeyDown={followOnSpace}
                   onClick={() => setOpen(false)}
                   className="w-full min-h-[44px] flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl text-sm font-medium text-left transition-colors text-ink/70 hover:bg-ink/5"
                 >
@@ -895,6 +911,7 @@ function HelpMenu({ stage, view }: { stage: Stage['kind']; view: View | null }) 
             <a
               href="#/help"
               role="menuitem"
+              onKeyDown={followOnSpace}
               onClick={() => setOpen(false)}
               className="flex items-center px-4 py-2.5 min-h-[44px] fine-pointer:min-h-0 text-sm text-ink hover:bg-ink/5 transition-colors"
             >
