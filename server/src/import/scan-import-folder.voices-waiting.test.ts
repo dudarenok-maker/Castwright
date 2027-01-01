@@ -6,6 +6,19 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { ZipFile } from 'yazl';
 import type { BookStateJson } from '../workspace/scan.js';
 
+/* Lets one test fail the rename that places the bundle's cast.json. */
+const renameFault = vi.hoisted(() => ({ cast: false }));
+vi.mock('../workspace/atomic-rename.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/atomic-rename.js')>();
+  return {
+    ...actual,
+    renameWithRetry: (src: string, dest: string): Promise<void> =>
+      renameFault.cast && /[\\/]cast\.json$/.test(dest)
+        ? Promise.reject(Object.assign(new Error('held open'), { code: 'EACCES' }))
+        : actual.renameWithRetry(src, dest),
+  };
+});
+
 /* paths.ts reads WORKSPACE_DIR when it loads, so it is set before the imports. */
 const workspace = await vi.hoisted(async () => {
   const { mkdtempSync } = await import('node:fs');
@@ -134,6 +147,18 @@ describe('#7007 - the note through a bundle export and import', () => {
     await target(title, local, noted);
     await load(title, bundle, {}, 'overwrite');
     expect(noteOf(title)).toBe(note);
+  });
+
+  it("keeps the note of an overwrite that stops before the bundle's cast is in place", async () => {
+    await target('Half Done', { [WAITING]: ROWS }, true);
+    renameFault.cast = true;
+    try {
+      await expect(load('Half Done', { [CAST]: ROWS }, {}, 'overwrite')).rejects.toThrow('held open');
+    } finally {
+      renameFault.cast = false;
+    }
+    expect(existsSync(join(dotAudiobook(dirOf('Half Done')), CAST))).toBe(false);
+    expect(noteOf('Half Done')).toBe(true);
   });
 
   it("an overwrite never takes the bundle's own note for a book with a cast", async () => {

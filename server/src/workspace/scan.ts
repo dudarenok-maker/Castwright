@@ -855,7 +855,8 @@ async function scanBook(
       castCharacterCount === 0 &&
       existsSync(castReuseCarryoverJsonPath(bookDir));
     const remove = state.voicesWaiting === true && castCharacterCount > 0;
-    if (add || remove) {
+    /* `state` may be a backup's; then the next scan does it. */
+    if ((add || remove) && (await readMainState(stateJson))) {
       try {
         await repairVoicesNote(bookDir, state.bookId ?? canonicalDirKey(bookDir), stateJson, add);
       } catch {
@@ -1308,6 +1309,10 @@ type ChapterHealPatch = {
   fromSegments?: boolean;
 };
 
+/* #7007 -- state.json itself: `null` when it is absent or cannot be read, never a `.bak.N` served
+   for it. The note's repair must not write an older copy over the book's own file. */
+const readMainState = (path: string) => readJson<BookStateJson>(path).catch(() => null);
+
 /** #7007 -- give a book re-parsed by an older version its `voicesWaiting` note (`add`), or
  *  take away one beside a cast with rows. Same locks as the other heals, and everything is
  *  decided again under them: an analysis or a re-parse may have run since the scan looked.
@@ -1320,8 +1325,10 @@ async function repairVoicesNote(
 ): Promise<void> {
   await withBookLock(lockKey, async () => {
     const unaddressed = isUnaddressedDir(bookDir);
-    await updateStateJsonLocked(stateJson, async (fresh) => {
-      if (unaddressed || !!fresh.voicesWaiting === add) return null;
+    await updateStateJsonLocked(stateJson, async () => {
+      /* Not the recovering read handed in: what is written is built on the main file. */
+      const fresh = await readMainState(stateJson);
+      if (!fresh || unaddressed || !!fresh.voicesWaiting === add) return null;
       const placed = await hasCastRows(bookDir);
       if (add) {
         if (fresh.castConfirmed || placed || !(await voicesAreWaiting(bookDir))) return null;

@@ -172,7 +172,7 @@ The rule:
 
 - A re-parse that leaves voices waiting writes the note. The final write of an analysis removes it once `cast.json` has characters.
 - While the note is there and neither file shows a row, the book counts as one that could not be read: a design or Keep that could touch a waiting voice is refused with "try again", the startup cleanup keeps every variant file, and an analysis stops and offers "Analyse without the saved voices".
-- A book re-parsed by an older version gets the note from the library scan (`GET /api/library`, no other read): it is unconfirmed, `cast.json` holds no character, and the waiting file has a row, is damaged or cannot be read.
+- A book re-parsed by an older version gets the note from the library scan (`GET /api/library`, no other read). The scan adds or removes the note only when it read `state.json` itself, never from a backup. It is added when the book is unconfirmed, `cast.json` holds no character, and the waiting file has a row, is damaged or cannot be read.
 - The library scan removes a note that sits beside a `cast.json` with characters. A book that was never analysed has no waiting file, gets no note and is not refused.
 
 The limits:
@@ -181,6 +181,8 @@ The limits:
 - A `cast.json` that cannot be read counts as holding no character, so an unconfirmed book with an old waiting file can get the note for a while. The next scan that reads the cast removes it.
 - Start fresh on a book with an old waiting file leaves no cast, so the next scan notes it until its cast is written.
 - Voices that were lost before the note are not brought back.
+- `state.json` and the waiting file both missing at once, or a `state.json` backup from before the re-parse served while the file is gone, leave nothing that says voices wait, and nothing is refused on their account.
+- A `state.json` that is there but cannot be read, with the waiting file hidden: the note cannot be read either. A design of a character marked as having her own voice is refused; one of an unconfirmed character goes through and can overwrite a waiting voice, as before the note.
 
 **Deliberately out of scope:** `matchedFrom` stays in `PRESERVED_VOICE_FIELDS`
 (removing it would re-strip designed voices on re-analysis — the #518/plan-183

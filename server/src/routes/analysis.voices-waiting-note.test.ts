@@ -29,6 +29,7 @@ import {
   type Sent,
 } from './__test-helpers__/analysis-job-harness.js';
 import { beginRunEpoch } from '../store/analysis-run-epoch.js';
+import { readJson } from '../workspace/state-io.js';
 
 vi.mock('../workspace/state-io.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/state-io.js')>();
@@ -101,6 +102,26 @@ describe.each(['main', 'subset'] as const)('#7007 - the note and the analysis (%
     expect(finished(await run(b))).toBe(true);
     expect(readCast(b.bookDir).find((c) => c.id === 'w2')).toMatchObject(VOICES[0]!);
     expect(state(b)).not.toHaveProperty('voicesWaiting');
+  });
+
+  /* The waiting file is still there, so a cast that cannot be seen is the one the note covers. */
+  it('a finished run keeps the note while the cast.json it wrote cannot be read', async () => {
+    const b = reparsed();
+    const { readJson: real } = await vi.importActual<typeof import('../workspace/state-io.js')>(
+      '../workspace/state-io.js',
+    );
+    vi.mocked(readJson).mockImplementation((path: string) =>
+      path.endsWith('cast.json') && new Error().stack!.includes('hasCastRows')
+        ? Promise.reject(Object.assign(new Error('mock EBUSY'), { code: 'EBUSY' }))
+        : real(path),
+    );
+    try {
+      expect(finished(await run(b))).toBe(true);
+    } finally {
+      vi.mocked(readJson).mockImplementation(real);
+    }
+    expect(readCast(b.bookDir).length).toBeGreaterThan(0);
+    expect(state(b).voicesWaiting).toBe(true);
   });
 
   it('a run that fails leaves the note', async () => {

@@ -17,7 +17,7 @@ import {
   writeBook,
 } from '../routes/__test-helpers__/own-voice-write-paths.js';
 import { describe, it, expect, beforeAll } from 'vitest';
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import request from 'supertest';
 
@@ -175,6 +175,80 @@ describe('the library scan and a book re-parsed by an older version (#7007)', ()
     const heldLooks = 1000 - hide.looks;
     hide.file = '';
     expect(heldLooks).toBeGreaterThan(0);
+    expect(noted('Book One')).toBeUndefined();
+    await scan();
+    expect(noted('Book One')).toBe(true);
+  });
+});
+
+/* #7007 -- the scan's read of state.json serves `.bak.N` for a main file that is gone or does not
+   parse. The repair must never write that copy over the book's own file. */
+describe('the library scan and a state.json it could only read from a backup (#7007)', () => {
+  const state = () => file('Book One', 'state.json');
+  const held = () => `${state()}.held`;
+  const backUp = (patch: Record<string, unknown> = {}) =>
+    writeFileSync(
+      `${state()}.bak.1`,
+      JSON.stringify({ ...JSON.parse(readFileSync(state(), 'utf8')), ...patch }),
+    );
+  const chapter = { id: 1, uuid: 'ch-1', title: 'One', slug: '01-one' };
+  /* The main file is the newer one: its chapter is excluded, the backup's is not. */
+  function excludedSinceTheBackup() {
+    oldBook();
+    stateOf('Book One', { chapters: [chapter] });
+    backUp();
+    stateOf('Book One', { chapters: [{ ...chapter, excluded: true }] });
+  }
+
+  it.each([
+    ['a backup without the note, beside a waiting file', excludedSinceTheBackup],
+    [
+      'a backup with the note, beside a cast with rows',
+      () => {
+        writeBook('Book One', 1, [row('wren')]);
+        backUp({ voicesWaiting: true });
+      },
+    ],
+  ])('writes nothing while state.json is absent, with %s', async (_what, arrange) => {
+    arrange();
+    const bytes = readFileSync(state(), 'utf8');
+    renameSync(state(), held());
+    await library();
+    expect(existsSync(state())).toBe(false);
+    renameSync(held(), state());
+    expect(readFileSync(state(), 'utf8')).toBe(bytes);
+  });
+
+  it('writes nothing over a state.json that does not parse', async () => {
+    excludedSinceTheBackup();
+    writeFileSync(state(), '{ torn');
+    await library();
+    expect(readFileSync(state(), 'utf8')).toBe('{ torn');
+  });
+
+  it('writes nothing when state.json goes between the scan read and the locked read', async () => {
+    excludedSinceTheBackup();
+    const bytes = readFileSync(state(), 'utf8');
+    await scanBehind(() => renameSync(state(), held()));
+    expect(existsSync(state())).toBe(false);
+    renameSync(held(), state());
+    expect(readFileSync(state(), 'utf8')).toBe(bytes);
+  });
+
+  it('leaves the note to the next scan when its own read came from a backup', async () => {
+    oldBook();
+    backUp();
+    renameSync(state(), held());
+    const { withBookLock } = await import('./book-lock.js');
+    let release!: () => void;
+    const lock = withBookLock(bookId('Book One'), () => new Promise<void>((r) => (release = r)));
+    const scanning = scan();
+    /* Ends at once: a scan that read a backup does not queue for the lock. */
+    await Promise.race([scanning, new Promise((r) => setTimeout(r, 5000))]);
+    renameSync(held(), state());
+    release();
+    await lock;
+    await scanning;
     expect(noted('Book One')).toBeUndefined();
     await scan();
     expect(noted('Book One')).toBe(true);

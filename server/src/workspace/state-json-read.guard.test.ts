@@ -102,6 +102,10 @@ const ALLOWED_PLAIN = new Map<string, { reads: number; why: string }>([
     { reads: 1, why: '#6859: is a state file that did not parse there at all (damage) or not (hidden)' },
   ],
   [
+    'workspace/scan.ts',
+    { reads: 1, why: "#7007: the note repair writes only over a main file it read itself, never over a backup's content" },
+  ],
+  [
     'workspace/series-full-cast-scan.ts',
     { reads: 1, why: '#6715: the recovering read named no book; is there a state file (damaged book) or none' },
   ],

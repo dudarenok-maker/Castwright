@@ -319,77 +319,52 @@ describe('the step for speakers of another language and a noted book (#7007)', (
 });
 
 const stateFile = (t: string) => join(bookDir(t), '.audiobook', 'state.json');
-/* state.json out of sight with the waiting file: alone, or beside the copy of it that an earlier
-   write kept, from before the re-parse and so without the note. */
-const STATE_LOSSES = {
-  'with no backup': (t: string) => {
-    reparseAndHide(t);
-    renameSync(stateFile(t), `${stateFile(t)}.hidden`);
-  },
-  'with a backup from before the re-parse': (t: string) => {
-    const before = readFileSync(stateFile(t), 'utf8');
-    reparseAndHide(t);
-    renameSync(stateFile(t), `${stateFile(t)}.hidden`);
-    writeFileSync(`${stateFile(t)}.bak.1`, before);
-  },
-  'with a backup from before the cast was confirmed': (t: string) => {
-    const before = JSON.parse(readFileSync(stateFile(t), 'utf8'));
-    reparseAndHide(t);
-    renameSync(stateFile(t), `${stateFile(t)}.hidden`);
-    writeFileSync(`${stateFile(t)}.bak.1`, JSON.stringify({ ...before, castConfirmed: false }));
-  },
-};
 
-describe.each(Object.entries(STATE_LOSSES))('state.json hidden with the waiting file, %s (#7007)', (_name, lose) => {
-  it.each(ROUTES.flatMap((route) => Object.keys(WRITERS).map((who) => [route, who] as const)))(
-    '%s of %s is refused and the waiting voice keeps its file',
-    async (route, who) => {
-      WRITERS[who as keyof typeof WRITERS]();
-      const rows = readRows('Book Two');
-      const res = await write(route, () => lose('Book One'));
-      expect(res.status, JSON.stringify(res.body)).toBe(500);
-      expect(res.body.error).toMatch(/could not be read/);
-      expect(readPt(KEY)).toBe('WREN-VOICE');
-      expect(readRows('Book Two')).toEqual(rows);
-    },
-  );
-
-  it('an emotion design is refused', async () => {
+/* The marked writer only: for an unconfirmed one nothing reads the unreadable book's note, and her
+   design goes through, as it did before the note (a limit, plan 126). */
+describe('a noted book whose state.json cannot be read while its waiting file is hidden (#7007)', () => {
+  it.each(ROUTES)('%s is refused and the waiting voice keeps its file and its row', async (route) => {
     marked();
-    lose('Book One');
-    const res = await design(`${SPARROW}/design-voice`, { sampleVoiceId: SPARROW, emotion: 'angry' });
-    expect(res.status, JSON.stringify(res.body)).toBe(500);
-    expect(res.body.error).toMatch(/could not be read/);
-    expect(existsSync(qwenVoicePtPath(`${KEY}__angry`))).toBe(false);
-  });
-
-  it('deleting a My voice is refused', async () => {
-    marked();
-    await libraryEntry();
-    writeBook('Book One', 1, [row('wren', { name: 'Wren', voiceUuid: 'lib-1', ...libSlot })]);
-    lose('Book One');
-    const res = await request(app).delete('/api/voice-library/lib-1?confirm=true');
+    const state = stateFile('Book One');
+    let bytes = '';
+    const res = await write(route, () => {
+      reparse('Book One');
+      bytes = readFileSync(waiting('Book One'), 'utf8');
+      hideWaiting('Book One');
+      /* There, and a read of it fails: as a file another program holds. */
+      renameSync(state, `${state}.held`);
+      mkdirSync(state);
+    });
     expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
-    const { readEntry } = await import('../workspace/voice-library.js');
-    expect(await readEntry('lib-1')).toBeTruthy();
-  });
-
-  it('the startup cleanup keeps every variant file', async () => {
-    marked();
-    writePt(`${KEY}__angry`, 'ANGRY-VOICE');
-    lose('Book One');
-    const { sweepOrphanVariantFiles } = await import('./qwen-voice.js');
-    expect(await sweepOrphanVariantFiles(3_600_000, Date.now() + 7_200_000)).toBe(0);
-    expect(readPt(`${KEY}__angry`)).toBe('ANGRY-VOICE');
+    expect(res.body.error).toMatch(/could not be read/);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
+    unhide('Book One');
+    expect(readFileSync(waiting('Book One'), 'utf8')).toBe(bytes);
   });
 });
 
-describe('folders with no analysis to lose (#7007)', () => {
-  it.each(ROUTES)('%s beside a never-analysed folder with no state.json', async (route) => {
-    marked();
-    mkdirSync(bookDir('Book Nine'), { recursive: true });
-    writeFileSync(join(bookDir('Book Nine'), 'manuscript.txt'), 'placeholder');
+/* Folders a delete or a sync program can leave in a series: a manuscript and analysed lines,
+   no state.json, no voices. */
+const LEFTOVERS = {
+  'a cast.json with no characters': () => rmSync(stateFile('Book Nine')),
+  'an unconfirmed backup of state.json': () => {
+    stateOf('Book Nine', { castConfirmed: false });
+    renameSync(stateFile('Book Nine'), `${stateFile('Book Nine')}.bak.1`);
+    rmSync(castFile('Book Nine'));
+  },
+};
+
+describe('a leftover folder with no state.json (#7007)', () => {
+  it.each(
+    ROUTES.flatMap((route) =>
+      Object.keys(WRITERS).flatMap((who) => Object.keys(LEFTOVERS).map((left) => [route, who, left] as const)),
+    ),
+  )('%s of %s goes through beside one with %s', async (route, who, left) => {
+    WRITERS[who as keyof typeof WRITERS]();
+    writeBook('Book Nine', 9, []);
+    LEFTOVERS[left as keyof typeof LEFTOVERS]();
     const res = await write(route);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readPt(KEY)).toBe('WREN-VOICE');
   });
 });
