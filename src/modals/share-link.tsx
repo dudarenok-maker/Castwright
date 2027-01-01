@@ -141,8 +141,8 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
 
           <div className="px-6 py-5 text-sm text-ink/75 leading-relaxed space-y-4">
             <p>
-              Anyone with this link can stream or download the M4B copy of this audiobook. The link
-              keeps working until you delete the book.
+              Anyone with this link can stream or download the M4B of this audiobook, once one is
+              built. The link keeps working until you delete the book.
             </p>
             <div className="flex items-stretch gap-2">
               <input
@@ -182,9 +182,8 @@ export function ShareLinkModal({ open, url, onClose, onCopyFailed }: ShareLinkMo
               </button>
             </div>
             <p className="text-xs text-ink/60">
-              The link resolves to the latest M4B export for this book. If no M4B has finished yet,
-              the recipient will see a "Build an M4B first" message — kick off the M4B export from
-              this page to make the link live.
+              The link gives the latest finished M4B export of this book. If there is none, it says
+              that no M4B is built yet — export an M4B from this page to make the link live.
             </p>
           </div>
 
