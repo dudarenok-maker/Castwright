@@ -148,22 +148,55 @@ export async function markDeclineSeparatedVoice(
   return () => writeFile(p, body).catch(() => {});
 }
 
+/* A record's body; null when there is none. One that cannot be read reads as the empty
+   "Don't reuse" record (fail closed). */
+function readRecordSync(voiceUuid: string): string | null {
+  try {
+    return readFileSync(separatedVoicePath(voiceUuid), 'utf8');
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : '';
+  }
+}
+
+function isDeclineRecord(body: string | null, heldByDecliner: boolean): boolean {
+  if (body === null) return false;
+  if (body.trim() === '') return true;
+  const stamp = parseRecord(body);
+  if (!stamp) return true;
+  return stamp.declined === true || heldByDecliner;
+}
+
 /* Is `voiceUuid` a "Don't reuse" voice? No record: no. An empty record, or a stamp with
    `declined: true`: yes. An OwnStamp without the flag: `heldByDecliner`, the caller's
    answer for a record written before the flag or without a decline (see the header). Fails closed: a record
    that cannot be read or parsed counts as a "Don't reuse" one. Synchronous, like
    isSeparatedVoiceSync. */
 export function isDeclineSeparatedVoiceSync(voiceUuid: string, heldByDecliner: boolean): boolean {
-  let body: string;
-  try {
-    body = readFileSync(separatedVoicePath(voiceUuid), 'utf8');
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code !== 'ENOENT';
-  }
-  if (body.trim() === '') return true;
-  const stamp = parseRecord(body);
-  if (!stamp) return true;
-  return stamp.declined === true || heldByDecliner;
+  return isDeclineRecord(readRecordSync(voiceUuid), heldByDecliner);
+}
+
+export type DeclineCheck = typeof isDeclineSeparatedVoiceSync;
+
+/* #6715 -- a record hidden for a moment would join a "Don't reuse" voice to others. Looks at all
+   of `voiceUuids` together, once more at the missing ones, and answers synchronously: from the
+   record as it is now, else as this look found it. */
+export async function lookAtDeclineRecords(voiceUuids: Iterable<string | undefined>): Promise<DeclineCheck> {
+  const ids = [...new Set(voiceUuids)].filter((u): u is string => !!u);
+  const seen = new Map<string, string>();
+  await onRecheck(async () => {
+    await Promise.all(
+      ids
+        .filter((u) => !seen.has(u))
+        .map(async (u) => {
+          const body = await readFile(separatedVoicePath(u), 'utf8').catch((e: NodeJS.ErrnoException) =>
+            e.code === 'ENOENT' ? null : '',
+          );
+          if (body !== null) seen.set(u, body);
+        }),
+    );
+    return seen.size === ids.length;
+  });
+  return (u, heldByDecliner) => isDeclineRecord(readRecordSync(u) ?? seen.get(u) ?? null, heldByDecliner);
 }
 
 /* #6712 -- the keys `voiceUuid` was split from, nearest first; none for any other voice. A record

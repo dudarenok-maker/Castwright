@@ -4474,6 +4474,12 @@ export interface components {
              * @description ISO timestamp the snapshot was written.
              */
             createdAt: string;
+            /**
+             * @description True when the snapshot's manuscriptId differs from the book's
+             *     current one (#7018). Absent otherwise, also when either id is
+             *     missing or the snapshot cannot be read.
+             */
+            otherImport?: boolean;
         };
         /**
          * @description Reasoning level for one analyzer engine, Gemini model or endpoint.
@@ -9356,7 +9362,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description No state.json on disk to back up */
+            /** @description Nothing was saved: there is no `state.json` to back up, or it is hidden, gone or locked by another program (#6928). `error` is a fixed, path-free sentence to show as is. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14490,7 +14496,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description An interrupted chapter change of this book could not be finished first. No bundle was built; try again in a moment. */
+            /** @description No bundle was built. `restructure_pending`: an interrupted chapter change of this book could not be finished first. `state_unreadable` (#6928): `state.json` is hidden, gone or locked by another program. `message` is a fixed, path-free sentence to show as is. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14498,7 +14504,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        error: "restructure_pending";
+                        error: "restructure_pending" | "state_unreadable";
                         message: string;
                     };
                 };

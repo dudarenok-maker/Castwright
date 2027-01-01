@@ -59,6 +59,7 @@ import {
   designQwenVoiceForCharacter,
   hasDeclineMarker,
   persistEmotionVariant,
+  moodNotAddedRefusal,
   hasMyVoiceQwenSlot,
   myVoiceVariantRefusal,
   readRowForDesign,
@@ -507,12 +508,14 @@ async function runDesignJob(
   };
 
   /* #4948 -- a variant of a My voice fails its item with the reason. */
-  const failMyVoiceVariant = (characterId: string, character: CastCharacter): void => {
+  const failVariant = (characterId: string, character: CastCharacter, refusal: (name: string) => string): void => {
     const name = character.name ?? characterId;
-    const reason = myVoiceVariantRefusal(name);
+    const reason = refusal(name);
     job.failures.push({ characterId, name, error: reason });
     broadcast(job, { type: 'character_failed', characterId, name, errorReason: reason });
   };
+  const failMyVoiceVariant = (characterId: string, character: CastCharacter): void =>
+    failVariant(characterId, character, myVoiceVariantRefusal);
 
   for (const task of tasks) {
     if (job.controller.signal.aborted) break;
@@ -855,11 +858,9 @@ async function runDesignJob(
               });
             } else if (outcome === 'skippedMyVoice') {
               failMyVoiceVariant(characterId, character);
+            } else if (outcome === 'notFound') {
+              failVariant(characterId, character, moodNotAddedRefusal); // #6715 -- put on nobody
             } else {
-              /* 'applied' AND 'notFound' both reach here, deliberately — same
-                 pre-existing disposition as the JSON route (Task 7): 'notFound'
-                 is a genuinely empty write, not a refusal, and reported no
-                 differently than it always was before this task. */
               job.done += 1;
               const castVoices = await castVoicesAfterWrite(job.bookDir); // #6259
               broadcast(job, { type: 'variant_designed', characterId, emotion, voiceId, castVoices,

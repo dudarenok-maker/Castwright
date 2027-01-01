@@ -85,11 +85,15 @@ import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import {
   apartFromOrigin,
   notWrittenWith,
+  otherLanguageThan,
   type SaveReach,
   strangersTo,
   type ApartTest,
   type WriteOrigin,
 } from '../workspace/series-voice-group.js';
+import { hadCast } from '../workspace/had-cast.js';
+import { onRecheck } from '../workspace/rename-optional.js';
+import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import { collectRenderedQwenVoiceNames } from '../audio/segments-io.js';
 import { readCopiedFrom } from '../workspace/variant-base-rev.js';
 import { listVoiceSampleFiles, sampleScopeForCharacter } from '../tts/voice-sample-cache.js';
@@ -1143,7 +1147,15 @@ async function overrideOrigin(
   characterId: unknown,
   voiceBefore: unknown,
 ): Promise<WriteOrigin | undefined> {
-  const rows = (await readJson<CastJson>(castJsonPath(bookDir)))?.characters ?? [];
+  /* #6735 -- a miss would leave the write with no origin, and then no row is apart or a stranger.
+     Missing at two looks: fine for a book that waits for its analysis or never had a cast here,
+     else refused. */
+  const cast = await onRecheck(() => readJson<CastJson>(castJsonPath(bookDir)));
+  const state = cast ? null : await readStateJsonWithRecovery(stateJsonPath(bookDir));
+  if (!cast && state?.castConfirmed !== false && (!state || (await hadCast(bookDir)))) {
+    throw new RetryableForkError('This book could not be read right now; try again.');
+  }
+  const rows = cast?.characters ?? [];
   const named = rows.find((c) => c.id === characterId);
   if (!named) {
     const first = rows.find((c) => voiceLinkId(c, rows) === voiceId);
@@ -1423,8 +1435,8 @@ export async function applyOverrideToCastFiles(
   /* #4948 -- the row the write starts at (a design job, the drawer's Save, the pick). A
      row kept apart from it is neither scanned for a clone nor written, for every engine
      and for a clear (series-voice-group.ts). #6609 -- for a Qwen voice, nor is a stranger to
-     it, or a row on another voice when it is linked and had one. Omit: every match, as
-     before. */
+     it, or a row on another voice when it is linked and had one; #7011 -- for a designed one,
+     nor is a row in a book of another language. Omit: every match, as before. */
   origin?: WriteOrigin,
   /* Plan 317 -- the strangers to the origin, for a write by voice id (`strangersTo`). */
   passOver: ApartTest = () => false,
@@ -1497,11 +1509,13 @@ export async function applyOverrideToCastFiles(
   const skipped: Array<{ bookDir: string; characterId: string; reason: string }> = [];
   const apart = await apartFromOrigin(origin, !seriesFilter && !!onlyBook);
   const { leftOut, keepsEngine } = await leftAloneBySave(override?.engine, origin);
+  const otherLanguage: ApartTest =
+    designedUuid && !libraryName && origin ? await otherLanguageThan(origin.bookDir) : () => false;
   const updated = await forEachMatchingCastCharacter(
     voiceId,
     seriesFilter,
     (original, dir, borrowed) => {
-      if (apart(original, dir) || passOver(original, dir) || leftOut(original, dir)) return original;
+      if (apart(original, dir) || passOver(original, dir) || leftOut(original, dir) || otherLanguage(original, dir)) return original;
       const saved = !!origin && resolve(dir) === resolve(origin.bookDir) && original.id === origin.characterId;
       /* #4948 -- the drawer's Save of a My voices entry on a row that only follows a link: it has
          no voice to be left on, so it takes the slot. */

@@ -31,14 +31,24 @@
 
 import { dirname, join, relative, resolve } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
-import { BOOKS_ROOT, castJsonPath, stateJsonPath } from './paths.js';
+import {
+  BOOKS_ROOT,
+  audioDir,
+  castJsonPath,
+  castReuseCarryoverJsonPath,
+  manuscriptEditsJsonPath,
+  stateJsonPath,
+} from './paths.js';
+import { hadCast } from './had-cast.js';
+import { bookStateLanguageOrNull, findManuscriptFile } from './scan.js';
 import { readSavedVoices } from './saved-voices.js';
-import { onRecheck } from './rename-optional.js';
+import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
 import { readJson } from './state-io.js';
 import { readStateJsonWithRecovery } from './state-migrate.js';
 import type { OwnStamp } from './separated-voices.js';
-import { loadCastIdHistory } from '../store/cast-id-history.js';
+import { castIdHistoryPath, loadCastIdHistoryWithStatus, type CastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
+import { normaliseBookLanguage } from '../tts/language.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { dropStaleVariants, qwenVariantBaseKey } from './variant-base-rev.js';
 import { hasClonedProvenance } from '../tts/clone-engines.js';
@@ -78,22 +88,6 @@ export class RetryableForkError extends Error {
 
 const UNREADABLE = Symbol('unreadable');
 
-/* Read ANOTHER book's cast.json for a scan. A parse error or a non-ENOENT read
-   error (a truncated file, a transient EBUSY) on a book that is not the one being
-   separated must not fail the request, so it is reported as UNREADABLE and the
-   caller decides what that means. Never use this for the row's own book: its
-   read failing is a real failure and must keep throwing. */
-async function readOtherBookCast<T>(dir: string): Promise<T | null | typeof UNREADABLE> {
-  try {
-    /* #6665 -- no cast only when cast.json is missing at two looks. Callers read the books
-       together, so those with none share one wait. */
-    return await onRecheck(() => readJson<T>(castJsonPath(dir)));
-  } catch (e) {
-    console.warn(`[voice-uuid-fork] skipping unreadable cast.json in ${dir}: ${(e as Error).message}`);
-    return UNREADABLE;
-  }
-}
-
 /* The ONE read of a book's state.json in this module (the state-json lock guard
    pins its stateJsonPath( count per file). Throws like any state read; the scan of
    OTHER books catches it, the row's own book does not. */
@@ -108,10 +102,21 @@ type BookRead = {
   held: Awaited<ReturnType<typeof readOtherBookRows>>;
   identity?: BookIdentity;
   error?: unknown;
+  /** Its cast.json was not found, though the book had one. */
+  hidden?: boolean;
 };
 async function readBookIdentity(
   dir: string,
-): Promise<{ bookId?: string; series?: { author: string; series: string }; castConfirmed: boolean; editEpoch: string }> {
+): Promise<{
+  bookId?: string;
+  series?: { author: string; series: string };
+  castConfirmed: boolean;
+  editEpoch: string;
+  /** #7011 -- normalised; none when the book declares none. */
+  language?: string;
+  /** No state.json at either look. */
+  noState: boolean;
+}> {
   const state = await readBookState(dir);
   const inSeries = state && state.isStandalone !== true && state.author && state.series;
   return {
@@ -119,7 +124,42 @@ async function readBookIdentity(
     series: inSeries ? { author: state.author as string, series: state.series as string } : undefined,
     castConfirmed: state?.castConfirmed === true,
     editEpoch: state?.editEpoch ?? '',
+    language: stateLanguage(state),
+    noState: !state,
   };
+}
+
+/* #7011 -- the language a state.json declares, normalised ("en-US" is "en"), or undefined. */
+export function stateLanguage(state: Awaited<ReturnType<typeof readBookState>>): string | undefined {
+  const raw = state && bookStateLanguageOrNull(state);
+  return raw ? normaliseBookLanguage(raw) : undefined;
+}
+
+/* #7011 (owner decision: one voice per language) -- a designed voice has one language in its file,
+   so two books share one only when their languages (`stateLanguage`) do not differ. An unknown
+   language differs from none. */
+export const differentLanguage = (a: string | undefined, b: string | undefined): boolean => !!a && !!b && a !== b;
+
+/* #6795 -- the proof that a folder with no state.json and no cast.json is a book that was
+   analysed, so both are hidden, not one never written. No import writes any of the files below the
+   manuscript into a folder that has neither (a sample load copies cast.json before them).
+   Without a manuscript the library lists, the folder is what a delete left when it could not remove
+   an open file, or a Kindle book: it is not in the library, so nobody could delete it there. */
+const wasAnalysed = (dir: string): boolean =>
+  !!findManuscriptFile(dir) &&
+  (existsSync(manuscriptEditsJsonPath(dir)) ||
+    existsSync(castReuseCarryoverJsonPath(dir)) ||
+    existsSync(castIdHistoryPath(dir)) ||
+    (existsSync(audioDir(dir)) && readdirSync(audioDir(dir)).some((n) => n.endsWith('.segments.json'))));
+
+/* Of a book whose cast.json two looks did not find: did it have one? */
+const castIsHidden = async (dir: string, { castConfirmed, noState }: BookIdentity): Promise<boolean> =>
+  noState ? wasAnalysed(dir) : castConfirmed && (await hadCast(dir));
+
+/** #6735 -- castIsHidden for a book this request has read rows of: with no state.json now, it is. */
+export async function plannedCastIsHidden(dir: string): Promise<boolean> {
+  const identity = await readBookIdentity(dir);
+  return identity.noState || castIsHidden(dir, identity);
 }
 
 /* F8 (owner decision: "not until confirmed") — is this book's cast confirmed? A
@@ -157,34 +197,41 @@ interface OtherBook {
   bookId?: string;
   /** The book's author and series (none: a standalone book). */
   series?: { author: string; series: string };
+  language?: string;
   rows: CastRow[];
 }
 
 /* #6597 -- the rows of a book, from the file they are in now: cast.json, or, when it is
    absent or has no characters (the book waits to be analysed again), the reuse carryover
-   (`waiting`). Throws when the file that decides cannot be read, or is a damaged carryover
+   (`waiting`). `absent`: there is no cast.json. In a confirmed book that means it is hidden, and a
+   carryover beside it is an old one: a re-parse writes it and nothing removes it after the next
+   analysis. Throws when the file that decides cannot be read, or is a damaged carryover
    (#6868, `readSavedVoices`). `recheck`: false for the link
    walk, which reads the books one after another and would wait once or twice for each with no
    cast. */
 export async function readHeldCast<T extends { characters?: unknown[] }>(
   dir: string,
   recheck = true,
-): Promise<{ cast: T | null; waiting: boolean }> {
+): Promise<{ cast: T | null; waiting: boolean; absent: boolean }> {
   /* #6665 -- a file is missing only when it is missing at two looks. */
   const look = () => readJson<T>(castJsonPath(dir));
   const cast = await (recheck ? onRecheck(look) : look());
-  if (cast?.characters?.length) return { cast, waiting: false };
+  const absent = !cast;
+  if (cast?.characters?.length) return { cast, waiting: false, absent };
   const carried = await readSavedVoices<T>(dir, recheck);
-  return carried?.characters?.length ? { cast: carried, waiting: true } : { cast, waiting: false };
+  return carried?.characters?.length ? { cast: carried, waiting: true, absent } : { cast, waiting: false, absent };
 }
 
-/* readHeldCast for ANOTHER book's scan: UNREADABLE rather than a throw, as readOtherBookCast. */
+/* readHeldCast for ANOTHER book's scan. A parse error or a non-ENOENT read error (a truncated
+   file, a transient EBUSY) on a book that is not the one being separated must not fail the
+   request, so it is reported as UNREADABLE and the caller decides what that means. Never use
+   this for the row's own book: its read failing is a real failure and must keep throwing. */
 async function readOtherBookRows(
   dir: string,
 ): Promise<{ rows: CastRow[]; waiting: boolean; absent: boolean } | typeof UNREADABLE> {
   try {
-    const { cast, waiting } = await readHeldCast<CastFile>(dir);
-    return { rows: cast?.characters ?? [], waiting, absent: !cast };
+    const { cast, waiting, absent } = await readHeldCast<CastFile>(dir);
+    return { rows: cast?.characters ?? [], waiting, absent };
   } catch (e) {
     console.warn(`[voice-uuid-fork] skipping unreadable cast in ${dir}: ${(e as Error).message}`);
     return UNREADABLE;
@@ -211,7 +258,8 @@ async function loadOtherBooks(
   unreadable: UnreadableBook[];
   lost: UnreadableBook[];
 }> {
-  /* #6665 -- confirmed books with no cast.json: they had characters this scan cannot see. */
+  /* #6665 -- confirmed books whose cast.json is not found, and (#6795) analysed ones with no
+     state.json either: they had characters this scan cannot see (castIsHidden). */
   const lost: UnreadableBook[] = [];
   const out: OtherBook[] = [];
   const waiting: OtherBook[] = [];
@@ -244,15 +292,18 @@ async function loadOtherBooks(
       const held = await readOtherBookRows(dir);
       /* A fail-closed scan reads the state of a book with no cast too: confirmed means lost. */
       if (held !== UNREADABLE && !held.rows.length && !(failClosed && held.absent)) return { held };
+      let identity: BookIdentity;
       try {
-        return { held, identity: await readBookIdentity(dir) };
+        identity = await readBookIdentity(dir);
       } catch (error) {
         return { held, error };
       }
+      const absent = failClosed && held !== UNREADABLE && held.absent;
+      return { held, identity, hidden: absent && (await castIsHidden(dir, identity)) };
     }),
   );
   for (const [i, dir] of dirs.entries()) {
-    const { held, identity, error } = reads[i];
+    const { held, identity, error, hidden } = reads[i];
     /* A book folder renamed or pruned since its series was listed reads as no
        cast: blind, not "no characters" (fail-closed scan only). */
     if (failClosed && held !== UNREADABLE && !held.rows.length) assertBookDirStillThere(dir);
@@ -266,8 +317,18 @@ async function loadOtherBooks(
       );
       continue;
     }
-    if (failClosed && held.absent && identity?.castConfirmed)
-      lost.push({ dir: resolve(dir), known: true, bookId: identity.bookId, series: identity.series });
+    /* #6795 -- anything could be in it, but it names no series, so its folder says which one it stops.
+       It may be a book lost for good, which must not stop the voices of the whole library. None for a
+       standalone writer, as in halfReadBook. The rows of its carryover count below wherever it is. */
+    if (hidden && identity!.noState) {
+      if (dirname(resolve(dir)) === dirname(selfDir) && (await readBookState(selfDir))?.isStandalone !== true) {
+        const book = { dir: resolve(dir), known: false };
+        unreadableDirs.push(book.dir);
+        unreadable.push(book);
+        lost.push(book);
+      }
+    } else if (hidden) lost.push({ dir: resolve(dir), known: true, bookId: identity!.bookId, series: identity!.series });
+    /* The rows of a hidden cast's old carryover count too: they may still be right. */
     if (!held.rows.length) continue;
     if (!identity) {
       console.warn(`[voice-uuid-fork] skipping unreadable state.json in ${dir}: ${(error as Error).message}`);
@@ -277,7 +338,8 @@ async function loadOtherBooks(
     }
     /* #6665 -- no id may be a folder renamed between the two reads. */
     if (failClosed && !identity.bookId) assertBookDirStillThere(dir);
-    (held.waiting ? waiting : out).push({ dir, bookId: identity.bookId, series: identity.series, rows: held.rows });
+    const { bookId, series, language } = identity;
+    (held.waiting ? waiting : out).push({ dir, bookId, series, language, rows: held.rows });
   }
   return { books: out, waiting, unreadableDirs, unreadable, lost };
 }
@@ -289,6 +351,45 @@ export interface LinkFollower {
 }
 
 const rowKey = (dir: string, id: string): string => `${resolve(dir)}|${id}`;
+
+/** A book's id history, by its folder. */
+export type Histories = (dir: string) => Promise<CastIdHistory>;
+
+/* The histories of `readHistories` that are no evidence of anything: no readable file. */
+const unread = new WeakSet<CastIdHistory>();
+
+/* #6735 -- cast-id-history.json can be hidden or locked briefly, so an absent or busy (#6862) one
+   is looked at again. Most books have none: all are read together, and those share one wait. */
+export async function readHistories(dirs: string[]): Promise<Map<string, CastIdHistory>> {
+  const out = new Map<string, CastIdHistory>();
+  /* Answers the folders where the file was not found or was busy. */
+  const look = async (list: string[]): Promise<string[]> => {
+    const reads = await Promise.all(
+      list.map(async (dir) => ({ dir, ...(await loadCastIdHistoryWithStatus(dir)) })),
+    );
+    for (const r of reads) {
+      out.set(resolve(r.dir), r.history);
+      if (r.status !== 'ok') unread.add(r.history);
+    }
+    return reads.filter((r) => r.status === 'absent' || r.busy).map((r) => r.dir);
+  };
+  const absent = await look(dirs);
+  if (absent.length) {
+    await new Promise((r) => setTimeout(r, ABSENT_RECHECK_MS));
+    await look(absent);
+  }
+  return out;
+}
+
+/* One read for all of `dirs`, made when a link first names an id its book does not have now: with
+   no such link nothing is read and nothing waits. */
+function sharedHistories(dirs: string[]): Histories {
+  let all: ReturnType<typeof readHistories> | undefined;
+  return async (dir) => {
+    all ??= readHistories(dirs);
+    return (await all).get(resolve(dir)) ?? (await readHistories([dir])).get(resolve(dir))!;
+  };
+}
 
 /* What "holds the voice" means: a row on the uuid, or (for a row that never got a
    uuid) a row on the same legacy key `qwen-<voiceId ?? id>`. */
@@ -324,33 +425,38 @@ async function chainFollowers(
   holds: VoiceHolds,
   others: OtherBook[],
   declined: ReadonlySet<string>,
+  histories: Histories,
   /* X's own rows, when they are not in cast.json. */
   ownRows?: CastRow[],
   /* A row that is no follower, but whose own followers count. */
-  passes: VoiceHolds = () => false,
+  passes: (row: CastRow, book: OtherBook) => boolean = () => false,
   /* #6665 -- the id the caller's own read of the library gave: a second look could disagree. */
   knownBookId?: string,
 ): Promise<LinkFollower[]> {
   const selfBookId = knownBookId ?? (await readBookId(selfDir));
   if (!selfBookId) return []; // a book with no id cannot be named by a link
   type Resolver = ReturnType<typeof buildCastResolver<CastRow>>;
+  const rowsByDir = new Map<string, CastRow[]>();
   const resolvers = new Map<string, Resolver>();
-  const resolverFor = async (dir: string, rows: () => Promise<CastRow[]>): Promise<Resolver> => {
-    let r = resolvers.get(dir);
-    if (!r) {
-      r = buildCastResolver<CastRow>(await rows(), await loadCastIdHistory(dir));
-      resolvers.set(dir, r);
-    }
-    return r;
-  };
   interface Node {
     dir: string;
     bookId: string;
     id: string;
     rows: () => Promise<CastRow[]>;
   }
-  const names = async (z: Node, characterId: string): Promise<boolean> =>
-    characterId === z.id || (await resolverFor(z.dir, z.rows)).resolve(characterId)?.character.id === z.id;
+  const names = async (z: Node, characterId: string): Promise<boolean> => {
+    if (characterId === z.id) return true;
+    let rows = rowsByDir.get(z.dir);
+    if (!rows) rowsByDir.set(z.dir, (rows = await z.rows()));
+    /* An id the book has now is that row: no history can make it Z. */
+    if (rows.some((c) => c.id === characterId)) return false;
+    let resolver = resolvers.get(z.dir);
+    if (!resolver) {
+      resolver = buildCastResolver<CastRow>(rows, await histories(z.dir));
+      resolvers.set(z.dir, resolver);
+    }
+    return resolver.resolve(characterId)?.character.id === z.id;
+  };
 
   const selfRows = async () =>
     ownRows ?? (await onRecheck(() => readJson<CastFile>(castJsonPath(selfDir))))?.characters ?? []; // #6665
@@ -364,7 +470,7 @@ async function chainFollowers(
       if (!book.bookId || declined.has(book.bookId)) continue;
       for (const y of book.rows) {
         const holdsIt = holds(y);
-        if (!holdsIt && !passes(y)) continue;
+        if (!holdsIt && !passes(y, book)) continue;
         const key = rowKey(book.dir, y.id);
         if (visited.has(key)) continue;
         const mf = y.matchedFrom as MatchedFrom;
@@ -381,10 +487,16 @@ async function chainFollowers(
 }
 
 export interface VoiceScan {
-  /** #6665 -- a confirmed book of X's series this scan found with no cast.json. */
+  /** #6665 -- what to call a book whose cast this scan did not find: a confirmed one of X's series,
+      or (#6795) any whose state.json is hidden too. */
   lostCast?: string;
   /** Every other book's readable cast, as this scan read it. */
   books: OtherBook[];
+  /** #7011 -- the language of X's own book. */
+  language?: string;
+  /** #6735 -- the id histories of this scan's books and X's own: a plan made from the scan takes
+      these, so the wait is paid once. */
+  histories: Histories;
   /** #6597 -- other books that wait to be analysed again, their rows read from the reuse
       carryover. Kept out of `books`: whoever writes those writes cast.json. */
   waiting: OtherBook[];
@@ -392,7 +504,11 @@ export interface VoiceScan {
   followers: LinkFollower[];
   /** A row in another readable book that is NOT a follower holds X's voice. */
   heldElsewhere: boolean;
-  /** Readable bookIds with a row on X's voice that is NOT a follower. */
+  /** #6836 -- a row in a waiting book holds X's voice, a follower of X's included. */
+  waitingOnVoice: boolean;
+  /** #6836 -- the same, for a row that does not follow X by link. */
+  heldWaiting: boolean;
+  /** Readable and waiting bookIds with a row on X's voice that is NOT a follower. */
   holderBookIds: Set<string>;
   /** Folders of the other books that could not be read (anything could be in them). */
   unreadableDirs: string[];
@@ -400,8 +516,8 @@ export interface VoiceScan {
       is not a link to a book that is gone. */
   unreadableBookIds?: ReadonlySet<string>;
   /** F1 — a book that could not be read may be in X's follower chain: it is in X's
-      series (or its series cannot be told), and it is not a book X declines. */
-  chainUnreadable?: boolean;
+      series (or its series cannot be told), and it is not a book X declines. What to call it. */
+  chainUnreadable?: string;
   /** Review pass 3 (C) — a book that could not be read may hold X's voice: it is in X's
       series (or its series cannot be told) and its rows, when they read, include one
       on the voice. An unconfirmed design isolates on this (never refuses). */
@@ -434,7 +550,8 @@ export async function scanVoiceHolders(
   const endMoveGuard = beginMoveGuard();
   const { books, waiting, unreadableDirs, unreadable, lost } = await loadOtherBooks(selfDir, true);
   const declined = new Set([...(character.declinedVoiceFrom ?? []), ...(fromBookId ? [fromBookId] : [])]);
-  const followers = await chainFollowers(selfDir, character, holds, books, declined);
+  const histories = sharedHistories([selfDir, ...[...books, ...waiting].map((b) => b.dir)]);
+  const followers = await chainFollowers(selfDir, character, holds, books, declined, histories);
   /* F1 (owner decision: refuse while unreadable) — every link is series-scoped
      (link-prior, the linker and Confirm's matcher all are), so only a book of X's
      own series can be in its chain. A declined book is never a follower (P10-1),
@@ -458,11 +575,11 @@ export async function scanVoiceHolders(
   const chainBookIds = new Set([selfIdentity.bookId, ...followers.map((f) => f.bookId)].filter(Boolean) as string[]);
   const linksIntoChain = (rows: CastRow[]): boolean =>
     rows.some((y) => (holds(y) || leftBehind(y)) && chainBookIds.has((y.matchedFrom as MatchedFrom)?.bookId ?? ''));
-  const chainUnreadable = unreadable.some((b) =>
+  const chainBook = unreadable.find((b) =>
     b.known ? !!b.bookId && !declined.has(b.bookId) && sameSeries(b.series) : b.rows ? linksIntoChain(b.rows) : true,
   );
   const stranded =
-    character.declinedVoiceFrom?.length && character.voiceUuid ? await chainFollowers(selfDir, character, leftBehind, books, declined) : [];
+    character.declinedVoiceFrom?.length && character.voiceUuid ? await chainFollowers(selfDir, character, leftBehind, books, declined, histories) : [];
   const followed = new Set(followers.map((f) => rowKey(f.dir, f.characterId)));
   const holderBookIds = new Set<string>();
   let heldElsewhere = false;
@@ -473,15 +590,37 @@ export async function scanVoiceHolders(
       if (b.bookId) holderBookIds.add(b.bookId);
     }
   }
+  /* #6836 -- a waiting book's rows hold the voice too. Its followers are told by a second walk
+     with those books among the others: they stay out of `followers`, whose writer writes
+     cast.json. */
+  const waitingOnVoice = waiting.some((b) => b.rows.some(holds));
+  const followedWaiting = new Set(
+    (waitingOnVoice ? await chainFollowers(selfDir, character, holds, [...books, ...waiting], declined, histories) : []).map((f) =>
+      rowKey(f.dir, f.characterId),
+    ),
+  );
+  let heldWaiting = false;
+  for (const b of waiting) {
+    for (const y of b.rows) {
+      if (!holds(y) || followedWaiting.has(rowKey(b.dir, y.id))) continue;
+      heldWaiting = true;
+      if (b.bookId) holderBookIds.add(b.bookId);
+    }
+  }
   endMoveGuard();
-  const lostBook = lost.find((b) => sameSeries(b.series));
-  const lostCast = lostBook && bookLabel(lostBook.dir, (await readBookState(lostBook.dir).catch(() => null))?.title);
+  const lostBook = lost.find((b) => !b.known || sameSeries(b.series));
+  const lostCast = lostBook && (await bookCalled(lostBook.dir));
+  const chainUnreadable = chainBook && (await bookCalled(chainBook.dir));
   const unreadableBookIds = bookIdsOf(unreadable);
   return {
     books,
+    language: selfIdentity.language,
+    histories,
     waiting,
     followers,
     heldElsewhere,
+    waitingOnVoice,
+    heldWaiting,
     holderBookIds,
     unreadableDirs,
     unreadableBookIds,
@@ -504,9 +643,7 @@ export async function voiceFileRenderedOutside(
   writes: ReadonlyMap<string, readonly string[]>,
 ): Promise<boolean> {
   const key = qwenStorageKey(row, row.id);
-  /* A row holds it by its uuid whether or not it has a slot: its next design writes that file. */
-  const holds: VoiceHolds = (y) =>
-    (!!y.voiceUuid || hasSlot(y as never)) && rendersStorageKey(y) && qwenStorageKey(y, y.id) === key;
+  const holds: VoiceHolds = (y) => isOnStorageKey(y) && qwenStorageKey(y, y.id) === key;
   let scan: VoiceScan;
   try {
     scan = await scanVoiceHolders(bookDir, row, holds);
@@ -516,7 +653,8 @@ export async function voiceFileRenderedOutside(
   }
   if (scan.unreadableMayHold) return true;
   const selfDir = resolve(bookDir);
-  const books = [{ dir: selfDir, bookId: await readBookId(selfDir), rows }, ...scan.books];
+  /* #6836 -- a waiting book's rows render the file too. */
+  const books = [{ dir: selfDir, bookId: await readBookId(selfDir), rows }, ...scan.books, ...scan.waiting];
   const mine = new Set<string>();
   for (const book of books) {
     for (const id of (book.bookId && writes.get(book.bookId)) || []) {
@@ -524,7 +662,7 @@ export async function voiceFileRenderedOutside(
       if (!written) continue;
       mine.add(rowKey(book.dir, id));
       const others = books.filter((o) => o !== book) as OtherBook[];
-      for (const f of await chainFollowers(resolve(book.dir), written, holds, others, new Set())) {
+      for (const f of await chainFollowers(resolve(book.dir), written, holds, others, new Set(), scan.histories)) {
         mine.add(rowKey(f.dir, f.characterId));
       }
     }
@@ -532,7 +670,8 @@ export async function voiceFileRenderedOutside(
   return books.some((b) => b.rows.some((y) => holds(y) && !mine.has(rowKey(b.dir, y.id))));
 }
 
-/** `unlinked` (#6597): in a left-behind group by who she is, with no link of her own. */
+/** `unlinked`: moves with no link of her own: in a left-behind group by who she is (#6597), or one
+    of a language's rows (#7011). */
 export type GroupMember = LinkFollower & { unlinked?: true };
 
 /* #6429 -- a row with a voice of its own and the rows in other books that follow it by link
@@ -544,7 +683,7 @@ export interface VoiceGroup {
       row: every member is a follower, nearest to the departed row first. */
   members: GroupMember[];
   /** #6597 -- set for a left-behind group: the row its members were left by, which names the
-      group's copy. */
+      group's copy. #7011 -- or for the rows of one language, which have no such row either. */
   departed?: string;
   /** A key some follower was already moved to, when a move stopped half way. */
   movedTo?: string;
@@ -561,11 +700,19 @@ export interface VoiceGroups {
 const rendersStorageKey = (row: CastRow): boolean =>
   !(row.overrideTtsVoices?.qwen?.libraryUuid && !row.voiceUuid);
 
+/* Is `row` on the file under its own storage key? By its uuid whether or not it has a slot: its next
+   design writes that file. With neither, the key is only its id, which rows of any book can have. */
+const isOnStorageKey = (row: CastRow): boolean => (!!row.voiceUuid || hasSlot(row as never)) && rendersStorageKey(row);
+
 export const hasOwnMark = (row: CastRow): boolean =>
   !!row.ownVoiceId && row.ownVoiceId === row.voiceId && hasSlot(row as never) && rendersStorageKey(row);
 
 /* What a group's copy is recorded for: its marked row. */
 export const groupRootId = (bookId: string, characterId: string): string => `${bookId}|${characterId}`;
+
+/* #7011 -- or the language whose rows it was made for. */
+const languageGroupId = (language: string): string => `language ${language}`;
+export const isLanguageGroup = (group: VoiceGroup): boolean => !!group.departed?.startsWith('language ');
 
 /* #3992 — the character vanished (deleted, merged away) between an early read and
    the locked write of its separation. There is no uuid to design under, and
@@ -590,9 +737,12 @@ interface Library {
   books: OtherBook[];
   /** The row `at.row` is linked to, through that book's id history. */
   linked(at: At): Promise<At | undefined>;
+  /** #6735 -- its link names an id that book does not have, and the book shows no history: the
+      character may have retired the id (the file is hidden) or be gone, and nothing says which. */
+  lost(at: At): Promise<boolean>;
 }
 
-function libraryOf(books: OtherBook[]): Library {
+function libraryOf(books: OtherBook[], histories: Histories): Library {
   const byId = new Map<string, { book: OtherBook; rows: Map<string, CastRow> }>();
   for (const book of [...books].reverse()) {
     if (book.bookId) byId.set(book.bookId, { book, rows: new Map([...book.rows].reverse().map((c) => [c.id, c])) });
@@ -609,12 +759,18 @@ function libraryOf(books: OtherBook[]): Library {
       if (!found) {
         let resolver = resolvers.get(there.book);
         if (!resolver) {
-          resolver = buildCastResolver<CastRow>(there.book.rows, await loadCastIdHistory(there.book.dir));
+          resolver = buildCastResolver<CastRow>(there.book.rows, await histories(there.book.dir));
           resolvers.set(there.book, resolver);
         }
         found = resolver.resolve(id)?.character;
       }
       return found && { book: there.book, row: found };
+    },
+    async lost({ row }) {
+      const mf = row.matchedFrom as MatchedFrom;
+      const there = mf?.bookId ? byId.get(mf.bookId) : undefined;
+      if (!there || row.declinedVoiceFrom?.includes(mf!.bookId!)) return false;
+      return !there.rows.has(mf!.characterId ?? row.id) && unread.has(await histories(there.book.dir));
     },
   };
 }
@@ -663,11 +819,12 @@ const windowMovedTo = (row: CastRow, key: string): boolean => {
    - `moved`: at a character on another file now. `leftHere`: she is linked in turn to a row still
      on the file, so she left that one, and her followers with her;
    - `gone`: the book, cast or row is not there, on a loop, or the last row has no slot and no link.
+     `lost` (#6735): the row may be there under a retired id (Library.lost);
    `holder`: the topmost row passed that has a slot on the file. `depth`: how far away the end is. */
 type Ending = { holder: At; depth: number } & (
   | { kind: 'here' | 'apart' }
   | { kind: 'moved'; departed: string; leftHere: boolean }
-  | { kind: 'gone'; departed: string }
+  | { kind: 'gone'; departed: string; lost?: boolean }
 );
 
 interface LeftMember extends At {
@@ -682,6 +839,9 @@ interface LeftMember extends At {
    changes with that one. A row of the same name, in one series, is in the group too, with no link of
    her own as well: she and the left-behind row stay one voice. Not across a character who
    left the file's own row (`leftHere`), as that one's followers went with her.
+
+   A row whose link is lost (#6735) may follow a character who is moving off this file, so it
+   never counts as changing with a namesake that stays: the lost rows are groups of their own.
 
    `copyGroup`: the group a half-finished move made the file at a key for, when it was copied from
    `key`; a row on such a copy counts as on `key`, for that group alone. */
@@ -712,6 +872,19 @@ async function leftGroupsOn(
       seen.add(atKey(at));
     }
     return false;
+  };
+
+  /* #7011 -- `next`, which `at` is linked to, is on another file because her book is in another language:
+     that says nothing about `at`. The row on the file that her own links lead to, or `next`. */
+  const pastOtherLanguage = async (at: At, next: At | undefined): Promise<At | undefined> => {
+    const seen = new Set<string>();
+    let past = next;
+    while (past && !seen.has(atKey(past)) && slotKey(past.row) && !onFile(past.row)) {
+      if (!differentLanguage(at.book.language, past.book.language)) return next;
+      seen.add(atKey(past));
+      past = await library.linked(past);
+    }
+    return past && slotKey(past.row) && onFile(past.row) ? past : next;
   };
 
   /* Do her links lead, along rows on the file or with no voice, to one with a voice of her own? */
@@ -763,10 +936,10 @@ async function leftGroupsOn(
         return slotKey(at.row) ? { kind: 'here', holder, depth } : { kind: 'gone', holder, depth, departed: named };
       }
       named = groupRootId(mf.bookId, mf.characterId ?? at.row.id);
-      const next = await library.linked(at);
+      const next = await pastOtherLanguage(at, await library.linked(at));
       if (!next) {
         if (unreadable.has(mf.bookId)) return { kind: 'here', holder, depth };
-        return { kind: 'gone', holder, depth, departed: named };
+        return { kind: 'gone', holder, depth, departed: named, lost: await library.lost(at) };
       }
       const loopAt = path.findIndex((p) => atKey(p) === atKey(next));
       if (loopAt >= 0) {
@@ -830,6 +1003,7 @@ async function leftGroupsOn(
     const host = at.get(sharers.get(atKey(rows[i])) ?? '');
     return host === undefined || sameByName(sides[i], sides[host]);
   };
+  const lost = (end: Ending): boolean => end.kind === 'gone' && !!end.lost;
   rows.forEach((x, i) => {
     join(atKey(x), atKey(x.end.holder));
     if (x.end.kind === 'moved') join(atKey(x), `moved ${x.end.departed}`);
@@ -839,6 +1013,7 @@ async function leftGroupsOn(
     if (strays(i) || atKey(x) !== atKey(x.end.holder)) return;
     rows.forEach((y, j) => {
       if (i === j || strays(j) || find(atKey(x)) === find(atKey(y)) || !inSeries(x.book, y.book)) return;
+      if (lost(x.end) !== lost(y.end)) return;
       /* Beside a row that was left by somebody who still exists, an equal id proves nothing. */
       const same = x.end.kind === 'moved' || y.end.kind === 'moved' ? sameByName : sameByNameOrRow;
       if (same(sides[i], sides[j])) join(atKey(x), atKey(y));
@@ -885,6 +1060,8 @@ export async function planVoiceGroups(
   leaving = false,
   unreadable: ReadonlySet<string> = new Set(),
   writerBookId?: string,
+  /* The scan's, when `others` came from one. */
+  histories: Histories = sharedHistories([resolve(bookDir), ...others.map((b) => b.dir)]),
 ): Promise<VoiceGroups> {
   const selfDir = resolve(bookDir);
   const selfRows = (await onRecheck(() => readJson<CastFile>(castJsonPath(selfDir))))?.characters ?? []; // #6665
@@ -893,6 +1070,7 @@ export async function planVoiceGroups(
     dir: selfDir,
     bookId: writerBookId ?? identity.bookId,
     series: identity.series,
+    language: identity.language,
     rows: selfRows,
   };
   const books = [self, ...others].filter((b) => !!b.bookId);
@@ -919,7 +1097,7 @@ export async function planVoiceGroups(
       return record?.from.includes(key) ? record.groupRoot : undefined;
     };
   /* #6597 -- the left-behind group on `key` that `at` is in. */
-  const library = libraryOf(books);
+  const library = libraryOf(books, histories);
   const leftOn = new Map<string, ReturnType<typeof leftGroupsOn>>();
   const leftGroup = async (at: At, key: string): Promise<VoiceGroup | undefined> => {
     if (!leftOn.has(key)) leftOn.set(key, leftGroupsOn(library, key, copyGroupOf(key), unreadable));
@@ -954,8 +1132,10 @@ export async function planVoiceGroups(
       const id: string = mf.characterId ?? at.row.id;
       const row: CastRow | undefined =
         book.rows.find((c) => c.id === id) ??
-        buildCastResolver<CastRow>(book.rows, await loadCastIdHistory(book.dir)).resolve(id)?.character;
-      at = row && !seen.has(rowKey(book.dir, row.id)) && (keys.has(keyOf(row)) || !hasSlot(row as never))
+        buildCastResolver<CastRow>(book.rows, await histories(book.dir)).resolve(id)?.character;
+      /* #7011 -- a row of another language is passed whatever voice she has. */
+      const passes = !!row && (!hasSlot(row as never) || differentLanguage(start.book.language, book.language));
+      at = row && !seen.has(rowKey(book.dir, row.id)) && (keys.has(keyOf(row)) || passes)
         ? { book, row }
         : undefined;
     }
@@ -970,8 +1150,9 @@ export async function planVoiceGroups(
       books.filter((b) => resolve(b.dir) !== resolve(book.dir)),
       /* Unlike a separation: a row that links to her now is her, whatever she once declined. */
       new Set(),
+      histories,
       book.rows,
-      (y) => !hasSlot(y as never),
+      (y, b) => !hasSlot(y as never) || differentLanguage(book.language, b.language),
       book.bookId,
     );
     const rows = followers.map(
@@ -987,6 +1168,42 @@ export async function planVoiceGroups(
   const has = (g: VoiceGroup, dir: string, id: string): boolean =>
     g.members.some((m) => rowKey(m.dir, m.characterId) === rowKey(dir, id));
 
+  /* #7011 -- the rows on the writer's file in books of another language, one group for each language:
+     they keep the voice they have. Not those that a group of `taken` moves. */
+  const languageGroups = (taken: VoiceGroup[] = []): VoiceGroup[] => {
+    const key = keyOf(writer);
+    const groups = new Map<string, VoiceGroup>();
+    for (const book of books) {
+      if (!differentLanguage(self.language, book.language)) continue;
+      const departed = languageGroupId(book.language!);
+      for (const row of book.rows) {
+        /* On the file, or on the copy that a move which stopped half way made of it. */
+        const moved = copyGroupOf(key)(keyOf(row)) === departed;
+        if (!isOnStorageKey(row) || !(moved || keyOf(row) === key)) continue;
+        if (taken.some((g) => has(g, book.dir, row.id))) continue;
+        const group = groups.get(departed) ?? { key, departed, members: [] };
+        group.members.push({ dir: book.dir, bookId: book.bookId!, characterId: row.id, unlinked: true });
+        if (moved) group.movedTo = keyOf(row);
+        groups.set(departed, group);
+      }
+    }
+    const onKey = (m: GroupMember): boolean =>
+      books.some((b) => b.dir === m.dir && b.rows.some((c) => c.id === m.characterId && keyOf(c) === key));
+    return [...groups.values()].filter((g) => g.members.some(onKey));
+  };
+  /* #7011 -- the writer's group without its rows in books of another language, which stay on the file
+     it leaves. When the row the others follow is one of those, the rest have no such row. */
+  const ofOwnLanguage = (group: VoiceGroup): VoiceGroup => {
+    const at = (m: GroupMember) => books.find((b) => b.dir === m.dir)!;
+    const stays = (m: GroupMember): boolean => differentLanguage(self.language, at(m).language);
+    if (!group.members.some(stays)) return group;
+    const members = group.members.filter((m) => !stays(m));
+    const keys = members.map((m) => keyOf(at(m).rows.find((c) => c.id === m.characterId)!));
+    const kept = { ...group, members, movedTo: keys.find((k) => k !== group.key) };
+    if (group.departed || !stays(group.members[0])) return kept;
+    return { ...kept, departed: languageGroupId(self.language!), members: members.map((m) => ({ ...m, unlinked: true })) };
+  };
+
   const withOutside = (group: VoiceGroup): VoiceGroups => {
     const heldOutside = books.some((b) =>
       b.rows.some((c) => rendersStorageKey(c) && keyOf(c) === group.key && !has(group, b.dir, c.id)),
@@ -996,20 +1213,20 @@ export async function planVoiceGroups(
   const root = leaving ? undefined : await rootOf({ book: self, row: writer });
   if (root) {
     const group = await groupOf(root);
-    if (!has(group, selfDir, writerId)) return { holders: [] };
+    if (!has(group, selfDir, writerId)) return { holders: languageGroups() };
     /* #6597 -- alone in her group, she counts only when her mark names her own id: nothing else
        moves her off the file. A row alone with another id borrows that link, and readRowForDesign
        moves her. With no `voiceUuid` and nobody else on the file, the mint gives her her own. */
-    const planned = withOutside(group);
+    const planned = withOutside(ofOwnLanguage(group));
     const counts = writer.voiceId === writer.id && (!!writer.voiceUuid || planned.own!.heldOutside);
-    return group.members.length < 2 && !counts ? { holders: [] } : planned;
+    return group.members.length < 2 && !counts ? { holders: languageGroups() } : planned;
   }
   if (!leaving) {
     /* The keys her file was copied from first: a move that stopped half way left her on a copy. */
     for (const key of [...(records.get(keyOf(writer))?.from ?? []), keyOf(writer)]) {
       const group = await leftGroup({ book: self, row: writer }, key);
       /* A left-behind writer is a group even alone: nothing else moves her off the file. */
-      if (group) return withOutside(group);
+      if (group) return withOutside(ofOwnLanguage(group));
     }
   }
   const holders: VoiceGroup[] = [];
@@ -1027,21 +1244,33 @@ export async function planVoiceGroups(
       holders.push(group);
     }
   }
-  return { holders };
+  return { holders: leaving ? holders : [...holders, ...languageGroups(holders)] };
 }
 
 /* What a message calls a book: its title, or its folder relative to the library. */
 const bookLabel = (dir: string, title: string | undefined): string =>
   title || relative(BOOKS_ROOT, dir).replace(/\\/g, '/');
 
+/** `bookLabel`, with the title its state.json has now. */
+export const bookCalled = async (dir: string): Promise<string> =>
+  bookLabel(dir, (await readBookState(dir).catch(() => null))?.title);
+
+/** `why`: what did not happen. The book may be any in the library, and be back in a moment or not. */
+export const bookUnreadRefusal = (why: string, book: string): RetryableForkError =>
+  new RetryableForkError(
+    `${why}: the book "${book}" could not be read, and it may use this voice. A sync program or a virus scanner may be holding its files for a moment. ` +
+      'If you see this again, re-parse that book. If it cannot be re-parsed, delete it in the library, or move its folder out of the library.',
+  );
+
 /* #6429 -- a book with no bookId has a row that `holds` the voice and has to be kept apart (a voice
-   of its own, or #6597 left behind): it cannot be locked, so it cannot be moved. Its label, or null.
+   of its own, or #6597 left behind, or (#6795) a follower of such a row, which has to move with
+   it, or (#7011) a book of another language): it cannot be locked, so it cannot be moved. Its label, or null.
    `seen`: the scan that made the caller's plan, which decides (#6665); without it the library is
    read here. */
 export async function unmovableHolderBook(
   bookDir: string,
   holds: VoiceHolds,
-  seen?: Pick<VoiceScan, 'books' | 'waiting' | 'unreadableBookIds'>,
+  seen?: Pick<VoiceScan, 'books' | 'waiting' | 'unreadableBookIds'> & Partial<Pick<VoiceScan, 'histories'>>,
 ): Promise<string | null> {
   const selfDir = resolve(bookDir);
   let read = seen;
@@ -1053,17 +1282,28 @@ export async function unmovableHolderBook(
   const unnamed = others.filter((b) => !b.bookId);
   if (!unnamed.length) return null;
   const selfRows = (await onRecheck(() => readJson<CastFile>(castJsonPath(selfDir))))?.characters ?? []; // #6665
-  const { bookId, series } = await readBookIdentity(selfDir);
-  const all = [{ dir: selfDir, bookId, series, rows: selfRows }, ...others];
-  const library = libraryOf(all);
+  const { bookId, series, language } = await readBookIdentity(selfDir);
+  const all = [{ dir: selfDir, bookId, series, language, rows: selfRows }, ...others];
+  const library = libraryOf(all, read.histories ?? sharedHistories(all.map((b) => b.dir)));
   const isLeft = async (at: At): Promise<boolean> => {
     const groups = await leftGroupsOn(library, qwenStorageKey(at.row, at.row.id), undefined, read.unreadableBookIds);
     return [...groups.values()].some((g) => g.members.some((m) => atKey(m) === atKey(at)));
   };
+  const isKeptApart = async (start: At): Promise<boolean> => {
+    const seen = new Set<string>();
+    for (let at: At | undefined = start; at && !seen.has(atKey(at)); at = await library.linked(at)) {
+      seen.add(atKey(at));
+      if (hasOwnMark(at.row) || (await isLeft(at))) return true;
+      const from = (at.row.matchedFrom as MatchedFrom)?.bookId;
+      if (from && at.row.declinedVoiceFrom?.includes(from)) break;
+    }
+    return false;
+  };
   for (const book of unnamed) {
     for (const row of book.rows) {
       if (!holds(row)) continue;
-      if (!hasOwnMark(row) && !(await isLeft({ book, row }))) continue;
+      const keepsIt = differentLanguage(language, book.language) && isOnStorageKey(row);
+      if (!keepsIt && !(await isKeptApart({ book, row }))) continue;
       /* #6665 -- renamed mid-scan, it only looked unnamed: refuse as a scan that could not see it. */
       assertBookDirStillThere(book.dir);
       const state = await readBookState(book.dir);
@@ -1125,6 +1365,21 @@ export async function legacyKeyHolderBookIds(
   return [...new Set(books.filter((b) => b.bookId && inScope(b) && b.rows.some(holds)).map((b) => b.bookId as string))];
 }
 
+/* #6901 -- the OTHER books of a series with a voice id on a row of `linkId`, and their rows.
+   Planning only, as legacyKeyHolderBookIds: the mint locks them and decides on a fresh read. */
+export async function voiceUuidHolderBooks(
+  bookDir: string,
+  linkId: string,
+  series: { author: string; series: string },
+): Promise<Array<{ bookId: string; dir: string; rows: CastRow[] }>> {
+  const { books } = await loadOtherBooks(resolve(bookDir));
+  return books.flatMap(({ bookId, dir, rows, series: of }) => {
+    const held = rows.filter((c) => c.voiceUuid && (c.voiceId ?? c.id) === linkId);
+    const inSeries = of?.author === series.author && of?.series === series.series;
+    return bookId && inSeries && held.length ? [{ bookId, dir, rows: held }] : [];
+  });
+}
+
 interface MarkedRow {
   voiceUuid?: string | null;
   declinedVoiceFrom?: string[] | null;
@@ -1147,7 +1402,7 @@ export function mustSeparateOnDecline(row: MarkedRow, scan: VoiceScan, fromBookI
   const alreadySeparated =
     !!row.declinedVoiceFrom?.includes(fromBookId) && !row.declinedVoiceUuids?.includes(row.voiceUuid);
   if (alreadySeparated) return false;
-  return scan.heldElsewhere || scan.unreadableDirs.length > 0;
+  return scan.heldElsewhere || scan.heldWaiting || scan.unreadableDirs.length > 0;
 }
 
 /* A row declined before the decline route separated it, still on the voice it
@@ -1167,7 +1422,7 @@ export function mustSeparateOnDesign(row: MarkedRow, scan: VoiceScan): boolean {
   if (!declined.length) return false;
   if (!row.voiceUuid) return true;
   if (row.declinedVoiceUuids?.includes(row.voiceUuid)) {
-    return scan.heldElsewhere || scan.unreadableDirs.length > 0;
+    return scan.heldElsewhere || scan.heldWaiting || scan.unreadableDirs.length > 0;
   }
   return declined.some((id) => scan.holderBookIds.has(id));
 }
@@ -1194,18 +1449,22 @@ function listDirsOrNull(path: string): string[] | null {
    analysis restores the slots from the carryover), the reuse carryover's: the
    same either-or as readPriorCastForMerge (routes/analysis.ts), the only reader
    that restores a cast-shaped file into cast.json. No other file under
-   .audiobook/ holds voice slots (PR #4038 pass 4). UNREADABLE when either file
-   that decides cannot be read, or the carryover is damaged (#6868). */
+   .audiobook/ holds voice slots (PR #4038 pass 4). UNREADABLE when a file that
+   decides cannot be read or is damaged (#6868), or when there are no rows and the
+   book had characters (#6696): deleting is final, so any doubt keeps. */
 async function readCastRowsForVariants(dir: string): Promise<NonNullable<VariantCastFile['characters']> | typeof UNREADABLE> {
-  const cast = await readOtherBookCast<VariantCastFile>(dir);
-  if (cast === UNREADABLE) return UNREADABLE;
-  if (cast?.characters?.length) return cast.characters;
   try {
-    /* #6862 -- absent only at two looks: the sweep deletes the files of the moods it does not see. */
-    const carried = await readSavedVoices<VariantCastFile>(dir);
-    return carried?.characters ?? [];
+    /* #6665, #6696, #6862 -- each file is missing only at two looks of its own: the carryover may be
+       an old one, so its rows never stand in for a cast.json seen missing once. The books of a
+       series folder are read together, so they share the waits. */
+    const { cast, absent } = await readHeldCast<VariantCastFile>(dir);
+    if (absent && (await castIsHidden(dir, await readBookIdentity(dir)))) {
+      console.warn(`[voice-uuid-fork] no cast found for a book that had one: ${dir}`);
+      return UNREADABLE;
+    }
+    return cast?.characters ?? [];
   } catch (e) {
-    console.warn(`[voice-uuid-fork] skipping unreadable cast-reuse-carryover.json in ${dir}: ${(e as Error).message}`);
+    console.warn(`[voice-uuid-fork] skipping unreadable book in ${dir}: ${(e as Error).message}`);
     return UNREADABLE;
   }
 }
@@ -1219,7 +1478,8 @@ async function readCastRowsForVariants(dir: string): Promise<NonNullable<Variant
    set too, so a base whose key happens to end in `__<emotion>` is never taken for
    a variant. No marker, link or uuid comparison decides it: a file a row names is
    kept, unless the slot naming it is stale (#4040: its base was redesigned since,
-   variant-base-rev.ts). null when a library folder cannot be listed or a cast.json cannot be read:
+   variant-base-rev.ts). null when a library folder cannot be listed or a book's characters
+   cannot be accounted for (readCastRowsForVariants):
    the caller then deletes nothing (an orphan at worst, never a deleted take).
    Scans every book under BOOKS_ROOT, takes no lock, writes nothing. */
 export async function namedQwenVoices(): Promise<Set<string> | null> {
@@ -1241,7 +1501,7 @@ export async function namedQwenVoices(): Promise<Set<string> | null> {
       const titles = listDirsOrNull(join(BOOKS_ROOT, authorName, seriesName));
       if (!titles) return null;
       const bookDirs = titles.map((titleName) => join(BOOKS_ROOT, authorName, seriesName, titleName));
-      const casts = await Promise.all(bookDirs.map(readCastRowsForVariants)); // #6665: one shared wait
+      const casts = await Promise.all(bookDirs.map(readCastRowsForVariants)); // #6665: shared waits
       for (const [i, bookDir] of bookDirs.entries()) {
         const cast = casts[i];
         if (cast === UNREADABLE) return null;

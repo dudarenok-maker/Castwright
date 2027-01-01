@@ -9,7 +9,7 @@
    (workspace/voice-library.ts), respond. No business logic lives here. */
 
 import { Router } from 'express';
-import { existsSync } from 'node:fs';
+import { existsSync, constants as fsConstants } from 'node:fs';
 import { mkdir, copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -1197,36 +1197,54 @@ voiceLibraryRouter.post('/promote', async (req: Request, res: Response) => {
     const libraryUuid = nanoid();
     const targetKey = `qwen-${libraryUuid}`;
 
-    let qwenStatus: VoiceLibraryEngineStatus;
-    if (hasPt) {
-      await copyFile(qwenVoicePtPath(sourceKey), qwenVoicePtPath(targetKey));
-      // #6677 -- OneDrive can hide it for a moment
-      const hasManifest = await onRecheck(async () => existsSync(qwenVoiceSidecarPath(sourceKey)));
-      if (hasManifest) {
-        await copyFile(qwenVoiceSidecarPath(sourceKey), qwenVoiceSidecarPath(targetKey));
-        await stampKeyVoiceId(targetKey).catch(() => {});
-      }
-      qwenStatus = { status: 'ready', baseModel: currentQwenBaseModel() };
-    } else {
-      /* No designed `.pt` yet (character was never actually designed) —
-         persist the persona anyway; nothing to throw over. */
-      qwenStatus = { status: 'stale' };
-    }
-
-    const now = new Date().toISOString();
-    const entry: VoiceLibraryEntry = {
-      voiceUuid: libraryUuid,
-      name,
-      provenance: 'designed',
-      tags: [],
-      pinned: false,
-      ...(character.voiceStyle ? { persona: character.voiceStyle } : {}),
-      engines: { qwen: qwenStatus },
-      promotedFrom: { bookId, characterId },
-      createdAt: now,
-      updatedAt: now,
+    /* #6859 -- a promote that fails takes with it the files this request made, and only those:
+       COPYFILE_EXCL never writes over one that was there. */
+    const made: string[] = [];
+    const copyNew = async (from: string, to: string): Promise<void> => {
+      await copyFile(from, to, fsConstants.COPYFILE_EXCL);
+      made.push(to);
     };
-    await writeEntry(entry);
+    try {
+      let qwenStatus: VoiceLibraryEngineStatus;
+      if (hasPt) {
+        await copyNew(qwenVoicePtPath(sourceKey), qwenVoicePtPath(targetKey));
+        // #6677 -- OneDrive can hide it for a moment
+        const hasManifest = await onRecheck(async () => existsSync(qwenVoiceSidecarPath(sourceKey)));
+        if (hasManifest) {
+          await copyNew(qwenVoiceSidecarPath(sourceKey), qwenVoiceSidecarPath(targetKey));
+          await stampKeyVoiceId(targetKey).catch(() => {});
+        }
+        qwenStatus = { status: 'ready', baseModel: currentQwenBaseModel() };
+      } else {
+        /* No designed `.pt` yet (character was never actually designed) —
+           persist the persona anyway; nothing to throw over. */
+        qwenStatus = { status: 'stale' };
+      }
+
+      const now = new Date().toISOString();
+      const entry: VoiceLibraryEntry = {
+        voiceUuid: libraryUuid,
+        name,
+        provenance: 'designed',
+        tags: [],
+        pinned: false,
+        ...(character.voiceStyle ? { persona: character.voiceStyle } : {}),
+        engines: { qwen: qwenStatus },
+        promotedFrom: { bookId, characterId },
+        createdAt: now,
+        updatedAt: now,
+      };
+      await writeEntry(entry);
+    } catch (e) {
+      await Promise.all(
+        made.map((f) =>
+          rm(f, { force: true }).catch((err) =>
+            console.warn('[voice-library] promote: could not remove a copied file', err),
+          ),
+        ),
+      );
+      throw e;
+    }
     return res.status(201).json(await readEntry(libraryUuid));
   } catch (e) {
     console.error('[voice-library] promote failed', e);

@@ -165,7 +165,7 @@ const G1_ALLOWED = new Map<string, { writes: number; why: string }>([
     'workspace/restructure-edits-journal.ts',
     {
       writes: 2,
-      why: 'writes the restructure edits journal (restructureEditsJournalPath) and the replayed manuscript-edits.json — never state.json; its stateJsonPath( uses are the withStateJsonLock key and reads (an existence look, the refusal sentence); state.json is only read, never written.',
+      why: 'writes the restructure edits journal (restructureEditsJournalPath) and the replayed manuscript-edits.json — never state.json; its stateJsonPath( uses are the withStateJsonLock key, reads (an existence look, the refusal sentence) and the path of the matching .bak.1 copy (#6929); state.json is only read, never written.',
     },
   ],
   [
@@ -271,22 +271,28 @@ function countRawStateWrites(
    joining move-relist.ts with 1 -- the same read, not a write site. #5552 then added a
    second `stateJsonPath` site in move-relist.ts (the duplicate-bookId holder count:
    a lock-free, write-free recovering read). #6714 then joined routes/exports-portable.ts
-   with 1 -- the backup's second look at state.json, a read. #7017 then took scan.ts
-   3 -> 4: findDirsByFolderId reads the state itself, not through scanBook. Asserted BOTH
+   with 1 -- the backup's second look at state.json, a read; #6928 removed it (the export
+   reads through readBookStateOrThrow). #7017 then took scan.ts
+   3 -> 4: findDirsByFolderId reads the state itself, not through scanBook. #6735 then
+   joined tts/resolve-voice-for-copy.ts with 1 (does a stateless book's state file exist)
+   and took routes/voices.ts 4 -> 5 (overrideOrigin asks whether a book with no
+   cast was confirmed) -- reads, no write site. Asserted BOTH
    ways; aliasing one file's import reddens that exact file (M5). */
 const G3_STATE_SITES: Record<string, number> = {
   'audio/render-integrity/aggregate.ts': 1,
   'import/scan-import-folder.ts': 4,
   'routes/analysis.ts': 2,
   'routes/book-state.ts': 9,
-  'routes/chapters-restructure.ts': 2,
-  'routes/exports-portable.ts': 1,
+  /* 3rd (#6929): the path of the matching `.bak.1` copy after the state write.
+     4th: the same path for its second try. */
+  'routes/chapters-restructure.ts': 4,
   'routes/generation.ts': 1,
   'routes/import.ts': 2,
   'routes/library-sync-manifest.ts': 1,
   'routes/samples.ts': 3,
-  'routes/voices.ts': 4,
+  'routes/voices.ts': 5,
   'store/attribution-health-io.ts': 2,
+  'tts/resolve-voice-for-copy.ts': 1,
   'workspace/active-analyses.ts': 1,
   /* 6th (#4320): replayBeforeRestore reads the current state through
      readStateJsonWithRecovery (the state-migrate.ts seam) to name the chapters
@@ -299,8 +305,10 @@ const G3_STATE_SITES: Record<string, number> = {
   'workspace/library-cast-scan.ts': 1,
   'workspace/move-relist.ts': 2,
   /* 2nd and 3rd (#6856): the replay's is-it-really-gone look and the kept
-     journal's refusal sentence -- reads, not write sites. */
-  'workspace/restructure-edits-journal.ts': 3,
+     journal's refusal sentence -- reads, not write sites. 4th (#6929): the replay's
+     matching `.bak.1` copy of the state it just read -- never state.json itself.
+     5th: the same path for its second try. */
+  'workspace/restructure-edits-journal.ts': 5,
   'workspace/revisions-store.ts': 1,
   'workspace/scan.ts': 4,
   'workspace/series-cast-scan.ts': 2,
