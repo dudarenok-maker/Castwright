@@ -13,7 +13,7 @@ import { hasClonedProvenance } from '../tts/clone-engines.js';
 import { engineForModelKey } from '../tts/model-keys.js';
 import { normaliseCastCharacter } from '../tts/normalise-cast-character.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
-import { loadCastIdHistory } from '../store/cast-id-history.js';
+import { followableHistory, loadCastIdHistory } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { withCastLock } from '../workspace/cast-lock.js';
@@ -73,9 +73,20 @@ export interface Followers {
 const rowsIn = async (bookDir: string): Promise<Row[]> =>
   (await readJson<{ characters?: Row[] }>(castJsonPath(bookDir)))?.characters ?? [];
 
+/* A merge of `from` into `to` in book `bookId`. */
+interface Merged {
+  bookId: string;
+  from: string;
+  to: string;
+}
+
 /* The row she is linked to, and the cast it is in, from the file it is in now, through a renamed
-   id. */
-async function linkedCast(row: Row): Promise<{ rows: Row[]; linked: Row } | undefined> {
+   id. An id that only a catch-all row took over names nobody. `merged` answers for a merge whose
+   history could not be written. */
+async function linkedCast(
+  row: Row,
+  merged?: Merged,
+): Promise<{ rows: Row[]; linked: Row } | undefined> {
   const { bookId, characterId } = row.matchedFrom ?? {};
   if (!bookId) return undefined;
   const book = await findBookByBookId(bookId);
@@ -84,7 +95,12 @@ async function linkedCast(row: Row): Promise<{ rows: Row[]; linked: Row } | unde
   const id = characterId ?? row.id;
   const linked =
     rows.find((c) => c.id === id) ??
-    buildCastResolver<Row>(rows, await loadCastIdHistory(book.bookDir)).resolve(id)?.character;
+    buildCastResolver<Row>(rows, followableHistory(await loadCastIdHistory(book.bookDir))).resolve(
+      id,
+    )?.character ??
+    (merged?.bookId === bookId && merged.from === id
+      ? rows.find((c) => c.id === merged.to)
+      : undefined);
   return linked && { rows, linked };
 }
 
@@ -257,7 +273,7 @@ export async function findFollowers(p: {
     },
     books,
     new Set(x.declinedVoiceFrom ?? []),
-    scan.histories,
+    async (dir) => followableHistory(await scan.histories(dir)),
     rows,
     undefined,
     p.bookId,
@@ -373,6 +389,7 @@ function moveOne(
     changed: Set<string>;
     /** The copies made on the way down, by the file copied to: the file it was copied from. */
     copies: Map<string, string>;
+    merged?: Merged;
   },
 ): Promise<Step | undefined> {
   const { bookId, characterId } = follower;
@@ -383,7 +400,7 @@ function moveOne(
     const stored = cast.characters[at];
     const row: Row = normaliseCastCharacter(stored);
     const from = row.matchedFrom;
-    const source = await linkedCast(row);
+    const source = await linkedCast(row, p.merged);
     if (!from?.bookId || !source) return undefined;
     if (!p.changed.has(rowKeyOf(from.bookId, source.linked.id))) return undefined;
     if (row.declinedVoiceFrom?.includes(p.bookId)) return undefined;
@@ -493,7 +510,8 @@ async function marked(bookId: string, characterId: string): Promise<boolean> {
   }
 }
 
-/** After X's write has landed. `cleared`: the user took the voice away. Goes down the chain, nearest
+/** After X's write has landed. `cleared`: the user took the voice away. `merged`: the id a merge
+    folded into X, whose followers these are. Goes down the chain, nearest
     book first, reading every voice from disk under the follower's lock. The branch below a follower
     stops when nothing of hers changed or when she could not be written. The caller holds no book-op
     and no cast lock. */
@@ -502,6 +520,7 @@ export async function followChange(p: {
   characterId: string;
   followers: Followers;
   cleared?: true;
+  merged?: string;
 }): Promise<FollowAnswer> {
   const out: FollowAnswer = { moved: [], kept: [], failed: [] };
   const changed = new Set([rowKeyOf(p.bookId, p.characterId)]);
@@ -511,6 +530,7 @@ export async function followChange(p: {
     language: p.followers.scan.language,
     changed,
     copies: new Map<string, string>(),
+    merged: p.merged ? { bookId: p.bookId, from: p.merged, to: p.characterId } : undefined,
   };
   for (const follower of p.followers.followers) {
     const { shown, ...named } = follower;

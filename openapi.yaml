@@ -2127,6 +2127,53 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/VoiceMatchResponse' }
 
+  /api/books/{bookId}/cast/merge:
+    post:
+      summary: Merge one cast member into another
+      operationId: mergeCastCharacters
+      description: |
+        Folds `sourceId` into `targetId` within one book: cast, sentence
+        attributions, analysis cache and merge journal. The characters linked to
+        `sourceId` then follow `targetId`. They take its voice, or keep their
+        own when it has none.
+      parameters:
+        - { in: path, name: bookId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceId, targetId]
+              properties:
+                sourceId: { type: string, description: The id of the character to fold. }
+                targetId: { type: string, description: The id of the survivor. }
+      responses:
+        '200':
+          description: Merge performed. Carries the merged cast.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [characters, sourceId, mergeRevisions, followers]
+                properties:
+                  characters:
+                    type: array
+                    items: { $ref: '#/components/schemas/Character' }
+                  sourceId: { type: string }
+                  mergeRevisions: { $ref: '#/components/schemas/MergeRevisions' }
+                  followers:
+                    allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+                    description: 'The characters linked to `sourceId`, who now follow `targetId`. Nobody in `failed` can be retried.'
+        '400':
+          description: Missing or equal sourceId/targetId
+        '404':
+          description: Book or character not found
+        '409':
+          description: 'Book has no cast yet; or `{ error, code: book_busy }` while an analysis runs; or a series book cannot be read.'
+        '500':
+          description: The merge failed, or was applied and a later write failed; the body carries a curated sentence with no filesystem path.
+
   /api/books/{bookId}/cast/merge-suggestions:
     get:
       summary: List diminutive merge suggestions for a book
@@ -2235,6 +2282,9 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Character' }
                   mergeRevisions: { $ref: '#/components/schemas/MergeRevisions' }
+                  followers:
+                    allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+                    description: 'The characters linked to `sourceId`, who now follow `targetId`. Nobody in `failed` can be retried.'
         '400':
           description: Missing or equal sourceId/targetId
         '404':

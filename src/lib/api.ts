@@ -365,6 +365,8 @@ export interface MergeCharactersResponse {
   characters: Character[];
   /** #6911 — absent from the mock, which keeps no revisions. */
   mergeRevisions?: MergeRevisions;
+  /** Plan 317 — what happened to the merged character's linked characters. Absent from the mock. */
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
 }
 /* Tier-2b diminutive merge-suggestions (Task 12). Sourced from api-types.ts. */
 export type MergeSuggestion = ApiComponents['schemas']['MergeSuggestion'];
@@ -5030,6 +5032,7 @@ async function mockListMergeSuggestions(_bookId: string): Promise<MergeSuggestio
 export interface AcceptMergeSuggestionResponse {
   characters?: Character[];
   mergeRevisions?: MergeRevisions;
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
 }
 
 async function realAcceptMergeSuggestion(

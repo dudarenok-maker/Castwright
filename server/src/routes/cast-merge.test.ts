@@ -1094,11 +1094,12 @@ describe('#1981 — two /cast/merge calls for one book overlap', () => {
     const readReached = new Promise<void>((resolve) => {
       signalRead = resolve;
     });
-    /* performCastMerge's FIRST cast.json read is the in-lock one (the route's
-       book-op span reads state.json only): park its resolution behind the
-       gate. */
+    /* Park performCastMerge's in-lock cast.json read behind the gate: the first
+       one after the cast lock is entered. The route's follower lookup (plan 317)
+       reads the file before that, with no lock. */
     const spy = vi.mocked(stateIo.readJson).mockImplementation(async (path: string) => {
-      if (path !== raceCastPath || intercepted) return actual.readJson(path);
+      if (path !== raceCastPath || intercepted || castLockEntries() === entriesBefore)
+        return actual.readJson(path);
       intercepted = true;
       signalRead();
       const value = await actual.readJson(path); // real bytes, now — happens-before the second writer's write

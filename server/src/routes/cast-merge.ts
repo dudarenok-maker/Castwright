@@ -20,7 +20,7 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
-import { bookStateLanguage } from '../workspace/scan.js';
+import { bookStateLanguage, findBookByBookId } from '../workspace/scan.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import type { BookStateJson } from '../workspace/scan.js';
 import { castJsonPath, manuscriptEditsJsonPath } from '../workspace/paths.js';
@@ -43,6 +43,12 @@ import { normaliseForMatch } from './analysis.js';
 import { castIdentityBusyRefusal } from './book-state.js';
 import { makeBucket, MALE_BUCKET_ID, FEMALE_BUCKET_ID } from '../analyzer/fold-minor-cast.js';
 import type { CharacterOutput, SentenceOutput } from '../handoff/schemas.js';
+import { hasAnyVoice } from '../workspace/linked-voice.js';
+import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
+import { refuseIfScanBlind } from '../workspace/scan-blind.js';
+import { CharacterGoneError } from '../workspace/voice-uuid-fork.js';
+import { rendered, type Row as LinkRow } from './prepare-link.js';
+import { findFollowers, followChange, type FollowAnswer, type Followers } from './voice-follow.js';
 
 export const castMergeRouter = Router();
 
@@ -559,6 +565,79 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
   });
 }
 
+const isBucket = (id: string): boolean => id === MALE_BUCKET_ID || id === FEMALE_BUCKET_ID;
+
+/* A row that cannot be read counts as voiceless: her followers then store what they play. */
+async function hasVoiceNow(row: CharacterOutput): Promise<boolean> {
+  try {
+    return hasAnyVoice(await rendered(row as LinkRow));
+  } catch (e) {
+    console.warn(`[cast-merge] could not read the voice of ${row.id}`, e);
+    return false;
+  }
+}
+
+/** Plan 317 part 3, before a merge: the followers of the row it folds away, marked while she is still
+    there. They store what they play, lent, when the survivor has no voice (they would fall silent)
+    or she is a catch-all row (nobody follows her id). Undefined when the merge will refuse. The
+    caller holds no book-op and no cast lock. */
+export async function findMergeFollowers(
+  bookId: string,
+  sourceId: string,
+  targetId: string,
+): Promise<Followers | undefined> {
+  const book = await findBookByBookId(bookId);
+  if (!book || castIdentityBusyRefusal(bookId)) return undefined;
+  const rows = (await readJson<CastFile>(castJsonPath(book.bookDir)))?.characters ?? [];
+  const target = rows.find((c) => c.id === targetId);
+  if (!rows.some((c) => c.id === sourceId) || (!target && !isBucket(targetId))) return undefined;
+  const keep = isBucket(sourceId) || !target || !(await hasVoiceNow(target));
+  try {
+    const found = await findFollowers({
+      bookId,
+      characterId: sourceId,
+      ...(keep ? { keep: true as const } : {}),
+    });
+    const merging = (f: { bookId: string; characterId: string }) =>
+      f.bookId === bookId && (f.characterId === sourceId || f.characterId === targetId);
+    return { ...found, followers: found.followers.filter((f) => !merging(f)) };
+  } catch (e) {
+    if (e instanceof CharacterGoneError) return undefined; // the merge says so
+    throw e;
+  }
+}
+
+/** The repaired-series gate for the followers' books. True when it has answered. */
+export async function refuseMergeFollowers(
+  bookId: string,
+  followers: Followers | undefined,
+  req: Request,
+  res: Response,
+): Promise<boolean> {
+  const theirs = new Set((followers?.followers ?? []).map((f) => f.bookId));
+  theirs.delete(bookId);
+  return theirs.size > 0 && (await refuseUnreadRepairedBooks([...theirs], req, res));
+}
+
+/** After a merge that was applied: the followers of `sourceId` follow `targetId`. A merge is never a
+    clear. The merge cannot be made twice, so nobody who failed can be retried by it. The caller
+    holds no book-op and no cast lock. */
+export async function followMerge(
+  bookId: string,
+  sourceId: string,
+  targetId: string,
+  followers: Followers | undefined,
+): Promise<FollowAnswer> {
+  if (!followers) return { moved: [], kept: [], failed: [] };
+  const answer = await followChange({
+    bookId,
+    characterId: targetId,
+    followers,
+    ...(isBucket(sourceId) ? {} : { merged: sourceId }),
+  });
+  return { ...answer, failed: answer.failed.map((f) => ({ ...f, canRetry: false })) };
+}
+
 castMergeRouter.post('/:bookId/cast/merge', async (req: Request, res: Response) => {
   const { bookId } = req.params;
   const body = (req.body ?? {}) as MergeBody;
@@ -573,6 +652,16 @@ castMergeRouter.post('/:bookId/cast/merge', async (req: Request, res: Response) 
   }
 
   try {
+    let followers: Followers | undefined;
+    try {
+      followers = await findMergeFollowers(bookId, sourceId, targetId);
+    } catch (e) {
+      /* #5426 — a library folder it cannot list hides books that may follow her. */
+      if (refuseIfScanBlind(e, res)) return;
+      throw e;
+    }
+    if (await refuseMergeFollowers(bookId, followers, req, res)) return;
+
     /* #3711 — book-op outermost (inside the try so its own acquisition timeout
        takes the curated-failure seam below, like every other lock timeout). */
     const result = await withBookOp(bookId, async ({ bookDir, state }) => {
@@ -580,10 +669,17 @@ castMergeRouter.post('/:bookId/cast/merge', async (req: Request, res: Response) 
       const busy = castIdentityBusyRefusal(bookId);
       if (busy) return busy;
       return performCastMerge({ bookId, bookDir, state, sourceId, targetId });
+    }).catch(async (err) => {
+      /* A parked write error: the merge is applied, so her followers move, then it comes out. */
+      if (didCastMergeApply(err)) await followMerge(bookId, sourceId, targetId, followers);
+      throw err;
     });
     if (result === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
     if ('code' in result) return res.status(409).json(result);
-    return res.json(result);
+    return res.json({
+      ...result,
+      followers: await followMerge(bookId, sourceId, targetId, followers),
+    });
   } catch (err) {
     const e = err as { status?: number; error?: string };
     if (e.status && e.error) {

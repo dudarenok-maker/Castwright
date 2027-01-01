@@ -1303,6 +1303,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/cast/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge one cast member into another
+         * @description Folds `sourceId` into `targetId` within one book: cast, sentence
+         *     attributions, analysis cache and merge journal. The characters linked to
+         *     `sourceId` then follow `targetId`. They take its voice, or keep their
+         *     own when it has none.
+         */
+        post: operations["mergeCastCharacters"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/cast/merge-suggestions": {
         parameters: {
             query?: never;
@@ -11408,6 +11431,71 @@ export interface operations {
             };
         };
     };
+    mergeCastCharacters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The id of the character to fold. */
+                    sourceId: string;
+                    /** @description The id of the survivor. */
+                    targetId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Merge performed. Carries the merged cast. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        characters: components["schemas"]["Character"][];
+                        sourceId: string;
+                        mergeRevisions: components["schemas"]["MergeRevisions"];
+                        /** @description The characters linked to `sourceId`, who now follow `targetId`. Nobody in `failed` can be retried. */
+                        followers: components["schemas"]["VoiceFollowers"];
+                    };
+                };
+            };
+            /** @description Missing or equal sourceId/targetId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Book or character not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Book has no cast yet; or `{ error, code: book_busy }` while an analysis runs; or a series book cannot be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The merge failed, or was applied and a later write failed; the body carries a curated sentence with no filesystem path. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     listCastMergeSuggestions: {
         parameters: {
             query?: never;
@@ -11520,6 +11608,8 @@ export interface operations {
                     "application/json": {
                         characters: components["schemas"]["Character"][];
                         mergeRevisions: components["schemas"]["MergeRevisions"];
+                        /** @description The characters linked to `sourceId`, who now follow `targetId`. Nobody in `failed` can be retried. */
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };

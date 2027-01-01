@@ -390,6 +390,8 @@ function setupOwnVoiceApp() {
     const { bookStateRouter } = await import('../book-state.js');
     const { revisionsRouter } = await import('../revisions.js');
     const { voiceStyleRouter } = await import('../voice-style.js');
+    const { castMergeRouter } = await import('../cast-merge.js');
+    const { castMergeSuggestionsRouter } = await import('../cast-merge-suggestions.js');
     ({ writeEntry } = await import('../../workspace/voice-library.js'));
     ({ mintVoiceCopy } = await import('../qwen-voice.js'));
     ({ readCopyRecord } = await import('../../workspace/variant-base-rev.js'));
@@ -409,6 +411,8 @@ function setupOwnVoiceApp() {
       bookStateRouter,
       revisionsRouter,
       voiceStyleRouter,
+      castMergeRouter,
+      castMergeSuggestionsRouter,
     ])
       app.use('/api/books', router);
     app.use('/api/voices', voicesRouter);

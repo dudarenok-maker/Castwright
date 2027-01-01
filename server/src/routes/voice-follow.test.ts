@@ -1392,3 +1392,127 @@ describe('an analysis that takes a voice because the languages differ', () => {
     expect(forkHook.scans).toBe(scans);
   });
 });
+
+/* A merge folds X into M, another character of her book: X's followers follow M. */
+const ROUTES = [
+  ['a merge', 'merge'],
+  ['an accepted suggestion', 'merge-suggestions/accept'],
+] as const;
+const M_VOICED = (id = 'mm', uuid = 'mm-uuid', bytes = 'M'): Row => {
+  writePt(`qwen-${uuid}`, bytes);
+  return designed(id, uuid, { name: id });
+};
+const M_SILENT = (id = 'mm'): Row => row(id, { name: id });
+
+describe.each(ROUTES)('%s: the followers of the merged character (row 38)', (_name, path) => {
+  const merge = (sourceId = 'wren', targetId = 'mm') => post(X_BOOK, path, { sourceId, targetId });
+  const KINDS = [
+    ['a lent follower', () => lent()],
+    ['a follower with nothing stored', () => follower()],
+  ] as const;
+
+  it.each(KINDS)('%s takes the voice of M, also after a design of Z', async (_kind, y) => {
+    writeBook(X_BOOK, 2, [xRow(), zed(), M_VOICED()]);
+    writeBook(Y_BOOK, 3, [y()]);
+
+    const res = await merge();
+
+    expect(res.status).toBe(200);
+    expect(ids(res.body.followers.moved)).toEqual(['Book Three/wren']);
+    expect(res.body.followers.failed).toEqual([]);
+    expect(await plays(Y_BOOK, 'wren')).toBe('M');
+    /* The link and the mark keep the old id together. */
+    const after = readRow(Y_BOOK, 'wren');
+    expect(after.matchedFrom.characterId).toBe('wren');
+    expect(after.linkedVoice.from.characterId).toBe('wren');
+    await designZ();
+    expect(await plays(Y_BOOK, 'wren')).toBe('M');
+  });
+
+  it.each(KINDS)('%s keeps her voice when M has none, also after a design of Z', async (_kind, y) => {
+    writeBook(X_BOOK, 2, [xRow(), zed(), M_SILENT()]);
+    writeBook(Y_BOOK, 3, [y()]);
+
+    const res = await merge();
+
+    expect(res.status).toBe(200);
+    expect(res.body.followers.moved).toEqual([]);
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+    await designZ();
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+    expect(readRow(Y_BOOK, 'wren').linkedVoice.slots.qwen).toBeDefined();
+  });
+
+  it.each(KINDS)('%s plays the voice of N after two merges', async (_kind, y) => {
+    writeBook(X_BOOK, 2, [xRow(), zed(), M_SILENT(), M_VOICED('nn', 'nn-uuid', 'N')]);
+    writeBook(Y_BOOK, 3, [y()]);
+
+    expect((await merge('wren', 'mm')).status).toBe(200);
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+    expect((await merge('mm', 'nn')).status).toBe(200);
+
+    expect(await plays(Y_BOOK, 'wren')).toBe('N');
+    await designZ();
+    expect(await plays(Y_BOOK, 'wren')).toBe('N');
+  });
+
+  it.each([
+    ['lent', () => lent({ matchedFrom: linkTo(X_BOOK, 'unknown-male').matchedFrom, linkedVoice: undefined })],
+    ['nothing stored', () => follower(linkTo(X_BOOK, 'unknown-male'))],
+  ])('a follower of a catch-all row keeps her voice (%s)', async (_kind, y) => {
+    writeBook(X_BOOK, 2, [
+      xRow({ id: 'unknown-male' }),
+      zed(),
+      M_VOICED(),
+      M_VOICED('nn', 'nn-uuid', 'N'),
+    ]);
+    writeBook(Y_BOOK, 3, [y()]);
+
+    const res = await merge('unknown-male', 'mm');
+
+    expect(res.status).toBe(200);
+    expect(res.body.followers.moved).toEqual([]);
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+    /* Nor does a later merge of the character that took the id over reach her. */
+    expect((await merge('mm', 'nn')).status).toBe(200);
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+    await designZ();
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+  });
+
+  it.each([
+    ['the suggestion removal', 'cast-merge-suggestions.json'],
+    ['the id history', 'cast-id-history.json'],
+  ])('moves the followers when %s fails, and the request still fails', async (_what, file) => {
+    writeBook(X_BOOK, 2, [xRow(), zed(), M_VOICED()]);
+    writeBook(Y_BOOK, 3, [follower()]);
+    const { writeFileSync } = await import('node:fs');
+    const { findBookByBookId } = await import('../workspace/scan.js');
+    const { castMergeSuggestionsJsonPath } = await import('../workspace/paths.js');
+    const { bookDir } = (await findBookByBookId(bookId(X_BOOK)))!;
+    writeFileSync(
+      castMergeSuggestionsJsonPath(bookDir),
+      JSON.stringify({ suggestions: [{ sourceId: 'wren', targetId: 'mm', reason: 'r' }] }),
+    );
+    renameFault.dest = file;
+
+    const res = await merge().then((r) => r);
+    renameFault.dest = '';
+
+    expect(res.status).toBe(500);
+    expect(readRows(X_BOOK).map((c) => c.id)).not.toContain('wren');
+    expect(await plays(Y_BOOK, 'wren')).toBe('M');
+  });
+
+  it('writes nothing to a follower when the merge is refused', async () => {
+    writeBook(X_BOOK, 2, [xRow(), zed()]);
+    const before = follower();
+    writeBook(Y_BOOK, 3, [before]);
+    stateOf(Y_BOOK, { castConfirmed: false });
+
+    const res = await merge('wren', 'nobody');
+
+    expect(res.status).toBe(404);
+    expect(readRow(Y_BOOK, 'wren')).toEqual(before);
+  });
+});
