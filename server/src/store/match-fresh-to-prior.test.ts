@@ -711,6 +711,15 @@ describe('#6893: a known gender picks the old entry of that name', () => {
       }
     });
 
+    it('two men of one name and one open question: both go to that entry', () => {
+      const Q = p('q', 'Pell Arden', { gender: 'neutral' });
+      const openSuggestions = asks(['q', 'old-m'], ['q', 'old-f']);
+      expect(brief(plan([g('x1', 'male'), g('x2', 'male')], [M, F, Q], { openSuggestions }))).toEqual({
+        x1: 'q (open-question)',
+        x2: 'q (open-question)',
+      });
+    });
+
     it.each([['a-first'], ['z-last']])('the entry is another row\'s, by id (%s)', (id) => {
       const own = { ...M, id };
       expect(brief(plan([g(id, 'neutral'), g('x1', 'male')], [own, F]))).toMatchObject({ x1: expect.any(Array) });
