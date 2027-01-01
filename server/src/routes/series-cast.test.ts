@@ -37,7 +37,7 @@ function seed(
   author: string,
   series: string,
   title: string,
-  opts: { confirmed: boolean; characters: SeedChar[]; isStandalone?: boolean },
+  opts: { confirmed: boolean; characters: SeedChar[]; isStandalone?: boolean; language?: string },
 ): string {
   const bookId = `${author.toLowerCase().replace(/\s+/g, '-')}__${series.toLowerCase().replace(/\s+/g, '-')}__${title.toLowerCase().replace(/\s+/g, '-')}`;
   const dir = join(workspace, 'books', author, series, title);
@@ -52,6 +52,7 @@ function seed(
       series,
       seriesPosition: null,
       isStandalone: opts.isStandalone === true,
+      language: opts.language,
       manuscriptFile: 'manuscript.epub',
       castConfirmed: opts.confirmed,
       chapters: [],
@@ -234,5 +235,32 @@ describe('GET /api/books/:bookId/series-cast - unreadable books', () => {
     const body = JSON.stringify(res.body);
     expect(body).not.toContain('audiobook-series-cast-test-');
     expect(body).not.toContain('.audiobook');
+  });
+});
+
+/* #7053 - a designed voice is shared only within one language, so the window needs each book's. */
+describe('GET /api/books/:bookId/series-cast - book languages', () => {
+  it('gives each character the normalised language of its book, and none when none is set', async () => {
+    const book = (title: string, language?: string): string =>
+      seed(workspaceRoot, AUTHOR, 'Tongues', title, {
+        confirmed: true,
+        language,
+        characters: [{ id: title.toLowerCase(), name: title }],
+      });
+    const anchor = book('Anchor', 'ru');
+    book('American', 'en-US');
+    book('Russian', 'ru');
+    book('Unset');
+
+    const res = await request(app).get(`/api/books/${anchor}/series-cast`);
+
+    expect(res.status).toBe(200);
+    const rows = res.body.characters as Array<{ id: string; sourceBookLanguage?: string }>;
+    expect(Object.fromEntries(rows.map((c) => [c.id, c.sourceBookLanguage]))).toEqual({
+      american: 'en',
+      russian: 'ru',
+      unset: undefined,
+    });
+    expect(rows.find((c) => c.id === 'unset')).not.toHaveProperty('sourceBookLanguage');
   });
 });

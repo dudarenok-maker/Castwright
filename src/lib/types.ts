@@ -5,7 +5,8 @@ export type Character = components['schemas']['Character'] & {
   /* Provenance stamped by GET /api/books/:bookId/series-cast onto every
      sibling character so the rebaseline modal knows which book a row came
      from (the open/anchor book's own rows carry neither field). Used by
-     mergeSeriesCast for the notLinkedTo guard + the approve home-book. */
+     mergeSeriesCast for the notLinkedTo guard + the approve home-book.
+     `sourceBookLanguage` comes with them and is declared in openapi.yaml. */
   sourceBookId?: string;
   sourceBookTitle?: string;
   /* #6604 — what tells merged rows apart: two can share `id`. Set by mergeSeriesCast, never saved. */
@@ -21,6 +22,8 @@ export type Character = components['schemas']['Character'] & {
      new design for it, before any approve. */
   members?: Character[];
   alsoReaches?: Character[];
+  /** #7053 - the languages the carried design is for; none means every book. */
+  designLanguages?: string[];
   designReaches?: Character[];
 };
 /* `phase` is a UI-only sub-state set from the `chapter_assembling`,

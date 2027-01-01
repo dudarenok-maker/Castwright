@@ -51,7 +51,13 @@ import { notificationsActions } from '../store/notifications-slice';
 import { rebaselineActions, includedProposals, type Proposal } from '../store/rebaseline-slice';
 import { selectPrincipalCast } from '../lib/principal-cast';
 import { NARRATOR_CHARACTER_IDS } from '../lib/narrator-ids';
-import { hasClone, mergeSeriesCast, qwenVoiceName } from '../lib/merge-series-cast';
+import {
+  hasClone,
+  inLanguages,
+  mergeSeriesCast,
+  qwenVoiceName,
+  sameLanguage,
+} from '../lib/merge-series-cast';
 import { resolveDisplayTtsVoice, rowSampleSubject } from '../lib/tts-voice-mapping';
 import { findVoiceForCharacter } from '../lib/voice-character-link';
 import { withoutBorrowedVoice } from '../lib/saved-voices';
@@ -79,6 +85,21 @@ const bookOf = (c: Character): string =>
 /* The same inside a sentence. */
 const inBookOf = (c: Character): string =>
   c.sourceBookId ? (c.sourceBookTitle ? `"${c.sourceBookTitle}"` : 'another book') : 'this book';
+
+/* #7053 - the languages an approve of `voice` on a row is for: none means every book. A voice
+   designed since the row was made is for the language of the book it was designed in. */
+function approvedFor(
+  row: Character,
+  voice: string | null,
+  languageOf: (c: Character) => string | undefined,
+): string[] | undefined {
+  if (voice === qwenVoiceName(row)) return row.designLanguages;
+  const home = languageOf(homeRowOf(row))?.trim().toLowerCase().split('-')[0];
+  return home ? [home] : undefined;
+}
+
+const hasChosenVoice = (c: Character): boolean =>
+  !!qwenVoiceName(c) || Object.values(c.overrideTtsVoices ?? {}).some((slot) => !!slot?.name);
 
 const listed = (items: string[]): string =>
   items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
@@ -150,7 +171,7 @@ function unreadableBooksNotice(titles: string[]): string | null {
 }
 
 const SERIES_CAST_FAILED_NOTICE =
-  "The other books of this series could not be loaded, so only this book's characters are listed. A voice you approve is still used in the other books. Close this window and open it again to try once more.";
+  "The other books of this series could not be loaded, so only this book's characters are listed. A voice you approve is still used in the other books, but a designed voice does not reach a book of another language. Close this window and open it again to try once more.";
 
 /* Wires the modal to the store. Mounted in the Voices view; renders nothing
    when the modal is closed OR there is no book to anchor the series write
@@ -190,6 +211,12 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
   const playback = useSamplePlayback();
 
   const targetIsOpenBook = bookId === currentBookId;
+  /* #7053 - the opened book's language. The library entry reads 'en' for a book that sets none,
+     so `languageSet` decides. */
+  const openedLanguage = useAppSelector((s) => {
+    const book = s.library?.books.find((b) => b.bookId === bookId && !b.idFromFolder);
+    return book?.languageSet === true ? book.language : undefined;
+  });
   /* The book the cast/manuscript slices HOLD (the loaded-book pair, #3519) — not the stage's: the global
      #/voices page keeps a book loaded in memory with none on screen, and its
      next whole-roster cast PUT would revert a rebaseline the slices never saw. */
@@ -204,6 +231,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
      leaves it null and reads redux instead. */
   const [foreignCharacters, setForeignCharacters] = useState<Character[] | null>(null);
   const [foreignError, setForeignError] = useState<string | null>(null);
+  const [foreignLanguage, setForeignLanguage] = useState<string | undefined>(undefined);
 
   /* Series-mates' casts — the full cast of every OTHER confirmed book in this
      (author, series), fetched on open and merged onto the anchor below. This
@@ -223,9 +251,11 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     const timers = new Set<ReturnType<typeof setTimeout>>();
     setForeignCharacters(null);
     setForeignError(null);
+    setForeignLanguage(undefined);
     within(api.getBookState(bookId, ctrl.signal), BOOK_READ_TIMEOUT_MS, timers, () => ctrl.abort())
       .then((res) => {
         if (cancelled) return;
+        setForeignLanguage(res?.state?.language);
         setForeignCharacters(res?.cast?.characters ?? []);
       })
       .catch((err) => {
@@ -275,12 +305,23 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     [targetIsOpenBook, reduxCharacters, foreignCharacters],
   );
 
+  const anchorLanguage = targetIsOpenBook ? openedLanguage : foreignLanguage;
+  const languageOf = (c: Character): string | undefined =>
+    c.sourceBookId ? c.sourceBookLanguage : anchorLanguage;
+  /* #7053 - does the series have books a designed voice of one cannot go to? */
+  const mixedLanguages = useMemo(() => {
+    const languages = [
+      ...new Set([anchorLanguage, ...(siblingCharacters ?? []).map((c) => c.sourceBookLanguage)]),
+    ];
+    return languages.some((a) => languages.some((b) => !sameLanguage(a, b)));
+  }, [anchorLanguage, siblingCharacters]);
+
   /* The cast the modal works from: the anchor merged with every series-mate,
      one row per person (see mergeSeriesCast) with line counts summed
      series-wide. Falls back to the anchor alone while siblings load. */
   const characters = useMemo(
-    () => mergeSeriesCast(anchorCharacters, siblingCharacters ?? [], bookId),
-    [anchorCharacters, siblingCharacters, bookId],
+    () => mergeSeriesCast(anchorCharacters, siblingCharacters ?? [], bookId, anchorLanguage),
+    [anchorCharacters, siblingCharacters, bookId, anchorLanguage],
   );
 
   /* Wait for BOTH the anchor cast AND the series aggregation before seeding
@@ -588,6 +629,11 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     /* #6601 */
     const unreadableTitles = new Set<string>();
     const rejectedNames: string[] = [];
+    /* #7053 - the books the server says it wrote, and whether one of another language kept
+       its own voice. */
+    const writtenBooks = new Set<string>();
+    let keptTheirs = false;
+    let allHadOne = true;
     for (const p of included) {
       const character = charById.get(p.characterId);
       if (!character || !p.proposedVoiceId) continue;
@@ -666,6 +712,17 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             }, { routeBacked: true }),
           );
         }
+        for (const u of linked.updated) writtenBooks.add(u.bookId);
+        const languages = approvedFor(character, p.proposedVoiceId, languageOf);
+        const left = (character.members ?? []).filter(
+          (m) =>
+            !inLanguages(languageOf(m), languages) &&
+            !linked.updated.some(
+              (u) => u.bookId === (m.sourceBookId ?? bookId) && u.characterId === m.id,
+            ),
+        );
+        keptTheirs ||= left.length > 0;
+        allHadOne &&= left.every(hasChosenVoice);
         dispatchToRun(rebaselineActions.proposalApplied({ characterId: p.characterId }));
         applied += 1;
       } catch (e) {
@@ -686,7 +743,11 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         kind: 'info',
         message:
           applied > 0
-            ? `Rebaselined ${applied} character${applied === 1 ? '' : 's'} across the series — drift will flag affected chapters to regenerate.`
+            ? `Rebaselined ${applied} character${applied === 1 ? '' : 's'} ${
+                keptTheirs
+                  ? `in ${writtenBooks.size} book${writtenBooks.size === 1 ? '' : 's'}; books in another language ${allHadOne ? 'kept their own voices' : 'were left as they were'}`
+                  : 'across the series'
+              } — drift will flag affected chapters to regenerate.`
             : 'No characters were rebaselined.',
         dedupeKey: `rebaseline-done:${bookId}`,
       }),
@@ -898,6 +959,8 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                 }}
                 onToggleInclude={toggleInclude}
                 done={status === 'done'}
+                mixedLanguages={mixedLanguages}
+                languageOf={languageOf}
               />
             )}
           </div>
@@ -1114,6 +1177,8 @@ function ProposeStep({
   onRedesign,
   onToggleInclude,
   done,
+  mixedLanguages,
+  languageOf,
 }: {
   proposals: Proposal[];
   charById: Map<string, Character>;
@@ -1131,13 +1196,18 @@ function ProposeStep({
   onRedesign: (characterId: string, persona: string) => void;
   onToggleInclude: (characterId: string) => void;
   done: boolean;
+  /** #7053 - the series has books of more than one language. */
+  mixedLanguages: boolean;
+  languageOf: (c: Character) => string | undefined;
 }): JSX.Element {
   return (
     <div className="space-y-3">
       <p className="text-sm text-ink/70 leading-relaxed">
         Review each character's current voice against the proposed bespoke Qwen voice. Edit a
         persona and regenerate, or untick a row to leave it unchanged. Approving writes the new
-        voices across the series — drift will flag the affected chapters.
+        voices across the series
+        {mixedLanguages ? '; a designed voice stays in books of its own language' : ''} — drift
+        will flag the affected chapters.
       </p>
       {proposals.map((p) => {
         const character = charById.get(p.characterId);
@@ -1161,9 +1231,14 @@ function ProposeStep({
           offersCarried && qwenVoiceName(home) !== p.proposedVoiceId
             ? members.find((m) => qwenVoiceName(m) === p.proposedVoiceId)
             : undefined;
+        /* #7053 - the books the save leaves alone are not named. */
+        const languages = approvedFor(character, p.proposedVoiceId, languageOf);
+        const written = members.filter((m) => inLanguages(languageOf(m), languages));
+        const everyBook =
+          written.length < members.length ? 'every book of its language' : 'all of them';
         const replaced =
           p.status === 'ready'
-            ? members.flatMap((m) => {
+            ? written.flatMap((m) => {
                 const name = hasClone(m) ? undefined : chosenVoice(m, projectEngine);
                 return name && name !== p.proposedVoiceId ? [`${name}${ofOther(m)} in ${inBookOf(m)}`] : [];
               })
@@ -1299,7 +1374,7 @@ function ProposeStep({
                         data-testid={`rebaseline-fill-in-${p.characterId}`}
                         className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
                       >
-                        Not every book has this voice yet. Approve to use it in all of them.
+                        Not every book has this voice yet. Approve to use it in {everyBook}.
                       </p>
                     )}
                     {offersCarried && character.voicesDifferNoneHere && (
@@ -1309,7 +1384,7 @@ function ProposeStep({
                       >
                         The books have different voices for this character
                         {chosenVoice(home, projectEngine) ? '' : `, and ${inBookOf(home)} has none`}.
-                        Approve to use this one in all of them.
+                        Approve to use this one in {everyBook}.
                       </p>
                     )}
                     {replaced.length > 0 && (
