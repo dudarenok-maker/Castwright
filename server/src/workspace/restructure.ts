@@ -1472,6 +1472,16 @@ export function applyRefreshTitles(
 
 /* -- exclude -------------------------------------------------------- */
 
+/** The remap of an op that moves no line. */
+function identityRemap(sentences: readonly RestructureSentence[]): SentenceRemap[] {
+  return sentences.map((s) => ({
+    oldChapterId: s.chapterId,
+    oldSentenceId: s.id,
+    newChapterId: s.chapterId,
+    newSentenceId: s.id,
+  }));
+}
+
 /* Soft-hide a set of chapters by flipping `Chapter.excluded` to true or
    undefined. Mirrors the existing Generate-view treatment (chapters with
    excluded=true are skipped by the generation queue at
@@ -1479,7 +1489,9 @@ export function applyRefreshTitles(
    src/store/chapters-slice.ts:545-549).
 
    No structural change — ids and slugs are preserved, audio files stay
-   on disk, and the sentence remap is identity. The shared
+   on disk, and the sentences are left as they are, gaps in their numbers
+   included (#7044). Only a sentence of an unknown chapter makes the op
+   re-attach it and number every chapter's lines again. The shared
    postProcessRestructure pipeline still runs so stale generic titles get
    cleaned up by the same operation. A chapter with no sentences is pruned
    only if its body text is empty (#3783). */
@@ -1522,17 +1534,21 @@ export function applyExclude(
     return { ...h, excluded: op.excluded ? true : undefined };
   });
 
-  // Sentence remap is identity — no chapter id changes.
-  const { sentences: newSentences, remap, warnings } = remapSentences(
-    sentences,
-    new Map(
-      newStateChapters.map((c) => [
-        c.id,
-        { oldId: c.id, newId: c.id, contentChanged: false } as OldChapterFate,
-      ]),
-    ),
-    state.chapters.map((c) => c.id),
-  );
+  const chapterIds = new Set(state.chapters.map((c) => c.id));
+  const { sentences: newSentences, remap, warnings } = sentences.every((s) =>
+    chapterIds.has(s.chapterId),
+  )
+    ? { sentences: sentences.slice(), remap: identityRemap(sentences), warnings: [] }
+    : remapSentences(
+        sentences,
+        new Map(
+          newStateChapters.map((c) => [
+            c.id,
+            { oldId: c.id, newId: c.id, contentChanged: false } as OldChapterFate,
+          ]),
+        ),
+        state.chapters.map((c) => c.id),
+      );
 
   return postProcessRestructure({
     state: {
