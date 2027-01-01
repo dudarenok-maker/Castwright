@@ -2,7 +2,7 @@
 
 **What's new in 1.19.0**
 
-- **A line you split now keeps its place.** The new part was spoken at the end of the chapter, and merging, reordering or splitting chapters then moved it there for good, or into the wrong chapter. A chapter you rendered after splitting one of its lines needs generating again. A part that an earlier version already moved for good stays where it is. (#7092)
+- **A line you split now keeps its place.** The new part was spoken at the end of the chapter, and merging, reordering or splitting chapters then moved it there for good, or into the wrong chapter. Re-analysing a chapter could also lose such a part; it no longer does. A chapter you rendered after splitting one of its lines needs generating again. A part that an earlier version already moved for good stays where it is. (#7092)
 - **If a reorder, merge, split or exclude of chapters is interrupted, editing a line on that page afterwards no longer mixes up the chapters.** While Castwright cannot finish the change yet, it keeps your edit, tells you why and tries again. If the change has since been finished, it says your edit was not saved and reads the book again. (#7044)
 - **A line you split no longer vanishes after a reload.** In a book where lines had been joined, the new half could be missing after reloading the page, and the next change wrote the book without it.
 - **A book whose files are briefly in use by another program is no longer reported as missing.** A virus scanner or sync program could cause it. Castwright now looks again, then asks you to try again, and a character who borrows a voice from that book keeps it. A chapter that cannot start rendering stays in the queue, marked as failed with the reason, instead of disappearing as if it were done. (#6919)

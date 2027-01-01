@@ -9,12 +9,48 @@ import { readJson } from '../workspace/state-io.js';
 import { loadAnalysisCache } from './analysis-cache.js';
 import type { SentenceOutput } from '../handoff/schemas.js';
 
+const spoken = (text: unknown): string =>
+  String(text ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+const times = (text: string, part: string): number => text.split(part).length - 1;
+
+/* The saved lines without those an earlier analysis left behind. The one rule of both readers,
+   GET /state and the loader below. A line stays when its id is in the cache, or above the
+   highest cached id of the chapters in the edits (a new piece of a split line). #7044 -- a
+   chapter with no line in the edits sets no limit: the page cannot number above it.
+
+   #7092 -- a line above the highest cached id of its OWN chapter stays too, unless the chapter
+   already has its text: an older piece of a split line can lie below a newer one in another
+   chapter. "Already has" is as often as the chapter's take says it, so a short line the book
+   repeats is not taken for a copy. */
+export function withoutOutdatedLines<
+  S extends { id?: unknown; chapterId?: unknown; text?: unknown },
+>(saved: readonly S[], cached: readonly SentenceOutput[]): S[] {
+  const cacheIds = new Set<unknown>(cached.map((s) => s.id));
+  const inEdits = new Set(saved.map((s) => s?.chapterId));
+  const highest = (lines: readonly SentenceOutput[]): number =>
+    lines.reduce((max, s) => (s.id > max ? s.id : max), 0);
+  const maxCacheId = highest(cached.filter((s) => inEdits.has(s.chapterId)));
+  const keep = new Set(
+    saved.filter((s) => typeof s?.id !== 'number' || cacheIds.has(s.id) || s.id > maxCacheId),
+  );
+  for (const s of saved) {
+    if (keep.has(s)) continue;
+    const take = cached.filter((c) => c.chapterId === s.chapterId);
+    const text = spoken(s.text);
+    if (!text || (s.id as number) <= highest(take)) continue;
+    const held = saved.filter((k) => k?.chapterId === s.chapterId && keep.has(k));
+    const has = times(spoken(held.map((k) => k.text).join(' ')), text);
+    if (has === 0 || has < times(spoken(take.map((c) => c.text).join(' ')), text)) keep.add(s);
+  }
+  return saved.filter((s) => keep.has(s));
+}
+
 /* Load the book's POST-FOLD attributed sentences grouped by chapter — the
    same source synth + the manuscript view use. Prefers manuscript-edits.json
    (the folded, user-edited list) when present, falling back to the analysis
-   cache. Mirrors the reconciliation in book-state.ts: keep an edit sentence
-   when its id still exists in the cache (or exceeds the highest cached id of
-   the chapters in the edits, i.e. a user-created split offspring). */
+   cache. */
 export async function loadPostFoldSentencesByChapter(
   manuscriptId: string,
   bookDir: string,
@@ -25,21 +61,10 @@ export async function loadPostFoldSentencesByChapter(
 
   let sentences: SentenceOutput[];
   if (edits && Array.isArray(edits.sentences) && edits.sentences.length > 0) {
-    if (cachedSentences.length > 0) {
-      const cacheIds = new Set<number>();
-      let maxCacheId = 0;
-      /* #7044 -- a chapter with no line in the edits sets no limit: the page cannot number above it. */
-      const inEdits = new Set(edits.sentences.map((s) => s?.chapterId));
-      for (const s of cachedSentences) {
-        cacheIds.add(s.id);
-        if (inEdits.has(s.chapterId) && s.id > maxCacheId) maxCacheId = s.id;
-      }
-      sentences = edits.sentences.filter(
-        (s) => typeof s?.id !== 'number' || cacheIds.has(s.id) || s.id > maxCacheId,
-      );
-    } else {
-      sentences = edits.sentences;
-    }
+    sentences =
+      cachedSentences.length > 0
+        ? withoutOutdatedLines(edits.sentences, cachedSentences)
+        : edits.sentences;
   } else {
     sentences = cachedSentences;
   }

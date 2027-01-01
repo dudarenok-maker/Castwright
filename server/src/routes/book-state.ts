@@ -158,6 +158,7 @@ import {
   unattributedChapterIds,
   type ChapterErrorRecord,
 } from '../store/analysis-cache.js';
+import { withoutOutdatedLines } from '../store/post-fold-sentences.js';
 import { readAnalysisState, type AnalysisStateFile } from '../store/analysis-state.js';
 import { loadDroppedQuotes } from '../store/dropped-quotes.js';
 import { loadCastIdHistory, type CastIdHistory } from '../store/cast-id-history.js';
@@ -638,15 +639,9 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
        finished yet): pull the per-chapter sentences from the analysis cache
        so the manuscript view shows real text instead of mock fixtures.
 
-       When edits and cache BOTH exist, reconcile: keep edits whose sentence
-       id still appears in the cache (the user's reassignment / split is
-       still valid), and keep edits whose id is greater than the cache's
-       max id (likely a user-created split offspring whose id was assigned
-       above the analyzer's range — see splitSentence's `maxId + 1` rule).
-       Drop edits whose id falls inside the cache-id range but no longer
-       exists — those are orphans from a previous chapter shape (post-reparse
-       or post-reanalyse) and silently keeping them would resurrect zombie
-       sentences in the manuscript view.
+       When edits and cache BOTH exist, the edits win, less the lines an
+       earlier analysis left behind (`withoutOutdatedLines`), which would come
+       back as zombie sentences in the manuscript view.
 
        Also derive the per-chapter speaker map so the Generate view's chapter
        rows can seed only the characters that actually appear in each chapter
@@ -717,22 +712,10 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
       const cachedSentences = Object.values(cache.chapters ?? {}).flat();
       if (edits && Array.isArray(edits.sentences) && edits.sentences.length > 0) {
         if (cachedSentences.length > 0) {
-          const cacheIds = new Set<number>();
-          let maxCacheId = 0;
-          /* #7044 -- a chapter with no line in the edits (excluded, then a re-analysis) sets no
-             limit: the page cannot number a new piece above what it cannot see. */
-          const inEdits = new Set(
-            (edits.sentences as Array<{ chapterId?: number }>).map((s) => s?.chapterId),
+          const filtered = withoutOutdatedLines(
+            edits.sentences as Array<{ id?: number }>,
+            cachedSentences,
           );
-          for (const s of cachedSentences) {
-            cacheIds.add(s.id);
-            if (inEdits.has(s.chapterId) && s.id > maxCacheId) maxCacheId = s.id;
-          }
-          const filtered = (edits.sentences as Array<{ id?: number }>).filter((s) => {
-            if (typeof s?.id !== 'number') return true; // malformed entries pass through; toolchain can deal
-            if (cacheIds.has(s.id)) return true; // still a valid sentence
-            return s.id > maxCacheId; // likely a split offspring
-          });
           // fs-58 — preserve mergedAwayKeys across the sentences-filter reassignment.
           edits = { sentences: filtered, mergedAwayKeys: edits.mergedAwayKeys };
         }
