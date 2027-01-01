@@ -154,6 +154,11 @@ describe('QueueModal', () => {
     expect(screen.getByTestId('queue-entry-e2-cancel')).toBeEnabled();
   });
 
+  it('#7057: the drag handle is no Tab stop, as Move up / Move down do its job', () => {
+    renderModal([entry({ id: 'e1' })]);
+    expect(screen.getByTestId('queue-entry-e1-drag')).toHaveAttribute('tabindex', '-1');
+  });
+
   it('renders the empty state when no entries are queued', () => {
     renderModal([]);
     expect(screen.getByText('Empty')).toBeInTheDocument();
