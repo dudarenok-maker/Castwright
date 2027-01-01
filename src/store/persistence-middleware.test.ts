@@ -3568,6 +3568,78 @@ describe('a failed chapter change bases every sentence save (#7044)', () => {
     expect(base(0)).toEqual(tok('rev1'));
   });
 
+  /* A save that had to finish a chapter change is refused: the page's sentences are the old
+     ones until its read is on screen. The refusal of a save without a revision names every
+     field; the page has none to match them with. */
+  describe('a refused save marks the page until its sentences are read again', () => {
+    let err: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => err.mockRestore());
+
+    it('an edit made before that read is on screen carries the old revision, and so does a third', async () => {
+      const store = setup();
+      read(store, 'rev1');
+      putBookState.mockRejectedValue(stale());
+      edit(store);
+      await advance(500);
+      expect(base(0)).toBeUndefined();
+      edit(store, 'Newer.');
+      await advance(500);
+      expect(base(1)).toEqual(tok('rev1'));
+      edit(store, 'Newest.');
+      await advance(500);
+      expect(base(2)).toEqual(tok('rev1'));
+      /* The read lands: the next edit is a first send again. */
+      putBookState.mockResolvedValue(undefined);
+      read(store, 'rev2');
+      edit(store, 'After.');
+      await advance(500);
+      expect(base(3)).toBeUndefined();
+    });
+
+    it('an edit made while the first save is under way carries it too', async () => {
+      const store = setup();
+      read(store, 'rev1');
+      let refuse!: (e: unknown) => void;
+      putBookState.mockReturnValueOnce(new Promise((_r, reject) => (refuse = reject)));
+      edit(store);
+      await advance(500);
+      edit(store, 'Newer.');
+      putBookState.mockRejectedValue(stale());
+      refuse(stale());
+      await advance(500);
+      expect(putBookState).toHaveBeenCalledTimes(2);
+      expect(base(1)).toEqual(tok('rev1'));
+    });
+
+    /* A re-send carries a revision, so its refusal names what moved. */
+    it('so does an edit after a refused save that carried a revision', async () => {
+      const store = setup();
+      read(store, 'rev1');
+      putBookState.mockRejectedValueOnce(new Error('Failed to fetch')).mockRejectedValue(stale());
+      edit(store);
+      await advance(500 + 1000);
+      expect(base(1)).toEqual(tok('rev1'));
+      edit(store, 'Newer.');
+      await advance(500);
+      expect(base(2)).toEqual(tok('rev1'));
+    });
+
+    it('a refused cast save leaves the sentence saves as they were', async () => {
+      const store = setup();
+      read(store, 'rev1');
+      putBookState.mockRejectedValueOnce(stale()).mockResolvedValue(undefined);
+      store.dispatch({ type: 'cast/setCharacters' });
+      await advance(500);
+      edit(store);
+      await advance(500);
+      expect(putBookState.mock.calls.map((c) => c[1].slice)).toEqual(['cast', 'manuscript']);
+      expect(base(1)).toBeUndefined();
+    });
+  });
+
   it("another book's failed change leaves this book's save as it was", async () => {
     const store = setup();
     read(store, 'rev1');

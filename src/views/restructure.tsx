@@ -100,7 +100,7 @@ export function RestructureView({ bookId }: Props) {
     }
   }, [bookId, dispatch]);
 
-  /* #7044 — a failed merge, split or reorder (a lost connection too) may still be
+  /* #7044 — a failed merge, split, reorder or exclude (a lost connection too) may still be
      finished by the server, so the page's later sentence saves must carry their base. */
   const noteFailedChange = useCallback(
     (e: unknown): never => {
@@ -381,7 +381,7 @@ export function RestructureView({ bookId }: Props) {
       try {
         const hydrateSeqAtStart = store.getState().manuscript.hydrateSeq ?? 0;
         await flushQueuedSaves();
-        const res = await api.excludeChapters(bookId, [chapterId], excluded);
+        const res = await api.excludeChapters(bookId, [chapterId], excluded).catch(noteFailedChange);
         holdForRead = await applyResponse(res, hydrateSeqAtStart);
       } catch (e) {
         noteMismatchedChapter(e);
@@ -392,7 +392,7 @@ export function RestructureView({ bookId }: Props) {
         endRestructure(holdForRead);
       }
     },
-    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter],
+    [bookId, applyResponse, flushQueuedSaves, beginRestructure, noteMismatchedChapter, noteFailedChange],
   );
 
   const handleRefreshTitles = useCallback(async () => {

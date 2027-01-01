@@ -26,6 +26,7 @@ const { holder, apiMock } = vi.hoisted(() => ({
     mergeChapters: vi.fn(),
     splitChapter: vi.fn(),
     reorderChapters: vi.fn(),
+    excludeChapters: vi.fn(),
     getBookState: vi.fn(),
     getLibrary: vi.fn(),
     putBookState: vi.fn(),
@@ -45,11 +46,13 @@ vi.mock('../components/restructure-chapters-panel', () => ({
     onMerge: (ids: number[]) => Promise<void>;
     onSplit: (id: number, after: number) => Promise<void>;
     onReorder: (order: number[]) => Promise<void>;
+    onExclude: (id: number, excluded: boolean) => Promise<void>;
   }) => (
     <>
       <button onClick={() => void p.onMerge([1, 2]).catch(() => {})}>merge</button>
       <button onClick={() => void p.onSplit(1, 1).catch(() => {})}>split</button>
       <button onClick={() => void p.onReorder([2, 1]).catch(() => {})}>reorder</button>
+      <button onClick={() => void p.onExclude(2, true).catch(() => {})}>exclude</button>
     </>
   ),
 }));
@@ -109,6 +112,7 @@ const MUTATORS = {
   reorder: 'reorderChapters',
   merge: 'mergeChapters',
   split: 'splitChapter',
+  exclude: 'excludeChapters',
 } as const;
 
 beforeEach(() => {
@@ -122,7 +126,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('#7044 after a failed chapter change the next sentence save carries its base', () => {
-  it.each(['reorder', 'merge', 'split'] as const)('%s fails: the first send carries the old tokens', async (how) => {
+  it.each(['reorder', 'merge', 'split', 'exclude'] as const)('%s fails: the first send carries the old tokens', async (how) => {
     const store = makeStore();
     apiMock[MUTATORS[how]].mockRejectedValue(new Error('It could not be finished.'));
     fireEvent.click(screen.getByText(how));

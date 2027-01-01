@@ -885,6 +885,11 @@ export const persistenceMiddleware: Middleware = (store) => {
              had to finish a stopped chapter change (#7044). The refusal is final
              for the whole send, or the same send would repeat forever. */
           const dropped = (hit.length > 0 ? hit : based.length > 0 ? based : Array.from(sent.keys())).filter(holds);
+          /* #7044 — the page's sentences are out of date until the read below is on screen:
+             an edit made from them is sent with the revision they were read at. */
+          if (slice === 'manuscript' && (based.length === 0 || dropped.length > 0)) {
+            failedChange.set(bookId, ++clock);
+          }
           if (dropped.length > 0) {
             const handler = dropped.map((u) => box.get(u)!.handler).find(Boolean);
             for (const u of dropped) box.delete(u);
