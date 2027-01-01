@@ -145,7 +145,7 @@ export const differentLanguage = (a: string | undefined, b: string | undefined):
    manuscript into a folder that has neither (a sample load copies cast.json before them).
    Without a manuscript the library lists, the folder is what a delete left when it could not remove
    an open file: it is not in the library, so nobody could delete it there. */
-const wasAnalysed = (dir: string): boolean =>
+export const wasAnalysed = (dir: string): boolean =>
   !!findManuscriptFile(dir) &&
   (existsSync(manuscriptEditsJsonPath(dir)) ||
     existsSync(castReuseCarryoverJsonPath(dir)) ||
