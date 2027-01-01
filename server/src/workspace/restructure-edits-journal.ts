@@ -62,8 +62,9 @@
         already landed, or a client save since, changes the sha.
 
    Triggers: the start of every restructure, server boot (both added by later
-   children of #4227), and the registration of an analysis run (#3506 pass 3).
-   Reads never replay a journal.
+   children of #4227), the registration of an analysis run (#3506 pass 3), and
+   an export or a sentence save (`finishPendingRestructure`, #7044). Reads never
+   replay a journal.
 
    A replay that passes guard c also writes that state to `state.json.bak.1`
    before it reads the sentences, as the route does (#6929). If that fails, it is
@@ -78,10 +79,10 @@
    5.A) and adds no state.json field.
 
    Accepted residual: an in-process edits-write failure WITHOUT a crash leaves
-   the old-keyed edits until the next restructure of that book, the next
-   analysis registration of that book (`consumeRestructureEditsJournal`), or the
-   next server start. A client save of manuscript-edits.json in that window changes
-   the sha, so the journal is then discarded rather than applied. */
+   the old-keyed edits until one of those triggers runs for the book. A sentence
+   save finishes the change before it writes (#7044). The merge of characters
+   does not yet (#7048): its write changes the sha, so the journal is then
+   discarded rather than applied. */
 
 import { readFile, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -335,8 +336,8 @@ export async function replayRestructureEditsJournal(
   });
 }
 
-/** The book's pending journal could not be consumed. Path-free. The export and
-    the chapter changes answer it as a 409 `restructure_pending`; the analysis
+/** The book's pending journal could not be consumed. Path-free. The export, the
+    chapter changes and the sentence save answer it as a 409 `restructure_pending`; the analysis
     routes send its sentence in their `error` frame. */
 export class PendingRestructureJournalError extends Error {
   constructor(message = "This book's last chapter change could not be finished. Try again in a moment.") {
@@ -352,7 +353,8 @@ export async function keptJournalError(bookDir: string): Promise<PendingRestruct
 }
 
 /** #3506 pass 3 — consume the book's pending journal (replay it, or discard it
-    when a guard fails) before an analysis run registers. Only that registration
+    when a guard fails) before an analysis run registers, or for
+    `finishPendingRestructure`. Only the registration
     passes `discardMissing`, which discards over a file that is really gone;
     any other unreadable file keeps the journal and refuses (#6856). Only an analysis run
     writes chapter-keyed cache records, and it may first clear or create the
@@ -369,18 +371,36 @@ export async function keptJournalError(bookDir: string): Promise<PendingRestruct
 export async function consumeRestructureEditsJournal(
   book: { bookId: string; bookDir: string; state: BookStateJson },
   opts: { discardMissing?: boolean } = {},
-): Promise<void> {
-  if (!existsSync(restructureEditsJournalPath(book.bookDir))) return;
+): Promise<Outcome> {
+  if (!existsSync(restructureEditsJournalPath(book.bookDir))) return 'none';
   const { manuscriptId } = book.state;
   if (!manuscriptId || isRestructuring(manuscriptId) || !beginRestructure(manuscriptId)) {
     throw new PendingRestructureJournalError();
   }
+  let outcome: Outcome;
   try {
-    await replayRestructureEditsJournal(book.bookDir, book.bookId, opts);
+    outcome = await replayRestructureEditsJournal(book.bookDir, book.bookId, opts);
   } finally {
     endRestructure(manuscriptId);
   }
   if (existsSync(restructureEditsJournalPath(book.bookDir))) throw await keptJournalError(book.bookDir);
+  return outcome;
+}
+
+/** #7044 — finish a stopped chapter change before anything else touches the
+    sentences: its replay needs them byte for byte. Without a journal this is one
+    existence check. A job registered for the book may be using the files, so it
+    refuses instead; `ownJobs` is how many of the registrations are the caller's.
+    Resolves to whether the sentences were rewritten. The caller holds book-op. */
+export async function finishPendingRestructure(
+  book: { bookId: string; bookDir: string; state: BookStateJson },
+  opts: { ownJobs?: number } = {},
+): Promise<boolean> {
+  if (!existsSync(restructureEditsJournalPath(book.bookDir))) return false;
+  if (bookJobKinds(book.bookId).length > (opts.ownJobs ?? 0)) {
+    throw new PendingRestructureJournalError();
+  }
+  return (await consumeRestructureEditsJournal(book)) === 'replayed';
 }
 
 export interface ReplayAllResult {

@@ -10,13 +10,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /* #6714 -- the next `times` reads of this path miss it (OneDrive). */
-const { fsFault } = vi.hoisted(() => ({ fsFault: { path: '', times: 0 } }));
+const { fsFault } = vi.hoisted(() => ({ fsFault: { path: '', times: 0, code: 'ENOENT' } }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   const readFileSeam = (async (...args: Parameters<typeof actual.readFile>) => {
     if (fsFault.times && String(args[0]) === fsFault.path) {
       fsFault.times--;
-      throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
+      throw Object.assign(new Error(`mock ${fsFault.code}`), { code: fsFault.code });
     }
     return actual.readFile(...args);
   }) as typeof actual.readFile;
@@ -69,6 +69,7 @@ async function seedBook(bookId: string, bookDir: string, extra: object): Promise
 }
 
 beforeEach(async () => {
+  Object.assign(fsFault, { path: '', times: 0, code: 'ENOENT' });
   workspaceRoot = await mkdtemp(join(tmpdir(), 'backup-test-'));
   process.env.WORKSPACE_DIR = workspaceRoot;
   vi.resetModules();
@@ -221,6 +222,42 @@ describe('runBackupSweep: a book whose state.json is gone (#6928)', () => {
     expect(res.booksBackedUp).toBe(1);
     expect(await mod.listBackups(b.bookId)).toHaveLength(0);
     expect(lines.filter((line) => line.includes(b.bookId))).toHaveLength(1);
+  });
+});
+
+describe('runBackupSweep: a book whose state.json cannot be read (#7044)', () => {
+  const sweep = async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const res = await mod.runBackupSweep({ keep: 5, now: new Date(2026, 0, 1, 12, 0, 0) });
+    const lines = warn.mock.calls.map((args) => args.map(String).join(' '));
+    warn.mockRestore();
+    return { res, lines };
+  };
+
+  it('logs one line with the folder id and no path when another program holds it', async () => {
+    const a = bookDirFor('alpha');
+    const b = bookDirFor('beta');
+    await seedBook(a.bookId, a.bookDir, { v: 1 });
+    await seedBook(b.bookId, b.bookDir, { v: 1 });
+    Object.assign(fsFault, { path: paths.stateJsonPath(b.bookDir), times: 99, code: 'EBUSY' });
+
+    const { res, lines } = await sweep();
+
+    expect(res.booksBackedUp).toBe(1);
+    const named = lines.filter((line) => line.includes(b.bookId));
+    expect(named).toHaveLength(1);
+    expect(named[0]).not.toContain(workspaceRoot);
+  });
+
+  it('logs nothing for a damaged state.json', async () => {
+    const b = bookDirFor('beta');
+    await seedBook(b.bookId, b.bookDir, { v: 1 });
+    await writeFile(paths.stateJsonPath(b.bookDir), '{ torn', 'utf8');
+
+    const { res, lines } = await sweep();
+
+    expect(res.booksBackedUp).toBe(0);
+    expect(lines.filter((line) => line.startsWith('[backup]'))).toEqual([]);
   });
 });
 

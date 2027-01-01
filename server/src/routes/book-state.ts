@@ -32,6 +32,7 @@ import {
   listenProgressJsonPath,
   listenStatsJsonPath,
   manuscriptEditsJsonPath,
+  restructureEditsJournalPath,
   queueJsonPath,
   slug,
   stateJsonPath,
@@ -63,6 +64,10 @@ import {
 } from '../workspace/file-lock.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
+import {
+  PendingRestructureJournalError,
+  finishPendingRestructure,
+} from '../workspace/restructure-edits-journal.js';
 import { carryEmptiedChapterIds, emptiedChapterIds } from '../workspace/emptied-chapters.js';
 import { honouredEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
 import {
@@ -1338,6 +1343,19 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
         if (!parsed.success) {
           return { status: 400, body: { error: `Malformed manuscript patch: ${parsed.error.message}` } };
         }
+        /* #7044 -- a stopped chapter change is finished first: any write of the
+           sentences would make its replay drop the journal. Before the book lock,
+           as the replay takes it. A write failure that leaves the journal is the
+           same refusal as a file it could not read. */
+        const rewritten = await finishPendingRestructure(book).catch((err: unknown) => {
+          if (err instanceof PendingRestructureJournalError) throw err;
+          if (!existsSync(restructureEditsJournalPath(bookDir))) throw err;
+          console.warn('[book-state] the pending chapter change could not be finished', err);
+          throw new PendingRestructureJournalError();
+        });
+        /* The page's sentences still carry the old chapter numbers. With a base the
+           check below refuses them; without one nothing else would. */
+        if (rewritten && !baseRevision) throw new StaleRevisionError([...MANUSCRIPT_REVISION_FIELDS]);
         const editsPath = manuscriptEditsJsonPath(bookDir);
         const refusal = await withBookLock(book.bookId, async () => {
           /* readJson itself already returns null for a missing file — do NOT
@@ -1734,6 +1752,10 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
        path-free sentence; nothing written. */
     if (e instanceof TakeRepairPendingError) {
       return res.status(409).json({ error: e.message, code: e.code });
+    }
+    /* #7044 -- its sentence is fixed and path-free. */
+    if (e instanceof PendingRestructureJournalError) {
+      return res.status(409).json({ error: e.message, code: 'restructure_pending' });
     }
     /* Plan 289 -- a conditional write carrying a stale field. Fixed, path-free
        sentence; nothing was written. `fields` are names from the slice's fixed

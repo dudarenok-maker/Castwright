@@ -16,8 +16,8 @@
 
 import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { BOOKS_ROOT, bookBackupsDir, stateJsonPath } from './paths.js';
+import { basename, dirname, join } from 'node:path';
+import { BOOKS_ROOT, bookBackupsDir, makeBookId, stateJsonPath } from './paths.js';
 import { readEditsForHintsCheck } from './hints-proof-io.js';
 import { swapLeavesStaleEvidence } from './stale-evidence.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
@@ -232,8 +232,19 @@ async function enumerateBooks(): Promise<Array<{ bookId: string; bookDir: string
         else if (typeof parsed.bookId === 'string' && parsed.bookId) {
           out.push({ bookId: parsed.bookId, bookDir });
         }
-      } catch {
-        /* corrupt state.json — the in-place .bak chain guards it; skip here */
+      } catch (err) {
+        /* corrupt state.json — the in-place .bak chain guards it; skip here. Any
+           other failure (another program holds the file) is said, by folder id:
+           the raw error names the path. A thrown folder is not asked again, so
+           this is one line per book and round. */
+        if (!(err instanceof SyntaxError)) {
+          const id = makeBookId(
+            basename(dirname(dirname(bookDir))),
+            basename(dirname(bookDir)),
+            basename(bookDir),
+          );
+          console.warn(`[backup] skipped ${id}: its state.json could not be read.`);
+        }
       }
     }
     pending = missed;
