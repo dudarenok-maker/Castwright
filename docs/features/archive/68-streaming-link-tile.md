@@ -69,7 +69,7 @@ owner: null
    (`server/src/export/export-records.ts`, #7080), filters to
    `format === 'm4b' && status === 'done'`, sorts by
    `completedAt ?? createdAt` descending, and takes the first whose file is
-   still there at the recorded size. Older `failed` / `mp3-zip`
+   still there. Older `failed` / `mp3-zip`
    records don't shadow the latest M4B.
 4. **No M4B yet → 409, not 404.** A 404 reads as "broken link"; the
    `no_m4b_ready` 409 lets the UI render "build an M4B first".
@@ -144,11 +144,6 @@ owner: null
   optional; skipped in v1 — the casual share-link contract doesn't
   need it. Add a `password?` request body field + a header check on
   GET when a real product driver materialises.
-- **Range / 206 streaming.** `res.sendFile` already handles ranges
-  via Express defaults; not explicitly tested. Streaming clients
-  (e.g. a phone audiobook player resuming mid-file via Range) work
-  by inheriting the Express transport contract — pin with a test
-  if a real player surfaces an issue.
 - **Frontend "build M4B first" auto-redirect on 409.** Today the
   share modal renders the URL regardless; the 409 only surfaces on
   the recipient side. A future pass could detect the no-M4B state

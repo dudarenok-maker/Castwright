@@ -32,6 +32,24 @@ import request from 'supertest';
 import { failOpen, failRead } from '../test-utils/fail-open.js';
 import { encodePcmToAudio } from '../tts/mp3.js';
 
+/* Reads of a record file that fail as when another program holds it. */
+const held = vi.hoisted(() => ({ name: '', times: 0 }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  const readFile = (async (...args: Parameters<typeof actual.readFile>) => {
+    if (held.times && String(args[0]).endsWith(held.name)) {
+      held.times--;
+      throw Object.assign(new Error(`EBUSY: ${String(args[0])}`), {
+        code: 'EBUSY',
+        syscall: 'open',
+        path: String(args[0]),
+      });
+    }
+    return actual.readFile(...args);
+  }) as typeof actual.readFile;
+  return { ...actual, readFile };
+});
+
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
 const TITLE = 'Streaming Bonus';
@@ -163,6 +181,12 @@ function seedM4bExport(opts?: {
   return artifact;
 }
 
+function rewriteRecord(exportId: string, patch: Record<string, unknown>): void {
+  const file = join(manifestsDir, `${exportId}.json`);
+  const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+  writeFileSync(file, JSON.stringify({ ...record, ...patch }));
+}
+
 /** Export through the real route and wait for the record to be on disk. Returns
     the artifact path. */
 async function buildExport(format: 'm4b' | 'mp3-zip' = 'm4b'): Promise<string> {
@@ -228,10 +252,18 @@ describe('a link to an M4B built by the app (#7080)', () => {
     }
   }, 60_000);
 
-  it('answers 409 once the file is deleted, and when it was replaced', async () => {
+  /* A cancel during the final rename leaves the new file in place and the old
+     record done; the export list and the download serve the new file. */
+  it('streams the whole new file under an older record, then 409 once deleted', async () => {
     const artifact = await buildExport();
-    writeFileSync(artifact, 'something else');
-    expect((await openLink()).status).toBe(409);
+    const bytes = Buffer.concat([readFileSync(artifact), Buffer.from('a longer, newer export')]);
+    writeFileSync(artifact, bytes);
+
+    const res = await openLink();
+    expect(res.status).toBe(200);
+    expect(res.headers['content-length']).toBe(String(bytes.length));
+    expect((res.body as Buffer).equals(bytes)).toBe(true);
+
     rmSync(artifact);
     expect((await openLink()).status).toBe(409);
   }, 60_000);
@@ -266,6 +298,60 @@ describe('which export record a link follows (#7080)', () => {
     expect((await openLink()).status).toBe(200);
   });
 
+  /* Records with no `completedAt` are ordered by when they were created. */
+  it('orders records without a completion time by their creation time', async () => {
+    for (const [exportId, filename, createdAt, bytes] of [
+      ['exp_a', 'a.m4b', '2020-01-01T00:00:00.000Z', older],
+      ['exp_b', 'b.m4b', '2024-01-01T00:00:00.000Z', newer],
+      ['exp_c', 'c.m4b', '2022-01-01T00:00:00.000Z', older],
+    ] as const) {
+      seedM4bExport({ exportId, filename, bytes });
+      rewriteRecord(exportId, { createdAt, completedAt: null });
+    }
+    expect(((await openLink()).body as Buffer).equals(newer)).toBe(true);
+  });
+
+  it('does not serve a record that names another book', async () => {
+    seedM4bExport({ exportId: 'exp_other' });
+    rewriteRecord('exp_other', { bookId: 'another__book__id' });
+    expect((await openLink()).status).toBe(409);
+  });
+
+  describe('when a record file cannot be read', () => {
+    afterEach(() => {
+      held.times = 0;
+    });
+
+    it('answers "try again" without the path, not "no M4B"', async () => {
+      seedM4bExport({ exportId: 'exp_held' });
+      Object.assign(held, { name: 'exp_held.json', times: Infinity });
+      const res = await request(app).get(
+        `/share/${(await request(app).post(`/api/books/${bookId}/share`)).body.slug}`,
+      );
+      expect(res.status).toBe(503);
+      expect(res.body).toEqual({ error: 'Files could not be read or written right now. Try again.' });
+    });
+
+    it('looks once more, and streams when the file is free again', async () => {
+      seedM4bExport({ exportId: 'exp_held' });
+      Object.assign(held, { name: 'exp_held.json', times: 1 });
+      expect((await openLink()).status).toBe(200);
+    });
+
+    it('streams a usable record beside the held one', async () => {
+      seedM4bExport({ exportId: 'exp_free' });
+      seedM4bExport({ exportId: 'exp_held', filename: 'held.m4b' });
+      Object.assign(held, { name: 'exp_held.json', times: Infinity });
+      expect((await openLink()).status).toBe(200);
+    });
+
+    it('still answers 409 when the only record is broken JSON', async () => {
+      mkdirSync(manifestsDir, { recursive: true });
+      writeFileSync(join(manifestsDir, 'exp_broken.json'), '{ not json');
+      expect((await openLink()).status).toBe(409);
+    });
+  });
+
   it.each([{ status: 'in_progress' as const }, { status: 'failed' as const }])(
     'answers 409 for a record that is $status',
     async ({ status }) => {
@@ -278,9 +364,7 @@ describe('which export record a link follows (#7080)', () => {
     'does not leave the exports folder for the file name "%s"',
     async (filename) => {
       seedM4bExport({ exportId: 'exp_bad' });
-      const file = join(manifestsDir, 'exp_bad.json');
-      const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
-      writeFileSync(file, JSON.stringify({ ...record, filename, sizeBytes: null }));
+      rewriteRecord('exp_bad', { filename });
       expect((await openLink()).status).toBe(409);
     },
   );

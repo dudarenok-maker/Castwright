@@ -59,10 +59,12 @@ export function exportManifestPath(bookDir: string, exportId: string): string {
 /** Every readable record of `bookId` in `bookDir`, as it stands on disk; a file
     that does not parse or names another book is skipped. A missing folder is an
     empty list; `null` is a folder that could not be read, which says nothing
-    about what it holds. */
+    about what it holds. `onUnread` is called for a record file that is there but
+    cannot be read now (held by another program, for one). */
 export async function readExportRecords(
   bookDir: string,
   bookId: string,
+  onUnread?: () => void,
 ): Promise<{ path: string; job: BookExportJob }[] | null> {
   const dir = bookExportManifestsDir(bookDir);
   let names: string[] = [];
@@ -81,8 +83,10 @@ export async function readExportRecords(
       const job = JSON.parse(await readFile(path, 'utf8')) as BookExportJob;
       if (!job.id || job.bookId !== bookId) continue;
       records.push({ path, job });
-    } catch {
-      /* Corrupt manifest — skip. */
+    } catch (e) {
+      /* Corrupt manifest — skip. Only an fs error carries a code. */
+      const { code } = e as NodeJS.ErrnoException;
+      if (code && code !== 'ENOENT') onUnread?.();
     }
   }
   return records;

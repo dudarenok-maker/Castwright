@@ -25,10 +25,12 @@ import type { Request, Response } from '../http.js';
 import { answerSendFailure, isClientAbort } from './send-file-abort.js';
 import { attachmentDisposition } from '../util/content-disposition.js';
 import { mkdir, stat } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { customAlphabet } from 'nanoid';
 import { findBookByBookId } from '../workspace/scan.js';
 import { peekBook } from '../workspace/book-op-lock.js';
+import { FS_FAILURE_REQUEST_ERROR } from '../workspace/file-lock.js';
 import { WORKSPACE_ROOT } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import {
@@ -73,25 +75,33 @@ async function writeShareLinks(value: ShareLinksJson): Promise<void> {
   await writeJsonAtomic(shareLinksPath(), value);
 }
 
-/** The file of the newest finished M4B export that is still on disk, or null.
-    A file whose size is not the recorded one was replaced, so it is skipped.
-    Like the export list, it does not ask whether chapters changed since. */
-async function findLatestM4b(bookDir: string, bookId: string): Promise<string | null> {
+/** The file of the newest finished M4B export that is still on disk, or a null
+    `path`; `unread` says that a record could not be read, so null may be wrong.
+    Like the export list and the download, it serves what is at the record's file
+    name, and does not ask whether chapters changed since. */
+async function findLatestM4b(
+  bookDir: string,
+  bookId: string,
+): Promise<{ path: string | null; unread: boolean }> {
+  let unread = false;
   const finishedAt = (job: BookExportJob): number =>
     Date.parse(job.completedAt ?? job.createdAt) || 0;
-  const done = ((await readExportRecords(bookDir, bookId)) ?? [])
+  const records = await readExportRecords(bookDir, bookId, () => (unread = true));
+  if (!records) unread = true;
+  const done = (records ?? [])
     .map((r) => r.job)
     .filter((job) => job.format === 'm4b' && job.status === 'done' && typeof job.filename === 'string')
     .sort((a, b) => finishedAt(b) - finishedAt(a));
   for (const job of done) {
     const path = resolveArtifactPath(bookDir, job);
     const file = await stat(path).catch(() => null);
-    if (!file?.isFile()) continue;
-    if (typeof job.sizeBytes === 'number' && file.size !== job.sizeBytes) continue;
-    return path;
+    if (file?.isFile()) return { path, unread };
   }
-  return null;
+  return { path: null, unread };
 }
+
+/* A scanner or the export's own write holds a record for a moment. */
+const UNREAD_RETRY_MS = 200;
 
 export const shareRouter = Router();
 
@@ -153,7 +163,15 @@ sharePublicRouter.get('/share/:slug', async (req: Request, res: Response) => {
   const located = await findBookByBookId(entry.bookId);
   if (!located) return res.status(404).json({ error: 'book_not_found' });
 
-  const m4bPath = await findLatestM4b(located.bookDir, located.state.bookId);
+  let found = await findLatestM4b(located.bookDir, located.state.bookId);
+  if (!found.path && found.unread) {
+    await sleep(UNREAD_RETRY_MS);
+    found = await findLatestM4b(located.bookDir, located.state.bookId);
+    if (!found.path && found.unread) {
+      return res.status(503).json({ error: FS_FAILURE_REQUEST_ERROR });
+    }
+  }
+  const m4bPath = found.path;
   if (!m4bPath) {
     return res.status(409).json({
       error: 'no_m4b_ready',
