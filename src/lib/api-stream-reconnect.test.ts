@@ -302,6 +302,38 @@ describe('realStreamGeneration auto-reconnect', () => {
     }
   });
 
+  /* #6598 -- only the queue dispatcher can find out what became of a render whose connection was
+     lost, and only when the last request was the lost one. */
+  it.each([
+    { name: 'a queue entry', queueEntryId: 'q1', lastAnswered: false, code: 'connection-lost' },
+    { name: 'no queue entry', queueEntryId: undefined, lastAnswered: false, code: undefined },
+    { name: 'the last request was answered', queueEntryId: 'q1', lastAnswered: true, code: undefined },
+  ])('says connection-lost after the reconnects ran out: $name', async (c) => {
+    vi.useFakeTimers();
+    try {
+      const { api } = await import('./api');
+      const tick = () => sseResponse([JSON.stringify({ type: 'progress', progress: 0.3 })]);
+      fetchMock.mockResolvedValueOnce(tick());
+      for (let i = 0; i < 3; i++) fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      if (c.lastAnswered) fetchMock.mockResolvedValueOnce(tick());
+      else fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      const ticks: { type: string; errorCode?: string }[] = [];
+      api.streamGeneration({
+        bookId: 'book-A',
+        modelKey: 'kokoro-v1',
+        chapterIds: [7],
+        queueEntryId: c.queueEntryId,
+        onTick: (t) => ticks.push(t as { type: string; errorCode?: string }),
+      });
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+      const failed = ticks.filter((t) => t.type === 'chapter_failed');
+      expect(failed.map((t) => t.errorCode)).toEqual([c.code]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   /* #3026 step 3 — cancelling while the client is waiting out a reconnect
      backoff must emit nothing: the outer `cancelled` flag short-circuits the
      terminal-handling block, so no chapter_failed/idle pair follows the

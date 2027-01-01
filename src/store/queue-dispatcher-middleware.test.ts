@@ -235,17 +235,69 @@ describe('queue-dispatcher-middleware (queue-sole concurrency)', () => {
     expect(store.getState().chapters.chapters[0].state).toBe('in_progress');
   });
 
-  it('flips the claimed entry to in_progress on claim (POST /start), so the modal reads "In flight"', async () => {
+  it('flips the claimed entry to in_progress on claim, so the modal reads "In flight"', async () => {
+    const store = makeStore(2);
+    const status = () => store.getState().queue.entries.find((x) => x.id === 'a3')?.status;
+    const a3 = entry({ id: 'a3', bookId: 'book-A', chapterId: 3 });
+    seed(store, [a3]);
+    await flushMicro();
+    /* The slice shows in_progress (not "queued"), which is what the modal's
+       per-row "In flight" label keys off. */
+    expect(status()).toBe('in_progress');
+    /* #6598 — the server marks the entry when it accepts the render; an answer
+       from before that still says `queued` and must not change the label. */
+    store.dispatch(queueSlice.actions.setSnapshot({ entries: [a3], paused: false }));
+    await flushMicro();
+    expect(status()).toBe('in_progress');
+    expect(streamGenerationMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('#6598 — POSTs /start on the first tick of the stream, not at the claim, and only once', async () => {
+    const starts = () => fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/start'));
     const store = makeStore(2);
     seed(store, [entry({ id: 'a3', bookId: 'book-A', chapterId: 3 })]);
     await flushMicro();
-    /* The dispatcher POSTed /start the instant it claimed the entry. */
-    expect(fetchMock).toHaveBeenCalledWith('/api/queue/a3/start', { method: 'POST' });
-    /* The slice mirrors the server snapshot — the entry is now in_progress
-       (not "queued"), which is what the modal's per-row "In flight" label
-       keys off. */
-    const e = store.getState().queue.entries.find((x) => x.id === 'a3');
-    expect(e?.status).toBe('in_progress');
+    expect(starts()).toEqual([]);
+    const progress = { type: 'progress', chapterId: 3, characterId: 'narrator', progress: 0.1 } as GenerationTick;
+    findOnTick('book-A', 3)(progress);
+    findOnTick('book-A', 3)(progress);
+    await flushMicro();
+    expect(starts()).toEqual([['/api/queue/a3/start', { method: 'POST' }]]);
+  });
+
+  it('#6598 — a claim ends when the server no longer has the entry as queued', async () => {
+    const store = makeStore(1);
+    seed(store, [entry({ id: 'a3', bookId: 'book-A', chapterId: 3 })]);
+    await flushMicro();
+    expect(store.getState().queue.claimed).toEqual(['a3']);
+    findOnTick('book-A', 3)({ type: 'idle' } as GenerationTick);
+    await flushMicro();
+    expect(store.getState().queue.entries).toEqual([]);
+    expect(store.getState().queue.claimed).toEqual([]);
+  });
+
+  it('#6598 — a failed render still `queued` on the server is not started again while its /complete is on its way', async () => {
+    const store = makeStore(1);
+    const a3 = entry({ id: 'a3', bookId: 'book-A', chapterId: 3 });
+    seed(store, [a3]);
+    await flushMicro();
+    let answer!: (r: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((r) => (answer = r)));
+    findOnTick('book-A', 3)({ type: 'chapter_failed', chapterId: 3, errorReason: 'x' } as GenerationTick);
+    findOnTick('book-A', 3)({ type: 'idle' } as GenerationTick);
+    await flushMicro();
+    /* A /start here could be answered last, with an entry that is no longer so. */
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(['/api/queue/a3/complete']);
+    store.dispatch(queueSlice.actions.setSnapshot({ entries: [a3], paused: false }));
+    await flushMicro();
+    expect(streamGenerationMock).toHaveBeenCalledTimes(1);
+
+    /* The claim ends with it: a Retry is a new claim. */
+    answer(jsonResp({ entries: [{ ...a3, status: 'failed' }], paused: false }));
+    await flushMicro();
+    store.dispatch(queueSlice.actions.setSnapshot({ entries: [a3], paused: false }));
+    await flushMicro();
+    expect(streamGenerationMock).toHaveBeenCalledTimes(2);
   });
 
   it('marks ALL N claimed entries in_progress when several run concurrently', async () => {
@@ -945,13 +997,16 @@ describe('queue-dispatcher-middleware (queue-sole concurrency)', () => {
       await flushMicro();
       expect(openedChapterIds().filter((ids) => ids[0] === 1)).toHaveLength(1);
 
+      /* #6598 — /start is lost, so no snapshot tells the page more. */
+      fetchMock.mockImplementationOnce(async () => jsonResp({ error: 'down' }, 500));
       parkStream('book-A', 1, [{ id: 'wren', name: 'Wren' }]);
       await flushMicro();
 
-      /* The park must not be mistaken for a completion. */
+      /* The park must not be mistaken for a completion, nor for a free entry. */
       expect(
         fetchMock.mock.calls.some((c) => String(c[0]) === '/api/queue/a1/complete'),
       ).toBe(false);
+      expect(openedChapterIds().filter((ids) => ids[0] === 1)).toHaveLength(1);
 
       /* The user confirms via the modal: the server flips awaiting_confirm ->
          queued (fallbackConfirmed) and the modal's thunk dispatches the fresh

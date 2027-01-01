@@ -267,20 +267,27 @@ export function clearQueue(opts: { force?: boolean } = {}) {
   };
 }
 
-/** POST /api/queue/:entryId/start — mark an entry in_progress. The dispatcher
-    fires this the instant it claims an entry and opens that chapter's stream
-    (one entry = one chapter actively starting; claim == in_progress). Status
+/** POST /api/queue/:entryId/start — confirm an entry as in_progress. The stream
+    runner fires this on the first tick of the entry's render; the server marks
+    only an entry it is rendering (#6598). Status
     only — no reorder — because N entries can be in_progress at once under
     queue-sole concurrency. Idempotent server-side, so a retried claim is safe;
     failures are logged, not surfaced (the run still proceeds — this only
     affects the modal's In flight / Queued label). */
 export function startQueueEntry(entryId: string) {
-  return async (dispatch: AppDispatch): Promise<QueueSnapshotResponse> => {
+  return async (
+    dispatch: AppDispatch,
+    getState: () => RootState,
+  ): Promise<QueueSnapshotResponse> => {
     const res = await queueRequest(`/api/queue/${encodeURIComponent(entryId)}/start`, {
       method: 'POST',
     });
     const snapshot = await readSnapshot(res);
-    dispatch(queueActions.setSnapshot(snapshot));
+    /* #6598 -- a chapter that fails at once sends its /complete right behind: when that is answered
+       first, this answer is the older one and would show the entry in flight again. */
+    if ((snapshot.requestSeq ?? Infinity) > (getState().queue.snapshotSeq ?? 0)) {
+      dispatch(queueActions.setSnapshot(snapshot));
+    }
     return snapshot;
   };
 }
@@ -291,7 +298,8 @@ export function startQueueEntry(entryId: string) {
     is status-agnostic because the entry IS in_progress when its chapter
     finishes. Default `done` done-prunes it; `{ outcome: 'failed', errorReason }`
     marks it `failed` so it LINGERS in the queue for retry; `{ outcome: 'requeued' }` (#3436) puts an
-    in_progress entry straight back to `queued` (a render refused 409 `book_busy`). */
+    in_progress entry straight back to `queued` (a render refused 409 `book_busy` or
+    `queue_paused`). */
 export function completeQueueEntry(
   entryId: string,
   opts?: { outcome?: 'done' | 'failed' | 'requeued'; errorReason?: string },

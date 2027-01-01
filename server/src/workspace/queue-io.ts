@@ -221,9 +221,11 @@ export function setPaused(file: QueueFile, paused: boolean): QueueFile {
  *  transition the queue-sole-concurrency dispatcher uses when it claims an
  *  entry to run. Multiple entries can be in_progress at once (one per worker),
  *  so this neither pins to order 0 nor enforces a single-in-flight invariant.
- *  Idempotent: marking an already-in_progress entry is a no-op; a missing
- *  entry id is a no-op (the snapshot caught up / the entry was cancelled). */
+ *  Idempotent: only a `queued` entry changes. One already in_progress, parked or
+ *  failed stays as it is, and so does the file for a missing entry id (the
+ *  snapshot caught up / the entry was cancelled). */
 export function markInProgress(file: QueueFile, entryId: string): QueueFile {
+  if (!file.entries.some((e) => e.id === entryId && e.status === 'queued')) return file;
   return {
     ...file,
     entries: file.entries.map(
@@ -279,9 +281,10 @@ export function completeEntry(
   if (outcome === 'done') {
     return renumber({ ...file, entries: file.entries.filter((e) => e.id !== entryId) });
   }
-  /* #3436 -- `requeued`: the render was refused 409 `book_busy` (the book is analysing), so nothing
-     ran. in_progress -> queued in one step: `failed` is never written, so the entry is never left `failed`
-     (it stays `in_progress` until this lands, as before). A no-op unless the entry is `in_progress`. */
+  /* #3436 -- `requeued`: the render was refused 409 `book_busy` (the book is analysing) or
+     `queue_paused` (#6598), so nothing ran. in_progress -> queued in one step: `failed` is never
+     written, so the entry is never left `failed`. Usually the refusal has already put it back, and this
+     is a no-op, as it is for any entry that is not `in_progress`. */
   if (outcome === 'requeued') return resetEntryToQueued(file, entryId);
   const next = file.entries.map(
     (e): QueueEntry =>
