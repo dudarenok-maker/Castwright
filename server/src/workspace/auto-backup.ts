@@ -18,6 +18,7 @@ import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { BOOKS_ROOT, bookBackupsDir, makeBookId, stateJsonPath } from './paths.js';
+import { noteAfterSwap } from './voices-waiting.js';
 import { readEditsForHintsCheck } from './hints-proof-io.js';
 import { swapLeavesStaleEvidence } from './stale-evidence.js';
 import { safeSegment, assertContained, sanitizeIdSegment } from '../util/safe-path.js';
@@ -391,6 +392,13 @@ export async function restoreBackup(handle: BookHandle, file: string): Promise<v
           /* Never the snapshot's own marker: only the rule above decides
              (undefined is not serialised). */
           sentencesPredateChapters: stale ? true : undefined,
+          /* #7007 -- a restore swaps state.json only, so the cast files on disk and the
+             book's own note decide, not the snapshot's (unless the current state cannot be
+             read). */
+          voicesWaiting: await noteAfterSwap(
+            bookDir,
+            ((current ?? parsed) as BookStateJson).voicesWaiting === true,
+          ),
           language: parsed.language ?? null,
           /* Plan 289 Invariant 4 — a restore is a wipe-class event: the snapshot's
              own epoch must not come back, or a save based on a read taken under

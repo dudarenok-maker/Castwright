@@ -18,13 +18,13 @@ export function PairShell() {
     // Self-bind only: a failed redeem must not leave a live code in history
     // where a tab restore or Back could re-fire it unattended. The QR path
     // keeps its existing scrub-on-success so a phone user can still refresh.
-    if (scrubFirst) window.history.replaceState(null, '', '#/');
+    if (scrubFirst) window.history.replaceState(window.history.state, '', '#/');
     try {
       await api.redeemBrowserPair({ code: codeRef.current });
       // Strip the code from history, then hand off to the app; Layout mounts on
       // '/' and fetches the library (now carrying the __Host-cw_lan cookie).
       // Already scrubbed above on the self path — don't scrub twice.
-      if (!scrubFirst) window.history.replaceState(null, '', '#/');
+      if (!scrubFirst) window.history.replaceState(window.history.state, '', '#/');
       navigate('/');
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0;

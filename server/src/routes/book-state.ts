@@ -38,6 +38,7 @@ import {
   stateJsonPath,
 } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
+import { voicesAreWaiting } from '../workspace/voices-waiting.js';
 import { ABSENT, UNREADABLE, readJsonWithStatus } from '../workspace/cast-fingerprint.js';
 import { setAsideDamagedSavedVoices } from '../workspace/saved-voices.js';
 import { onRecheck } from '../workspace/rename-optional.js';
@@ -1997,6 +1998,9 @@ async function applyReparse(
     });
   }
 
+  /* #7007 -- asked once the arm above has written the waiting file, or left an older one. */
+  const voicesWaiting = await voicesAreWaiting(bookDir);
+
   /* #3400 pass 8 — the `state.json` write is its OWN book-locked step, taken
      AFTER the cast / audio / revisions work above (never while holding `cast`:
      the global order is `cast` -> `book`, see workspace/book-lock.ts). The
@@ -2066,6 +2070,9 @@ async function applyReparse(
             /* #4217: explicit user action: the current extractor version + stamp (owner decision). */
             manuscriptExtractorVersion: MANUSCRIPT_EXTRACTOR_VERSION,
             castConfirmed: false,
+            /* Only ever added here: a note already there stays until an analysis has
+               placed the voices, also while the file is out of sight. */
+            ...(voicesWaiting ? { voicesWaiting: true as const } : {}),
             /* Plan 289 — a wipe: every revision token of the book moves, so a kept
                or retrying save built before it is refused. */
             editEpoch: mintEditEpoch(),

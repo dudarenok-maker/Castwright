@@ -89,8 +89,9 @@ function scanFile(content: string): ScanResult | null {
   return { reads: details.length, details };
 }
 
-/* Every state.json reader in server/src recovers; the entries are presence checks
-   made after a recovering read, which read nothing. A file that
+/* Every state.json reader in server/src recovers; the entries run after a recovering
+   read: presence checks, which read nothing, and the one read of the main file alone
+   (workspace/scan.ts, #7007). A file that
    scans clean must not be listed (the unmatched-key check below fails). The
    duplicate-bookId holder count in workspace/move-relist.ts (#5552) reads through
    readJsonWithRecovery with state-migrate's STATE_RECOVERY_READ options, so it
@@ -100,6 +101,10 @@ const ALLOWED_PLAIN = new Map<string, { reads: number; why: string }>([
   [
     'tts/resolve-voice-for-copy.ts',
     { reads: 1, why: '#6859: is a state file that did not parse there at all (damage) or not (hidden)' },
+  ],
+  [
+    'workspace/scan.ts',
+    { reads: 1, why: "#7007: the note repair writes only over a main file it read itself, never over a backup's content" },
   ],
   [
     'workspace/series-full-cast-scan.ts',
