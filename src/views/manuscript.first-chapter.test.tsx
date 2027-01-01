@@ -105,7 +105,7 @@ function selectAndAssignToHalloran(id: number, length?: number) {
   } as unknown as Selection);
   fireEvent(document, new Event('selectionchange'));
   const popover = screen.getByText(/assign selection to/i).parentElement as HTMLElement;
-  fireEvent.mouseDown(within(popover).getByRole('button', { name: /Halloran/ }));
+  fireEvent.click(within(popover).getByRole('button', { name: /Halloran/ }));
 }
 
 function renderView(
