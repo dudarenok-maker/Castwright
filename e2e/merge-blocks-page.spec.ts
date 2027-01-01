@@ -6,7 +6,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 /* Cold boot → upload → confirm cast → Eliza's drawer → pick Marcus. */
-async function chooseMerge(page: Page) {
+async function reachConfirm(page: Page) {
   await page.goto('/');
   await page
     .getByRole('button', { name: /Start a new book/i })
@@ -19,6 +19,9 @@ async function chooseMerge(page: Page) {
   await page.getByRole('button', { name: /Save book and start analysis/i }).click();
   await page.getByRole('button', { name: /Start analysis/i }).click();
   await expect(page).toHaveURL(/#\/books\/.+\/confirm$/, { timeout: 15_000 });
+}
+
+async function pickMarcus(page: Page) {
   await page.getByText('Eliza Gray').first().click();
   await expect(page).toHaveURL(/profile=eliza/);
   await page.getByRole('button', { name: /Merge Eliza into another character/i }).click();
@@ -26,6 +29,11 @@ async function chooseMerge(page: Page) {
   const picker = page.getByRole('dialog', { name: /Reassign speaker/i });
   await picker.getByPlaceholder('Search character…').fill('Marc');
   await picker.getByRole('option').first().click();
+}
+
+async function chooseMerge(page: Page) {
+  await reachConfirm(page);
+  await pickMarcus(page);
 }
 
 const holdMerge = (page: Page) =>
@@ -164,3 +172,96 @@ test('two quick Backs during a merge leave the address and the screen in step', 
   await expect(page.getByTestId('merge-cover')).toBeHidden();
   await expect(page).toHaveURL(url);
 });
+
+/* #7083 — entries the router did not make: a plain `#/…` link and typed addresses. The book is
+   the third entry and one more lies ahead of it. A mark on the window tells a reload. */
+type Entries = { at: number; urls: string[]; sameDocument: boolean };
+const entries = (page: Page): Promise<Entries> =>
+  page.evaluate(() => {
+    const { navigation, __mark } = window as unknown as {
+      __mark?: true;
+      navigation: { currentEntry: { index: number }; entries(): { url: string }[] };
+    };
+    return {
+      at: navigation.currentEntry.index,
+      urls: navigation.entries().map((e) => new URL(e.url).hash),
+      sameDocument: __mark === true,
+    };
+  });
+const put = (urls: string[], fromEnd: number, url: string) =>
+  urls.map((was, i) => (i === urls.length - fromEnd ? url : was));
+const typeAddress = (page: Page, hash: string) =>
+  page.evaluate((to) => void (location.hash = to), hash);
+const releaseMerge = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __releaseMerge: () => void }).__releaseMerge());
+
+async function mergeBetweenOtherEntries(page: Page, before: 'link' | 'typed') {
+  await reachConfirm(page);
+  await page.evaluate(() => void ((window as unknown as { __mark: true }).__mark = true));
+  const book = new URL(page.url()).hash;
+  if (before === 'link') {
+    await page.getByTestId('topbar-help').click();
+    await page.getByRole('menuitem', { name: /^help$/i }).click();
+  } else await typeAddress(page, '#/help');
+  await expect(page.getByRole('heading', { name: 'Getting started' })).toBeVisible();
+  await typeAddress(page, book);
+  await expect(page.getByText('Eliza Gray').first()).toBeVisible();
+  await typeAddress(page, '#/about');
+  await expect(page.getByText('Eliza Gray')).toHaveCount(0);
+  await page.evaluate(() => history.back());
+  await pickMarcus(page);
+  await holdMerge(page);
+  await page.getByRole('button', { name: /^Merge$/i }).click();
+  await expect(page.getByTestId('merge-cover')).toBeVisible();
+  const held = await entries(page);
+  expect(held).toEqual({
+    at: held.urls.length - 2,
+    urls: [...held.urls.slice(0, -3), '#/help', `${book}?profile=eliza`, '#/about'],
+    sameDocument: true,
+  });
+  return { held, merged: { ...held, urls: put(held.urls, 2, book) } };
+}
+
+for (const before of ['link', 'typed'] as const)
+  for (const move of ['back', 'forward'] as const)
+    test(`${move} during a merge stays on the book (${before} entry before it)`, async ({ page }) => {
+      const { held, merged } = await mergeBetweenOtherEntries(page, before);
+      await page.evaluate((to) => {
+        const w = window as unknown as { __pops: number };
+        w.__pops = 0;
+        addEventListener('popstate', () => w.__pops++);
+        history[to]();
+      }, move);
+      /* Moved, and undone. */
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __pops: number }).__pops))
+        .toBe(2);
+      expect(await entries(page)).toEqual(held);
+      await expect(page.getByTestId('merge-cover')).toBeVisible();
+
+      await releaseMerge(page);
+      await expect(page.getByTestId('merge-cover')).toBeHidden();
+      await expect.poll(() => entries(page)).toEqual(merged);
+      await expect(page.getByRole('button', { name: /Confirm cast and design voices/i })).toBeVisible();
+    });
+
+test('an address typed during a merge does not leave the book', async ({ page }) => {
+  const { held } = await mergeBetweenOtherEntries(page, 'typed');
+  await typeAddress(page, '#/voices');
+  await expect.poll(() => entries(page)).toEqual({ ...held, urls: put(held.urls, 1, '#/voices') });
+  await expect(page.getByTestId('merge-cover')).toBeVisible();
+});
+
+for (const end of ['while it is undone', 'after two quick ones'] as const)
+  test(`a merge that ends on a Back keeps every history entry (${end})`, async ({ page }) => {
+    const { merged } = await mergeBetweenOtherEntries(page, 'typed');
+    await page.evaluate((twice) => {
+      const { __releaseMerge } = window as unknown as { __releaseMerge: () => void };
+      addEventListener('popstate', () => __releaseMerge(), { once: true });
+      history.back();
+      if (twice) history.back();
+    }, end === 'after two quick ones');
+    await expect(page.getByTestId('merge-cover')).toBeHidden();
+    await expect.poll(() => entries(page)).toEqual(merged);
+    await expect(page.getByRole('button', { name: /Confirm cast and design voices/i })).toBeVisible();
+  });

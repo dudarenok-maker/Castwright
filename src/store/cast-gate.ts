@@ -39,6 +39,7 @@ import { manuscriptActions, type ManuscriptState } from './manuscript-slice';
 import { selectHeldBookId } from './loaded-book-slice';
 import { selectHoldsBook } from './open-book';
 import { uiActions } from './ui-slice';
+import { holdHistoryEntry } from '../lib/history-index';
 import { lockPage } from '../lib/page-lock';
 import { analysisActions, ANALYSIS_STREAM_LIVE_QUERY, type AnalysisStreamSnapshot } from './analysis-slice';
 import {
@@ -288,6 +289,7 @@ export function mergeKeepingSaves<R>(
   return async (dispatch, getState) => {
     if (getState().ui?.mergingBookId) return;
     const unlockPage = lockPage();
+    const backToEntry = holdHistoryEntry();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLong = new Promise<'too long'>((resolve) => {
       timer = setTimeout(resolve, MERGE_TIMEOUT_MS, 'too long' as const);
@@ -332,6 +334,9 @@ export function mergeKeepingSaves<R>(
         }
         throw err;
       }
+      /* #7083 — before the answer changes the page: the address it writes then replaces the
+         entry the page is on. */
+      await backToEntry();
       if (!selectHoldsBook(getState(), bookId)) return; // #3519
       apply(res);
       merged = true;
@@ -339,6 +344,8 @@ export function mergeKeepingSaves<R>(
       void dispatch(learnMergedSlices(bookId));
     } finally {
       clearTimeout(timer);
+      const moving = backToEntry();
+      if (moving) await moving;
       unlockPage();
       dispatch(uiActions.setMergingBook(null));
       const dropped = dispatch(releaseMergeSaves(bookId, unsure)) as unknown;

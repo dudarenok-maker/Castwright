@@ -48,6 +48,7 @@ import { api } from '../lib/api';
 import { THIS_BOOK_FALLBACK_TITLE, librarySyncBusyToast } from '../lib/library-sync-busy';
 import { notificationsActions } from '../store/notifications-slice';
 import { stageEqual } from '../lib/router';
+import { countHistoryEntries } from '../lib/history-index';
 import { resolveSegmentForSec } from '../lib/resolve-segment-for-sec';
 import { buildAnalyzerPickerGroups, displayRunModel, optionsIncludeModel } from '../lib/models';
 import { modelLabel } from '../lib/model-label';
@@ -1541,6 +1542,8 @@ function NotFound() {
   return <Navigate to="/" replace />;
 }
 
+const noteHistoryEntry = countHistoryEntries();
+
 export const router = createHashRouter([
   { path: '/pair', element: <PairShell /> },
   {
@@ -1575,3 +1578,6 @@ export const router = createHashRouter([
     ],
   },
 ]);
+
+noteHistoryEntry();
+router.subscribe(noteHistoryEntry);
