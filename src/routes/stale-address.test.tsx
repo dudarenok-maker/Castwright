@@ -200,6 +200,9 @@ async function reloadHeld() {
   const release = holdView();
   const { router } = await import('./index');
   const { RouterProvider } = await import('react-router/dom');
+  /* A real reload makes a new router. This one keeps its location, which the
+     hook has already handled, so give it a new one for the same address. */
+  await router.navigate(window.location.hash.slice(1), { replace: true });
   render(
     <Provider store={store}>
       <RouterProvider router={router} />
