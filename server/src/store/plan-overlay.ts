@@ -16,6 +16,7 @@ import {
   takesKnownGender,
   unionNotLinkedTo,
 } from './cast-name-match.js';
+import { joinLosesVoice } from './merge-analysis-cast.js';
 import type {
   DedupConstraints,
   HistoryStatus,
@@ -496,18 +497,23 @@ export function overlayPlanOntoCast<C extends { id: string }>(input: {
        takes it, and so does every other of these rows that stays on disk, so the next run start can
        join them. Only rows of one name: a short and a full name may be two people. Two different
        corrections are two people as well: nothing changes. So are a `male` and a `female` row of
-       that name that nobody corrected, merged now or not: a third row does not say which it is. */
+       that name that nobody corrected, merged now or not: a third row does not say which it is. And when that
+       join would lose a voice, an engine or a persona, the rows stay as they are (`joinLosesVoice`). */
     const isCorrected = (r: PriorRow) => genderCorrected(input.ledger[r.id] ?? input.otherLedger?.[r.id], r);
     const corrected = new Set(sameName.filter(isCorrected).map((r) => r.gender));
     const others = new Set(namesakes.filter((r) => !isCorrected(r)).map((r) => r.gender));
     const twoPeople = others.has('male') && others.has('female');
     if (corrected.size === 1 && !twoPeople && !isNarratorId(target) && !ids.some(input.hasAudio)) {
       const [gender] = corrected;
-      out.gender = gender;
-      for (const r of sameName) {
-        if (r.id === target || r.gender === gender || !isRunRow(r.id) || untouchedRow(r)) continue;
-        written.set(r.id, { ...r, gender });
-        if (ledger[r.id]) ledger[r.id] = withWrittenGender(ledger[r.id], r, { gender });
+      const takers = sameName.filter((r) => r.id !== target && r.gender !== gender && isRunRow(r.id) && !untouchedRow(r));
+      const after = namesakes.map((r) => (r.id === target ? { ...out, gender } : takers.includes(r) ? { ...r, gender } : r));
+      const untouchedId = (id: string) => untouchedRow(currentById.get(id) as PriorRow);
+      if (!joinLosesVoice(after as PriorRow[], currentBookId, untouchedId)) {
+        out.gender = gender;
+        for (const r of takers) {
+          written.set(r.id, { ...r, gender });
+          if (ledger[r.id]) ledger[r.id] = withWrittenGender(ledger[r.id], r, { gender });
+        }
       }
     }
     /* R47: a code-seeded default narrator name ("Narrator", or any language's

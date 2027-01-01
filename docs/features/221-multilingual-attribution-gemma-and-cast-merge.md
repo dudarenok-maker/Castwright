@@ -258,7 +258,10 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   one if that stays on disk, so the next clean-up can join the two. Two different corrections leave
 >   both rows as they are. So does a `male` and a `female` row of that name that nobody corrected:
 >   they are two people, and a third row the user corrects does not say which one it is. Every row of
->   that name on disk counts here, also one this analysis did not find. Only between rows of one name (`normaliseNameKey`): a short and a full name
+>   that name on disk counts here, also one this analysis did not find. Nobody takes the gender either when
+>   the clean-up would then join rows and lose a voice (picked, old format or from the series), an engine or a persona
+>   that only the dropped row holds, or when the rows are linked to different earlier entries (`joinLosesVoice`):
+>   those rows stay as they are. With a voice on only one row the join goes on and keeps it. Only between rows of one name (`normaliseNameKey`): a short and a full name
 >   that an analysis joined may be two people, and no clean-up joins those rows. Corrected means: the gender on disk is not the one the app last wrote,
 >   which the row's ledger entry records (`LedgerEntry.gender`, `genderCorrected`). What the analyzer
 >   says now does not count, because it can change by itself. A row without that record (no run added

@@ -402,6 +402,64 @@ describe('overlayPlanOntoCast', () => {
       expect(run(two)).toEqual(merged.includes(outside) ? ['male', 'female', gender] : [gender, gender, gender]);
     });
 
+    /* Two entries of opposite genders, one of them corrected: joined only when no voice is lost. */
+    const va = { overrideTtsVoices: { qwen: { name: 'va' } } };
+    const vb = { overrideTtsVoices: { qwen: { name: 'vb' } } };
+    const old = { overrideTtsVoice: { engine: 'qwen', name: 'vo' } };
+    const series = { matchedFrom: { bookId: 'bk-0', characterId: 'x' }, voiceId: 'x', overrideTtsVoices: { qwen: { name: 'vs' } } };
+    const tuned = { voiceState: 'tuned' };
+    it.each<[string, object, object, 'joined' | 'apart']>([
+      ['two picked voices', { ...va, ...tuned }, vb, 'apart'],
+      ['a picked voice and an old-format one', { ...va, ...tuned }, old, 'apart'],
+      ['an old-format voice and a picked one', { ...old, ...tuned }, vb, 'apart'],
+      ['a picked voice and a series voice', { ...va, ...tuned }, series, 'apart'],
+      ['a series voice and a picked one', series, vb, 'apart'],
+      ['two different series voices', series, { ...series, matchedFrom: { bookId: 'bk-0', characterId: 'y' } }, 'apart'],
+      ['the same series voice', series, series, 'joined'],
+      ['a series voice, and the same voice without the link', { ...series, matchedFrom: null, ...tuned }, series, 'apart'],
+      ['two voice ids', { voiceId: 'x', ...tuned }, { voiceId: 'y' }, 'apart'],
+      ['two voice uuids', { voiceUuid: 'x', ...tuned }, { voiceUuid: 'y' }, 'apart'],
+      ['two engines', { ttsEngine: 'kokoro', ...tuned }, { ttsEngine: 'coqui' }, 'apart'],
+      ['two personas', { voiceStyle: 'gruff', ...tuned }, { voiceStyle: 'warm' }, 'apart'],
+      ['a voice on the first only, and the second has lines too', { ...va, ...tuned }, { lines: 1 }, 'apart'],
+      ['the same voice', { ...va, ...tuned }, va, 'joined'],
+      ['a voice on the first only', { ...va, ...tuned }, {}, 'joined'],
+      ['a voice on the second only', {}, vb, 'joined'],
+      ['a series voice on the first only', series, {}, 'joined'],
+      ['a voice on the first only, which the clean-up would drop', va, {}, 'apart'],
+      ['no voice', {}, {}, 'joined'],
+    ])('a gender corrected on the second entry, %s', (_label, a, b, expected) => {
+      const [x, y] = rows('male', 'female');
+      const disk = [{ ...x, lines: 9, ...a }, { ...y, ...tuned, lines: 0, ...b }] as PriorRow[];
+      const o = { disk, touched: ['newt', 'newt-2'], written: ['male', 'male'] as [string, string] };
+      expect(genders(o)).toEqual([expected === 'joined' ? 'female' : 'male', 'female']);
+    });
+
+    it('a voice field the analyzer wrote on an entry nobody edited is not a voice of its own', () => {
+      const [x, y] = rows('male', 'female');
+      const o = { touched: ['newt-2'], written: ['male', 'male'] as [string, string] };
+      expect(genders({ ...o, disk: [{ ...x, ...va }, { ...y, ...vb, ...tuned }] })[0]).toBe('female');
+      expect(genders({ ...o, disk: [{ ...x, ...series }, { ...y, ...vb, ...tuned }] })[0]).toBe('male');
+      /* The engine came with the series voice: the user's stays beside that voice. */
+      expect(genders({ ...o, disk: [{ ...x, ...series, ttsEngine: 'qwen' }, { ...y, ttsEngine: 'kokoro', ...tuned }] })[0]).toBe('female');
+    });
+
+    /* An entry nobody edited keeps the clean-up waiting, and by then the lines may have moved. */
+    it('a voice on the corrected entry only, next to an edited one and one nobody edited: whoever has more lines, it stays', () => {
+      const [x, y] = rows('male', 'female');
+      const third = { id: 'newt-3', name: 'Newt', gender: 'neutral' } as PriorRow;
+      const o = { disk: [{ ...x, lines: 0, ...tuned }, { ...y, lines: 9, ...vb, ...tuned }, third], touched: ['newt', 'newt-2'] };
+      expect(genders({ ...o, written: ['male', 'male', 'neutral'] as unknown as [string, string] })[0]).toBe('male');
+    });
+
+    it('a third entry of the name that would be joined too and lose its voice: nobody takes the gender', () => {
+      const [x, y] = rows('male', 'female');
+      const third = (v: object) => ({ id: 'newt-3', name: 'Newt', gender: 'neutral', ...v }) as PriorRow;
+      const o = { touched: ['newt', 'newt-2', 'newt-3'], written: ['male', 'male', 'neutral'] as unknown as [string, string] };
+      expect(genders({ ...o, disk: [x, { ...y, ...vb, ...tuned }, third(va)] })[0]).toBe('male');
+      expect(genders({ ...o, disk: [x, { ...y, ...vb, ...tuned }, third({})] })[0]).toBe('female');
+    });
+
     it('a gender the user cleared is not a correction', () => {
       const [a, b] = rows('male', 'male');
       expect(genders({ disk: [a, { ...b, gender: undefined }], touched: ['newt', 'newt-2'], written: ['male', 'male'] })).toEqual(['male', undefined]);

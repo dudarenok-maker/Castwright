@@ -518,6 +518,21 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       expect(entries(s.b).filter((e) => e[4])).toEqual([[expect.any(String), 'female', 'old', 'v', 9]]);
     });
 
+    /* The linked entry is corrected and the other holds a voice too: both stay, as the two are of
+       opposite genders. */
+    it.each((Object.keys(HOW) as How[]).flatMap((how) => [[how, 'old', 'v', {}], [how, 'old', 'vb', { overrideTtsVoices: { qwen: { name: 'vb' } } }]] as const))(
+      '#6889: %s: a voice picked on one entry, the gender corrected on the other (link %s, voice %s): both stay',
+      async (how, link, voice, change) => {
+        const s = await interrupted(how, 'male');
+        await edit(s.b, 'pell-a', { overrideTtsVoices: { qwen: { name: 'va' } } });
+        await edit(s.b, 'pell-b', { gender: 'female', ...change });
+        const both = [['pell-a', 'male', null, 'va'], ['pell-b', 'female', link, voice]];
+        const states = [...(await retry(s))];
+        await run(s.b.manuscriptId, s.b.bookDir, 'main', s.rows, { requestedFresh: true });
+        for (const state of [...states, entries(s.b)]) expect(state.map((e) => e.slice(0, 4))).toEqual(both);
+      },
+    );
+
     it.each(Object.keys(HOW) as How[])('#6889: %s: with audio of the character the corrected gender stays on its entry', async (how) => {
       const s = await interrupted(how, 'neutral');
       render(s.b, 'pell-a');
@@ -690,6 +705,24 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       await edit(b, 'pell-b', change);
       await runSubsetRetry(b, rows('male', 'male'));
       expect(entries(b)[0]).toEqual(['pell-a', gender, 9]);
+    });
+
+    const voice = (name: string) => ({ overrideTtsVoices: { qwen: { name } } });
+    it.each([
+      ['two voices', voice('va'), voice('vb'), [['pell-a', 'male', 'va'], ['pell-b', 'female', 'vb']]],
+      ['the same voice', voice('va'), voice('va'), [[expect.any(String), 'female', 'va']]],
+      ['a voice on the first only', voice('va'), {}, [[expect.any(String), 'female', 'va']]],
+      ['a voice on the second only', null, voice('vb'), [[expect.any(String), 'female', 'vb']]],
+      /* The clean-up would keep the first one, which an edit made `tuned`, and drop the voice. */
+      ['a new colour and a voice on the second only', { color: 'magenta' }, voice('vb'), [['pell-a', 'male', undefined], ['pell-b', 'female', 'vb']]],
+    ])('a failed chapter, then %s and a gender corrected on the second entry', async (_label, a, b2, expected) => {
+      const b = await analysed(rows('male', 'male'), true);
+      if (a) await edit(b, 'pell-a', a);
+      await edit(b, 'pell-b', { gender: 'female', ...b2 });
+      await runSubsetRetry(b, rows('male', 'male'));
+      for (let i = 0; i < 2; i++) await run(b.manuscriptId, b.bookDir, 'main', rows('male', 'male'));
+      const now = readCast(b.bookDir).filter((c) => c.id !== 'narrator' && (c.lines || expected.length > 1));
+      expect(now.map((c) => [c.id, c.gender, (c.overrideTtsVoices as { qwen: { name: string } } | undefined)?.qwen.name])).toEqual(expected);
     });
 
     it('a gender corrected to neutral on the second entry is not lost', async () => {
