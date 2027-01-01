@@ -319,6 +319,7 @@ vi.mock('../store/prosody-thunk', () => ({
 }));
 
 import { Layout, _resetRevisionsErrorToastedForTests, _resetRevisionPollWarningsForTests, type LayoutContext } from './layout';
+import { ConfirmRoute } from '../routes';
 import { api, ApiError } from '../lib/api';
 import { setVoicePinned } from '../store/voices-thunks';
 import { uiActions } from '../store/ui-slice';
@@ -8020,6 +8021,34 @@ describe('Layout — a book that stays in use', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
       await waitFor(() => expect(getBookStateMock).toHaveBeenCalledTimes(6));
       await waitFor(() => expect(screen.queryByTestId('book-in-use')).toBeNull());
+    } finally {
+      vi.mocked(console.warn).mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('takes "Loading this book…" away from the route under the sentence', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      getBookStateMock.mockRejectedValue(new BookInUseError('In use.'));
+      const store = makeStore();
+      store.dispatch(uiActions.openBook({ id: 'b1', status: 'cast_pending' }));
+      render(
+        <Provider store={store}>
+          <MemoryRouter initialEntries={['/books/b1/confirm']}>
+            <Routes>
+              <Route element={<Layout />}>
+                <Route path="books/:bookId/confirm" element={<ConfirmRoute />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </Provider>,
+      );
+      expect((await screen.findAllByText('Loading this book…')).length).toBeGreaterThan(0);
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(screen.getByTestId('book-in-use')).toHaveTextContent('In use.');
+      expect(screen.queryByText('Loading this book…')).toBeNull();
     } finally {
       vi.mocked(console.warn).mockRestore();
       vi.useRealTimers();

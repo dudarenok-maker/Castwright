@@ -207,6 +207,8 @@ export interface LayoutContext {
      picker) read this without spinning up their own /series-roster
      poll. */
   priorRoster: SeriesRosterEntry[];
+  /* #6919 -- the page has stopped reading this book, which is in use: it is not loading. */
+  bookInUse?: boolean;
 }
 
 /* #3395 pass 4, S2 — the per-book hydrate retries a failed getBookState with
@@ -219,9 +221,9 @@ export interface LayoutContext {
    Voices foreign-cast read and the analysis-stream middleware's read. The
    helpers live in lib/book-read.ts. */
 const REVISIONS_HYDRATE_FAILED_KEY = 'revisions-hydrate-failed';
-/* #6891 — a read that is not retried, while the cast is held after a voice delete. */
 /* #6919 -- reads of a book that answers "in use" before the page stops and asks. */
 const BOOK_IN_USE_ATTEMPTS = 5;
+/* #6891 — a read that is not retried, while the cast is held after a voice delete. */
 const HELD_BOOK_UNREADABLE = "Couldn't load this book. Go back to the library and open it again.";
 
 /* Plan 286, OD2 — the unreadable-revisions.json toast fires at most once per
@@ -1959,6 +1961,7 @@ export function Layout() {
     ttsLifecycle,
     priorRoster,
     openFixCharacterAudio,
+    bookInUse: inUseBook?.bookId === bookId,
   };
 
   /* Reverse local-analyzer guard for the regenerate modals (D2 in
@@ -2565,11 +2568,6 @@ export function Layout() {
         />
       )}
 
-      {/* Plan 89 C5 — single shared Suspense boundary for the route-leaf
-          views (each lazy-loaded in src/routes/index.tsx). The fallback's
-          150 ms delay (DelayedSpinner default) means cached routes swap
-          in with no visible spinner; only genuinely-cold chunk downloads
-          paint the loading state. */}
       {inUseBook && inUseBook.bookId === bookId && (
         <div
           role="alert"
@@ -2598,6 +2596,11 @@ export function Layout() {
           aria-busy={editsGated || undefined}
           className={editsGated ? 'isolate' : undefined}
         >
+          {/* Plan 89 C5 — single shared Suspense boundary for the route-leaf
+              views (each lazy-loaded in src/routes/index.tsx). The fallback's
+              150 ms delay (DelayedSpinner default) means cached routes swap
+              in with no visible spinner; only genuinely-cold chunk downloads
+              paint the loading state. */}
           <Suspense fallback={<DelayedSpinner />}>
             <Outlet context={ctx} />
           </Suspense>
