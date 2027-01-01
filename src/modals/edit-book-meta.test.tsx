@@ -7,7 +7,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { librarySlice } from '../store/library-slice';
 import { EditBookMetaModal, type EditBookMetaPatch } from './edit-book-meta';
 import type { LibraryBook } from '../lib/types';
@@ -136,6 +136,32 @@ describe('EditBookMetaModal — tag editor (plan 73)', () => {
     expect(screen.queryByTestId('tag-chip-favourite')).not.toBeInTheDocument();
     /* The other chip survives. */
     expect(screen.getByTestId('tag-chip-series-1')).toBeInTheDocument();
+  });
+
+  it('#7057: a keyboard click on a suggestion adds it', () => {
+    renderModal({ tags: [] });
+    fireEvent.focus(screen.getByLabelText('Add tag'));
+    fireEvent.click(screen.getByTestId('tag-suggestion-draft'));
+    expect(screen.getByTestId('tag-chip-draft')).toBeInTheDocument();
+  });
+
+  it('#7057: the list stays while the focus is in it, and closes after the focus leaves', () => {
+    vi.useFakeTimers();
+    try {
+      renderModal({ tags: [] });
+      const input = screen.getByLabelText('Add tag');
+      fireEvent.focus(input);
+      const suggestion = screen.getByTestId('tag-suggestion-draft');
+      fireEvent.blur(input);
+      fireEvent.focus(suggestion);
+      act(() => vi.advanceTimersByTime(500));
+      expect(suggestion).toBeInTheDocument();
+      fireEvent.blur(suggestion);
+      act(() => vi.advanceTimersByTime(500));
+      expect(screen.queryByTestId('tag-suggestions')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('pops the last chip on Backspace when the input is empty', () => {

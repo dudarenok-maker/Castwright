@@ -193,6 +193,17 @@ export function EditBookMetaModal({
       }
     };
   }, []);
+  /* The list closes a moment after the focus leaves the input and the list, and stays when the
+     focus only moves between them (#7057). */
+  const keepSuggestions = () => {
+    if (suggestionsCloseTimeoutRef.current !== null) {
+      clearTimeout(suggestionsCloseTimeoutRef.current);
+    }
+  };
+  const closeSuggestionsSoon = () => {
+    keepSuggestions();
+    suggestionsCloseTimeoutRef.current = setTimeout(() => setSuggestionsOpen(false), 120);
+  };
   /* Task 9 — the language row, kept as the raw code or `null` (Unset). The
      select's sentinel value '' maps to null on save. */
   const [language, setLanguage] = useState<string | null>(initial.language);
@@ -240,6 +251,11 @@ export function EditBookMetaModal({
   };
   const removeTag = (target: string) => {
     setTags((prev) => prev.filter((t) => t !== target));
+  };
+  const pickSuggestion = (tag: string) => {
+    addTags([tag]);
+    setTagInput('');
+    tagInputRef.current?.focus();
   };
   const commitTagInput = () => {
     const parsed = parseTagInput(tagInput);
@@ -448,19 +464,12 @@ export function EditBookMetaModal({
                   value={tagInput}
                   onChange={(e) => setTagInput(e.target.value)}
                   onKeyDown={handleTagKeyDown}
-                  onFocus={() => setSuggestionsOpen(true)}
-                  /* Defer close so a mouse-down on a suggestion still
-                     fires its onMouseDown handler before blur clears
-                     the dropdown. */
-                  onBlur={() => {
-                    if (suggestionsCloseTimeoutRef.current !== null) {
-                      clearTimeout(suggestionsCloseTimeoutRef.current);
-                    }
-                    suggestionsCloseTimeoutRef.current = setTimeout(
-                      () => setSuggestionsOpen(false),
-                      120,
-                    );
+                  onFocus={() => {
+                    keepSuggestions();
+                    setSuggestionsOpen(true);
                   }}
+                  /* Deferred, so that the focus can move into the list. */
+                  onBlur={closeSuggestionsSoon}
                   aria-label="Add tag"
                   placeholder={tags.length === 0 ? 'Add tags (Enter or comma to add)' : ''}
                   className="flex-1 min-w-[120px] bg-transparent text-sm text-ink focus:outline-hidden py-0.5"
@@ -469,6 +478,8 @@ export function EditBookMetaModal({
               {suggestionsOpen && suggestions.length > 0 && (
                 <ul
                   data-testid="tag-suggestions"
+                  onFocus={keepSuggestions}
+                  onBlur={closeSuggestionsSoon}
                   className="mt-1 max-h-32 overflow-y-auto scrollbar-thin rounded-xl bg-white border border-ink/10 shadow-card"
                   style={{ ['--scrollbar-thin-radius' as string]: '12px' } as React.CSSProperties}
                 >
@@ -482,9 +493,11 @@ export function EditBookMetaModal({
                            closes before the click lands. */
                         onMouseDown={(e) => {
                           e.preventDefault();
-                          addTags([s]);
-                          setTagInput('');
-                          tagInputRef.current?.focus();
+                          pickSuggestion(s);
+                        }}
+                        /* #7057 — Enter and Space: a keyboard click has no `detail`. */
+                        onClick={(e) => {
+                          if (e.detail === 0) pickSuggestion(s);
                         }}
                         className="w-full text-left px-3 py-1.5 text-sm text-ink hover:bg-ink/4"
                       >

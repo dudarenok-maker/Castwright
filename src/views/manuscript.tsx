@@ -2553,6 +2553,11 @@ function SelectionPopover({ sel, characters, onAssign }: SelectionPopoverProps) 
               e.preventDefault();
               onAssign(c.id);
             }}
+            /* #7057 — Enter and Space: a keyboard click has no `detail`. A mouse click has
+               one, and has already assigned on mousedown. */
+            onClick={(e) => {
+              if (e.detail === 0) onAssign(c.id);
+            }}
             className="disabled:opacity-40 flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-ink/4 text-left"
           >
             <ColorDot color={c.color as CharColor} />
