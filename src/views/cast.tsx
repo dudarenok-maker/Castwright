@@ -88,7 +88,6 @@ import { QwenStatusNotice } from '../components/qwen-status-notice';
 import { DesignScopePicker } from '../components/design-scope-picker';
 import { MergeSuggestionCard } from '../components/merge-suggestion-card';
 import { api } from '../lib/api';
-import { blurAfterMouseDown, keepSpaceForButton } from '../lib/keybindings';
 import type { MergeSuggestion } from '../lib/api';
 import type { CastDesignScope } from '../store/cast-design-slice';
 import { buildVariantTasks, variantWorkCounts } from '../lib/variant-tasks';
@@ -2070,11 +2069,9 @@ export function CastView({
                       {/* No 44px touch size: the whole row or card is the touch target. */}
                       <button
                         type="button"
-                        onKeyDown={keepSpaceForButton}
-                        onMouseDown={blurAfterMouseDown}
                         onClick={(e) => {
                           e.stopPropagation();
-                          /* A mouse click hands over no button: nothing to give the focus back to. */
+                          /* Only a keyboard press asks for the focus back after assigning. */
                           assignOrOpen(c.id, e.detail > 0 ? null : e.currentTarget);
                         }}
                         aria-label={assignLabel(c.name)}
@@ -2087,8 +2084,6 @@ export function CastView({
                           type="button"
                           title={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
                           aria-label={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
-                          onKeyDown={keepSpaceForButton}
-                          onMouseDown={blurAfterMouseDown}
                           onClick={(e) => {
                             e.stopPropagation();
                             onShowDrift(c.id);
@@ -2294,11 +2289,9 @@ export function CastView({
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <button
                         type="button"
-                        onKeyDown={keepSpaceForButton}
-                        onMouseDown={blurAfterMouseDown}
                         onClick={(e) => {
                           e.stopPropagation();
-                          /* A mouse click hands over no button: nothing to give the focus back to. */
+                          /* Only a keyboard press asks for the focus back after assigning. */
                           assignOrOpen(c.id, e.detail > 0 ? null : e.currentTarget);
                         }}
                         aria-label={assignLabel(c.name)}
@@ -2311,8 +2304,6 @@ export function CastView({
                           type="button"
                           title={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
                           aria-label={`${driftChapterCountFor(c.id)} chapter${driftChapterCountFor(c.id) === 1 ? '' : 's'} with voice drift`}
-                          onKeyDown={keepSpaceForButton}
-                          onMouseDown={blurAfterMouseDown}
                           onClick={(e) => {
                             e.stopPropagation();
                             onShowDrift(c.id);
