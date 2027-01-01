@@ -603,6 +603,17 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
   - A row keeps its own raw id unless that id is live, superseded, displaced or decided.
 - **Name tiers.** T2 = `normaliseNameKey` over display names, never aliases. T3 =
   `surnameTolerantMatch` over `normaliseForMatch` names.
+- **A known gender among several T2 candidates (#6893, owner decision 2026-12-31).** A `male` or
+  `female` fresh row joins the only candidate of its gender (tier `name`), before the open-question
+  row is looked for. In every other case nothing changes: no candidate or several of that gender, a
+  `neutral` or missing gender, a T3 name, a single candidate (joined whatever its gender), T1 and the
+  id/name conflict.
+  - The prior row's gender is the one on disk, so a gender the user set counts.
+  - The gender tells two people apart and never puts two analyzer rows on one entry. When another row
+    of the run joins that candidate, or would pick it too, the row stays a question. `extendPlan`
+    gets the entries the run's other rows have as `landed`.
+  - Entries an earlier run already added for the same people are candidates like any other. A book
+    with two men of one name keeps its question for the man until the user merges the two.
 - **Field ownership.**
   - Analysis-owned: `lines`, `scenes`, `evidence`, `attributes`, `detectionSource`.
   - Everything else is user-owned, including tone (`src/modals/profile-drawer.tsx:2104-2125`).
@@ -686,7 +697,7 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
 export type NotLinkedEntry = string | { bookId?: string; characterId: string };
 export type SupersededKind = 'user' | 'heal' | 'analyzer';
 export type HistoryStatus = 'ok' | 'absent' | 'degraded';
-export interface FreshRow { id: string; name: string; aliases?: string[] }
+export interface FreshRow { id: string; name: string; aliases?: string[]; gender?: string }   // gender: #6893
 export type PriorRow = { id: string } & Record<string, unknown>;
 export interface NotSamePersonRecord { a: string; b: string; at: string }   // a < b
 export interface MatchHistory {
@@ -707,6 +718,7 @@ export interface MatchInput {
   fresh: ReadonlyArray<FreshRow>; prior: ReadonlyArray<PriorRow>; history: MatchHistory;
   openSuggestions: ReadonlyArray<StoredSuggestion>; reservedIds: ReadonlySet<string>;
   runToken: string; currentBookId?: string;
+  landed?: ReadonlySet<string>;   // #6893, extendPlan only: the cast ids other rows of this run have
 }
 /** Rule-11 ledger. `fp` = fingerprint of the job's LAST write of the row; disk ≠ fp before a write → `added-once` (sticky). */
 export type LedgerEntry = { state: 'run-owned'; fp: string; by?: 'subset' } | { state: 'added-once' }; // by: R35b; plus gender?: string (#6889)

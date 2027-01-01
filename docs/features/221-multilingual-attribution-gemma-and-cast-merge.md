@@ -279,9 +279,22 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > when none is open and the pair is not answered. If the suggestions cannot be read, nothing is
 > merged and nothing is written to them. The question points at the row with a designed voice, then at
 > one with a link or a `voiceId`, then at the better voice, then at the one with more lines.
-> Known limit: while that question is open, an analysis that finds both again under new ids adds two
-> more entries with questions (2, 4, 6 entries with 1, 6, 15 questions). Merging the pair stops it.
-> Dismissing the question does not.
+> Known limit: while that question is open, an analysis that finds both again under new ids adds one
+> more entry, for the `neutral` one, with questions against both. Later analyses add no more (2, 3, 3
+> entries with 1, 3, 3 questions; before #6893 it was 2, 4, 6 entries with 1, 6, 15 questions).
+> **A known gender picks the entry, as of #6893:** when a new analysis finds a character under a new id
+> and several entries on disk have that name, a `male` or `female` one takes the only entry of its
+> gender, with its id, voice and audio, and no question. The rule and its exceptions are in
+> [plan 291](archive/291-reanalysis-single-matcher.md), *Global Constraints*. Known limits:
+> - Two entries of that gender stay a question, also when an earlier analysis added the second one for
+>   the same person. Such a book grows no further once the user merged the extra entries; dismissing
+>   the questions does not stop it.
+> - Two characters of that gender found in one analysis both stay a question. When exactly one entry
+>   has the open question, they go to that entry, whatever its gender (as before #6893).
+> - A gender the analyzer got wrong can pick the other person's entry.
+> - A `neutral` and a `male` or `female` find of one person beside a man and a woman on disk: the known
+>   one takes its entry, the `neutral` one becomes an entry of its own with a question (before #6893
+>   the two became one new entry).
 > The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
 > holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
 > A `neutral` and a known-gender row are still merged there.

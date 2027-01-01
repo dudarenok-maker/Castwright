@@ -1658,7 +1658,7 @@ async function planRunCastIdentity(a: {
     }
   }
   const input = {
-    fresh: raw.map((c) => ({ id: c.id, name: c.name, aliases: c.aliases })),
+    fresh: raw.map((c) => ({ id: c.id, name: c.name, aliases: c.aliases, gender: c.gender })),
     prior,
     history,
     openSuggestions,
@@ -1672,7 +1672,15 @@ async function planRunCastIdentity(a: {
   let plan: MatchPlan;
   if (cache.matchPlan) {
     const uncovered = input.fresh.filter((r) => !Object.hasOwn(cache.matchPlan!.decisions, r.id));
-    plan = uncovered.length > 0 ? extendPlan(cache.matchPlan, { ...input, fresh: uncovered }) : cache.matchPlan;
+    /* #6893 - the entries the covered rows of this roster have. A decision whose row is no
+       longer in the roster holds none. */
+    const inRoster = new Set(raw.map((c) => c.id));
+    const landed = new Set(
+      Object.values(cache.matchPlan.decisions).flatMap((d) =>
+        inRoster.has(d.rawId) ? [d.kind === 'join' ? d.priorId : d.id] : [],
+      ),
+    );
+    plan = uncovered.length > 0 ? extendPlan(cache.matchPlan, { ...input, fresh: uncovered, landed }) : cache.matchPlan;
   } else {
     plan = matchFreshToPrior(input);
   }
