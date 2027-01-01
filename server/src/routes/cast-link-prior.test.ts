@@ -404,6 +404,26 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
     });
   });
 
+  it('the cast PUT the same click sends leaves a linked tuned row on the voice of the link (plan 317)', async () => {
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, KEEPER_BOOK, keeperBookId, [designedHart()]);
+    const mine = bareHartwell({ voiceId: 'v_mine', voiceState: 'tuned', ttsEngine: null });
+    writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, NEW_BOOK, newBookId, [mine]);
+    const res = await linkHartwell();
+    expect(res.status).toBe(200);
+
+    /* The page does not mirror the link on a tuned row yet: it PUTs the row as it held it. */
+    const put = await request(putApp)
+      .put(`/api/books/${newBookId}/state`)
+      .send({ slice: 'cast', patch: { characters: [{ ...mine, ...res.body.profile }] } });
+    expect(put.status).toBe(200);
+
+    expect(savedRow(NEW_BOOK, 'hartwell-brennan-vale')).toMatchObject({
+      voiceId: 'v_hart',
+      matchedFrom: { bookId: keeperBookId, characterId: 'hart', byHand: true },
+      overrideTtsVoices: { qwen: { name: 'qwen-hart' } },
+    });
+  });
+
   it.each(['locked'] as const)(
     'keeps a %s source voice on disk, as applyManualMatch does, while still merging the profile (#3842)',
     async (voiceState) => {
