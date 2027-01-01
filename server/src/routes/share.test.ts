@@ -1,16 +1,17 @@
 /* Plan 67 — streaming-link share route tests.
 
-   Scaffolds a synthetic workspace with one book that has an M4B export
-   manifest + artifact on disk, then drives:
+   Scaffolds a synthetic workspace with one book, then drives:
      1. POST /api/books/:bookId/share — slug mint, idempotency, 404 path.
      2. GET /share/:slug — slug → bookId → M4B stream, 404 on unknown
         slug, 409 when no M4B export exists yet.
      3. share-links.json persistence — slug-to-bookId mapping written to
         the workspace root survives a re-read.
 
-   Avoids ffmpeg / real M4B building; the route only cares that a
-   completed M4B manifest + its artifact file are on disk. The "M4B"
-   here is a few bytes of placeholder content, served as audio/mp4.
+   #7080 — the M4B that a link serves is built through the real export route
+   (ffmpeg). `seedM4bExport` writes only the records that the route cannot be
+   made to produce (two at once, a bad file name, unfinished), at the paths
+   that paths.ts names. The workspace lies under a dot folder, which `send`
+   refuses without `dotfiles: 'allow'`.
 
    Pairs with docs/features/archive/68-streaming-link-tile.md. */
 
@@ -22,20 +23,26 @@ import {
   writeFileSync,
   existsSync,
   readFileSync,
+  readdirSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express, { type Express } from 'express';
 import request from 'supertest';
 import { failOpen, failRead } from '../test-utils/fail-open.js';
+import { encodePcmToAudio } from '../tts/mp3.js';
 
 const AUTHOR = 'Test Author';
 const SERIES = 'Standalones';
 const TITLE = 'Streaming Bonus';
 
+let tempRoot: string;
 let workspaceRoot: string;
 let bookDir: string;
 let exportsDir: string;
+let manifestsDir: string;
+let awaitInFlightJobs: () => Promise<void>;
+let resetJobs: () => void;
 let app: Express;
 let bookId: string;
 let resetShareLinks: () => Promise<void>;
@@ -47,19 +54,30 @@ let shareLinksPath: string;
 const FAKE_M4B_BYTES = Buffer.from('ftypM4B placeholder bytes for the share route', 'utf8');
 
 beforeAll(async () => {
-  workspaceRoot = mkdtempSync(join(tmpdir(), 'audiobook-share-test-'));
+  tempRoot = mkdtempSync(join(tmpdir(), 'audiobook-share-test-'));
+  workspaceRoot = join(tempRoot, '.workspace');
   process.env.WORKSPACE_DIR = workspaceRoot;
 
-  const [{ shareRouter, sharePublicRouter, _resetShareLinks }, { makeBookId }] = await Promise.all([
+  const [
+    { shareRouter, sharePublicRouter, _resetShareLinks },
+    { makeBookId, bookExportsDir, bookExportManifestsDir },
+    { exportRouter, _awaitInFlightExportJobs, _resetExportJobs },
+    { bookStateRouter },
+  ] = await Promise.all([
     import('./share.js'),
     import('../workspace/paths.js'),
+    import('./export.js'),
+    import('./book-state.js'),
   ]);
+  awaitInFlightJobs = _awaitInFlightExportJobs;
+  resetJobs = _resetExportJobs;
   bookId = makeBookId(AUTHOR, SERIES, TITLE);
   resetShareLinks = _resetShareLinks;
   shareLinksPath = join(workspaceRoot, '.audiobook', 'share-links.json');
 
   bookDir = join(workspaceRoot, 'books', AUTHOR, SERIES, TITLE);
-  exportsDir = join(bookDir, '.audiobook', 'exports');
+  exportsDir = bookExportsDir(bookDir);
+  manifestsDir = bookExportManifestsDir(bookDir);
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
 
   writeFileSync(
@@ -74,68 +92,214 @@ beforeAll(async () => {
       isStandalone: true,
       manuscriptFile: 'manuscript.txt',
       castConfirmed: true,
-      chapters: [],
+      chapters: [{ id: 1, title: 'Chapter One', slug: '01-chapter-one', duration: '0:01' }],
       coverGradient: ['#abc', '#def'],
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }),
   );
   writeFileSync(join(bookDir, 'manuscript.txt'), 'placeholder');
+  mkdirSync(join(bookDir, 'audio'), { recursive: true });
+  writeFileSync(
+    join(bookDir, 'audio', '01-chapter-one.mp3'),
+    await encodePcmToAudio(Buffer.alloc(24_000 * 2 * 0.2), 24_000, { quality: 9 }),
+  );
 
   app = express();
   app.use(express.json());
   app.use('/api/books', shareRouter);
+  app.use('/api/books', exportRouter);
+  app.use('/api/books', bookStateRouter);
   app.use('/', sharePublicRouter);
 });
 
 beforeEach(async () => {
   await resetShareLinks();
-  if (existsSync(exportsDir)) rmSync(exportsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await awaitInFlightJobs();
+  resetJobs();
+  for (const dir of [exportsDir, manifestsDir]) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
-afterAll(() => {
-  if (workspaceRoot) rmSync(workspaceRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+afterAll(async () => {
+  await awaitInFlightJobs?.();
+  if (tempRoot) rmSync(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   delete process.env.WORKSPACE_DIR;
 });
 
-/** Drop an M4B export onto disk so the GET proxy has something to
-    serve. Returns the absolute artifact path so tests can assert the
-    bytes round-trip. */
+/** Write a record and its file by hand, for the shapes the export route
+    cannot be made to produce. Returns the artifact path. */
 function seedM4bExport(opts?: {
   exportId?: string;
   filename?: string;
   status?: 'done' | 'failed' | 'in_progress';
   format?: 'm4b' | 'mp3-zip';
   completedAt?: string;
+  bytes?: Buffer;
 }): string {
   const exportId = opts?.exportId ?? `exp_seed_${Date.now().toString(36)}`;
   const filename = opts?.filename ?? 'streaming-bonus.m4b';
   const status = opts?.status ?? 'done';
-  const format = opts?.format ?? 'm4b';
-  const exportDir = join(exportsDir, exportId);
-  mkdirSync(exportDir, { recursive: true });
-  const artifact = join(exportDir, filename);
-  writeFileSync(artifact, FAKE_M4B_BYTES);
+  const bytes = opts?.bytes ?? FAKE_M4B_BYTES;
+  mkdirSync(exportsDir, { recursive: true });
+  mkdirSync(manifestsDir, { recursive: true });
+  const artifact = join(exportsDir, filename);
+  writeFileSync(artifact, bytes);
   writeFileSync(
-    join(exportDir, 'manifest.json'),
+    join(manifestsDir, `${exportId}.json`),
     JSON.stringify({
       id: exportId,
       bookId,
-      format,
+      format: opts?.format ?? 'm4b',
       destination: 'download',
       status,
       filename,
-      sizeBytes: FAKE_M4B_BYTES.length,
-      progress: status === 'done' ? 1 : 0.5,
-      downloadUrl: null,
-      syncPath: null,
-      errorReason: null,
+      sizeBytes: bytes.length,
       createdAt: new Date(Date.now() - 60_000).toISOString(),
       completedAt: status === 'done' ? (opts?.completedAt ?? new Date().toISOString()) : null,
     }),
   );
   return artifact;
 }
+
+/** Export through the real route and wait for the record to be on disk. Returns
+    the artifact path. */
+async function buildExport(format: 'm4b' | 'mp3-zip' = 'm4b'): Promise<string> {
+  const create = await request(app)
+    .post(`/api/books/${bookId}/exports`)
+    .send({ format, destination: 'download' });
+  expect(create.status).toBe(201);
+  await awaitInFlightJobs();
+  const record = JSON.parse(
+    readFileSync(join(manifestsDir, `${create.body.id as string}.json`), 'utf8'),
+  ) as { status: string; filename: string };
+  expect(record.status).toBe('done');
+  return join(exportsDir, record.filename);
+}
+
+async function openLink(range?: string) {
+  const mint = await request(app).post(`/api/books/${bookId}/share`).send({});
+  const req = request(app).get(`/share/${mint.body.slug as string}`);
+  if (range) req.set('Range', range);
+  return req.buffer(true).parse((res, cb) => {
+    const chunks: Buffer[] = [];
+    res.on('data', (c) => chunks.push(Buffer.from(c)));
+    res.on('end', () => cb(null, Buffer.concat(chunks)));
+  });
+}
+
+describe('a link to an M4B built by the app (#7080)', () => {
+  it('streams the file the export route built, and answers a Range request', async () => {
+    const artifact = await buildExport();
+    const bytes = readFileSync(artifact);
+
+    const res = await openLink();
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/audio\/mp4/);
+    expect((res.body as Buffer).equals(bytes)).toBe(true);
+
+    const part = await openLink('bytes=4-11');
+    expect(part.status).toBe(206);
+    expect((part.body as Buffer).equals(bytes.subarray(4, 12))).toBe(true);
+  }, 60_000);
+
+  it('does not count a newer MP3 export', async () => {
+    const m4b = await buildExport();
+    await buildExport('mp3-zip');
+    expect(readdirSync(manifestsDir)).toHaveLength(2);
+    const res = await openLink();
+    expect(res.status).toBe(200);
+    expect((res.body as Buffer).equals(readFileSync(m4b))).toBe(true);
+  }, 60_000);
+
+  it('still serves it after the book is renamed', async () => {
+    const bytes = readFileSync(await buildExport());
+    const rename = (title: string) =>
+      request(app).put(`/api/books/${bookId}/state`).send({ slice: 'state', patch: { title } });
+    expect((await rename('Renamed Bonus')).status).toBe(200);
+    try {
+      expect(existsSync(bookDir)).toBe(false);
+      const res = await openLink();
+      expect(res.status).toBe(200);
+      expect((res.body as Buffer).equals(bytes)).toBe(true);
+    } finally {
+      expect((await rename(TITLE)).status).toBe(200);
+    }
+  }, 60_000);
+
+  it('answers 409 once the file is deleted, and when it was replaced', async () => {
+    const artifact = await buildExport();
+    writeFileSync(artifact, 'something else');
+    expect((await openLink()).status).toBe(409);
+    rmSync(artifact);
+    expect((await openLink()).status).toBe(409);
+  }, 60_000);
+});
+
+describe('which export record a link follows (#7080)', () => {
+  const older = Buffer.from('older bytes');
+  const newer = Buffer.from('the newer bytes');
+  const seedTwo = (): void => {
+    /* The newer one is named to be listed first and last, so the order of the
+       directory cannot pick it. */
+    for (const [exportId, filename, completedAt, bytes] of [
+      ['exp_a', 'a.m4b', '2020-01-01T00:00:00.000Z', older],
+      ['exp_b', 'b.m4b', '2024-01-01T00:00:00.000Z', newer],
+      ['exp_c', 'c.m4b', '2022-01-01T00:00:00.000Z', older],
+    ] as const) {
+      seedM4bExport({ exportId, filename, completedAt, bytes });
+    }
+  };
+
+  it('takes the newest finished one, and the next when its file is gone', async () => {
+    seedTwo();
+    expect(((await openLink()).body as Buffer).equals(newer)).toBe(true);
+    rmSync(join(exportsDir, 'b.m4b'));
+    expect(((await openLink()).body as Buffer).equals(older)).toBe(true);
+  });
+
+  it('skips a broken record file', async () => {
+    seedM4bExport();
+    writeFileSync(join(manifestsDir, 'exp_broken.json'), '{ not json');
+    writeFileSync(join(manifestsDir, 'exp_null.json'), 'null');
+    expect((await openLink()).status).toBe(200);
+  });
+
+  it.each([{ status: 'in_progress' as const }, { status: 'failed' as const }])(
+    'answers 409 for a record that is $status',
+    async ({ status }) => {
+      seedM4bExport({ status });
+      expect((await openLink()).status).toBe(409);
+    },
+  );
+
+  it.each(['../manuscript.txt', '..\\manuscript.txt', '..', '.', ''])(
+    'does not leave the exports folder for the file name "%s"',
+    async (filename) => {
+      seedM4bExport({ exportId: 'exp_bad' });
+      const file = join(manifestsDir, 'exp_bad.json');
+      const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+      writeFileSync(file, JSON.stringify({ ...record, filename, sizeBytes: null }));
+      expect((await openLink()).status).toBe(409);
+    },
+  );
+
+  it('ignores the old .audiobook/exports layout, as the export list does', async () => {
+    const dir = join(bookDir, '.audiobook', 'exports', 'exp_old');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'old.m4b'), FAKE_M4B_BYTES);
+    writeFileSync(
+      join(dir, 'manifest.json'),
+      JSON.stringify({ id: 'exp_old', bookId, format: 'm4b', status: 'done', filename: 'old.m4b' }),
+    );
+    try {
+      expect((await openLink()).status).toBe(409);
+    } finally {
+      rmSync(join(bookDir, '.audiobook', 'exports'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+});
 
 describe('POST /api/books/:bookId/share', () => {
   it('mints a 12-char Crockford base32 slug for a known book', async () => {
@@ -189,36 +353,6 @@ describe('GET /share/:slug', () => {
     expect((res.body as Buffer).equals(FAKE_M4B_BYTES)).toBe(true);
   });
 
-  it('returns the MOST RECENT M4B when multiple are present', async () => {
-    const older = seedM4bExport({
-      exportId: 'exp_older',
-      filename: 'older.m4b',
-      completedAt: '2020-01-01T00:00:00.000Z',
-    });
-    /* Second export keeps the bytes pointer; rewrite the artifact so
-       we can distinguish them by content. */
-    const newerPath = seedM4bExport({
-      exportId: 'exp_newer',
-      filename: 'newer.m4b',
-      completedAt: '2030-01-01T00:00:00.000Z',
-    });
-    const NEWER_BYTES = Buffer.from('newer m4b bytes — distinct from older', 'utf8');
-    writeFileSync(newerPath, NEWER_BYTES);
-    void older;
-
-    const mint = await request(app).post(`/api/books/${bookId}/share`).send({});
-    const res = await request(app)
-      .get(`/share/${mint.body.slug}`)
-      .buffer(true)
-      .parse((res, cb) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (c) => chunks.push(Buffer.from(c)));
-        res.on('end', () => cb(null, Buffer.concat(chunks)));
-      });
-    expect(res.status).toBe(200);
-    expect((res.body as Buffer).equals(NEWER_BYTES)).toBe(true);
-  });
-
   it('404s on an unknown slug', async () => {
     /* Use a string that matches the strict slug regex but isn't in
        the table, plus a string that fails the regex, to cover both
@@ -241,8 +375,8 @@ describe('GET /share/:slug', () => {
   });
 
   it('ignores non-m4b exports and failed-status manifests when resolving', async () => {
-    seedM4bExport({ format: 'mp3-zip', filename: 'zipped.zip' });
-    seedM4bExport({ status: 'failed', filename: 'failed.m4b' });
+    seedM4bExport({ exportId: 'exp_zip', format: 'mp3-zip', filename: 'zipped.zip' });
+    seedM4bExport({ exportId: 'exp_failed', status: 'failed', filename: 'failed.m4b' });
     const mint = await request(app).post(`/api/books/${bookId}/share`).send({});
     const res = await request(app).get(`/share/${mint.body.slug}`);
     expect(res.status).toBe(409);

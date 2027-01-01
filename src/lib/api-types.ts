@@ -2987,8 +2987,9 @@ export interface paths {
         };
         /**
          * Public-facing M4B proxy for a share slug
-         * @description Plan 67 — resolves the slug to the book's most-recent
-         *     successful M4B export and streams the bytes. Mounted at the
+         * @description Plan 67 — resolves the slug to the book's newest finished M4B
+         *     export whose file is still there and still the recorded size, and
+         *     streams the bytes. Mounted at the
          *     app root (not under `/api`) so the URL reads like a share link
          *     in a chat paste. Responses:
          *       - 200: streams `audio/mp4` (the M4B file) with a
@@ -2999,8 +3000,8 @@ export interface paths {
          *       - 404 `book_not_found`: slug resolved but the book has
          *         been removed from the workspace.
          *       - 409 `no_m4b_ready`: book is on file but no M4B export
-         *         has finished yet. Surfaces "Build an M4B first" rather
-         *         than a misleading 404.
+         *         has finished yet, or its file was deleted or replaced since.
+         *         Says to build the M4B rather than a misleading 404.
          */
         get: operations["getBookShareDownload"];
         put?: never;
