@@ -23,6 +23,7 @@ import { existsSync } from 'node:fs';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseManuscript, UnsupportedFormatError, UnusableMediaError, DrmProtectedError } from '../parsers/index.js';
+import { storedManuscriptName } from '../parsers/extensions.js';
 import { isLikelyFrontMatterChapter, FRONT_MATTER_WORD_THRESHOLD, countWords } from '../parsers/front-matter.js';
 import { putManuscript, withParseOrigin, type ManuscriptRecord, type ChapterHint } from '../store/manuscripts.js';
 import { isParagraphDegraded } from '../analyzer/dialogue-structure/legibility.js';
@@ -57,14 +58,6 @@ import { deterministicGradient } from '../cover/gradient.js';
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 
 export const importRouter = Router();
-
-const EXT_BY_FORMAT: Record<ManuscriptRecord['format'], string> = {
-  markdown: 'md',
-  plaintext: 'txt',
-  epub: 'epub',
-  pdf: 'pdf',
-  mobi: 'mobi',
-};
 
 /* ── POST /api/import — parse-only, no disk write ─────────────────────── */
 importRouter.post('/import', upload.single('file'), async (req: Request, res: Response) => {
@@ -476,14 +469,7 @@ importRouter.post('/books', async (req: Request, res: Response) => {
     const bookDir = bookDirByDisplay(author, series, title);
 
     const manuscriptId = 'mns_' + nanoid(10);
-    /* MOBI and AZW3 share the same ManuscriptFormat ('mobi') but the file
-       extension matters at re-parse time: .azw3 routes to initKf8File,
-       .mobi routes to initMobiFile. Preserve the original extension when
-       it is .azw3; otherwise fall back to the format → ext map. */
-    const originalExt = entry.originalFileName?.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
-    const manuscriptExt =
-      entry.format === 'mobi' && originalExt === 'azw3' ? 'azw3' : EXT_BY_FORMAT[entry.format];
-    const manuscriptFile = `manuscript.${manuscriptExt}`;
+    const manuscriptFile = storedManuscriptName(entry.format, entry.originalFileName);
     const manuscriptPath = join(bookDir, manuscriptFile);
 
     const now = new Date().toISOString();
