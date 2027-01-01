@@ -14,7 +14,7 @@ import { engineForModelKey, type TtsEngine } from '../tts/model-keys.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
-import { hasOwnVoiceMark, holdsOwnVoice, playingEngine } from './linked-voice.js';
+import { hasOwnVoiceMark, holdsOwnVoice, lentOf, playingEngine } from './linked-voice.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { onRecheck, onRecheckAll } from './rename-optional.js';
 import { listDirsStrict } from './scan-blind.js';
@@ -491,9 +491,9 @@ const ownHead = (path: Link[]): { at: Link; own: boolean } => {
   return { at, own: voiceOfOwn(at.row, path[path.indexOf(at) + 1]) };
 };
 
-/* The head of the row a design starts at: the first that has, as its own, the voice that row
-   plays. A row that plays no stored voice is judged by its Qwen slot. */
-async function designHead(path: Link[], language: string, book: ChainRow[]): Promise<Link> {
+/* The row a design starts at, as a render sees it, and the engine of the voice it plays. A row
+   that plays no stored voice is judged by its Qwen slot. */
+async function playedVoice(path: Link[], language: string, book: ChainRow[]) {
   const start = path[0].row as unknown as CastCharacter;
   let shown = start;
   try {
@@ -507,6 +507,11 @@ async function designHead(path: Link[], language: string, book: ChainRow[]): Pro
       engine: engineForModelKey(getCachedUserSettings().defaultTtsModelKey),
       language,
     }) ?? 'qwen';
+  return { shown, engine };
+}
+
+/* The first row of the chain that has, as its own, the voice `shown` stores for `engine`. */
+function voiceHead(path: Link[], shown: CastCharacter, engine: TtsEngine): Link {
   const played = normaliseCastCharacter(shown).overrideTtsVoices?.[engine];
   return headBy(path, (l) => {
     const row = l.row as unknown as CastCharacter;
@@ -516,6 +521,88 @@ async function designHead(path: Link[], language: string, book: ChainRow[]): Pro
     if (engine === 'qwen' && qwenStorageKey(row, row.id) !== qwenStorageKey(shown, shown.id)) return false;
     return !l.row.matchedFrom?.bookId || holdsOwnVoice(row, undefined, engine);
   });
+}
+
+/* The head of the row a design starts at. */
+async function designHead(path: Link[], language: string, book: ChainRow[]): Promise<Link> {
+  const { shown, engine } = await playedVoice(path, language, book);
+  return voiceHead(path, shown, engine);
+}
+
+/* Every readable book, the one in `originDir` first and as it is on disk now, and the walk up a
+   row's links. */
+async function linkWorld(originDir: string | undefined) {
+  const books = await readableBooks();
+  let home: GroupBook | undefined;
+  if (originDir) {
+    const rows = (await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir)))?.characters ?? [];
+    home = { dir: originDir, bookId: (await readBookId(originDir)) ?? originDir, rows };
+  }
+  const all = home ? [home, ...books.filter((b) => b.dir !== home.dir)] : books;
+  const chainOf = chainWalker(await linkStepper(all));
+  const bookIds = new Map(all.map((b) => [b.dir, b.bookId]));
+  const pathOf = (row: ChainRow, dir: string): Link[] => {
+    const bookId = bookIds.get(dir) ?? dir;
+    return [{ row, bookId }, ...(chainOf({ row, bookId }) as Link[])];
+  };
+  return { home, all, pathOf };
+}
+
+export interface RowAt {
+  dir: string;
+  bookId: string;
+  characterId: string;
+}
+
+/** Plan 317, step 12b: a design whose row plays a voice that is not from her Qwen slot, and whose
+    head for it is not the head of that slot. The slot is then another character's voice, unheard
+    on her. Undefined for every other design. */
+export interface UnheardQwen {
+  start: RowAt;
+  /** The head of the voice she plays: the design is her own voice. */
+  head: RowAt;
+  /** The rows that have the head's Qwen voice lent: the starting row, and her followers. */
+  lent: RowAt[];
+  /** The row as a render sees it, its Qwen slot filled through the link. */
+  shown: CastCharacter;
+}
+
+export async function unheardQwenDesign(origin: {
+  bookDir: string;
+  characterId: string;
+}): Promise<UnheardQwen | undefined> {
+  const originDir = resolve(origin.bookDir);
+  const own = (await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir)))?.characters;
+  if (!own?.find((r) => r.id === origin.characterId)?.matchedFrom?.bookId) return undefined;
+  const { home, all, pathOf } = await linkWorld(originDir);
+  const start = home?.rows.find((r) => r.id === origin.characterId);
+  if (!home || !start) return undefined;
+  const path = pathOf(start, home.dir);
+  const language = (await readBookState(home.dir))?.language ?? 'en';
+  const { shown, engine } = await playedVoice(path, language, home.rows);
+  if (engine === 'qwen') return undefined;
+  const head = voiceHead(path, shown, engine);
+  if (sameLinkRow(head, voiceHead(path, shown, 'qwen'))) return undefined;
+
+  const dirOf = new Map(all.map((b) => [b.bookId, b.dir]));
+  const at = (l: Link): RowAt => ({
+    dir: dirOf.get(l.bookId) ?? l.bookId,
+    bookId: l.bookId,
+    characterId: l.row.id,
+  });
+  const startAt = at(path[0]);
+  const lent: RowAt[] = sameLinkRow(path[0], head) ? [] : [startAt];
+  for (const book of all) {
+    for (const row of book.rows) {
+      if (book.dir === home.dir && row.id === start.id) continue;
+      if (!lentOf(row as unknown as CastCharacter).slots.includes('qwen')) continue;
+      const up = pathOf(row, book.dir);
+      const to = up.findIndex((l) => sameLinkRow(l, head));
+      const keeps = (l: Link) => holdsOwnVoice(l.row as unknown as CastCharacter, undefined, 'qwen');
+      if (to > 0 && !up.slice(0, to).some(keeps)) lent.push(at(up[0]));
+    }
+  }
+  return { start: startAt, head: at(head), lent, shown };
 }
 
 /** Plan 317, the rule for strangers: is this row (as just read, in `bookDir`) a stranger to the
@@ -538,21 +625,9 @@ async function strangerTests(
   origin: WriteOrigin | undefined,
   design: boolean,
 ): Promise<{ stranger: ApartTest; byEveryEngine: ApartTest }> {
-  const books = await readableBooks();
-  const originDir = origin && !origin.guessed ? resolve(origin.bookDir) : undefined;
-  let home: GroupBook | undefined;
-  if (originDir) {
-    const rows = (await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir)))?.characters ?? [];
-    home = { dir: originDir, bookId: (await readBookId(originDir)) ?? originDir, rows };
-  }
-  const all = home ? [home, ...books.filter((b) => b.dir !== home.dir)] : books;
-  const step = await linkStepper(all);
-  const chainOf = chainWalker(step);
-  const bookIds = new Map(all.map((b) => [b.dir, b.bookId]));
-  const pathOf = (row: ChainRow, dir: string): Link[] => {
-    const bookId = bookIds.get(dir) ?? dir;
-    return [{ row, bookId }, ...(chainOf({ row, bookId }) as Link[])];
-  };
+  const { home, pathOf } = await linkWorld(
+    origin && !origin.guessed ? resolve(origin.bookDir) : undefined,
+  );
 
   const start = home?.rows.find((r) => r.id === origin!.characterId);
   if (!home || !start) {

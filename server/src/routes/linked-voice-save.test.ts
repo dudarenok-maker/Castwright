@@ -19,6 +19,7 @@ import {
   stateOf,
   app,
   QWEN_KEY,
+  engineDown,
   type Row,
 } from './__test-helpers__/own-voice-write-paths.js';
 import { describe, expect, it } from 'vitest';
@@ -3279,4 +3280,242 @@ describe('step 12: a stored design keeps the mark of the row it writes', () => {
       if (wren().ttsEngine) expect(readRow(WREN, 'wren').linkedVoice.ttsEngine).toBe('qwen');
     },
   );
+});
+
+describe('step 12b: a design of a character with her own voice leaves the linked one alone', () => {
+  const GAP = { voiceUuid: 'bob-uuid', slots: { qwen: { name: 'qwen-bob-uuid' } } };
+  const KOKORO = { name: 'af_heart' };
+  const COQUI = { name: 'xtts-lib-9', libraryUuid: 'lib-9', provenance: 'cloned' };
+  /** Wren plays a voice of her own on `engine`; her Qwen slot is Bob's voice, lent and unheard. */
+  const gapWren = (id = 'bob', engine = 'kokoro', own: Row = KOKORO): Row =>
+    linkedWren(
+      {
+        voiceId: id,
+        voiceUuid: 'bob-uuid',
+        ttsEngine: engine,
+        overrideTtsVoices: { qwen: { name: 'qwen-bob-uuid' }, [engine]: own },
+        linkedVoice: { from: { bookId: bookId(BOB), characterId: id }, ...GAP },
+      },
+      { characterId: id },
+    );
+  /** No Qwen slot and no uuid: a render fills the slot from Bob. */
+  const emptyWren = (): Row =>
+    linkedWren({ ...kokoro('af_heart'), ...markOfBob({}) });
+
+  const bobFiles = async () => {
+    const { qwenVoicePtPath } = await import('../workspace/paths.js');
+    const dir = dirname(qwenVoicePtPath('any'));
+    return (await voiceFiles())
+      /* A waiting preview of hers is not a file of his. */
+      .filter((f) => f.startsWith('qwen-bob-uuid') && !f.includes('-preview'))
+      .map((f) => [f, readFileSync(join(dir, f), 'base64')]);
+  };
+  const bobNow = async (id = 'bob') => ({
+    row: JSON.stringify(readRow(BOB, id)),
+    files: await bobFiles(),
+  });
+
+  /** Her Qwen voice is a new one, her own, under its own name. */
+  const expectOwnNew = async (title = WREN) => {
+    const her = readRow(title, 'wren');
+    expect(her.voiceUuid).toBeDefined();
+    expect(her.voiceUuid).not.toBe('bob-uuid');
+    expect(her.overrideTtsVoices.qwen).toEqual({ name: `qwen-${her.voiceUuid}` });
+    expect(await lentSlots(title)).not.toContain('qwen');
+  };
+  const expectPlaysNew = async (title = WREN) => {
+    const sound = await plays(title, 'wren');
+    expect(sound).not.toBe('BOB-VOICE');
+    expect(sound).not.toBe('af_heart');
+    expect(sound).toBe(readPt(`qwen-${readRow(title, 'wren').voiceUuid}`));
+  };
+
+  const keepOnly = async (title: string) => {
+    await FIRST_DESIGNS['a preview and Keep'](title, 'wren');
+  };
+  const DESIGNS: Record<string, (title: string) => Promise<void>> = {
+    'the JSON design': designOk,
+    'the stream design': WAYS['a design that saves by itself'],
+    'a preview and Keep': keepOnly,
+  };
+
+  describe.each(Object.entries(DESIGNS))('%s', (_way, design) => {
+    it.each(['bob', 'wren'])('over an unheard gap, his id %s: Bob keeps his voice', async (id) => {
+      books(designed(id, 'bob-uuid', { name: id === 'wren' ? 'Wren' : 'Bob' }), gapWren(id));
+      const before = await bobNow(id);
+
+      await design(WREN);
+
+      expect(await bobNow(id)).toEqual(before);
+      await expectOwnNew();
+      expect(readRow(WREN, 'wren').overrideTtsVoices.kokoro).toEqual(KOKORO);
+      expect(await plays(BOB, id)).toBe('BOB-VOICE');
+
+      await drawerSave(WREN, 'bob-uuid');
+
+      expect(await bobNow(id)).toEqual(before);
+      await expectPlaysNew();
+      await expectOwnNew();
+      expect(readRow(WREN, 'wren').overrideTtsVoices.kokoro).toEqual(KOKORO);
+    });
+
+    it.each([
+      ['a designed voice', () => bobDesigned()],
+      ['no voice', () => row('bob', { name: 'Bob' })],
+    ])('with an empty Qwen slot and a Bob who has %s', async (_name, bob) => {
+      books(bob(), emptyWren());
+      const before = await bobNow();
+
+      await design(WREN);
+      await drawerSave(WREN, null);
+
+      expect(await bobNow()).toEqual(before);
+      await expectOwnNew();
+      await expectPlaysNew();
+    });
+
+    /* The stream design refuses a row with a clone on any engine, as before this step. */
+    it.skipIf(_way === 'the stream design')('over a cloned Coqui voice of her own', async () => {
+      books(bobDesigned(), gapWren('bob', 'coqui', COQUI));
+      const before = await bobNow();
+
+      await design(WREN);
+
+      expect(await bobNow()).toEqual(before);
+      await expectOwnNew();
+      expect(readRow(WREN, 'wren').overrideTtsVoices.coqui).toEqual(COQUI);
+    });
+
+    it('started at her follower, with both values lent: both take the new voice', async () => {
+      books(bobDesigned(), gapWren());
+      const values = {
+        voiceUuid: 'bob-uuid',
+        ttsEngine: 'kokoro',
+        overrideTtsVoices: { qwen: { name: 'qwen-bob-uuid' }, kokoro: KOKORO },
+      };
+      writeBook(LATER, 3, [
+        linkedWren({
+          ...values,
+          matchedFrom: from(WREN, 'wren'),
+          linkedVoice: {
+            from: { bookId: bookId(WREN), characterId: 'wren' },
+            voiceUuid: 'bob-uuid',
+            ttsEngine: 'kokoro',
+            slots: values.overrideTtsVoices,
+          },
+        }),
+      ]);
+      const before = await bobNow();
+
+      await design(LATER);
+      await drawerSave(LATER, 'bob-uuid');
+
+      expect(await bobNow()).toEqual(before);
+      await expectOwnNew(WREN);
+      expect(readRow(LATER, 'wren').voiceUuid).toBe(readRow(WREN, 'wren').voiceUuid);
+      expect(await lentSlots(LATER)).toContain('qwen');
+      await expectPlaysNew(WREN);
+      await expectPlaysNew(LATER);
+    });
+
+    it.each([
+      ['with nothing else', () => ({})],
+      ['with a Kokoro voice she does not play', () => ({ kokoro: KOKORO })],
+    ])('of the lent Qwen voice she plays, %s, changes Bob too', async (_name, extra) => {
+      books(
+        bobDesigned(),
+        linkedWren({
+          ...qwen('bob-uuid'),
+          overrideTtsVoices: { qwen: { name: 'qwen-bob-uuid' }, ...extra() },
+          ...markOfBob({ ...GAP, ttsEngine: 'qwen' }),
+        }),
+      );
+
+      await design(WREN);
+
+      expect(readRow(WREN, 'wren').voiceUuid).toBe('bob-uuid');
+      expect(readPt('qwen-bob-uuid')).not.toBe('BOB-VOICE');
+      expect(await lentSlots(WREN)).toContain('qwen');
+    });
+
+    it.each(['the voice engine', 'the cast lock'])('that fails in %s changes nothing', async (what) => {
+      books(bobDesigned(), gapWren());
+      const before = [await bobNow(), rowBytes(WREN)];
+      if (what === 'the voice engine') engineDown();
+      else {
+        /* The first cast lock after she was moved to the new uuid: the landing, or the Keep. */
+        lockFault.armed = true;
+        lockFault.when = () => readRow(WREN, 'wren').voiceUuid !== 'bob-uuid';
+      }
+
+      await expect(design(WREN)).rejects.toThrow();
+      lockFault.when = undefined;
+
+      expect([await bobNow(), rowBytes(WREN)]).toEqual(before);
+    });
+  });
+
+  it.each([
+    ['a Kokoro gap', () => gapWren()],
+    ['an empty slot', () => emptyWren()],
+  ])('Design full cast leaves Bob alone over %s', async (_name, wren) => {
+    books(bobDesigned(), wren());
+    const before = await bobNow();
+
+    await FIRST_DESIGNS['Design full cast'](WREN, 'wren');
+
+    expect(await bobNow()).toEqual(before);
+    if (_name === 'an empty slot') {
+      await expectOwnNew();
+      await expectPlaysNew();
+    }
+  });
+
+  it('a design and its Save on Bob fill her gap before hers, and do not reach her after it', async () => {
+    books(bobDesigned(), gapWren());
+    await designAndSaveBob();
+    expect(readPt(readRow(WREN, 'wren').overrideTtsVoices.qwen.name)).toBe(await plays(BOB, 'bob'));
+    expect(await plays(WREN, 'wren')).toBe('af_heart');
+
+    await designAndSave(WREN);
+    const her = rowBytes(WREN);
+    const sound = await plays(WREN, 'wren');
+    await designAndSaveBob();
+
+    expect(rowBytes(WREN)).toBe(her);
+    expect(await plays(WREN, 'wren')).toBe(sound);
+  });
+
+  async function designAndSaveBob() {
+    const before = readRow(BOB, 'bob').voiceUuid;
+    const res = await designInPlace(BOB, 'bob');
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    await saveDesign(BOB, 'bob');
+    expect(readRow(BOB, 'bob').voiceUuid).toBe(before);
+  }
+
+  it('an emotion designed for her leaves his emotion files alone', async () => {
+    writePt('qwen-bob-uuid__angry', 'BOB-ANGRY');
+    books(bobDesigned(), gapWren());
+    const before = await bobNow();
+
+    const res = await post(WREN, 'wren/design-voice', {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: 'wren',
+      persona: 'a bright voice',
+      emotion: 'angry',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+
+    expect(await bobNow()).toEqual(before);
+    await expectOwnEmotion();
+  });
+
+  async function expectOwnEmotion() {
+    const her = readRow(WREN, 'wren');
+    expect(her.voiceUuid).not.toBe('bob-uuid');
+    expect(her.overrideTtsVoices.qwen.name).toBe(`qwen-${her.voiceUuid}`);
+    expect(her.overrideTtsVoices.qwen.variants.angry.name).toBe(`qwen-${her.voiceUuid}__angry`);
+    expect(await lentSlots(WREN)).not.toContain('qwen');
+  }
 });
