@@ -49,6 +49,8 @@ issue: 6391
 15. The automatic match moves a link that an analysis made to a different character: **only the link moves**. She keeps the voice she has as her own, also when it was lent. A hand link still takes the new voice. *(2026-12-31)*
 16. An analysis removes a link because the two books now have **different languages**: she loses the voice that came through the link. A voice of her own stays. *(2026-12-31)*
 17. The user changes the gender or age of a linked character so that it no longer fits, and saves: the link goes and she **keeps the voice**. *(2026-12-31)*
+18. She is linked by hand **back to the book she declined**: she takes that character's voice, also when a voice was designed for her after "Don't reuse". The file of that design stays. This is the one exception to "a voice designed for her stays hers" (1). A My voice, a clone and a ready-made voice picked for her stay. *(2027-01-01; the same as the owner's earlier decision "adopt Book 1's voice")*
+19. After "Don't reuse" she is on a copy of the declined character's voice. She is linked by hand to **somebody else**: an **untouched** copy counts as lent, and she takes the new character's voice. A voice designed or picked for her after "Don't reuse" stays hers. *(2027-01-01)*
 
 They replace two older rules pinned in `cast-decline-voice-link.test.ts:921-990` ("a re-point moves only the re-pointed row", "a re-point always takes the target's voice, even over a designed one").
 
@@ -179,7 +181,7 @@ A writer that forgets the mark makes a value her own. That is the safe side: she
 | Function in `linked-voice.ts` | Does |
 |---|---|
 | `lentOf(row)` | which values are lent |
-| `takeFromLink(row, voice, from, context)` | replaces lent values and fills gaps from `voice`, writes the mark. Own values stay. `context`: the project's default engine, the language of her book, and her row as a render sees it before the link. See "The engine after a link" |
+| `takeFromLink(row, voice, from, context)` | replaces lent values and fills gaps from `voice`, writes the mark. Own values stay. A row that holds a clone gets no gap filled and no other engine: nobody else's voice is put beside a clone. A uuid goes with a designed slot only, never beside a My voice. `context`: the project's default engine, the language of her book, and her row as a render sees it before the link. See "The engine after a link" |
 | `carryLent(before, next)` | what was lent on `before` and has another value on `next` stays lent. Never on the result of `ownValue`: it goes by what was lent before, so the value would be lent again |
 | `ownValue(row, engine)` | this value is hers: takes it out of the mark |
 | `oldLent(row, source)` | an unmarked row on the identical designed file as `source` (decision 3): everything on it that equals `source` is lent |
@@ -379,6 +381,10 @@ What follows for a **design** (part 2, and decision 13): one on a voice that she
 **Locked row:** the link is not saved, as today. **`tuned` row:** can be linked now. Today it is refused (#3842), because a link would have replaced her voice. With the mark it cannot.
 
 **Linking to a book she declined** goes through `takeFromLink` like every link, together with the rows of her book that moved with her. The follow step replaces the route's own follower move and rollback (`planRelinkFollowers`, `cast-link-prior.ts`).
+
+Decision 18: on such a link her designed Qwen voice counts as lent. Her followers, and the rows of her book that moved with her, go back with her as today.
+
+**An untouched copy (decision 19).** When "Don't reuse" makes a copy, the record of the new uuid (`separated-voices.ts`) also gets the SHA-256 of the copied `.pt`, and the name of each ready-made or My voice she then had only through the link. On a hand link, a row with no link whose Qwen file still has that hash plays an untouched copy: its Qwen voice counts as lent, and so does a slot that still has the recorded name. A design changes the file, so it is hers from then on. No record of a copy (a separation made before this), or a file that cannot be read: her own, as in every other doubt.
 
 **The automatic match** (a cast save in which a row's link changed). What she plays through the old link is stored first, all of it is her own from then on, with the own-voice mark, and only then does the link move. The new mark is `{ from }`; only a gap that the new character fills is lent. With no voice at all she takes the new character's, lent. **Not a move:** the new character is the same person as the old one and has the same voice: that voice stays lent, with the new `from` (decision 5). `lastUse` is not asked. It must not undo a hand link, which it does today on every visit to the confirm step: `link-prior` and `cast-add-from-roster.ts` write `matchedFrom.byHand: true`, and `applyVoiceMatches`, the cast save and the link pass of `series-reuse-link.ts` leave such a row alone. The match and the cast save also leave a row with a full link and no mark alone, because old hand links have no flag; the server that gives such a link its first mark writes `byHand: true` (part 2). The link pass never touches a row that has a link.
 
