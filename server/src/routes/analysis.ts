@@ -221,6 +221,8 @@ import {
   hintsRefusalBody as hintsErrorBody,
 } from '../workspace/restructure.js';
 import { runBookJob, type BookJobLease } from '../workspace/book-jobs.js';
+import { findFollowers } from './voice-follow.js';
+import { CharacterGoneError } from '../workspace/voice-uuid-fork.js';
 import { PendingRestructureJournalError } from '../workspace/restructure-edits-journal.js';
 import { markAnalysisBusy, clearAnalysisBusy, markAnalysisClaim, clearAnalysisClaim, isDesignBusy, designBusyKind, isAnyAnalyzerRunBusy } from '../tts/design-lock.js';
 import { scanSeriesCharactersForBookId } from '../workspace/series-cast-scan.js';
@@ -433,14 +435,32 @@ export const ANALYSIS_CACHE_LEGACY_MESSAGE =
   "This book's saved analysis is from an older version of Castwright, so its chapters can't be re-analysed one at a time. Run the full analysis again to rebuild it.";
 
 /** The slow half of the run start's stale-link prune, with the voice copy it may need
-    (`workspace/` imports no route). Its copies go to `materialisePriorAtRunStart`. */
+    (`workspace/` imports no route). Its copies go to `materialisePriorAtRunStart`.
+    Before a row loses a voice because the languages differ, her followers store what they play
+    (plan 317, part 3); if one cannot be written, her link stays for this run. */
 export async function judgeStaleLinks(
   bookId: string,
   prior: Parameters<typeof staleReuseLinkKeys>[1],
 ): ReturnType<typeof staleReuseLinkKeys> {
-  return staleReuseLinkKeys(bookId, prior, {
+  const stale = await staleReuseLinkKeys(bookId, prior, {
     copyVoice: (key, withVariants) => mintVoiceCopy(key, withVariants, true),
   });
+  for (const [key, link] of stale) {
+    if (!link.otherLanguage || !link.loses) continue;
+    const characterId = key.split('\0')[0];
+    let stored = false;
+    try {
+      stored = !(await findFollowers({ bookId, characterId, keep: true })).failed.length;
+    } catch (e) {
+      /* A row that is in no file has no follower to lose a voice. */
+      stored = e instanceof CharacterGoneError;
+      if (!stored) console.warn(`[analysis] could not store the followers of ${characterId}`, e);
+    }
+    if (stored) continue;
+    await discardUnusedVoiceCopies(new Map([[key, link]]), []);
+    stale.delete(key);
+  }
+  return stale;
 }
 
 /* ── Run start (plan 291, #4031), shared by the main and the subset job. Under the

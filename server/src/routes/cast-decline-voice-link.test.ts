@@ -876,20 +876,23 @@ describe('cast/link-prior clears the marker for the book it links to', () => {
     ]);
   });
 
-  it('review pass 1: a refused relink (its follower set changed) writes nothing, not even the target\'s aliases', async () => {
+  it('a character that links to the row while the relink is on its way does not refuse it, and is left as it is', async () => {
     seedShared();
     book('Book Three', [wren({ voiceUuid: 'u_shared', ...linkTo('Book Two') })]);
     expect((await decline(twoId, 'wren', { fromBookId: oneId })).status).toBe(200);
     const two = readRows('Book Two');
     writeFileSync(castFile('Book Two'), JSON.stringify({ characters: [{ ...two[0], name: 'Wren the Younger' }] }));
-    const oneBefore = readFileSync(castFile('Book One'), 'utf8');
-    const twoBefore = readFileSync(castFile('Book Two'), 'utf8');
-    beforeLocks.fn = () => book('Book Four', [wren({ voiceUuid: readRows('Book Two')[0].voiceUuid, ...linkTo('Book Two') })]);
+    let four = '';
+    beforeLocks.fn = () => {
+      book('Book Four', [wren({ voiceUuid: readRows('Book Two')[0].voiceUuid, ...linkTo('Book Two') })]);
+      four = readFileSync(castFile('Book Four'), 'utf8');
+    };
     const res = await link();
-    expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/try again\.$/);
-    expect(readFileSync(castFile('Book One'), 'utf8')).toBe(oneBefore);
-    expect(readFileSync(castFile('Book Two'), 'utf8')).toBe(twoBefore);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readRows('Book Two')[0].voiceUuid).toBe('u_shared');
+    expect(readRows('Book Three')[0].voiceUuid).toBe('u_shared');
+    expect(four).not.toBe('');
+    expect(readFileSync(castFile('Book Four'), 'utf8')).toBe(four);
   });
 
   it('plan 317 row 11: a row designed before Confirm (its own uuid, still linked to Book One) keeps its own voice on a hand relink', async () => {
@@ -928,29 +931,29 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
     request(app).post(`/api/books/${twoId}/cast/link-prior`).send({ sourceCharacterId: 'wren', targetBookId: oneId, targetCharacterId: 'wren' });
   const rowOf = (t: Title, id: string) => readRows(t).find((r) => r.id === id)!;
 
-  it('P1: a Confirm back-edge (Book One Wren links to Two) does not make Book One own Wren follow Two onto Ash voice', async () => {
+  it('P1: a Confirm back-edge (Book One Wren links to Two) makes Book One Wren a follower: on the identical file she moves to Ash voice too (plan 317)', async () => {
     book('Book One', [
       wren({ voiceUuid: 'u_wren', ...slot('u_wren', ['angry']), ...linkTo2('Book Two', 'wren') }),
       ash({ voiceUuid: 'u_ash', ...slot('u_ash') }),
     ]);
     book('Book Two', [wren({ voiceUuid: 'u_wren', voiceState: 'reused', ...linkTo('Book One'), ...slot('u_wren', ['angry']) })]);
-    const oneWren = rowOf('Book One', 'wren');
     const res = await linkAsh();
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(rowOf('Book One', 'wren')).toEqual(oneWren); // its angry slot included
+    expect(rowOf('Book One', 'wren').voiceUuid).toBe('u_ash');
+    expect(rowOf('Book One', 'wren').overrideTtsVoices.qwen.name).toBe('qwen-u_ash');
     expect(rowOf('Book Two', 'wren').voiceUuid).toBe('u_ash');
   });
 
-  it('P2 and the re-point: Two moves onto Ash voice and slot; Book Three (linked to Two) and Book One rows are untouched', async () => {
+  it('P2 and the re-point: Two moves onto Ash voice and slot, Book Three (linked to Two) follows, and Book One rows are untouched', async () => {
     book('Book One', [wren({ voiceUuid: 'u_wren', ...slot('u_wren', ['angry']) }), ash({ voiceUuid: 'u_ash', ...slot('u_ash', ['sad']) })]);
     book('Book Two', [wren({ voiceUuid: 'u_wren', voiceState: 'reused', ...linkTo('Book One'), ...slot('u_wren', ['angry']) })]);
     book('Book Three', [wren({ voiceUuid: 'u_wren', voiceState: 'reused', ...linkTo('Book Two'), ...slot('u_wren', ['angry']) })]);
-    const three = readFileSync(castFile('Book Three'), 'utf8');
     const oneWren = rowOf('Book One', 'wren');
     const oneAsh = rowOf('Book One', 'ash');
     const res = await linkAsh();
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(readFileSync(castFile('Book Three'), 'utf8')).toBe(three);
+    expect(rowOf('Book Three', 'wren').voiceUuid).toBe('u_ash');
+    expect(rowOf('Book Three', 'wren').overrideTtsVoices.qwen.name).toBe('qwen-u_ash');
     expect(rowOf('Book One', 'wren')).toEqual(oneWren);
     expect(rowOf('Book One', 'ash').voiceUuid).toBe(oneAsh.voiceUuid);
     expect(rowOf('Book One', 'ash').overrideTtsVoices).toEqual(oneAsh.overrideTtsVoices);
@@ -1034,21 +1037,17 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
     expect(res.body.castVoices[0].overrideTtsVoices).toEqual(lib.overrideTtsVoices);
   });
 
-  it('a relink that clears a decline refuses while a book of the chain cannot be read, and writes nothing', async () => {
+  it('a relink that clears a decline goes through while a book of the series cannot be read: that book is not written', async () => {
     seedShared();
     book('Book Three', [wren({ voiceUuid: 'u_shared', ...linkTo('Book Two') })]);
     expect((await decline(twoId, 'wren', { fromBookId: oneId })).status).toBe(200);
     book('Book Four', []);
     writeFileSync(castFile('Book Four'), '{"characters":[');
-    const oneBefore = readFileSync(castFile('Book One'), 'utf8');
-    const twoBefore = readFileSync(castFile('Book Two'), 'utf8');
-    const threeBefore = readFileSync(castFile('Book Three'), 'utf8');
     const res = await linkWren();
-    expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/: the book ".+" could not be read/);
-    expect(readFileSync(castFile('Book One'), 'utf8')).toBe(oneBefore);
-    expect(readFileSync(castFile('Book Two'), 'utf8')).toBe(twoBefore);
-    expect(readFileSync(castFile('Book Three'), 'utf8')).toBe(threeBefore);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readRows('Book Two')[0].voiceUuid).toBe('u_shared');
+    expect(readRows('Book Three')[0].voiceUuid).toBe('u_shared');
+    expect(readFileSync(castFile('Book Four'), 'utf8')).toBe('{"characters":[');
   });
 });
 

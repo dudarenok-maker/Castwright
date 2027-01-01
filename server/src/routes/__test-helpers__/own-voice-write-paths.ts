@@ -256,6 +256,21 @@ vi.mock('../../workspace/separated-voices.js', async (importOriginal) => {
   };
 });
 
+/* Lets one test act between X's write and the follow step: run once, then the real step. */
+const followHook = vi.hoisted(() => ({ run: undefined as undefined | (() => Promise<void>) }));
+vi.mock('../voice-follow.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../voice-follow.js')>();
+  return {
+    ...actual,
+    followChange: async (p: Parameters<typeof actual.followChange>[0]) => {
+      const run = followHook.run;
+      followHook.run = undefined;
+      if (run) await run();
+      return actual.followChange(p);
+    },
+  };
+});
+
 const AUTHOR = 'Della Renwick';
 const SERIES = 'The Hollow Tide';
 const QWEN_KEY = 'qwen3-tts-0.6b';
@@ -671,6 +686,7 @@ const LEGITIMATE: Record<string, () => void> = {
 };
 
 export {
+  followHook,
   lockFault,
   statBarrier,
   statFault,

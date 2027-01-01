@@ -3495,7 +3495,9 @@ export interface paths {
          *     source is linked by hand: it takes the target's `voiceId` and voice,
          *     while a voice of its own stays. A locked character is not linked and
          *     keeps everything it has. The answer says what every character of this
-         *     book has now (`castVoices`). Refused while this book is analysed.
+         *     book has now (`castVoices`). The characters of later books who are linked
+         *     to this one then move along (`followers`). Refused while this book is
+         *     analysed.
          */
         post: operations["linkPriorCharacter"];
         delete?: never;
@@ -4143,6 +4145,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description A character linked to the one whose voice changed. */
+        VoiceFollower: {
+            bookId: string;
+            /** @description The title of her book. Empty when it could not be read. */
+            title: string;
+            characterId: string;
+            name: string;
+        };
+        /** @description What happened to the linked characters after a voice change was saved. A follower in an unconfirmed book is in no list. */
+        VoiceFollowers: {
+            /** @description What these play changed. */
+            moved: components["schemas"]["VoiceFollower"][];
+            /** @description These kept their voice. */
+            kept: components["schemas"]["VoiceFollower"][];
+            /** @description These could not be read or written, and keep the voice they had. */
+            failed: (components["schemas"]["VoiceFollower"] & {
+                /** @description The same action again can move her. */
+                canRetry: boolean;
+            })[];
+        };
         /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter from the Generate screen instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences) and `chapterId` is that chapter. `error` is a curated sentence with no filesystem path. `take_repair_pending` (#4324): some of the book's audio files could not be moved into place, so nothing was written; `error` is a fixed, path-free sentence to show as is (close any program using the book's folder, check free disk space and the folder's permissions, and retry). `restructure_pending` (#6856): the last chapter change is unfinished and a file it needs cannot be read, so nothing was written; `error` is a fixed sentence to show as is. `state_unreadable` (#6856): `state.json` could not be read and only an older copy could answer, so this change wrote neither the chapter list nor the sentences (an earlier pending change may have been finished first, in the same request); `error` is a fixed sentence to show as is. `sentences_unreadable` (#6912): the book has sentences (a confirmed cast whose `cast.json` is there, or an analysis cache that holds some) but its edits file could not be found, or the file came, went or could not be read while a parse-fallback book was being checked, so this change wrote nothing; `error` is a fixed sentence to show as is. */
         RestructureConflictError: {
             error: string;
@@ -15891,6 +15913,7 @@ export interface operations {
                         };
                         /** @description The voices of this book's characters after the link. Absent when they could not be read back. */
                         castVoices?: components["schemas"]["CastVoice"][];
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };
@@ -15915,7 +15938,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The link was not saved (the followers changed, a book could not be read, or a write failed); the body is a sentence and a retry can work */
+            /** @description The link was not saved (a book could not be read, or a write failed); the body is a sentence and a retry can work */
             500: {
                 headers: {
                     [name: string]: unknown;

@@ -245,8 +245,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'the generated persona, through withGeneratedPersona (linked-voice.ts).',
   },
   'routes/cast-link-prior.ts': {
-    writes: 8,
-    why: 'the hand link: the voice comes from takeFromLink (linked-voice.ts); here are the link itself, the casts written, the answer, and the rows that move back after a "Don\'t reuse". Steps 19a-24 replace that follower move.',
+    writes: 7,
+    why: 'the hand link: the voice comes from takeFromLink (linked-voice.ts); here are the link itself, the casts written, the answer, and the rows of the same book that move back after a "Don\'t reuse".',
   },
   'routes/cast-merge-suggestions.ts': {
     writes: 1,
@@ -325,8 +325,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'the input of the persona generator; it saves through cast-design.ts.',
   },
   'routes/voice-follow.ts': {
-    writes: 18,
-    why: 'what a follower plays is stored on her before the character she follows moves: lent through markFilled, her own under a `{ from }` mark on a locked row; a first mark sets byHand. After that write a follower takes the new voice through takeFromLink; the rest is the voice put in front of it (her own lent values where X has none and the user cleared nothing), the comparison of what is stored, and byHand on a first mark.',
+    writes: 19,
+    why: 'what a follower plays is stored on her before the character she follows moves: lent through markFilled, her own under a `{ from }` mark on a locked row; a first mark sets byHand. After that write a follower takes the new voice through takeFromLink; the rest is the voice put in front of it (her own lent values where X has none and the user cleared nothing), the comparison of what is stored, and byHand on a first mark. One more before that write: a uuid with no slot that is the linked row\'s goes into her mark.',
   },
   'routes/voices.ts': {
     writes: 20,

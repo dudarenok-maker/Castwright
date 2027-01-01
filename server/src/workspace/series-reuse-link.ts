@@ -258,7 +258,7 @@ export interface Lender {
     with no uuid. Otherwise the row keeps the voice she plays: `next` is the row to write, valid
     while the row on disk still reads `judged`. */
 export type StaleLink =
-  | { otherLanguage: true; lender?: Lender; copy?: VoiceCopyMade; copiedKey?: string }
+  | { otherLanguage: true; loses?: true; lender?: Lender; copy?: VoiceCopyMade; copiedKey?: string }
   | { otherLanguage: false; judged: string; next: LinkableCharacter; copy?: VoiceCopyMade };
 export type StaleLinks = Map<string, StaleLink>;
 
@@ -472,8 +472,9 @@ async function judgeOtherLanguage(
 ): Promise<Extract<StaleLink, { otherLanguage: true }> | null> {
   const chain = await readLinkChain(c, read);
   let lender: Lender | undefined;
+  let through: Awaited<ReturnType<typeof resolveReusedVoiceFields>> | undefined;
   if (chain) {
-    const through = await resolveReusedVoiceFields(c, chain.load);
+    through = await resolveReusedVoiceFields(c, chain.load);
     lender = {
       characterId: c.matchedFrom?.characterId,
       row: chain.linked,
@@ -487,10 +488,19 @@ async function judgeOtherLanguage(
     return null;
   }
   const next = await withoutLentValues(c, lender);
-  if (!needsCopy(next)) return { otherLanguage: true, lender };
+  /* A voice she has now, on her row or through the link, and does not have afterwards. */
+  const had = { ...through?.overrideTtsVoices, ...c.overrideTtsVoices };
+  const loses = Object.entries(had).some(
+    ([engine, slot]) =>
+      slot?.provenance !== 'cloned' && !next.overrideTtsVoices?.[engine as TtsEngine],
+  )
+    ? ({ loses: true } as const)
+    : {};
+  if (!needsCopy(next)) return { otherLanguage: true, ...loses, lender };
   if (!copyVoice) return null;
   const copiedKey = qwenStorageKey(next, next.id);
-  return { otherLanguage: true, lender, copy: await copyRowVoice(next, copyVoice), copiedKey };
+  const copy = await copyRowVoice(next, copyVoice);
+  return { otherLanguage: true, ...loses, lender, copy, copiedKey };
 }
 /* The row after its link is gone, storing first what it played only through the link: the slots,
    the engine choice, the persona and the uuid, as a render reads them (a clone is never passed

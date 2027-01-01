@@ -263,6 +263,7 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
     });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
+      followers: { moved: [], kept: [], failed: [] },
       matchedFrom: {
         bookId: keeperBookId,
         characterId: 'hart',
@@ -844,12 +845,19 @@ describe('POST /api/books/:bookId/cast/link-prior', () => {
       expect(leftover).toBeTruthy();
       expect((await linkHartwell()).status).toBe(200);
 
-      const onDisk = savedRow('Later Book', 'hartwell-brennan-vale');
-      const [played] = await hydrateCastReusedVoices([onDisk]);
+      const followed = savedRow('Later Book', 'hartwell-brennan-vale');
+      const [played] = await hydrateCastReusedVoices([followed]);
       expect(qwenStorageKey(played, played.id)).toBe('qwen-u1');
+      /* Plan 317: the link moves her with Three, and what was Three's uuid on her is lent. */
+      expect(followed.voiceUuid).toBe('u1');
+      expect(followed.overrideTtsVoices?.qwen?.name).toBe('qwen-u1');
 
       /* Plan 317: a save cannot tell this leftover from a voice designed for Four and never saved,
          so Four's own cast save writes her row as it is. The render still plays Three's voice. */
+      writeBookOnDisk(workspaceRoot, AUTHOR, SERIES, 'Later Book', laterBookId, [
+        { ...four, voiceUuid: leftover },
+      ]);
+      const onDisk = savedRow('Later Book', 'hartwell-brennan-vale');
       const put = await request(putApp)
         .put(`/api/books/${laterBookId}/state`)
         .send({ slice: 'cast', patch: { characters: [onDisk] } });

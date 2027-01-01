@@ -6103,7 +6103,9 @@ paths:
         source is linked by hand: it takes the target's `voiceId` and voice,
         while a voice of its own stays. A locked character is not linked and
         keeps everything it has. The answer says what every character of this
-        book has now (`castVoices`). Refused while this book is analysed.
+        book has now (`castVoices`). The characters of later books who are linked
+        to this one then move along (`followers`). Refused while this book is
+        analysed.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       requestBody:
@@ -6152,6 +6154,7 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/CastVoice' }
                     description: The voices of this book's characters after the link. Absent when they could not be read back.
+                  followers: { $ref: '#/components/schemas/VoiceFollowers' }
         '400':
           description: A required field is missing, or the target is the same book
         '404':
@@ -6159,7 +6162,7 @@ paths:
         '409':
           description: A book has no cast on disk yet, or this book is being analysed (`book_busy`)
         '500':
-          description: The link was not saved (the followers changed, a book could not be read, or a write failed); the body is a sentence and a retry can work
+          description: The link was not saved (a book could not be read, or a write failed); the body is a sentence and a retry can work
         '503':
           description: The linked voice could not be read; a retry can work
   /api/books/{bookId}/cast/{characterId}/reject-orphan-match:
@@ -7009,6 +7012,38 @@ components:
         `book_repaired_reload`. Sent on every write by the client.
       schema: { type: string }
   schemas:
+    VoiceFollower:
+      type: object
+      description: A character linked to the one whose voice changed.
+      required: [bookId, title, characterId, name]
+      properties:
+        bookId: { type: string }
+        title: { type: string, description: The title of her book. Empty when it could not be read. }
+        characterId: { type: string }
+        name: { type: string }
+    VoiceFollowers:
+      type: object
+      description: What happened to the linked characters after a voice change was saved. A follower in an unconfirmed book is in no list.
+      required: [moved, kept, failed]
+      properties:
+        moved:
+          type: array
+          description: What these play changed.
+          items: { $ref: '#/components/schemas/VoiceFollower' }
+        kept:
+          type: array
+          description: These kept their voice.
+          items: { $ref: '#/components/schemas/VoiceFollower' }
+        failed:
+          type: array
+          description: These could not be read or written, and keep the voice they had.
+          items:
+            allOf:
+              - { $ref: '#/components/schemas/VoiceFollower' }
+              - type: object
+                required: [canRetry]
+                properties:
+                  canRetry: { type: boolean, description: The same action again can move her. }
     RestructureConflictError:
       type: object
       description: >-

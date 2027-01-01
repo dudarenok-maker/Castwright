@@ -8,7 +8,7 @@
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { resolveReusedVoiceFields } from '../tts/hydrate-reused-voice.js';
-import { createWorkspaceCastLoader } from '../tts/hydrate-reused-voice-workspace.js';
+import { createWorkspaceCastLoader, voiceFileThere } from '../tts/hydrate-reused-voice-workspace.js';
 import { hasClonedProvenance } from '../tts/clone-engines.js';
 import { engineForModelKey } from '../tts/model-keys.js';
 import { normaliseCastCharacter } from '../tts/normalise-cast-character.js';
@@ -28,7 +28,7 @@ import {
   takeFromLink,
   withLinkId,
 } from '../workspace/linked-voice.js';
-import { castJsonPath } from '../workspace/paths.js';
+import { castJsonPath, castReuseCarryoverJsonPath } from '../workspace/paths.js';
 import { bookStateLanguage, findBookByBookId } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { getResolvedTtsModelKey } from '../workspace/user-settings.js';
@@ -149,7 +149,7 @@ async function storePlayed(
 function visit(
   bookDir: string,
   characterId: string,
-  x: { confirmed: boolean; language: string | undefined },
+  x: { confirmed: boolean; language: string | undefined; keep?: true },
 ): Promise<Row | undefined> {
   return withCastLock(bookDir, async () => {
     const cast = await readJson<{ characters: Row[] }>(castJsonPath(bookDir));
@@ -171,9 +171,25 @@ function visit(
       }
     }
 
+    /* A uuid with no slot that is her linked row's came through the link. Once X has moved, nothing
+       says so any more, and it would pass for a voice designed for her. */
+    if (
+      linked?.voiceUuid &&
+      row.voiceUuid === linked.voiceUuid &&
+      !row.overrideTtsVoices?.qwen &&
+      row.linkedVoice?.voiceUuid !== row.voiceUuid
+    ) {
+      const { bookId, characterId } = row.matchedFrom ?? {};
+      const from = { bookId: bookId!, characterId: characterId ?? linked.id };
+      const mark = markedForItsLink(row) ? row.linkedVoice! : { from };
+      row = { ...row, linkedVoice: { ...mark, voiceUuid: row.voiceUuid ?? undefined } };
+      changed = true;
+    }
+
     const shown = await rendered(row);
     const state = await readBookState(bookDir);
     const mustStay =
+      !!x.keep ||
       row.voiceState === 'locked' ||
       !x.confirmed ||
       !(await readBookCastConfirmed(bookDir)) ||
@@ -206,14 +222,23 @@ function visit(
 
 /** Before X's write: finds her followers, marks the old ones, keeps what must not change. A follower
     who cannot be read or written is named in `failed` and stops nothing. Throws when X is gone or the
-    library cannot be scanned. The caller holds no book-op and no cast lock. */
+    library cannot be scanned. `keep`: X is about to lose a voice and nobody follows her afterwards (an
+    analysis, decision 16), so every follower stores what she plays. The caller holds no book-op and
+    no cast lock. */
 export async function findFollowers(p: {
   bookId: string;
   characterId: string;
+  keep?: true;
 }): Promise<Followers> {
   const book = await findBookByBookId(p.bookId);
   if (!book) throw new CharacterGoneError();
-  const rows = await rowsIn(book.bookDir);
+  let rows = await rowsIn(book.bookDir);
+  /* An analysis can ask about a book whose rows still wait to be written into its cast.json. */
+  if (p.keep && !rows.length) {
+    rows =
+      (await readJson<{ characters?: Row[] }>(castReuseCarryoverJsonPath(book.bookDir)))
+        ?.characters ?? [];
+  }
   const x = rows.find((c) => c.id === p.characterId);
   if (!x) throw new CharacterGoneError();
 
@@ -240,6 +265,7 @@ export async function findFollowers(p: {
   const facts = {
     confirmed: await readBookCastConfirmed(book.bookDir),
     language: scan.language,
+    keep: p.keep,
   };
 
   const out: Followers = { scan, followers: [], failed: [] };
@@ -351,6 +377,18 @@ function moveOne(
     const state = await readBookState(bookDir);
     if (!state) throw new Error(`no state.json for book ${bookId}`);
     const language = bookStateLanguage(state);
+    /* Her own voice, designed and never saved, whose file is not there: the follow step leaves such
+       a row alone (decision 14). She goes on playing what the link gives her. */
+    if (
+      row.voiceUuid &&
+      !row.overrideTtsVoices?.qwen &&
+      row.voiceUuid !== source.linked.voiceUuid &&
+      row.voiceUuid !== row.linkedVoice?.voiceUuid &&
+      !(await voiceFileThere(`qwen-${row.voiceUuid}`))
+    ) {
+      const moved = heard(follower.shown, language) !== heard(await rendered(row), language);
+      return { moved, kept: false, below: moved };
+    }
     const link = { bookId: from.bookId, characterId: source.linked.id };
     const prepared = await prepareLink({
       rows: cast.characters,
