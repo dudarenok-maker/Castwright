@@ -342,3 +342,63 @@ describe('GET /share/:slug when the M4B cannot be opened (#6918)', () => {
     await expect(request(app).get(url).timeout(5000)).rejects.toThrow(/aborted/);
   });
 });
+
+describe('the download name of a shared book (#7075)', () => {
+  const statePath = (): string => join(bookDir, '.audiobook', 'state.json');
+  let stateBefore: string;
+  beforeAll(() => {
+    stateBefore = readFileSync(statePath(), 'utf8');
+  });
+  afterEach(() => writeFileSync(statePath(), stateBefore));
+
+  async function header(title: string): Promise<string> {
+    writeFileSync(statePath(), JSON.stringify({ ...JSON.parse(stateBefore), title }));
+    seedM4bExport();
+    const mint = await request(app).post(`/api/books/${bookId}/share`).send({});
+    const res = await request(app).get(`/share/${mint.body.slug as string}`);
+    expect(res.status).toBe(200);
+    return res.headers['content-disposition'] as string;
+  }
+
+  it('sends a Russian title in filename*, with an ASCII stand-in', async () => {
+    expect(await header('Ночной дозор')).toBe(
+      `attachment; filename="______ _____.m4b"; filename*=UTF-8''${encodeURIComponent('Ночной дозор.m4b')}`,
+    );
+  });
+
+  it('keeps quotes, a backslash, a line break and an emoji out of filename', async () => {
+    const title = 'Say "Yes"; a\\b\r\nline 🎉 it\'s (new)*!';
+    const value = await header(title);
+    const [, plain, encoded] = /^attachment; filename="([^"]*)"; filename\*=UTF-8''(\S+)$/.exec(
+      value,
+    )!;
+    expect(plain).toBe("Say _Yes_; a_b__line _ it's (new)*!.m4b");
+    /* RFC 5987: ' ( ) * may not stand unencoded. */
+    expect(encoded).not.toMatch(/['()*";\\]/);
+    expect(decodeURIComponent(encoded)).toBe(`${title}.m4b`);
+  });
+
+  it('answers for a title with half of a surrogate pair', async () => {
+    expect(await header('a\ud800b')).toBe(
+      `attachment; filename="a_b.m4b"; filename*=UTF-8''a%EF%BF%BDb.m4b`,
+    );
+  });
+
+  it.each(['Dune', 'Streaming Bonus'])('sends the plain title %s as it is', async (title) => {
+    expect(await header(title)).toBe(`attachment; filename="${title}.m4b"`);
+  });
+
+  /* ſ and the Kelvin sign fold to ASCII letters under a case-insensitive match. */
+  it('replaces letters that only look ASCII to a case-folding match', async () => {
+    expect(await header('\u017f \u212a')).toBe(
+      `attachment; filename="_ _.m4b"; filename*=UTF-8''%C5%BF%20%E2%84%AA.m4b`,
+    );
+  });
+
+  /* A client may decode %XX in `filename`. */
+  it('does not leave a percent escape in filename', async () => {
+    expect(await header('50%20 off')).toBe(
+      `attachment; filename="50_20 off.m4b"; filename*=UTF-8''50%2520%20off.m4b`,
+    );
+  });
+});

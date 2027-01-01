@@ -22,6 +22,7 @@
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { answerSendFailure, isClientAbort } from './send-file-abort.js';
+import { attachmentDisposition } from '../util/content-disposition.js';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -187,9 +188,7 @@ sharePublicRouter.get('/share/:slug', async (req: Request, res: Response) => {
     {
       headers: {
         'Content-Type': 'audio/mp4',
-        'Content-Disposition': `attachment; filename="${encodeURIComponent(
-          `${located.state.title}.m4b`,
-        )}"`,
+        'Content-Disposition': attachmentDisposition(`${located.state.title}.m4b`),
         'Cache-Control': 'no-cache',
       },
       /* The M4B lives under the book's `.audiobook/exports/` dir. Express 5's

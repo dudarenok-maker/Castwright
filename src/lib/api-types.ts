@@ -2034,7 +2034,9 @@ export interface paths {
          *     should download the whole chapter MP3.
          *
          *     Response is `audio/mpeg` with `Content-Disposition: attachment;
-         *     filename="<chapter-slug>-clip-<start>s.mp3"`.
+         *     filename="<chapter-slug>-clip-<start>s.mp3"`. A name that is not
+         *     plain ASCII has a stand-in in `filename` and the real name in
+         *     `filename*=UTF-8''…` (RFC 6266).
          */
         get: operations["getChapterClip"];
         put?: never;
@@ -14612,7 +14614,7 @@ export interface operations {
             /** @description Zip bundle */
             200: {
                 headers: {
-                    /** @description attachment; filename="<slug>.portable.zip" */
+                    /** @description attachment; filename="<slug>.portable.zip". A name that is not plain ASCII has a stand-in in `filename` and the real name in `filename*=UTF-8''…` (RFC 6266). */
                     "Content-Disposition"?: string;
                     /** @description Present only when the bundle lacks a confirmed cast. Says whether an earlier copy was on disk and was kept. */
                     "X-Backup-Missing-Cast"?: "older-copy-kept" | "no-older-copy";
