@@ -694,6 +694,8 @@ export interface StreamArgs {
         back to a synthetic per-line average. */
     duration?: string;
   }>;
+  /** Called just before each request leaves, reconnects included. Ignored by the mock. */
+  onRequest?: () => void;
   /** Mock-only: false once `getChapters` returns another book's rows. */
   holdsBook?: () => boolean;
   onTick: (ev: GenerationTick & { type: GenerationTick['type'] }) => void;
@@ -7006,6 +7008,7 @@ function realStreamGeneration({
   queueEntryId,
   fallbackConfirmed,
   review,
+  onRequest,
   onTick: rawOnTick,
 }: StreamArgs): () => void {
   const onTick = safeOnTick(rawOnTick);
@@ -7031,6 +7034,7 @@ function realStreamGeneration({
 
   const openOnce = async (): Promise<{ shouldReconnect: boolean }> => {
     try {
+      onRequest?.();
       const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/generation`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

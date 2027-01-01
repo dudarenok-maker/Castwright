@@ -267,9 +267,9 @@ export function clearQueue(opts: { force?: boolean } = {}) {
   };
 }
 
-/** POST /api/queue/:entryId/start — mark an entry in_progress. The dispatcher
-    fires this the instant it claims an entry and opens that chapter's stream
-    (one entry = one chapter actively starting; claim == in_progress). Status
+/** POST /api/queue/:entryId/start — confirm an entry as in_progress. The stream
+    runner fires this on the first tick of the entry's render; the server marks
+    only an entry it is rendering (#6598). Status
     only — no reorder — because N entries can be in_progress at once under
     queue-sole concurrency. Idempotent server-side, so a retried claim is safe;
     failures are logged, not surfaced (the run still proceeds — this only

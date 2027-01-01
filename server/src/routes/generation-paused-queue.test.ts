@@ -45,6 +45,7 @@ let baseUrl: string;
 let bookId: string;
 let queuePath: string;
 let onRequest: () => void = () => {};
+let lastResponse: import('node:http').ServerResponse;
 let completeAnswers500 = 0;
 
 /* #5989 — env + module graph load at file level, outside any hook timeout. */
@@ -93,7 +94,8 @@ beforeAll(async () => {
 
   app = express();
   app.use(express.json());
-  app.use((_req, _res, next) => {
+  app.use((_req, res, next) => {
+    lastResponse = res;
     onRequest();
     next();
   });
@@ -176,9 +178,13 @@ function seedQueue(
   });
 }
 
-function post(extra: Record<string, unknown> = { queueEntryId: ENTRY_ID }): Promise<Response> {
+function post(
+  extra: Record<string, unknown> = { queueEntryId: ENTRY_ID },
+  signal?: AbortSignal,
+): Promise<Response> {
   return fetch(`${baseUrl}/api/books/${bookId}/generation`, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       modelKey: 'gemini-2.5-flash',
@@ -339,9 +345,7 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
   }, 10_000);
 
   it('the refusal itself puts back an entry marked in_progress before the pause landed', async () => {
-    await seedQueue(false, 'queued');
-    await start();
-    expect(await entryStatus()).toBe('in_progress');
+    await seedQueue(false, 'in_progress');
     await pause(true);
 
     await expectRefused(await post());
@@ -351,8 +355,7 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
   }, 10_000);
 
   it('renders after Resume when /complete answered 500 once', async () => {
-    await seedQueue(false, 'queued');
-    await start();
+    await seedQueue(false, 'in_progress');
     await pause(true);
     await expectRefused(await post());
     completeAnswers500 = 1;
@@ -374,6 +377,67 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
     await expectRendersOnceAfterResume();
   }, 10_000);
 
+  it('a /start that arrives after the refusal and after Resume leaves the entry queued', async () => {
+    await seedQueue(true, 'queued');
+    await expectRefused(await post());
+    await pause(false);
+
+    expect(await (await start()).json()).toMatchObject({
+      paused: false,
+      entries: [{ status: 'queued' }],
+    });
+
+    await expectRendersOnceAfterResume();
+  }, 10_000);
+
+  it('a /start whose render request never comes (the page closed) leaves the entry queued', async () => {
+    await seedQueue(false, 'queued');
+    await start();
+    expect(await entryStatus()).toBe('queued');
+  }, 10_000);
+
+  it('a refusal puts the entry back while its aborted job is still winding down', async () => {
+    const synth = holdSynthesis();
+    await seedQueue(false, 'queued');
+    const body = (await post()).text();
+    await synth.started;
+    await fetch(`${baseUrl}/api/books/${bookId}/generation/pause`, { method: 'POST' });
+    expect(synth.aborted()).toBe(true);
+    expect(isGenerationActive(bookId)).toBe(true);
+    await pause(true);
+    try {
+      await expectRefused(await post());
+      expect(await entryStatus()).toBe('queued');
+    } finally {
+      synth.release();
+      await body;
+    }
+  }, 10_000);
+
+  it('a request whose page left while it waited for the queue does not count as rendering for ever', async () => {
+    await seedQueue(false, 'queued');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const held = serializeQueueMutation(() => gate);
+    const page = new AbortController();
+    const arrived = new Promise<void>((r) => (onRequest = r));
+    /* an unknown model, so no job follows that would end the entry */
+    const gone = post({ queueEntryId: ENTRY_ID, modelKey: 'nope' }, page.signal).catch(() => 'gone');
+    await arrived;
+    const response = lastResponse;
+    onRequest = () => {};
+    page.abort();
+    expect(await gone).toBe('gone');
+    await vi.waitFor(() => expect(response.destroyed).toBe(true));
+    release();
+    await held;
+    await pause(true);
+
+    await expectRefused(await post());
+
+    expect(await entryStatus()).toBe('queued');
+  }, 10_000);
+
   it('a render accepted after a /start that came during the pause reads in_progress', async () => {
     const synth = holdSynthesis();
     await seedQueue(true, 'queued');
@@ -381,10 +445,12 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
     await pause(false);
 
     const body = (await post()).text();
-    await synth.started;
-
-    expect(await entryStatus()).toBe('in_progress');
-    synth.release();
+    try {
+      await synth.started;
+      expect(await entryStatus()).toBe('in_progress');
+    } finally {
+      synth.release();
+    }
     expect(await body).toContain('"type":"chapter_complete"');
   }, 10_000);
 
@@ -465,6 +531,8 @@ describe('#6598 a refused entry is never left in_progress with no job behind it'
       const res = await post();
       expect(res.status).toBe(409);
       expect(await res.json()).toMatchObject({ code: 'book_busy' });
+      expect(await entryStatus()).toBe('queued');
+      await start(); // overtaken by the refusal
       expect(await entryStatus()).toBe('queued');
     } finally {
       endAnalysis();

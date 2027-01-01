@@ -1323,8 +1323,8 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
   /* #6598 — a paused queue starts no render, whichever tab asks. Only the queue dispatcher sends a
      `queueEntryId`. Read inside the serializer so a pause still being written counts. Before the SSE
      headers, and before anything that could abort a running job. The same span settles the entry:
-     back to `queued` when refused, `in_progress` when not (a `/start` sent during the pause did not
-     mark it). */
+     back to `queued` when refused, `in_progress` when not (`/start` marks no entry that is not
+     rendering). */
   const entryIdToCheck = body.queueEntryId;
   if (typeof entryIdToCheck === 'string') {
     let paused: boolean | null = null;
@@ -1336,14 +1336,9 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
           startingQueueEntries.set(res, entryIdToCheck);
           res.once('close', () => startingQueueEntries.delete(res));
         }
-        const isQueued = before.entries.some(
-          (e) => e.id === entryIdToCheck && e.status === 'queued',
-        );
         const after = paused
           ? requeueRefusedEntry(before, entryIdToCheck)
-          : isQueued
-            ? markInProgress(before, entryIdToCheck)
-            : before;
+          : markInProgress(before, entryIdToCheck);
         if (after !== before) await writeQueueFile(queueJsonPath(), after);
       });
     } catch (e) {

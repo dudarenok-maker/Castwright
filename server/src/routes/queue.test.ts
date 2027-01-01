@@ -14,6 +14,17 @@ import request from 'supertest';
 let workspaceRoot: string;
 let app: Express;
 
+/* `/start` marks only an entry that is being rendered (#6598); generation.ts, which
+   answers that, is not loaded here. */
+const rendering = new Set<string>();
+/** POST /start for an entry whose render is running; the render is over when it returns. */
+async function start(entryId: string) {
+  rendering.add(entryId);
+  const res = await request(app).post(`/api/queue/${entryId}/start`);
+  rendering.delete(entryId);
+  return res;
+}
+
 /* A real book on disk so the Wave-3 engine-stamp resolver (cast + analysis
    cache + book default) has something to resolve. */
 const STAMP_AUTHOR = 'Queue Stamp Author';
@@ -27,6 +38,8 @@ beforeAll(async () => {
   process.env.WORKSPACE_DIR = workspaceRoot;
   /* Import AFTER WORKSPACE_DIR is set so paths.ts captures the override. */
   const { queueRouter } = await import('./queue.js');
+  const { setQueueEntryRenderingReader } = await import('../workspace/rendering-queue-entry-gate.js');
+  setQueueEntryRenderingReader((id) => rendering.has(id));
   const { makeBookId } = await import('../workspace/paths.js');
   const { saveAnalysisCache } = await import('../store/analysis-cache.js');
 
@@ -199,7 +212,7 @@ describe('POST /api/queue/enqueue', () => {
     expect(enq.body.entries[0].review).toEqual(review);
     const got = await request(app).get('/api/queue');
     expect(got.body.entries[0].review).toEqual(review);
-    const started = await request(app).post('/api/queue/r1/start');
+    const started = await start('r1');
     expect(started.body.entries[0]).toMatchObject({ status: 'in_progress', review });
   });
 
@@ -353,7 +366,7 @@ describe('POST /api/queue/clear', () => {
           { id: 'e2', bookId: 'book-A', chapterId: 2, scope: 'this' },
         ],
       });
-    await request(app).post('/api/queue/e2/start'); // e2 → in_progress
+    await start('e2'); // e2 → in_progress
     const res = await request(app).post('/api/queue/clear').send({});
     expect(res.status).toBe(200);
     expect(res.body.entries.map((e: { id: string; status: string }) => [e.id, e.status])).toEqual([
@@ -365,7 +378,7 @@ describe('POST /api/queue/clear', () => {
     await request(app)
       .post('/api/queue/enqueue')
       .send({ entries: [{ id: 'e1', bookId: 'book-A', chapterId: 1, scope: 'this' }] });
-    await request(app).post('/api/queue/e1/start');
+    await start('e1');
     const res = await request(app).post('/api/queue/clear').send({ force: true });
     expect(res.status).toBe(200);
     expect(res.body.entries).toEqual([]);
@@ -391,7 +404,7 @@ describe('POST /api/queue/:entryId/start', () => {
       });
     /* Start the SECOND entry — under queue-sole concurrency we don't pin it to
        order 0, so e1 stays at order 0 and e2 stays at order 1. */
-    const res = await request(app).post('/api/queue/e2/start');
+    const res = await start('e2');
     expect(res.status).toBe(200);
     expect(
       res.body.entries.map((e: { id: string; status: string; order: number }) => [
@@ -414,8 +427,8 @@ describe('POST /api/queue/:entryId/start', () => {
           { id: 'e2', bookId: 'book-B', chapterId: 1, scope: 'this' },
         ],
       });
-    await request(app).post('/api/queue/e1/start');
-    const res = await request(app).post('/api/queue/e2/start');
+    await start('e1');
+    const res = await start('e2');
     expect(res.status).toBe(200);
     expect(
       res.body.entries.filter((e: { status: string }) => e.status === 'in_progress'),
@@ -426,20 +439,27 @@ describe('POST /api/queue/:entryId/start', () => {
     await request(app)
       .post('/api/queue/enqueue')
       .send({ entries: [{ id: 'e1', bookId: 'book-A', chapterId: 1, scope: 'this' }] });
-    await request(app).post('/api/queue/e1/start');
-    const res = await request(app).post('/api/queue/e1/start');
+    await start('e1');
+    const res = await start('e1');
     expect(res.status).toBe(200);
     expect(res.body.entries[0].status).toBe('in_progress');
   });
 
-  it('leaves the entry as it is while the queue is paused, and answers the snapshot (#6598)', async () => {
+  it('leaves an entry without a render as it is, and answers the snapshot (#6598)', async () => {
     await request(app)
       .post('/api/queue/enqueue')
       .send({ entries: [{ id: 'e1', bookId: 'bk', chapterId: 1, scope: 'this' }] });
-    await request(app).post('/api/queue/pause').send({ paused: true });
     const res = await request(app).post('/api/queue/e1/start');
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ paused: true, entries: [{ id: 'e1', status: 'queued' }] });
+    expect(res.body).toMatchObject({ paused: false, entries: [{ id: 'e1', status: 'queued' }] });
+  });
+
+  it('leaves a parked or failed entry as it is, even with a render running (#6598)', async () => {
+    await request(app)
+      .post('/api/queue/enqueue')
+      .send({ entries: [{ id: 'e1', bookId: 'bk', chapterId: 1, scope: 'this' }] });
+    await request(app).post('/api/queue/e1/complete').send({ outcome: 'failed', errorReason: 'x' });
+    expect((await start('e1')).body.entries[0]).toMatchObject({ status: 'failed', errorReason: 'x' });
   });
 
   it('is a no-op for a missing entry id', async () => {
@@ -459,7 +479,7 @@ describe('POST /api/queue/:entryId/complete', () => {
           { id: 'e2', bookId: 'book-A', chapterId: 2, scope: 'this' },
         ],
       });
-    await request(app).post('/api/queue/e1/start');
+    await start('e1');
     const res = await request(app).post('/api/queue/e1/complete');
     expect(res.status).toBe(200);
     /* e1 removed even though it was in_progress (unlike DELETE which 409s). */
@@ -478,7 +498,7 @@ describe('POST /api/queue/:entryId/complete', () => {
     await request(app)
       .post('/api/queue/enqueue')
       .send({ entries: [{ id: 'e1', bookId: 'book-A', chapterId: 1, scope: 'this' }] });
-    await request(app).post('/api/queue/e1/start');
+    await start('e1');
     const res = await request(app)
       .post('/api/queue/e1/complete')
       .send({ outcome: 'failed', errorReason: 'sidecar 500' });
@@ -497,7 +517,7 @@ describe('POST /api/queue/:entryId/complete', () => {
     await request(app)
       .post('/api/queue/enqueue')
       .send({ entries: [{ id: 'e1', bookId: 'book-A', chapterId: 1, scope: 'this' }] });
-    await request(app).post('/api/queue/e1/start');
+    await start('e1');
     const res = await request(app).post('/api/queue/e1/complete').send({ outcome: 'requeued' });
     expect(res.status).toBe(200);
     expect(res.body.entries[0]).toMatchObject({ id: 'e1', status: 'queued', errorReason: null });
@@ -509,7 +529,7 @@ describe('POST /api/queue/:entryId/complete', () => {
     await request(app)
       .post('/api/queue/enqueue')
       .send({ entries: [{ id: 'e1', bookId: 'book-A', chapterId: 1, scope: 'this' }] });
-    await request(app).post('/api/queue/e1/start');
+    await start('e1');
     await request(app).post('/api/queue/e1/complete').send({ outcome: 'failed', errorReason: 'x' });
     const failed = await request(app).post('/api/queue/e1/complete').send({ outcome: 'requeued' });
     expect(failed.body.entries[0]).toMatchObject({ id: 'e1', status: 'failed' });
@@ -523,7 +543,7 @@ describe('POST /api/queue/:entryId/retry', () => {
     await request(app)
       .post('/api/queue/enqueue')
       .send({ entries: [{ id: 'e1', bookId: 'book-A', chapterId: 1, scope: 'this' }] });
-    await request(app).post('/api/queue/e1/start');
+    await start('e1');
     await request(app).post('/api/queue/e1/complete').send({ outcome: 'failed', errorReason: 'x' });
     const res = await request(app).post('/api/queue/e1/retry');
     expect(res.status).toBe(200);
@@ -614,7 +634,7 @@ describe('DELETE /api/queue/:entryId', () => {
     await request(app)
       .post('/api/queue/enqueue')
       .send({ entries: [{ id: 'e1', bookId: 'book-A', chapterId: 1, scope: 'this' }] });
-    await request(app).post('/api/queue/e1/start');
+    await start('e1');
     const res = await request(app).delete('/api/queue/e1');
     expect(res.status).toBe(409);
   });
@@ -628,7 +648,7 @@ describe('DELETE /api/queue/:entryId', () => {
           { id: 'e2', bookId: 'book-A', chapterId: 2, scope: 'this' },
         ],
       });
-    await request(app).post('/api/queue/e1/start'); // e1 in_progress
+    await start('e1'); // e1 in_progress
     const res = await request(app).delete('/api/queue/e1?force=true');
     expect(res.status).toBe(200);
     expect(res.body.entries.map((e: { id: string }) => e.id)).toEqual(['e2']);

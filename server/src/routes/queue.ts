@@ -256,13 +256,14 @@ function refuseRepairedEntry(
   return entry !== undefined && refuseGatedBooksNow([entry.bookId], req, res);
 }
 
-/* Mark an entry in_progress — the dispatcher fires this the instant it claims
-   an entry and opens that chapter's stream (one entry = one chapter actively
-   starting). Status-only, no reorder: with N concurrent workers multiple
+/* Mark an entry in_progress — the dispatcher's page fires this when the chapter's
+   stream has started. An accepted render has marked its own entry already, so
+   this mostly answers the snapshot. It marks only an entry that is being rendered
+   (#6598): one that lands late, or whose render never came, would otherwise leave
+   the entry in_progress with no job, and no page claims it again. Status-only, no reorder: with N concurrent workers multiple
    entries are in_progress at once, so pinning to order 0 would be wrong.
    Idempotent (already-in_progress / missing id both succeed) so a retried
-   claim or a stale snapshot can't 4xx. While the queue is paused the entry is
-   left as it is (#6598); the snapshot tells the page about the pause. */
+   claim or a stale snapshot can't 4xx. */
 queueRouter.post('/:entryId/start', async (req: Request, res: Response) => {
   const { entryId } = req.params;
   await retryUnreadableGate();
@@ -270,7 +271,7 @@ queueRouter.post('/:entryId/start', async (req: Request, res: Response) => {
     try {
       const before = await readQueueFile(queueJsonPath());
       if (refuseRepairedEntry(entryId, before, req, res)) return;
-      const after = markInProgress(before, entryId);
+      const after = isQueueEntryRendering(entryId) ? markInProgress(before, entryId) : before;
       if (after !== before) await writeQueueFile(queueJsonPath(), after);
       res.json({ entries: after.entries, paused: after.paused });
     } catch (e) {

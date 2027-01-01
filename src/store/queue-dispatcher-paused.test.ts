@@ -56,6 +56,8 @@ let failedWrites: string[] = [];
 let failCompletes = 0;
 let failReads = 0;
 let reads = 0;
+/* A Resume or Pause reaches the server only after this. */
+let pauseGate: Promise<void> = Promise.resolve();
 /* Answers one `/generation` POST; the default is the server's: 409 while paused, else an empty run. */
 let answerGeneration: (postNumber: number) => Promise<Response>;
 
@@ -76,8 +78,8 @@ beforeEach(() => {
   failCompletes = 0;
   failReads = 0;
   reads = 0;
+  pauseGate = Promise.resolve();
   answerGeneration = async () => {
-    /* a refusal takes a round-trip, so the claim's `/start` lands first, as on a real server */
     await new Promise((r) => setTimeout(r, 25));
     return queuePaused ? refusal() : sse({ type: 'idle' });
   };
@@ -89,12 +91,15 @@ beforeEach(() => {
         generationBodies.push(JSON.parse(init!.body!) as Record<string, unknown>);
         const entryId = generationBodies.at(-1)!.queueEntryId;
         const res = await answerGeneration(generationBodies.length);
-        /* like the server: the refusal itself puts the entry back */
-        if (res.status === 409) {
-          queueEntries = queueEntries.map((e) =>
-            e.id === entryId && e.status === 'in_progress' ? { ...e, status: 'queued' } : e,
-          );
-        }
+        /* like the server: an accepted render marks its entry, a refusal puts it back; `/start` marks
+           nothing by itself */
+        const [from, to] =
+          res.status === 409
+            ? (['in_progress', 'queued'] as const)
+            : (['queued', 'in_progress'] as const);
+        queueEntries = queueEntries.map((e) =>
+          e.id === entryId && e.status === from ? { ...e, status: to } : e,
+        );
         return res;
       }
       if (u.endsWith('/api/queue')) {
@@ -110,9 +115,8 @@ beforeEach(() => {
       }
       const id = u.split('/').slice(-2)[0];
       if (u.endsWith('/api/queue/pause')) {
+        await pauseGate;
         queuePaused = Boolean((JSON.parse(init!.body!) as { paused: boolean }).paused);
-      } else if (u.endsWith('/start') && !queuePaused) {
-        queueEntries = queueEntries.map((e) => (e.id === id ? { ...e, status: 'in_progress' } : e));
       } else if (u.endsWith('/complete')) {
         const body = JSON.parse(init!.body!) as { outcome?: string; errorReason?: string };
         if (body.outcome === 'failed') {
@@ -172,7 +176,6 @@ const settle = () => new Promise((r) => setTimeout(r, 200));
 
 describe('#6598 a 409 queue_paused render refusal', () => {
   it('three chapters, two workers: only the sent requests are refused, all stay queued, the page shows the pause', async () => {
-    /* paused after the claims, so no `/start` answer tells the page: only the refusal can */
     answerGeneration = async () => {
       await new Promise((r) => setTimeout(r, 25));
       queuePaused = true;
@@ -252,6 +255,61 @@ describe('#6598 a 409 queue_paused render refusal', () => {
     expect(store.getState().queue.paused).toBe(false);
   });
 
+  it('asks only until one read succeeds', async () => {
+    vi.useFakeTimers();
+    try {
+      queuePaused = true;
+      failCompletes = 1;
+      const store = makeStore(1);
+      seed(store, [entry('a1', 1)]);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+
+      expect(reads).toBe(1);
+      expect(store.getState().queue.paused).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /* Two workers, both refused. The first refusal shows the pause, the user clicks Resume, and the
+     second refusal is still on its way: it is older than the click and must not outlast it. */
+  it.each([
+    { name: 'the Resume is answered after it', resumeHeld: false, resumeFirst: false, lost: 0 },
+    { name: 'its /complete overtakes the Resume', resumeHeld: true, resumeFirst: false, lost: 0 },
+    { name: 'its /complete is lost and the read overtakes the Resume', resumeHeld: true, resumeFirst: false, lost: 1 },
+    { name: 'the Resume is answered before it', resumeHeld: false, resumeFirst: true, lost: 0 },
+  ])('a Resume during a second refusal is kept: $name', async ({ resumeHeld, resumeFirst, lost }) => {
+    queuePaused = true;
+    let sendSecond!: () => void;
+    const second = new Promise<void>((r) => (sendSecond = r));
+    answerGeneration = async (n) => {
+      if (n === 2) await second;
+      else await new Promise((r) => setTimeout(r, 25));
+      return n <= 2 ? refusal() : sse({ type: 'idle' });
+    };
+    const store = makeStore(2);
+    seed(store, [entry('a1', 1), entry('a2', 2)]);
+    await vi.waitFor(() => expect(store.getState().queue.paused).toBe(true));
+    await settle();
+    expect(generationBodies).toHaveLength(2);
+
+    let reachServer: () => void = () => {};
+    if (resumeHeld) pauseGate = new Promise<void>((r) => (reachServer = r));
+    failCompletes = lost;
+    const resumed = resume(store);
+    if (resumeFirst) await resumed;
+    sendSecond();
+    if (resumeHeld) await settle();
+    expect(reads).toBe(lost);
+    reachServer();
+    await resumed;
+
+    await vi.waitFor(() => expect(queueEntries).toEqual([]), { timeout: 1000 });
+    expect(store.getState().queue.paused).toBe(false);
+    expect(generationBodies).toHaveLength(4);
+  });
+
   it('stops asking after three reads when the server stays down', async () => {
     vi.useFakeTimers();
     try {
@@ -269,6 +327,19 @@ describe('#6598 a 409 queue_paused render refusal', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('a render that could not reach the server, whose /complete is lost too, starts when it is back', async () => {
+    failCompletes = 1;
+    answerGeneration = async (n) => {
+      if (n === 1) throw new TypeError('Failed to fetch');
+      return sse({ type: 'idle' });
+    };
+    const store = makeStore(1);
+    seed(store, [entry('a1', 1)]);
+
+    await vi.waitFor(() => expect(queueEntries).toEqual([]), { timeout: 1000 });
+    expect(generationBodies).toHaveLength(2);
   });
 
   it('leaves a row hydrated after the claim alone (no pre-claim row to restore)', async () => {
@@ -303,6 +374,7 @@ describe('#6598 a 409 queue_paused render refusal', () => {
     seed(store, [entry('a1', 1)]);
 
     await vi.waitFor(() => expect(store.getState().chapters.chapters[0].progress).toBe(0.5));
+    await vi.waitFor(() => expect(generationBodies).toHaveLength(2), { timeout: 8000 });
     await vi.waitFor(() => expect(store.getState().queue.paused).toBe(true), { timeout: 8000 });
     await vi.waitFor(() => expect(statuses()).toEqual(['queued']));
     await settle();

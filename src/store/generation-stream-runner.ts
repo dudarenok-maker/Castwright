@@ -29,8 +29,8 @@ import {
 import { chaptersActions, previewChapterComplete } from './chapters-slice';
 import { changeLogActions } from './change-log-slice';
 import { notificationsActions } from './notifications-slice';
-import { retryQueueEntry } from './queue-thunks';
-import { queueActions } from './queue-slice';
+import { retryQueueEntry, startQueueEntry } from './queue-thunks';
+import { nextQueueSeq, queueActions } from './queue-slice';
 import { bookMetaActions } from './book-meta-slice';
 import { refreshChapterAfterPendingTake } from './chapter-take-refresh';
 import { isTakeDetailsPending } from '../lib/take-details-pending';
@@ -104,6 +104,8 @@ interface OpenHandle {
       onRetry call retryQueueEntry without duplicating the dispatcher's
       own open logic. */
   queueEntryId: string | null;
+  /** #6598 -- `nextQueueSeq` stamp of this stream's latest request. */
+  requestSeq: () => number;
   modelKey: TtsModelKey;
   /** Chapter ids this stream is rendering (the spec's chapterIds). Lets the
       dispatcher answer "is chapter X already being generated?" so two workers
@@ -327,7 +329,11 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
         };
     dispatch(chaptersActions.setActiveStream(seed));
 
+    let requestSeq = 0;
     const cancel = api.streamGeneration({
+      onRequest: () => {
+        requestSeq = nextQueueSeq();
+      },
       bookId,
       modelKey,
       chapterIds: spec?.chapterIds,
@@ -359,6 +365,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       startedPending: true,
       review: opts.review != null,
       queueEntryId: opts.queueEntryId ?? null,
+      requestSeq: () => requestSeq,
     });
   };
 
@@ -381,6 +388,12 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
         )
       ) {
         dispatch(changeLogActions.appendLogEvent(buildGenerationStartedEvent({ chapterIds: handle.chapterIds })));
+      }
+      /* #6598 -- not at the claim: a `/start` that is overtaken by a refusal has no render to report. */
+      if (handle.queueEntryId && ev.type !== 'chapter_failed') {
+        Promise.resolve(dispatch(startQueueEntry(handle.queueEntryId))).catch(() => {
+          /* Status label only — the stream still runs. */
+        });
       }
     }
     if (selectHoldsChapterRows(store.getState(), handle.bookId)) {
@@ -561,7 +574,7 @@ export function createStreamRunner(store: StreamRunnerStore): StreamRunner {
       /* #6598 -- the server refused because the queue is paused. Mark it before the stream closes,
          or the dispatcher claims the next chapter at once and is refused for every queued one. */
       if (ev.errorCode === 'queue-paused') {
-        dispatch(queueActions.markPaused());
+        dispatch(queueActions.markPaused(handle.requestSeq()));
       }
       /* #6420 -- recycle-storm and vram-spill need the user to act, so they toast
          with the "What to do:" line and help link, in any book. */

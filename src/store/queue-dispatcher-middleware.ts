@@ -19,9 +19,9 @@
  *      siblings.
  *   2. FILL TO N — claim up to (N − inFlight) queued entries from the flat
  *      queue across books, opening ONE stream per claimed entry (one chapter
- *      each, force:true). On claim, POST /start to flip the entry to
- *      in_progress so the modal renders it "In flight" (multiple can be in
- *      flight at once) and the persisted .queue.json survives a mid-run reload.
+ *      each, force:true). On claim, flip the entry to in_progress in this
+ *      page's queue so the modal renders it "In flight" (multiple can be in
+ *      flight at once); the accepted render marks the persisted .queue.json.
  *      Skip chapters already streaming. For the VIEWED book, flip its rows
  *      (regenerateChapterIds — every entry is a whole-chapter regen) so the
  *      Generate view reflects the run; cross-book opens are direct.
@@ -47,7 +47,7 @@
 import type { Middleware, MiddlewareAPI } from '@reduxjs/toolkit';
 import { chaptersActions, type ChaptersState } from './chapters-slice';
 import { queueActions, type QueueState } from './queue-slice';
-import { completeQueueEntry, loadQueue, setQueuePaused, startQueueEntry } from './queue-thunks';
+import { completeQueueEntry, loadQueue, setQueuePaused } from './queue-thunks';
 import { selectAnalysisRunningForBook } from './analysis-substage-selectors';
 import { notificationsActions } from './notifications-slice';
 import { savedTitleOf } from './persistence-middleware';
@@ -177,6 +177,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
              permanently blacklisted the entry from STEP 2's re-claim once the
              user confirmed it back to `queued`. */
           if (runner.takeChapterAwaitingConfirm(bookId, chapterId)) {
+            dispatch(queueActions.forgetClaim(entryId));
             continue;
           }
           /* Did this chapter FAIL? If so, complete it as `failed` so the entry
@@ -206,10 +207,14 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
                 entryId,
                 refused ? { outcome: 'requeued' } : { outcome: 'failed', errorReason: failure.reason },
               ),
-            ).catch(() => {
-              /* Best-effort — the next snapshot reconciles; after a refusal, ask for it. */
-              if (refused) void reloadAfterRefusal();
-            });
+            )
+              .catch(() => {
+                /* Best-effort — the next snapshot reconciles; after a refusal, ask for it. */
+                if (refused) void reloadAfterRefusal();
+              })
+              /* #6598 -- not before the server has `failed`: a render that never reached it is still
+                 `queued` there, and STEP 2 would start it again. */
+              .finally(() => dispatch(queueActions.releaseClaim(entryId)));
 
             /* srv-11 — track the consecutive-IDENTICAL-failure streak for this
                book. Only a repeated identical reason trips the breaker; a
@@ -264,7 +269,7 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
             }
           } else {
             /* Completion removal, NOT a user cancel: the entry is in_progress
-               by now (we POSTed /start on claim), so DELETE would 409.
+               by now (the accepted render marked it), so DELETE would 409.
                /complete done-prunes it. Remember it as pending so STEP 2 can't
                re-claim it before the snapshot catches up. Idempotent for an
                already-gone id; the next /api/queue snapshot reconciles. */
@@ -327,15 +332,13 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
         inFlight.set(e.id, { bookId: e.bookId, chapterId: e.chapterId, review: e.review != null });
         slots--;
 
-        /* Flip the entry to in_progress at the moment of claim — one entry =
+        /* Show the entry in_progress at the moment of claim — one entry =
            one chapter actively starting, so claim == in_progress (no need to
            wait for the first progress tick). The modal then renders this row
-           as "In flight" instead of "Queued", and the persisted .queue.json
-           shows in_progress mid-run so a reload reflects accurate state.
-           Best-effort: a failed mark only affects the label, not the run. */
-        void dispatch(startQueueEntry(e.id)).catch(() => {
-          /* Status label only — the stream still runs. */
-        });
+           as "In flight" instead of "Queued". Only in this page: the server
+           marks the entry when it accepts the render (#6598), and the runner
+           reads that back with /start on the stream's first tick. */
+        dispatch(queueActions.markClaimed(e.id));
 
         /* VIEWED book — flip rows so the Generate view shows the run. This
            dispatch no longer triggers an open (the override is gone); it only
@@ -379,12 +382,14 @@ export function queueDispatcherMiddleware(getRunner: () => StreamRunner): Middle
       const type = a?.type;
       /* React to anything that could change the dispatcher's decision:
          - queue/setSnapshot — entries or paused flag changed.
+         - queue/releaseClaim — a claimed entry may be `queued` again (#6598).
          - chapters/setActiveStream + clearActiveStream — a stream opened/closed.
          - chapters/setCurrentBookId + hydrateFromBookState — the viewed book
            changed (affects which claims flip rows).
          - analysis/* — a run of a book started or ended (#3436). */
       if (
         type === queueActions.setSnapshot.type ||
+        type === queueActions.releaseClaim.type ||
         type === 'chapters/setActiveStream' ||
         type === 'chapters/clearActiveStream' ||
         type === 'chapters/setCurrentBookId' ||

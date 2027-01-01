@@ -2,6 +2,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  nextQueueSeq,
   queueActions,
   queueSlice,
   selectActiveGenerationView,
@@ -41,6 +42,17 @@ describe('queueSlice.markPaused', () => {
     const next = queueSlice.reducer(loaded, queueActions.markPaused());
     expect(next.paused).toBe(true);
     expect(next.entries).toEqual(loaded.entries);
+  });
+
+  it('a mark of an older request does not weaken a newer one (#6598)', () => {
+    const refused = nextQueueSeq();
+    const beforeStorm = nextQueueSeq();
+    const s = [
+      queueActions.markPaused(), // a storm, after both requests left
+      queueActions.markPaused(refused),
+      queueActions.setSnapshot({ entries: [], paused: false, requestSeq: beforeStorm }),
+    ].reduce(queueSlice.reducer, initial);
+    expect(s.paused).toBe(true);
   });
 });
 
