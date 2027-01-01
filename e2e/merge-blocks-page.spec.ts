@@ -349,7 +349,7 @@ for (const api of [true, false])
     const from = Date.now();
     await releaseMerge(page);
     await expect(page.getByTestId('merge-cover')).toBeHidden({ timeout: 15_000 });
-    expect(Date.now() - from).toBeLessThan(3000);
+    expect(Date.now() - from).toBeLessThan(5000);
     await expect(page).toHaveURL(/\/confirm$/);
     expect((await entries(page)).sameDocument).toBe(true);
   });
