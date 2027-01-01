@@ -3469,6 +3469,8 @@ export interface paths {
          *     series link becomes a `declinedVoiceFrom` mark and keeps `voiceId`. The
          *     source's files and row never change, and later changes on either side
          *     stay separate. A cloned voice, or a row linked to one, is never copied.
+         *     The characters of later books who are linked to the target then move
+         *     along (`followers`).
          */
         post: operations["copyVoiceToCharacter"];
         delete?: never;
@@ -15818,6 +15820,8 @@ export interface operations {
                     "application/json": {
                         copied: boolean;
                         character: components["schemas"]["Character"];
+                        /** @description Present when `copied` is true. */
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };

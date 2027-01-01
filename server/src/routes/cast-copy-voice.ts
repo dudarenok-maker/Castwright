@@ -5,7 +5,12 @@
    refuses. The source's files and row never change.
 
    Locks, in CLAUDE.md's global order: `withBookOps` over both books, then
-   `withCastLocks` over both. Every read a decision rests on is inside them. */
+   `withCastLocks` over both. Every read a decision rests on is inside them.
+
+   Plan 317 part 3: the characters linked to this one move along. They are looked
+   up before the write and moved after it, with no lock held, so the locked step
+   runs twice: first to learn whether it would write, so that a refused copy
+   writes nothing to anybody. */
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
@@ -23,7 +28,6 @@ import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { bookStateLanguageOrNull } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { dropStaleVariants, qwenVariantBaseKey } from '../workspace/variant-base-rev.js';
-import { RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import {
   dropStagedPreviews,
   mintVoiceCopy,
@@ -33,6 +37,9 @@ import {
 } from './qwen-voice.js';
 import { castIdentityBusyRefusal } from './book-state.js';
 import { normaliseCastCharacter } from './voices.js';
+import { findFollowers, followChange, type FollowAnswer, type Followers } from './voice-follow.js';
+import { CharacterGoneError, RetryableForkError } from '../workspace/voice-uuid-fork.js';
+import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 
 export const castCopyVoiceRouter = Router();
 
@@ -44,6 +51,8 @@ interface CastFile {
   characters?: Row[];
 }
 type Answer = { status: number; body: Record<string, unknown> };
+/* The dry run got as far as the write. */
+const WOULD_COPY = 'would-copy';
 
 const refuse = (status: number, error: string, code?: string): Answer => ({
   status,
@@ -73,13 +82,13 @@ castCopyVoiceRouter.post(
     /* For the refusal that is thrown from the file copy, outside the locks. */
     let sourceName = '';
     try {
-      const answer = await withBookOps([bookId, sourceBookId], async (books) => {
+      const attempt = (dryRun: boolean) => withBookOps([bookId, sourceBookId], async (books): Promise<Answer | typeof WOULD_COPY> => {
         const busy = castIdentityBusyRefusal(bookId);
         if (busy) return { status: 409, body: busy };
         const targetBook = books.find((h) => h.bookId === bookId)!;
         const dir = targetBook.bookDir;
         const sourceDir = books.find((h) => h.bookId === sourceBookId)!.bookDir;
-        return withCastLocks([...new Set([dir, sourceDir])], async (): Promise<Answer> => {
+        return withCastLocks([...new Set([dir, sourceDir])], async (): Promise<Answer | typeof WOULD_COPY> => {
           let cast: CastFile | null;
           let sourceCast: CastFile | null;
           try {
@@ -173,6 +182,7 @@ castCopyVoiceRouter.post(
           const wanted = current.flatMap((r) => Object.keys(r.overrideTtsVoices?.qwen?.variants ?? {}));
           /* #6677 -- the clone check saw no file, so one that shows up now was never checked */
           if (from.noFile) throw new VoiceFilesMissingError();
+          if (dryRun) return WOULD_COPY;
           const copy = await mintVoiceCopy(sourceKey, wanted.length > 0);
           const emotions = copy.emotions.filter((e) => wanted.includes(e));
           const base: Row = linkedTo
@@ -214,8 +224,39 @@ castCopyVoiceRouter.post(
           return { status: 200, body: { copied: true, character: next } };
         });
       });
+      let followers: Followers | undefined;
+      let answer = await attempt(true);
+      if (answer === WOULD_COPY) {
+        try {
+          followers = await findFollowers({ bookId, characterId });
+        } catch (e) {
+          /* A library folder it cannot list hides books that may hold the voice (#5426). */
+          if (refuseIfScanBlind(e, res)) return;
+          /* Gone since the dry run: the locked step says so. */
+          if (!(e instanceof CharacterGoneError)) throw e;
+        }
+        const theirs = new Set((followers?.followers ?? []).map((f) => f.bookId));
+        theirs.delete(bookId);
+        if (theirs.size && (await refuseUnreadRepairedBooks([...theirs], req, res))) return;
+        answer = await attempt(false);
+      }
       if (answer === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
-      return res.status(answer.status).json(answer.body);
+      if (answer === WOULD_COPY) throw new Error('the copy was not made');
+      if (!followers || answer.body.copied !== true) return res.status(answer.status).json(answer.body);
+
+      /* Her copy is saved, so nothing from here on makes the request an error. */
+      let moved: FollowAnswer;
+      try {
+        moved = await followChange({ bookId, characterId, followers });
+      } catch (e) {
+        console.error('[copy-voice] the followers could not be moved', e);
+        moved = {
+          moved: [],
+          kept: [],
+          failed: followers.followers.map(({ shown: _shown, ...named }) => ({ ...named, canRetry: false })),
+        };
+      }
+      return res.status(answer.status).json({ ...answer.body, followers: moved });
     } catch (e) {
       if (e instanceof VoiceFilesMissingError) {
         return res.status(409).json({

@@ -6046,6 +6046,8 @@ paths:
         series link becomes a `declinedVoiceFrom` mark and keeps `voiceId`. The
         source's files and row never change, and later changes on either side
         stay separate. A cloned voice, or a row linked to one, is never copied.
+        The characters of later books who are linked to the target then move
+        along (`followers`).
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: characterId, required: true, schema: { type: string } }
@@ -6074,6 +6076,9 @@ paths:
                   copied: { type: boolean }
                   character:
                     $ref: '#/components/schemas/Character'
+                  followers:
+                    allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+                    description: Present when `copied` is true.
         '400':
           description: A field is missing, or source and target are the same character
         '404':

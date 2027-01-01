@@ -47,9 +47,16 @@ import { bookStateLanguage } from '../workspace/scan.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { castIdentityBusyRefusal } from './book-state.js';
-import { LINK_VOICE_UNREADABLE, LinkVoiceUnreadableError, prepareLink, rowIn, type Prepared, type Row } from './prepare-link.js';
+import { LINK_VOICE_UNREADABLE, LinkVoiceUnreadableError, prepareLink, rendered, rowIn, type Prepared, type Row } from './prepare-link.js';
 import { CharacterGoneError, RetryableForkError } from '../workspace/voice-uuid-fork.js';
-import { findFollowers, followChange, type FollowAnswer, type Followers } from './voice-follow.js';
+import {
+  dropPreviews,
+  findFollowers,
+  followChange,
+  type FollowAnswer,
+  type Followers,
+} from './voice-follow.js';
+import { qwenVariantBaseKey } from '../workspace/variant-base-rev.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 
 export const castLinkPriorRouter = Router();
@@ -241,6 +248,8 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
          chose stays. */
       let prepared: Prepared | undefined;
       let voiced: Row | undefined;
+      /* Her row as a render gave it before the link. */
+      let had: Row | undefined;
       if (!locked) {
         const link = (source as Row).matchedFrom;
         const from = { bookId: targetBookId, characterId: targetCharacterId };
@@ -254,6 +263,7 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
             byHand: true,
             declined: declineCleared,
           });
+          had = await rendered(source as Row);
         } catch (e) {
           if (e instanceof LinkVoiceUnreadableError) return res.status(503).json({ error: LINK_VOICE_UNREADABLE });
           throw e;
@@ -341,6 +351,15 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
         } catch (e) {
           await putBack();
           throw e;
+        }
+        if (had && qwenVariantBaseKey(had) !== qwenVariantBaseKey(mergedSource)) {
+          await dropPreviews(
+            [had],
+            [sourceCharacterId, ...movedCharacterIds].map((characterId) => ({
+              bookId: sourceBookId,
+              characterId,
+            })),
+          );
         }
       }
 

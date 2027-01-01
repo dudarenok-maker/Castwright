@@ -22,8 +22,12 @@ import {
   forkHook,
   post,
   readRows,
+  fetchMock,
+  okAudio,
+  app,
   type Row,
 } from './__test-helpers__/own-voice-write-paths.js';
+import supertest from 'supertest';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 
@@ -881,43 +885,6 @@ const named = (title: string) => ({
 });
 
 describe('a hand link: the followers of the linked character', () => {
-  it.each([
-    ['23 lent', () => lent(), 'B'],
-    ['24 no mark, on K', () => onOldFile(), 'B'],
-    ['24 no mark, with an old sharedVoiceId', () => onOldFile({ sharedVoiceId: 'wren' }), 'B'],
-    ['25 nothing stored', () => follower(), 'B'],
-    [
-      '26 own Kokoro, lent Qwen',
-      () =>
-        lent({
-          ttsEngine: 'kokoro',
-          overrideTtsVoices: { qwen: { name: 'qwen-wren-uuid' }, kokoro: { name: 'af_heart' } },
-        }),
-      'kokoro:af_heart',
-    ],
-    ['27 locked on K', () => lent({ voiceState: 'locked' }), 'K'],
-    [
-      '27 own designed voice',
-      () =>
-        onOldFile({
-          voiceUuid: 'own-uuid',
-          overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } },
-        }),
-      'OWN',
-    ],
-    ['27 declined the book of X', () => lent({ declinedVoiceFrom: [bookId(X_BOOK)] }), 'K'],
-  ])('row %s', async (_n, make, heard) => {
-    linkWorld(make());
-
-    await link();
-
-    expect(await plays(X_BOOK, 'wren')).toBe('B');
-    expect(await plays(Y_BOOK, 'wren')).toBe(heard);
-    await designZ();
-    expect(await plays(X_BOOK, 'wren')).toBe('B');
-    expect(await plays(Y_BOOK, 'wren')).toBe(heard);
-  });
-
   it('moves a follower who holds only the uuid of the character, with no slot', async () => {
     linkWorld(follower({ voiceUuid: 'wren-uuid' }));
 
@@ -972,37 +939,6 @@ describe('a hand link: the followers of the linked character', () => {
 
     expect(await plays(Y_BOOK, 'wren')).toBe('B');
     expect(await plays(X_BOOK, 'zed')).toBe('LEGACY');
-  });
-
-  it('row 30: the follower of the follower moves too, and the answer names both', async () => {
-    linkWorld();
-    writeBook('Book Four', 4, [lent({}, Y_BOOK)]);
-
-    const body = await link();
-
-    expect(body.followers).toEqual({
-      moved: [named(Y_BOOK), named('Book Four')],
-      kept: [],
-      failed: [],
-    });
-    expect(await plays('Book Four', 'wren')).toBe('B');
-    expect(readRow('Book Four', 'wren').voiceId).toBe('bob');
-  });
-
-  it.each([
-    ['row 28: her book', Y_BOOK],
-    ['row 29: the book of X', X_BOOK],
-  ])('%s is not confirmed: she plays K and has her mark', async (_n, title) => {
-    for (const make of [() => onOldFile(), () => follower()]) {
-      writePt('qwen-wren-uuid', 'K');
-      linkWorld(make());
-      stateOf(title, { castConfirmed: false });
-
-      await link();
-
-      expect(await plays(Y_BOOK, 'wren')).toBe('K');
-      expect(readRow(Y_BOOK, 'wren').linkedVoice.slots.qwen).toEqual({ name: 'qwen-wren-uuid' });
-    }
   });
 
   it('a link to a character with no voice takes the lent voices of the followers', async () => {
@@ -1099,6 +1035,207 @@ describe('a hand link: the followers of the linked character', () => {
 
     expect(await plays(X_BOOK, 'wren')).toBe('A');
     expect(await plays(Y_BOOK, 'wren')).toBe('A');
+  });
+});
+
+/* The character copies Bob's designed voice, over her own. */
+const copy = async (from = 'bob') => {
+  const res = await post(X_BOOK, 'wren/copy-voice', {
+    sourceBookId: bookId(SOURCE),
+    sourceCharacterId: from,
+    replace: true,
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+};
+
+const request = (method: 'put', title: string, body: Row) =>
+  supertest(app)[method](`/api/books/${bookId(title)}/state`).send(body);
+
+const ACTIONS = [
+  ['a hand link', () => link()],
+  ['a copy', () => copy()],
+] as const;
+
+describe.each(ACTIONS)('%s: the followers move along', (_action, act) => {
+  it.each([
+    ['23 lent', () => lent(), 'B'],
+    ['24 no mark, on K', () => onOldFile(), 'B'],
+    ['24 no mark, with an old sharedVoiceId', () => onOldFile({ sharedVoiceId: 'wren' }), 'B'],
+    ['25 nothing stored', () => follower(), 'B'],
+    [
+      '26 own Kokoro, lent Qwen',
+      () =>
+        lent({
+          ttsEngine: 'kokoro',
+          overrideTtsVoices: { qwen: { name: 'qwen-wren-uuid' }, kokoro: { name: 'af_heart' } },
+        }),
+      'kokoro:af_heart',
+    ],
+    ['27 locked on K', () => lent({ voiceState: 'locked' }), 'K'],
+    [
+      '27 own designed voice',
+      () =>
+        onOldFile({
+          voiceUuid: 'own-uuid',
+          overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } },
+        }),
+      'OWN',
+    ],
+    ['27 declined the book of X', () => lent({ declinedVoiceFrom: [bookId(X_BOOK)] }), 'K'],
+  ])('row %s', async (_n, make, heard) => {
+    linkWorld(make());
+
+    await act();
+
+    expect(await plays(X_BOOK, 'wren')).toBe('B');
+    expect(await plays(Y_BOOK, 'wren')).toBe(heard);
+    await designZ();
+    expect(await plays(X_BOOK, 'wren')).toBe('B');
+    expect(await plays(Y_BOOK, 'wren')).toBe(heard);
+  });
+
+  it('row 30: the follower of the follower moves too, and the answer names both', async () => {
+    linkWorld();
+    writeBook('Book Four', 4, [lent({}, Y_BOOK)]);
+
+    const body = await act();
+
+    expect(body.followers).toEqual({
+      moved: [named(Y_BOOK), named('Book Four')],
+      kept: [],
+      failed: [],
+    });
+    expect(await plays('Book Four', 'wren')).toBe('B');
+    expect(readRow('Book Four', 'wren').voiceId).toBe(readRow(X_BOOK, 'wren').voiceId);
+  });
+
+  it.each([
+    ['row 28: her book', Y_BOOK],
+    ['row 29: the book of X', X_BOOK],
+  ])('%s is not confirmed: she plays K and has her mark', async (_n, title) => {
+    for (const make of [() => onOldFile(), () => follower()]) {
+      writePt('qwen-wren-uuid', 'K');
+      linkWorld(make());
+      stateOf(title, { castConfirmed: false });
+
+      await act();
+
+      expect(await plays(Y_BOOK, 'wren')).toBe('K');
+      expect(readRow(Y_BOOK, 'wren').linkedVoice.slots.qwen).toEqual({ name: 'qwen-wren-uuid' });
+    }
+  });
+});
+
+describe('a copy: her own values, and a refused copy', () => {
+  it('drops the link and the mark, and a cast save does not bring them back', async () => {
+    linkWorld();
+
+    await copy();
+    const saved = await request('put', X_BOOK, { slice: 'cast', patch: { characters: readRows(X_BOOK) } });
+
+    expect(saved.status).toBe(200);
+    const after = readRow(X_BOOK, 'wren');
+    expect(after.matchedFrom).toBeUndefined();
+    expect(after.linkedVoice).toBeUndefined();
+    expect(await plays(X_BOOK, 'wren')).toBe('B');
+    expect(await plays(Y_BOOK, 'wren')).toBe('B');
+  });
+
+  it.each([
+    ['a question first', { sourceCharacterId: 'bob' }],
+    ['no voice to copy', { sourceCharacterId: 'carl', replace: true }],
+  ])('writes nothing to a follower when the answer is %s', async (_n, body) => {
+    linkWorld(onOldFile());
+    const before = readRows(Y_BOOK);
+
+    const res = await post(X_BOOK, 'wren/copy-voice', { sourceBookId: bookId(SOURCE), ...body });
+
+    expect(res.status).toBe(409);
+    expect(readRows(Y_BOOK)).toEqual(before);
+  });
+});
+
+const MODEL = 'qwen3-tts-0.6b';
+const designOn = (title: string, extra: Row = {}) =>
+  post(title, 'wren/design-voice', { modelKey: MODEL, sampleVoiceId: 'wren', ...extra });
+const keep = (title: string, previewVoiceId: string) =>
+  post(title, 'wren/promote-voice', { previewVoiceId, modelKey: MODEL, sampleVoiceId: 'wren' });
+
+/* Bob is on B, or on a copy of K made as the app makes one, so that its record is there. */
+async function bobWorld(copyOfK: boolean, y: Row): Promise<{ key: string; bytes: string }> {
+  linkWorld(y);
+  if (!copyOfK) return { key: 'qwen-bob-uuid', bytes: 'B' };
+  const { mintVoiceCopy } = await import('./qwen-voice.js');
+  const made = await mintVoiceCopy('qwen-wren-uuid', false);
+  writeBook(SOURCE, 1, [xRow(), designed('bob', made.voiceUuid, { name: 'Bob' })]);
+  return { key: made.key, bytes: 'K' };
+}
+
+describe.each(ACTIONS)('%s: previews and running designs (row 49)', (_action, act) => {
+  describe.each([
+    ['his own file', false],
+    ['a copy of K', true],
+  ])('to a target on %s', (_t, copyOfK) => {
+    it.each([
+      ['the character', X_BOOK, () => lent()],
+      ['a follower', Y_BOOK, () => lent()],
+      ['a follower with nothing stored', Y_BOOK, () => follower()],
+    ])('drops the preview of %s, and its Keep is refused', async (_w, title, y) => {
+      const bob = await bobWorld(copyOfK, y());
+      const preview = await designOn(title, { preview: true });
+      expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+      const id = preview.body.voiceId as string;
+      expect(voiceFiles()).toContain(`${id}.pt`);
+
+      await act();
+
+      expect(voiceFiles()).not.toContain(`${id}.pt`);
+      expect((await keep(title, id)).status).not.toBe(200);
+      expect(readPt(bob.key)).toBe(bob.bytes);
+      expect(await plays(X_BOOK, 'wren')).toBe(bob.bytes);
+      expect(await plays(Y_BOOK, 'wren')).toBe(bob.bytes);
+    });
+
+    it.each([
+      ['the character', X_BOOK],
+      ['a follower', Y_BOOK],
+    ])('discards the running design of %s', async (_w, title) => {
+      const bob = await bobWorld(copyOfK, lent());
+      let during: undefined | (() => Promise<unknown>) = act;
+      fetchMock.mockImplementation(async (url: unknown) => {
+        const run = /design-voice/.test(String(url)) ? during : undefined;
+        if (run) {
+          during = undefined;
+          await run();
+        }
+        return okAudio();
+      });
+
+      const res = await designOn(title);
+
+      expect(during).toBeUndefined();
+      expect(res.body.error).toMatch(/voice changed while it was being designed/);
+      expect(readPt(bob.key)).toBe(bob.bytes);
+      expect(await plays(X_BOOK, 'wren')).toBe(bob.bytes);
+      expect(await plays(Y_BOOK, 'wren')).toBe(bob.bytes);
+    });
+  });
+
+  it('leaves the preview of a follower with a voice of her own, and its Keep works', async () => {
+    linkWorld(
+      onOldFile({ voiceUuid: 'own-uuid', overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } } }),
+    );
+    const preview = await designOn(Y_BOOK, { preview: true });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    const id = preview.body.voiceId as string;
+
+    await act();
+
+    expect(voiceFiles()).toContain(`${id}.pt`);
+    const kept = await keep(Y_BOOK, id);
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(await plays(X_BOOK, 'wren')).toBe('B');
   });
 });
 

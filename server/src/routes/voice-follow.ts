@@ -341,6 +341,19 @@ function withoutRemovals(voice: Row, row: Row): Row {
   return next;
 }
 
+/** Drops what `who` staged under the Qwen key of each of `rows`: a Keep could otherwise carry it onto
+    the voice they have now. Best effort, because the change is saved. */
+export async function dropPreviews(
+  rows: Row[],
+  who: { bookId: string; characterId: string }[],
+): Promise<void> {
+  try {
+    for (const key of new Set(rows.map(qwenVariantBaseKey))) await dropStagedPreviews(key, who);
+  } catch (e) {
+    console.warn('[voice-follow] could not drop the old staged previews', e);
+  }
+}
+
 interface Step {
   moved: boolean;
   kept: boolean;
@@ -387,6 +400,8 @@ function moveOne(
       !(await voiceFileThere(`qwen-${row.voiceUuid}`))
     ) {
       const moved = heard(follower.shown, language) !== heard(await rendered(row), language);
+      /* A preview of hers is staged under this uuid. */
+      if (moved) await dropPreviews([row], [{ bookId, characterId }]);
       return { moved, kept: false, below: moved };
     }
     const link = { bookId: from.bookId, characterId: source.linked.id };
@@ -440,13 +455,10 @@ function moveOne(
         await prepared.undo();
       }
 
-      /* A preview staged on the voice she left could otherwise be carried onto the new one. */
-      if (write && before.file !== after.file) {
-        try {
-          await dropStagedPreviews(qwenVariantBaseKey(row), [{ bookId, characterId }]);
-        } catch (e) {
-          console.warn('[voice-follow] could not drop the old staged previews', e);
-        }
+      /* Only for one who takes another voice. With nothing stored, the voice she had is the one a
+         render gave her. */
+      if (write && storedVoice(follower.shown).file !== after.file) {
+        await dropPreviews([row, follower.shown], [{ bookId, characterId }]);
       }
       return { moved: !stays, kept: stays && own, below: write || !stays };
     } catch (e) {
