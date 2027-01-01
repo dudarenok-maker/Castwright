@@ -254,10 +254,10 @@ function partsByVoice<T extends CastRecord>(group: ReadonlyArray<T>): T[][] {
     a male and a female row are never collapsed; the dropped rows' names/aliases fold onto the survivor (never the
     survivor's own name). Rows whose voices, engines or personas differ stay apart and come back as
     `questions` (#7033), unless the pair is answered; rows linked to different earlier entries are
-    such rows (#6889). A voice only one row holds is kept: that row survives, or the survivor takes
-    its series link and voice (`giveSeriesVoice`). So is an engine or a persona only one row holds. The
-    survivor takes a known gender over `neutral` when none of them has audio. Returns a new array (original order, survivor at the
-    first member's slot) + a dropped-row log for the change-log + the id
+    such rows (#6889), and so is one that refuses the series voice of the other. A voice only one row holds is kept: that row survives, or the survivor takes
+    its series link and voice (`giveSeriesVoice`). So is an engine or a persona only one row holds.
+    The survivor takes a known gender over `neutral` when none of them has audio. Returns a new
+    array (original order, survivor at the first member's slot) + a dropped-row log for the change-log + the id
     retirements this collapse performed (each dropped row's id, superseded by
     the survivor's id). Input is not mutated. */
 export function dedupePriorCastByName<T extends CastRecord>(
