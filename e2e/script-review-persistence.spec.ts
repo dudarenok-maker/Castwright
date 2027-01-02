@@ -35,11 +35,13 @@ import { test, expect } from '@playwright/test';
  * flip the strip into the hamburger and break that click. */
 test.use({ viewport: { width: 1366, height: 900 } });
 
+/* The badge counts the open chapter's findings, and the mock manuscript holds
+   chapter 3's lines only (#7120), so the badge tests open chapter 3. */
 test.describe('script review persistence (Task 15)', () => {
   test('clicking through the modal backdrop closes without discarding findings', async ({
     page,
   }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });
@@ -84,7 +86,7 @@ test.describe('script review persistence (Task 15)', () => {
      * findings either. */
     await expect(page).toHaveURL(/#\/books\/sb\/manuscript/);
     await page.goto('/#/books/sb/cast');
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });
@@ -139,7 +141,7 @@ test.describe('script review persistence (Task 15)', () => {
   test('reloading after a completed-but-unactioned review restores findings and the badge', async ({
     page,
   }) => {
-    await page.goto('/#/books/sb/manuscript');
+    await page.goto('/#/books/sb/manuscript?chapter=3');
     await expect(page.getByRole('heading', { name: /^Chapter \d+/i, level: 1 })).toBeVisible({
       timeout: 10_000,
     });

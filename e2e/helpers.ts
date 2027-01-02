@@ -196,6 +196,32 @@ export async function confirmTierPromptIfPresent(page: Page): Promise<void> {
   }
 }
 
+/* The mock script review suggests changes to line 1 of chapter 1 as well as of
+   chapter 3, but the fixture holds chapter 3's lines only. Add chapter 1's line 1
+   (line numbers restart in every chapter) so those suggestions have their own
+   line. Call after the manuscript view is up and before "Review Script". */
+export async function seedChapterOneLine(page: Page, extra: { instruct?: string } = {}): Promise<void> {
+  await page.evaluate((fields) => {
+    type Store = {
+      getState: () => { manuscript: Record<string, unknown> & { sentences: unknown[] } };
+      dispatch: (action: unknown) => void;
+    };
+    const store = (window as unknown as { __store__: Store }).__store__;
+    const m = store.getState().manuscript;
+    store.dispatch({
+      type: 'manuscript/hydrateFromBookState',
+      payload: {
+        state: { bookId: m.bookId, manuscriptId: m.manuscriptId, title: m.title },
+        sentences: [
+          { id: 1, chapterId: 1, characterId: 'narrator', text: 'Chapter one, line one.', ...fields },
+          ...m.sentences,
+        ],
+        mergedAwayKeys: m.mergedAwayKeys,
+      },
+    });
+  }, extra);
+}
+
 export async function stubAccountModelProbes(page: Page): Promise<void> {
   const json = (body: unknown) => ({
     status: 200,

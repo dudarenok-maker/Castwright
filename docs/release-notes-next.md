@@ -34,6 +34,12 @@ v1.19.0 cycle progresses — do not reconstruct from git history at cut time.
 
 ## ✨ Headline features
 
+### A script-review suggestion changes the line of its own chapter
+
+- **`planApply` and `dispatchAcceptedOps` find a line by chapter and number, not by number alone (#7120).** Line numbers restart in every chapter, so Apply on a whole book checked and changed the last chapter's line with that number. The eval's copy of the matcher follows the same rule.
+- **Saved suggestions follow a chapter change (#7120).** The restructure route carries the ledger through its sentence remap under one ledger lock: a suggestion moves when every line it names has one new place in one chapter, otherwise it is removed and counted in `warnings`. The changed chapters' suggestions are taken out before `state.json` is written and put back after the sentences, so a change that is interrupted (and later finished from its journal) or a failed ledger write leaves them removed, never on other lines. The Restructure page drops its copy and reads the list again.
+- **A suggestion for a line that Apply split or joined is resolved with it (#7122).** It is no longer offered again, which wrote the old line over the new one.
+
 ### A held `state.json` no longer reads as a missing book
 
 - **A book whose `state.json` is held by another program is looked up twice and then reported as in use, not as missing (#6919).** Requests for that book answer 503 with a path-free sentence, and the page stops retrying after five attempts and offers "Try again". Work that only touches the held book on the side goes on: a voice borrowed from it is read from the `cast.json` beside the held file, a cast or voice save succeeds, an analysis run skips its dropped-quotes record (Start fresh stops), and lists answer the rest. A `chapter_failed` frame without a `chapterId` no longer completes the queue entry as done. A held folder that has been read before no longer makes a request for a different, missing book answer 503, and each held folder is logged once until it reads again.

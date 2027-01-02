@@ -4,9 +4,9 @@
    response, and would wipe active suggestions). Each book's bucket is independent so concurrent
    multi-book workflows coexist without collision.
 
-   Op key shape: `${chapterId}:${id}:${op}` — chapterId is not on the base
-   ReviewOp (it lives on the SSE envelope), so we define ReviewOpWithChapter
-   which extends ReviewOp with the chapter context. setReview expects
+   Op key shape: `${chapterId}:${id}:${op}` — the model does not send a
+   chapterId (it lives on the SSE envelope), so ReviewOpWithChapter is the
+   ReviewOp that has been given one. setReview expects
    `ops: ReviewOpWithChapter[]` already tagged by the SSE consumer.
 
    The activeStreams progress map IS broadcast cross-tab via sync:substage;
@@ -313,12 +313,31 @@ export const scriptReviewSlice = createSlice({
       const removed = new Set(a.payload.opKeys);
       bucket.ops = bucket.ops.filter((o) => !removed.has(opKey(o.chapterId, o.id, o.op)));
       for (const key of a.payload.opKeys) delete bucket.selected[key];
+      // #7122 — a set-aside suggestion is resolved too when a split or join replaced its line.
+      bucket.unappliable = bucket.unappliable.filter(
+        (u) => !removed.has(opKey(u.op.chapterId, u.op.id, u.op.op)),
+      );
       // Finding 4 (PR review round 3): unappliable findings (e.g. a
       // reattribute whose target is currently invalid) can still be
       // genuinely pending even once ops empties — only delete the bucket
       // once BOTH are empty, or a still-unresolved-server-side finding
       // becomes silently invisible client-side.
       if (bucket.ops.length === 0 && bucket.unappliable.length === 0) delete s.byBook[a.payload.bookId];
+    },
+
+    /** The saved list changed on the server (a chapter change moves it, #7120): drop this copy
+        until it is read again. A hidden window stays hidden through that read. */
+    forgetSuggestions: (s, a: PayloadAction<{ bookId: string }>) => {
+      const bucket = s.byBook[a.payload.bookId];
+      if (!bucket) return;
+      if (bucket.visible) {
+        delete s.byBook[a.payload.bookId];
+        return;
+      }
+      bucket.ops = [];
+      bucket.unappliable = [];
+      bucket.selected = {};
+      bucket.versionByChapter = {};
     },
 
     /** Remove all ops/unappliable/selected/versionByChapter entries
