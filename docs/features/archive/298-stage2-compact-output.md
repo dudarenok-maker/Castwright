@@ -1,12 +1,12 @@
 ---
-status: active
-shipped: null
+status: stable
+shipped: 2026-12-30
 owner: null
 ---
 
 # Compact stage-2 output: server-numbered units (#2366)
 
-> Status: active. Revised 2026-12-11 for shape D ("numbered units"), after the first shape (B-trim) failed its real-book replay gate; revised again the same day after an adversarial review (15 findings) and an offline calibration of the shift check (`C:\Claude\2366-replay-data\shiftcal\shiftcal-report.md`, outside the repo). Design of record: [`docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md`](../superpowers/specs/2026-12-11-stage2-numbered-units-design.md). PR A (the B-trim rebuild and the offline replay) is merged and stays as an offline instrument. PR B (tasks 3 to 13 below) merged on 2026-12-12 (#5726), with the default then `full`. **The default is `compact` since 2026-12-24; see "Decision 2026-12-24: on by default".** **Its first on-box run failed the go bars; see "Revision 2026-12-24" for the fix (tasks 14 to 18, built). A chapter with line breaks inside its paragraphs always runs full text ("Wrapped text").** The owner chose the one-word drift echo on 2026-12-11 ("Owner decision: drift echo").
+> Status: stable, shipped 2026-12-30 (see "Ship notes"). Revised 2026-12-11 for shape D ("numbered units"), after the first shape (B-trim) failed its real-book replay gate; revised again the same day after an adversarial review (15 findings) and an offline calibration of the shift check (`C:\Claude\2366-replay-data\shiftcal\shiftcal-report.md`, outside the repo). Design of record: [`docs/superpowers/specs/2026-12-11-stage2-numbered-units-design.md`](../../superpowers/specs/2026-12-11-stage2-numbered-units-design.md). PR A (the B-trim rebuild and the offline replay) is merged and stays as an offline instrument. PR B (tasks 3 to 13 below) merged on 2026-12-12 (#5726), with the default then `full`. **The default is `compact` since 2026-12-24; see "Decision 2026-12-24: on by default".** **Its first on-box run failed the go bars; see "Revision 2026-12-24" for the fix (tasks 14 to 18, built). A chapter with line breaks inside its paragraphs runs full text unless it is English and its lines can be joined ("Wrapped text").** The owner chose the one-word drift echo on 2026-12-11 ("Owner decision: drift echo").
 > Key files: `server/src/routes/analysis.ts` (`attributeChapterStage2`, the two stage-2 prompt builders), `server/src/analyzer/stage2-units.ts` (new), `server/src/analyzer/stage2-compact.ts`, `server/src/analyzer/stage2-chunk.ts`, `server/src/analyzer/dialogue-structure/parser.ts`, `server/src/analyzer/dialogue-structure/types.ts`, `server/src/handoff/schemas.ts`, `server/src/handoff/protocol.ts`, `server/src/analyzer/runner/transport-analyzer.ts`, `server/src/analyzer/runner/stage-runner.ts`, `skills/audiobook-sentence-attribution.md`
 > URL surface: none (analysis pipeline; one new row on the Advanced settings page, group "Analyzer chunking & truncation guards")
 > OpenAPI ops: none. `Sentence` in `openapi.yaml` is unchanged.
@@ -1375,7 +1375,56 @@ Every `file:line` above was re-read against `main` on 2026-12-11 unless noted.
 
 ## Ship notes
 
-(Filled in when status flips to `stable`, once the on-box rows are closed.)
+Shipped 2026-12-30, when the last change to the format and its language lists merged. Merge commits:
+
+| PR | Merge | Merged | What it delivered |
+|---|---|---|---|
+| #5114 | `9d255de6e` | 2026-12-04 | this plan, first shape |
+| #5218 | `c5c95f88c` | 2026-12-05 | PR A: the B-trim rebuild and the offline replay |
+| #5572 | `375a30b50` | 2026-12-11 | parser fixes: `[emphatic]` inside words, quote pairing per paragraph |
+| #5631 | `d41e22e33` | 2026-12-11 | plan revised to numbered units |
+| #5726 | `c5143876d` | 2026-12-12 | PR B: numbered units, default `full` |
+| #6179 | `377828419` | 2026-12-24 | the unit number (tasks 14 to 18), default `compact` |
+| #6262 | `2aa98e2b6` | 2026-12-25 | Gemini back to full text |
+| #6302 | `4291801dc` | 2026-12-26 | cast order, and the text as prose first (#6294) |
+| #6317 | `bda50c293` | 2026-12-26 | the structure engine reads joined lines (#6303) |
+| #6354 | `226c34925` | 2026-12-26 | joined lines for hard-wrapped text (#6301) |
+| #6387 | `52748719a` | 2026-12-27 | straight single quotation marks (#6321) |
+| #6422 | `92af688e3` | 2026-12-27 | misprinted and stray curly marks (#6388, #6389) |
+| #6503 | `bdba9620c` | 2026-12-28 | a speech tag that ends in a colon (#6491) |
+| #6504 | `e90fbdedf` | 2026-12-28 | joined lines for every book format (#6301), shortened names (#6489) |
+| #6536 | `6dcddf888` | 2026-12-28 | the model's speaker is kept when a tag disagrees (#6492) |
+| #6539 | `fb46a7f9c` | 2026-12-28 | replies that are right but written differently (#6490) |
+| #6540 | `0a3a5b750` | 2026-12-28 | second opinion when all dialogue goes to the narrator (#6494) |
+| #6651 | `3f23b6b8b` | 2026-12-28 | a turned apostrophe in the echo check (#6648) |
+| #6698 | `7a5582fb7` | 2026-12-29 | finished lines in German dialogue (#6682) |
+| #6786 | `153c1c726` | 2026-12-29 | languages per engine from the format test (#6180) |
+| #6805 | `47b0a32d7` | 2026-12-30 | Russian dash seams (plan 318, #6593) |
+| #6808 | `68092eed5` | 2026-12-30 | strict mode for Gemini's short replies (#6658) |
+| #6837 | `d56ccecad` | 2026-12-30 | Russian on the local model (#6593) |
+
+**What differs from the plan** (the dated sections above have the detail):
+
+- The shape is not the B-trim the plan started with, and the reply carries the unit number, which the 2026-12-11 design left out.
+- The default became `compact` before any go bar had been passed. The shadow report that the bars need was never produced: on-box rows B112 and E125 were discharged 2026-12-29 and removed from the register, on the app checks and the #6180 blind test ([run sheet](../../testing/2366-stage2-units-onbox-acceptance.md), section 7).
+- `UNIT_LANGUAGES` is a list per engine, not one list with English only.
+- The units prompt lists the cast in its own order, not most-named first, and gives the text as prose before the numbered lines.
+- English chapters with line breaks inside their paragraphs get the short format on joined lines.
+
+**Follow-ups left.** The long (full-text) format is still used here:
+
+- **Gemini, Japanese:** no time saved in the format test (14 of 38 short replies rejected and redone). A later trial in `schema` mode rejected 5 of 36 and saved time, but speaker accuracy in that mode is not measured ("Decision 2026-12-30").
+- **Gemini, Chinese:** worse. It lost more text (0.68% against 0.33%) and scored -5.19.
+- **Gemini, Russian:** not measured. The test passages are from private books.
+- **OpenAI-compatible endpoints, every language but English:** not measured. English is on by owner decision, also without a measurement. [#7159](https://github.com/dudarenok-maker/Castwright/issues/7159) (srv-106) is to measure German, Spanish, French, Japanese, Chinese and Russian there.
+- **Dutch, Italian, Portuguese, Finnish and any other language without a quote-rules table:** never measured; the short format cannot run without a table.
+- **Chapters with line breaks inside their paragraphs, in any language but English:** the join rule was measured on English only. [#7158](https://github.com/dudarenok-maker/Castwright/issues/7158) (srv-105) is to measure it for German, Spanish, French, Japanese, Chinese and Russian. English chapters that the join rule refuses also run full text.
+- Also by design: the knob on `full`, the structure engine off, a forked attribution prompt, and the repeat of a call after a rejected reply.
+
+Also left:
+
+- A short reply that names a person missing from the cast is repeated in full text ([#6546](https://github.com/dudarenok-maker/Castwright/issues/6546); the owner decided on 2026-12-29 to leave it for now).
+- Raising the stage-2 chunk budget (see "Follow-ups" above). No ticket.
 
 ## Straight single quotation marks (#6321, 2026-12-26)
 

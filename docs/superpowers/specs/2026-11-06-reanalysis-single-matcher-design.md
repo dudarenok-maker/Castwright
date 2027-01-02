@@ -209,7 +209,9 @@ For each fresh row `r`:
    - **Catch-all rows.** `unknown-male` / `unknown-female` are never T2 or T3
      candidates.
 3. **Decide.** Use the highest tier that has any candidate.
-   - **Exactly one candidate:** `join` it.
+   - **Exactly one candidate:** `join` it. One exception since #7141: a T2
+     candidate of the other known gender that is a side of an unanswered merge
+     suggestion does not take the row (plan 291, *Global Constraints*).
    - **More than one:** `new`, with suggestions to all of them. One
      exception, the **open-question row**: if exactly one candidate is a row
      an earlier run created as `new` whose open suggestions cover every other

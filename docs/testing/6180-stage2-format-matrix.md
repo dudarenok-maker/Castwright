@@ -1,6 +1,6 @@
 # Stage-2 reply format: test results (#6180)
 
-Design and decision rule: [plan 308](../features/308-stage2-format-matrix.md). The short format itself: [plan 298](../features/298-stage2-compact-output.md). Finished 2026-12-29.
+Design and decision rule: [plan 308](../features/archive/308-stage2-format-matrix.md). The short format itself: [plan 298](../features/archive/298-stage2-compact-output.md). Finished 2026-12-29.
 
 Stage 2 decides who speaks each sentence. In the **full** format the model writes every sentence out again. In the **short** format (`compact`) it answers with a sentence number, the first word and the speaker. This test ran both on the same passages and set the default from the outcome.
 
@@ -41,7 +41,7 @@ Dutch, Italian, Portuguese, Finnish (Russian was tested later, below); modern Ch
 
 ## Russian, added 2026-12-30 (#6593)
 
-Russian was compared on its own, on the local model only, after this test: score +1.46 (95% interval -1.20 to +4.78) over 60 passages from 14 present-day books by 13 authors, short format on. It is not in the report below, and the table under "What was decided" gives the outcome of 2026-12-29: `ru` has since joined the local row. Setup, figures and limits: [plan 308, "Russian on the local model"](../features/308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593).
+Russian was compared on its own, on the local model only, after this test: score +1.46 (95% interval -1.20 to +4.78) over 60 passages from 14 present-day books by 13 authors, short format on. It is not in the report below, and the table under "What was decided" gives the outcome of 2026-12-29: `ru` has since joined the local row. Setup, figures and limits: [plan 308, "Russian on the local model"](../features/archive/308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593).
 
 ---
 

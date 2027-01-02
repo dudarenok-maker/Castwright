@@ -608,8 +608,8 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
 - **A known gender among several T2 candidates (#6893, owner decision 2026-12-31).** A `male` or
   `female` fresh row joins the only candidate of its gender (tier `name`), before the open-question
   row is looked for. In every other case nothing changes: no candidate or several of that gender, a
-  `neutral` or missing gender, a T3 name, a single candidate (joined whatever its gender), T1 and the
-  id/name conflict.
+  `neutral` or missing gender, a T3 name, a single candidate (joined whatever its gender, except under #7141
+  below), T1 and the id/name conflict.
   - The prior row's gender is the one on disk, so a gender the user set counts.
   - The gender tells two people apart and never puts two analyzer rows on one entry. When another row
     of the run joins that candidate, or would pick it too, the row stays a question. `extendPlan`
@@ -626,8 +626,8 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
     the other gender gets one.
   - At T3 the candidates can have different names. Then the row must have a question against every
     candidate. When both genders have an open row, a `male` "Pell" beside "Pell Arden" and "Pell
-    Marsh" can become one entry "Pell". Later ones of exactly that name join it, whatever their
-    gender (a single candidate).
+    Marsh" can become one entry "Pell". Later ones of exactly that name join it (a single
+    candidate), a `female` one only without an open question on it (#7141).
   - An open-question row that is `neutral` or has no known gender must have a question against every
     candidate, and so must every one when the fresh row has no known gender: as before.
   - Only rows planned from now on: a stopped run keeps its plan, so a gender the user changes before
@@ -641,6 +641,20 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
     because no open-question row was there yet. On `main` before this change, one character found
     alone in the next run could end it for both genders, now only for its own. Counts and an example
     are in plan 221.
+- **A known gender at the only T2 candidate (#7141, owner decision 2027-01-02).** A `male` row does
+  not join the only candidate of exactly its name when that one is `female` and has an open question,
+  nor the other way round. Without an open question, or with no known gender on either side, it joins
+  as before.
+  - Open question: a stored suggestion with the candidate on either side (`newRow`, `candidate`, or
+    an old suggestion that names neither), whose other side is in the cast, and no "not the same
+    person" answer (`notSamePerson`, `notLinkedTo`) for the two.
+  - The refused row then sees that candidate and every T3 candidate. It joins an open-question row of
+    its own gender under the #7110 rules (here a question against every one of them, because the names
+    differ), never a `neutral` one. Otherwise it is `new`, with suggestions to all of them. Rows of
+    one run that the same candidate refused share one `new` id, as under #7110. Each row keeps its
+    own suggestions and inherited declines, which depend on its name, and the entry gets them all.
+  - Not covered: a single T3 candidate, a live id and a history entry join whatever the gender.
+  - Counts and limits are in plan 221.
 - **Field ownership.**
   - Analysis-owned: `lines`, `scenes`, `evidence`, `attributes`, `detectionSource`.
   - Everything else is user-owned, including tone (`src/modals/profile-drawer.tsx:2104-2125`).

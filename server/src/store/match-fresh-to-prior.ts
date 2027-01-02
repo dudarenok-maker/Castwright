@@ -14,7 +14,8 @@
      joins the only candidate of its gender (#6893), unless another row of the
      run joins that one or would pick it too.
      A `male` row never takes a `female` open-question row, nor the other way
-     round (#7110). */
+     round (#7110). Nor does it join a `female` only T2 candidate that has an
+     unanswered merge question (#7141). */
 
 import { normaliseForMatch } from '../util/text-match.js';
 import { normaliseNameKey } from '../util/safe-id.js';
@@ -32,6 +33,8 @@ import type {
   PriorRow,
   StoredSuggestion,
 } from './reanalysis-types.js';
+
+type NewDecision = Extract<MatchDecision, { kind: 'new' }>;
 
 /** Numeric-aware id order (R24): `wren-9` sorts before `wren-10`. */
 const byId = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
@@ -166,17 +169,18 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
   const out: Record<string, MatchDecision> = {};
   /* #6893 - rows whose gender picks one of their candidates, settled after all others. */
   const picks: Array<{ raw: string; gender?: string; pick: PriorRow; cands: PriorRow[] }> = [];
-  /* #7110 - open-question row -> the new row of those it turned away for their gender. */
-  const turnedAway = new Map<string, MatchDecision>();
+  /* #7110, #7141 - a row that turned others away for their gender -> the new row they share. */
+  const turnedAway = new Map<string, NewDecision>();
   const assigned = new Set<string>();
 
   const joinTo = (raw: string, priorId: string, tier: JoinTier): void => {
     out[raw] = { kind: 'join', rawId: raw, priorId, tier };
   };
-  const newRow = (raw: string, candidates: ReadonlyArray<PriorRow>): void => {
-    let id = raw;
-    let minted = false;
-    if (degraded || keepBlocked(raw, assigned)) {
+  /* `met`: the new row this one shares. Its id only: the questions and declines are this row's own,
+     and every reader joins those of the rows that share an id. */
+  const newRow = (raw: string, candidates: ReadonlyArray<PriorRow>, met?: NewDecision): void => {
+    let { id, minted } = met ?? { id: raw, minted: false };
+    if (!met && (degraded || keepBlocked(raw, assigned))) {
       const takenForMint = new Set(taken);
       for (const a of assigned) takenForMint.add(a);
       id = mintId(raw, takenForMint, degraded ? { kind: 'run', runToken } : { kind: 'lowest' });
@@ -197,16 +201,23 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
     };
   };
 
-  const ambiguous = (raw: string, cands: ReadonlyArray<PriorRow>, gender: string | undefined): void => {
+  /* #7141 - the row is a side of a stored suggestion, the other side is still in the cast,
+     and the user has not said that the two are different people. */
+  const hasOpenQuestion = (row: PriorRow): boolean =>
+    openSuggestions.some((s) => {
+      const o = priorById.get(s.a === row.id ? s.b : s.b === row.id ? s.a : '');
+      return o !== undefined && !declined(row, o.id) && !declined(o, row.id);
+    });
+
+  /* `refused` (#7141): the only candidate of the exact name, which does not take this row. */
+  const ambiguous = (raw: string, cands: ReadonlyArray<PriorRow>, gender: string | undefined, refused?: PriorRow): void => {
     const own = openQuestionRow(cands, openSuggestions, gender);
-    if (own) return joinTo(raw, own.id, 'open-question');
+    if (own && (!refused || own.gender === gender)) return joinTo(raw, own.id, 'open-question');
     /* #7110 - rows that would have met on the other gender's open row meet on one new row.
        With one each, none would ask about the others, and every analysis would add more. */
-    const other = openQuestionRow(cands, openSuggestions, undefined);
-    const met = other && turnedAway.get(other.id);
-    if (met) out[raw] = { ...met, rawId: raw };
-    else newRow(raw, cands);
-    if (other) turnedAway.set(other.id, out[raw]);
+    const other = refused ?? openQuestionRow(cands, openSuggestions, undefined);
+    newRow(raw, cands, other ? turnedAway.get(other.id) : undefined);
+    if (other) turnedAway.set(other.id, out[raw] as NewDecision);
   };
 
   const keepAsNew = (raw: string): void => {
@@ -274,15 +285,25 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
     if (key !== '') {
       cands = namePool.filter((c) => normaliseNameKey(nameOf(c)) === key && !declined(c, r.id));
     }
-    if (cands.length === 0 && matchKey !== '') {
+    const bySurname = (): PriorRow[] =>
+      matchKey === ''
+        ? []
+        : namePool.filter(
+            (c) => surnameTolerantMatch(matchKey, normaliseForMatch(nameOf(c))) && !declined(c, r.id),
+          );
+    if (cands.length === 0) {
       tier = 'surname';
-      cands = namePool.filter(
-        (c) => surnameTolerantMatch(matchKey, normaliseForMatch(nameOf(c))) && !declined(c, r.id),
-      );
+      cands = bySurname();
     }
 
     if (cands.length === 1) {
-      joinTo(r.id, cands[0].id, tier);
+      const [only] = cands;
+      const other = otherGender(r.gender);
+      if (tier === 'name' && other !== null && only.gender === other && hasOpenQuestion(only)) {
+        ambiguous(r.id, [only, ...bySurname().filter((c) => c.id !== only.id)], r.gender, only);
+      } else {
+        joinTo(r.id, only.id, tier);
+      }
     } else if (cands.length > 1) {
       const pick = tier === 'name' ? onlyOneOfGender(cands, r.gender) : null;
       if (pick) picks.push({ raw: r.id, gender: r.gender, pick, cands });
@@ -303,6 +324,9 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
   return out;
 }
 
+const otherGender = (gender: string | undefined): 'male' | 'female' | null =>
+  gender === 'male' ? 'female' : gender === 'female' ? 'male' : null;
+
 /** #6893 - the candidate a known gender settles on: the only one of that gender. */
 function onlyOneOfGender(cands: ReadonlyArray<PriorRow>, gender: string | undefined): PriorRow | null {
   if (gender !== 'male' && gender !== 'female') return null;
@@ -322,7 +346,7 @@ function openQuestionRow(
   suggestions: ReadonlyArray<StoredSuggestion>,
   gender: string | undefined,
 ): PriorRow | null {
-  const other = gender === 'male' ? 'female' : gender === 'female' ? 'male' : null;
+  const other = otherGender(gender);
   const own = cands.filter((c) => other === null || c.gender !== other);
   const asks = (q: PriorRow, o: PriorRow): boolean =>
     suggestions.some((s) => s.newRow === q.id && s.candidate === o.id);

@@ -2,8 +2,8 @@
    stage table is identical for every engine. */
 import { stage2HandoffKey, stage2ControlHandoffKey, stage2UnitsHandoffKey } from '../../handoff/protocol.js';
 import {
-  stage1Schema,
-  stage1ChapterSchema,
+  stage1ReplySchema,
+  stage1ChapterReplySchema,
   stage2ChapterSchema,
   emotionAnnotationSchema,
   scriptReviewSchema,
@@ -36,7 +36,7 @@ export class TransportAnalyzer implements Analyzer {
 
   async runStage1(manuscriptId: string, promptMd: string, call: StageCall): Promise<Stage1Output> {
     return this.runner.runStage(
-      { manuscriptId, key: '1', skillName: 'whole_book_stage1', promptMd, grammarSchema: stage1GrammarSchema, validationSchema: stage1Schema },
+      { manuscriptId, key: '1', skillName: 'whole_book_stage1', promptMd, grammarSchema: stage1GrammarSchema, validationSchema: stage1ReplySchema },
       call,
     );
   }
@@ -49,7 +49,7 @@ export class TransportAnalyzer implements Analyzer {
         skillName: 'per_chapter_stage1',
         promptMd,
         grammarSchema: stage1ChapterGrammarSchema,
-        validationSchema: stage1ChapterSchema,
+        validationSchema: stage1ChapterReplySchema,
       },
       call,
     );
