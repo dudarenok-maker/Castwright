@@ -519,7 +519,7 @@ describe('OllamaAnalyzer — two-schema runStage (grammar vs validation)', () =>
   /* Task 7: runStage now accepts grammarSchema (fed to z.toJSONSchema → Ollama
      format) and validationSchema (fed to parseAndValidate). For stage1Chapter,
      the grammar uses stage1ChapterGrammarSchema (tone REQUIRED) while
-     validation uses stage1ChapterSchema (tone OPTIONAL). A response with no
+     validation uses stage1ChapterReplySchema (tone OPTIONAL). A response with no
      tone field must pass validation without a retry. */
   it('a stage-1 response with NO tone passes validation (non-fatal), grammar still required-tone', async () => {
     /* Arrange: character without tone — grammar requires it, validation tolerates absence. */
@@ -531,7 +531,7 @@ describe('OllamaAnalyzer — two-schema runStage (grammar vs validation)', () =>
           role: 'narrator',
           color: 'narrator',
           /* NOTE: tone is intentionally absent here — the validation schema
-             (stage1ChapterSchema → characterSchema) marks tone as optional.
+             (stage1ChapterReplySchema → characterSchema) marks tone as optional.
              A missing tone must NOT fail parseAndValidate or trigger a retry. */
         },
       ],
