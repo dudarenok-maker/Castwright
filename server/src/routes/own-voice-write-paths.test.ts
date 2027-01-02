@@ -1020,8 +1020,6 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
         await rebaseline();
         await routes['a variant']('Book Three', CAPTAIN);
         writePt(`qwen-${readRow('Book Three', CAPTAIN).voiceUuid}__angry`, 'HERS-ANGRY');
-        /* The mood made the voice hers; the Kokoro pick above still has her on a lent engine. */
-        if (step === 'a design in Book Three') makeHers(CAPTAIN);
         await presetThenBack('Book Two');
         const [t, id, route] =
           step === 'a design in Book Three'

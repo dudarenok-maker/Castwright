@@ -38,6 +38,7 @@ import {
   readRowForDesign,
 } from './qwen-voice.js';
 import { applyOverrideToCastFiles, hasClonedSlotAmongMatches } from './voices.js';
+import { followDesignSave } from './voices-auto.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
@@ -135,6 +136,10 @@ async function runSingleDesign(
     }
     /* Plan 317 -- her Qwen voice before this design, for the save below. */
     const qwenBefore = designedKeyOf(character);
+    /* Plan 317 -- her followers are looked up while she is still on her old voice. */
+    const following = job.preview
+      ? undefined
+      : await followDesignSave({ bookDir: job.bookDir, characterId: job.characterId, seriesFilter });
     /* srv-43 — the core mints/persists voiceUuid for the design, matching the
        bulk-job and REST-endpoint paths so every design entry point produces the
        same uuid-keyed cache key. #4028: it lands on the row's key as it stands
@@ -201,6 +206,9 @@ async function runSingleDesign(
       job.bookDir,
       undefined,
       { bookDir: job.bookDir, characterId: job.characterId, qwenBefore },
+      undefined,
+      undefined,
+      await following!.mark(voiceId, qwenBefore, !!seriesShared),
     );
     if (updated === 0 && skipped.length > 0) {
       endJob(job, {
@@ -210,6 +218,7 @@ async function runSingleDesign(
       });
       return;
     }
+    const followers = await following!.after();
     endJob(job, {
       type: 'designed',
       characterId: job.characterId,
@@ -220,6 +229,7 @@ async function runSingleDesign(
       separated,
       /* #6429 — the design may have moved other rows of this book. */
       castVoices: await castVoicesAfterWrite(job.bookDir),
+      ...(followers.moved.length + followers.kept.length + followers.failed.length ? { followers } : {}),
     });
   } catch (e) {
     /* #3992 — the character vanished between the read above and the fork/mint. */

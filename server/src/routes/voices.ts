@@ -139,7 +139,8 @@ export interface PickSteps {
   ): Promise<(before: CastCharacter, next: CastCharacter, bookDir: string) => CastCharacter>;
   /** Before the write, with no book-op and no cast lock held: finds the followers it will not
       reach itself. */
-  before: AutoSteps['before'];
+  /** `saved`: the write is the Save of a design, so every row of it gets the follow step. */
+  before(rows: RowRef[], saved?: boolean): ReturnType<AutoSteps['before']>;
 }
 
 /* #4446 — `skipped[].bookDir` is an absolute book folder the client only counts;
@@ -807,6 +808,41 @@ const leftAloneBySave = async (engine: TtsEngine | undefined, origin: WriteOrigi
     ? notWrittenWith(origin)
     : { leftOut: () => false, keepsEngine: () => false };
 
+/* The rows of the scope that the Save of the designed voice `name` does not write, beyond the
+   ones any write passes over (`applyOverrideToCastFiles` asks the same). */
+async function passedOverBySave(name: string, origin: WriteOrigin | undefined): Promise<ApartTest> {
+  const { leftOut } = await leftAloneBySave('qwen', origin);
+  const uuid = /^qwen-(.+)$/.exec(name)?.[1];
+  const otherLanguage: ApartTest =
+    uuid && origin && !(await isLibraryVoiceUuidOnRecheck(uuid))
+      ? await otherLanguageThan(origin.bookDir)
+      : () => false;
+  return (c, dir) => leftOut(c, dir) || otherLanguage(c, dir);
+}
+
+/** The rows the save after a design writes: those of `voiceId` in the scope, as
+    `applyOverrideToCastFiles` picks them. */
+export async function rowsWrittenBySave(
+  voiceId: string,
+  name: string,
+  filter: { author: string; series: string } | undefined,
+  origin: WriteOrigin,
+): Promise<RowRef[]> {
+  const apart = await apartFromOrigin(origin);
+  const passedOver = await passedOverBySave(name, origin);
+  const rows: RowRef[] = [];
+  await forEachMatchingCastCharacter(
+    voiceId,
+    filter,
+    (c, dir) => {
+      if (!apart(c, dir) && !passedOver(c, dir)) rows.push({ bookDir: dir, characterId: c.id });
+      return c;
+    },
+    origin.bookDir,
+  );
+  return rows;
+}
+
 /* Read-only scan: does any confirmed-cast character matching `voiceId`
    (optionally scoped to a series, optionally excluding one engine) carry a
    consented cloned voice? Exported — reused by:
@@ -1037,7 +1073,9 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
        workspace, or one book). */
     const steps = parsed === null ? (res.locals.autoSteps as AutoSteps | undefined) : undefined;
     const pick = parsed !== null && parsed.engine !== 'qwen' ? parsed.engine : undefined;
-    const picks = pick ? (res.locals.pickSteps as PickSteps | undefined) : undefined;
+    /* Plan 317 -- a pick, and the Save of a design (or the way back to it), mark what they write
+       and take followers along. */
+    const picks = parsed !== null ? (res.locals.pickSteps as PickSteps | undefined) : undefined;
     /* Where the write starts, the rows it passes over, and for an Auto or a pick the rows it
        reaches. */
     const reach = async (
@@ -1078,7 +1116,8 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
             (c as BorrowableRow & CastCharacter).voiceState === 'locked' &&
             !!(c as BorrowableRow).matchedFrom?.bookId &&
             !isOrigin(c as CastCharacter, dir));
-        const rows = picks ? await reached(checked) : [];
+        const saved = parsed?.engine === 'qwen' ? await passedOverBySave(parsed.name, origin) : undefined;
+        const rows = picks ? await reached((c, dir) => checked(c, dir) || !!saved?.(c, dir)) : [];
         return { origin, checked, passOver: checked, rows, start: undefined };
       }
       /* Plan 317 -- a linked row is written only when the Auto starts at her, and then she takes
@@ -1144,7 +1183,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       /* #6891 -- a drawer opened before a My voice was deleted still sends its name. */
       const uuid = parsed?.engine === 'qwen' ? /^qwen-(.+)$/.exec(parsed.name)?.[1] : undefined;
       const nameGone = !!uuid && (await voiceIsGone(uuid));
-      const mark = picks ? await picks.marker(rows, pick!) : undefined;
+      const mark = picks ? await picks.marker(rows, parsed!.engine) : undefined;
       const written = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin, passOver, nameGone, mark);
       const { skipped, leftOrigin, voiceDeleted } = written;
       const updated = written.updated + (start && !skipped.length && (await steps!.relink(start)) ? 1 : 0);
@@ -1191,6 +1230,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     /* The followers of an Auto or a pick are looked up before its write, outside every book-op, and
        move after. */
     const follows = steps ?? picks;
+    const engine = parsed?.engine;
     let plan: Awaited<ReturnType<AutoSteps['before']>> | undefined;
     if (follows) {
       const onlyBook: OnlyBook | undefined =
@@ -1211,8 +1251,8 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
         if (!onlyBook && (await refuseGatedSeriesFanOut(seriesFilter, req, res))) return;
         const { origin, checked, rows } = await reach(filter, onlyBook);
         /* A clone refuses the whole write, so nothing is prepared for it. */
-        if (!(await hasClonedSlotAmongMatches(voiceId, filter, pick, onlyBook, undefined, origin, checked))) {
-          plan = await follows.before(rows);
+        if (!(await hasClonedSlotAmongMatches(voiceId, filter, engine, onlyBook, undefined, origin, checked))) {
+          plan = steps ? await steps.before(rows) : await picks!.before(rows, engine === 'qwen');
           if (plan.bookIds.length && (await refuseUnreadRepairedBooks(plan.bookIds, req, res))) return;
         }
       }

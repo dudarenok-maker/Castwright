@@ -557,6 +557,9 @@ export function markWritten<T extends Row>(
   if (lenderWritten) {
     if (hasVoice(slot)) (mark.slots ??= {})[engine] = slotMark(slot);
     if (next.ttsEngine === engine) mark.ttsEngine = engine;
+    /* The uuid goes with the Qwen slot. */
+    if (engine === 'qwen' && next.voiceUuid) mark.voiceUuid = next.voiceUuid;
+    else if (engine === 'qwen') delete mark.voiceUuid;
   } else {
     const changed = had?.name !== slot?.name || had?.libraryUuid !== slot?.libraryUuid;
     if (changed) out = ownValue(out, engine);

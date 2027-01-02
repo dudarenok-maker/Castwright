@@ -19,7 +19,7 @@ import {
   withLinkId,
 } from '../workspace/linked-voice.js';
 import { castJsonPath, stateJsonPath } from '../workspace/paths.js';
-import { bookStateLanguage, findBookByBookId } from '../workspace/scan.js';
+import { bookStateLanguage, collectBooks, findBookByBookId } from '../workspace/scan.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { CharacterGoneError, readBookCastConfirmed } from '../workspace/voice-uuid-fork.js';
@@ -34,7 +34,7 @@ import {
   type FollowAnswer,
   type Followers,
 } from './voice-follow.js';
-import type { AutoSteps, PickSteps } from './voices.js';
+import { rowsWrittenBySave, type AutoSteps, type PickSteps } from './voices.js';
 
 type RowRef = { bookDir: string; characterId: string };
 
@@ -224,8 +224,9 @@ async function before(rows: RowRef[]) {
 }
 
 /* A pick: only the followers of a written row that the write does not reach itself get the follow
-   step. */
-async function beforePick(rows: RowRef[]) {
+   step. `saved`, the Save of a design: all of them do. One the Save wrote can still be on another
+   engine than the character she follows, and one it wrote already changes no further. */
+async function lookUp(rows: RowRef[], saved?: boolean): Promise<Planned[]> {
   const ids = new Map<string, string>();
   for (const ref of rows) {
     const bookId = await bookIdOf(ref.bookDir);
@@ -233,7 +234,7 @@ async function beforePick(rows: RowRef[]) {
   }
   const written = new Set(rows.map((ref) => `${ids.get(rowKey(ref))}|${ref.characterId}`));
   const isWritten = (who: { bookId: string; characterId: string }): boolean =>
-    written.has(`${who.bookId}|${who.characterId}`);
+    !saved && written.has(`${who.bookId}|${who.characterId}`);
   const planned: Planned[] = [];
   for (const ref of rows) {
     const bookId = ids.get(rowKey(ref));
@@ -254,9 +255,70 @@ async function beforePick(rows: RowRef[]) {
       if (!(e instanceof CharacterGoneError)) throw e;
     }
   }
-  return afterWrite(planned, ({ bookId, ref, followers }) =>
-    followChange({ bookId, characterId: ref.characterId, followers }),
-  );
+  return planned;
+}
+
+const follow =
+  (design?: boolean) =>
+  ({ bookId, ref, followers }: Planned): Promise<FollowAnswer> =>
+    followChange({ bookId, characterId: ref.characterId, followers, design });
+
+const beforePick = async (rows: RowRef[], saved?: boolean) =>
+  afterWrite(await lookUp(rows, saved), follow(saved));
+
+/** The follow step of the save after a design (single-design.ts, cast-design.ts). Call it before
+    the design writes anything, with no book-op and no cast lock held. `mark` goes to the series
+    write, `after` runs once that write has landed. A failed look-up never stops the design: a
+    follower who is not moved keeps her voice. */
+export async function followDesignSave(p: {
+  bookDir: string;
+  characterId: string;
+  seriesFilter: { author: string; series: string } | undefined;
+}) {
+  let planned: Planned[] = [];
+  let voiceId = p.characterId;
+  try {
+    const start = (await rowsIn(p.bookDir)).find((c) => c.id === p.characterId);
+    voiceId = start?.voiceId ?? p.characterId;
+    const filter = p.seriesFilter;
+    const dirs = filter
+      ? (await collectBooks())
+          .filter(
+            ({ state }) =>
+              state.castConfirmed &&
+              !state.isStandalone &&
+              state.author === filter.author &&
+              state.series === filter.series,
+          )
+          .map((b) => b.bookDir)
+      : [p.bookDir];
+    const rows: RowRef[] = [];
+    for (const bookDir of dirs) {
+      for (const c of await rowsIn(bookDir)) {
+        if ((c.voiceId ?? c.id) === voiceId) rows.push({ bookDir, characterId: c.id });
+      }
+    }
+    /* A design in a book that is not confirmed is not shared, and nobody follows it before the
+       confirm: nothing is prepared for it. */
+    if (await readBookCastConfirmed(p.bookDir)) planned = await lookUp(rows, true);
+  } catch (e) {
+    console.warn('[voices-auto] the followers of a design could not be looked up', e);
+  }
+  let written = new Set<string>();
+  return {
+    async mark(name: string, qwenBefore: string | null, shared: boolean) {
+      const origin = { bookDir: p.bookDir, characterId: p.characterId, qwenBefore };
+      const rows = await rowsWrittenBySave(voiceId, name, shared ? p.seriesFilter : undefined, origin);
+      written = new Set(rows.map(rowKey));
+      return marker(rows, 'qwen');
+    },
+    after() {
+      return afterWrite(
+        planned.filter((plan) => written.has(rowKey(plan.ref))),
+        follow(true),
+      ).after();
+    },
+  };
 }
 
 /* Rule 2 of the series writes, judged before the write: once the lender has her new voice, an old
@@ -289,7 +351,10 @@ async function marker(rows: RowRef[], engine: TtsEngine) {
   }
   return (was: CastCharacter, next: CastCharacter, bookDir: string): CastCharacter => {
     const found = judged.get(rowKey({ bookDir, characterId: was.id }));
-    return found ? markWritten(was as Row, next as Row, engine, found.lenderWritten, found.lent) : next;
+    /* The save of a designed voice changes a mark only where it writes her with the character she is
+       linked to: what she got is then lent. */
+    if (!found || (engine === 'qwen' && !found.lenderWritten)) return next;
+    return markWritten(was as Row, next as Row, engine, found.lenderWritten, found.lent);
   };
 }
 

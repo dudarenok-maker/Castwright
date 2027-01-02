@@ -505,6 +505,8 @@ function moveOne(
     merged?: Merged;
     /** A confirm: a row with no mark that `oldLent` does not recognise is left alone. */
     markedOnly?: true;
+    /** The save of a design. */
+    design?: boolean;
   },
 ): Promise<Step | undefined> {
   const { bookId, characterId } = follower;
@@ -599,6 +601,12 @@ function moveOne(
         voiceOf(heard(follower.shown, language)) ===
         voiceOf(heard(await rendered(next), language));
       const own = holdsOwnVoice(next, source.linked.voiceUuid);
+      /* A design does not put its voice behind one of her own where she has no Qwen voice: with
+         its uuid on her row, a later design of hers would write his file. */
+      if (p.design && stays && own && !before.slots.qwen && after.slots.qwen) {
+        await prepared.undo();
+        return { ...untouched, kept: true };
+      }
       const write = !isDeepStrictEqual(before, after);
       if (write) {
         if (!markedForItsLink(stored)) {
@@ -647,6 +655,7 @@ export async function followChange(p: {
   cleared?: true;
   merged?: string;
   markedOnly?: true;
+  design?: boolean;
 }): Promise<FollowAnswer> {
   const out: FollowAnswer = { moved: [], kept: [], failed: [] };
   const changed = new Set([rowKeyOf(p.bookId, p.characterId)]);
@@ -658,6 +667,7 @@ export async function followChange(p: {
     copies: new Map<string, string>(),
     merged: p.merged ? { bookId: p.bookId, from: p.merged, to: p.characterId } : undefined,
     markedOnly: p.markedOnly,
+    design: p.design,
   };
   for (const follower of p.followers.followers) {
     const { shown, ...named } = follower;

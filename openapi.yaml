@@ -7317,6 +7317,9 @@ components:
         voiceId: { type: string, description: 'character_designed / variant_designed only — the resulting qwen-<uuid> voice id.' }
         viaFallback: { type: boolean, description: variant_designed only — true when the sidecar fell back off the instruct design path. }
         fallbackReason: { type: string, description: variant_designed only, alongside viaFallback. }
+        followers:
+          allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+          description: "character_designed only: the linked characters the design moved, left on their voice, or could not write. Absent when there are none."
         castVoices:
           type: array
           items: { $ref: '#/components/schemas/CastVoice' }
@@ -7440,6 +7443,9 @@ components:
             the slot keeps its name (#4067).
         voiceId: { type: string, description: designed only. }
         url: { type: string, description: designed only. }
+        followers:
+          allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+          description: "designed only: the linked characters the saved design moved, left on their voice, or could not write. Absent when there are none."
         castVoices:
           type: array
           items: { $ref: '#/components/schemas/CastVoice' }

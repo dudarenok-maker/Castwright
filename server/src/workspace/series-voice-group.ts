@@ -998,7 +998,12 @@ export async function notWrittenWith(origin: WriteOrigin): Promise<SaveReach> {
   const { stranger, byEveryEngine } = await strangerTests(origin, { design: true, save: true });
   const { self, chainOf } = start;
   const now = qwenVariantBaseKey(self.row);
-  const before = origin.voiceBefore === undefined ? designedKeyOf(self.row) : origin.voiceBefore;
+  /* A design route reads the origin after its landing, which can have moved the row: its
+     `qwenBefore` is the voice she had. */
+  const before =
+    origin.voiceBefore === undefined
+      ? (origin.qwenBefore ?? designedKeyOf(self.row))
+      : origin.voiceBefore;
   const hers = new Set([before, now]);
   /* A uuid alone counts here: a Keep stamps it, and its Save writes the slot. */
   const playedBy = (rows: PersonAt[]): string | undefined => {

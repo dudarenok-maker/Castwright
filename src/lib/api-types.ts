@@ -4305,6 +4305,8 @@ export interface components {
             viaFallback?: boolean;
             /** @description variant_designed only */
             fallbackReason?: string;
+            /** @description character_designed only: the linked characters the design moved, left on their voice, or could not write. Absent when there are none. */
+            followers?: components["schemas"]["VoiceFollowers"];
             /** @description character_designed (#6429) and variant_designed (#6259) — the voices of the book's rows after the design. Absent when they could not be read back. */
             castVoices?: components["schemas"]["CastVoice"][];
             /**
@@ -4428,6 +4430,8 @@ export interface components {
             voiceId?: string;
             /** @description designed only. */
             url?: string;
+            /** @description designed only: the linked characters the saved design moved, left on their voice, or could not write. Absent when there are none. */
+            followers?: components["schemas"]["VoiceFollowers"];
             /** @description designed (#6429), and preview_ready / error with `separated: true` (#6867) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back. */
             castVoices?: components["schemas"]["CastVoice"][];
             /**

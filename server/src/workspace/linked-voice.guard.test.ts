@@ -413,7 +413,7 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'not a cast row: fields of a chapter take.',
   },
   'workspace/linked-voice.ts': {
-    writes: 48,
+    writes: 50,
     why: 'the module itself: the mark and the rows its functions return.',
   },
   'workspace/preserve-cast-voices.ts': {
