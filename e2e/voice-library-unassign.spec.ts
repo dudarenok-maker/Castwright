@@ -160,7 +160,11 @@ test.describe('Voice library — assign reconciliation + Remove voice (GATE 1)',
     await expect(drawer.getByTestId('profile-drawer-my-voices-error')).toHaveCount(0);
 
     /* And the voice itself survives in My voices — this clears the
-       ASSIGNMENT, never the library entry (the picker still offers it). */
+       ASSIGNMENT, never the library entry (the picker still offers it). #6391: Marcus is a
+       linked character, so Remove is Auto for him and his engine goes back to the default. */
+    const engine = drawer.getByLabel('Voice engine for this character');
+    await expect(engine).not.toHaveValue('coqui');
+    await engine.selectOption('coqui');
     await expect(drawer.getByTestId('profile-drawer-my-voice-lib-cloned-demo')).toBeVisible();
   });
 });

@@ -2,6 +2,7 @@
    with the plain dialog, and send the same request again after the yes. */
 
 import { useState } from 'react';
+import { giveFocusBack } from '../lib/page-lock';
 import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
 import { ConfirmDialog } from '../modals/confirm-dialog';
 
@@ -21,12 +22,19 @@ export function useLastVoiceAsk() {
     wording: Wording,
     send: (confirmLastVoice?: true) => Promise<LastVoice | undefined>,
   ): Promise<boolean> {
+    const pressed = document.activeElement as HTMLElement | null;
     const lastVoice = await send();
     if (!lastVoice) return true;
-    const yes = await new Promise<boolean>((answer) => setAsk({ ...wording, lastVoice, answer }));
-    setAsk(null);
-    if (yes) await send(true);
-    return yes;
+    try {
+      const yes = await new Promise<boolean>((answer) => setAsk({ ...wording, lastVoice, answer }));
+      setAsk(null);
+      if (yes) await send(true);
+      return yes;
+    } finally {
+      /* The pressed button is disabled while this runs, so the dialog cannot give focus back.
+         Later: the owner re-renders first. */
+      if (pressed) setTimeout(() => giveFocusBack(pressed), 0);
+    }
   }
 
   const lastVoiceDialog = ask && (

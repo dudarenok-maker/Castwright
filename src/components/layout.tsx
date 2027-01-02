@@ -3083,7 +3083,7 @@ export function Layout() {
                         return lastVoice;
                       };
                       try {
-                        await askingLastVoice(
+                        return await askingLastVoice(
                           { title: 'Merge these characters?', confirmLabel: 'Merge' },
                           send,
                         );
@@ -3141,7 +3141,7 @@ export function Layout() {
                row, which records no matchedFrom). Mirrors onMerge's close. */
                       dispatch(uiActions.setOpenProfileId(null));
                       };
-                      await askingLastVoice(
+                      return await askingLastVoice(
                         { title: 'Link these characters?', confirmLabel: 'Link' },
                         send,
                       );

@@ -40,6 +40,13 @@ async function chooseMerge(page: Page) {
   await pickMarcus(page);
 }
 
+/* #6391 — Eliza is the only one on her designed voice, so the merge asks first. */
+async function answerLastVoice(page: Page) {
+  const question = page.getByRole('dialog', { name: /Merge these characters/i });
+  await expect(question).toContainText('No other character uses this voice');
+  await question.getByRole('button', { name: /^Merge$/ }).click();
+}
+
 const holdMerge = (page: Page) =>
   page.evaluate(() => {
     const w = window as unknown as {
@@ -67,6 +74,7 @@ for (const [size, viewport] of [
     const where = (await merge.boundingBox())!;
     const url = page.url();
     await merge.click();
+    await answerLastVoice(page);
 
     const cover = page.getByTestId('merge-cover');
     await expect(cover).toContainText('Merging characters…');
@@ -125,10 +133,24 @@ test('a failed merge gives the focus back to the pressed button', async ({ page 
   });
   const merge = page.getByRole('button', { name: /^Merge$/i });
   await merge.click();
+  await answerLastVoice(page);
   await expect(page.getByTestId('merge-cover')).toBeVisible();
   await page.evaluate(() => (window as unknown as { __failMerge: () => void }).__failMerge());
 
   await expect(page.getByTestId('merge-cover')).toBeHidden();
+  await expect(merge).toBeEnabled();
+  await expect(merge).toBeFocused();
+});
+
+test('a no to the last-voice question gives the focus back to the pressed button', async ({
+  page,
+}) => {
+  await chooseMerge(page);
+  const merge = page.getByRole('button', { name: /^Merge$/i });
+  await merge.click();
+  const question = page.getByRole('dialog', { name: /Merge these characters/i });
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await expect(question).toBeHidden();
   await expect(merge).toBeEnabled();
   await expect(merge).toBeFocused();
 });
@@ -165,6 +187,7 @@ test('two quick Backs during a merge leave the address and the screen in step', 
   });
   /* The suggestion cards have their own Merge buttons; the drawer's comes last. */
   await page.getByRole('button', { name: /^Merge$/i }).last().click();
+  await answerLastVoice(page);
   await expect(page.getByTestId('merge-cover')).toBeVisible();
   await page.evaluate(() => {
     history.back();
@@ -233,6 +256,7 @@ async function mergeBetweenOtherEntries(page: Page, before: 'link' | 'typed') {
   await pickMarcus(page);
   await holdMerge(page);
   await page.getByRole('button', { name: /^Merge$/i }).click();
+  await answerLastVoice(page);
   await expect(page.getByTestId('merge-cover')).toBeVisible();
   const held = await entries(page);
   expect(held).toEqual({
@@ -317,6 +341,7 @@ test('a Back to an entry that shows the same page is not undone', async ({ page 
   });
   await holdMerge(page);
   await page.getByRole('button', { name: /^Merge$/i }).click();
+  await answerLastVoice(page);
   await expect(page.getByTestId('merge-cover')).toBeVisible();
   const held = await entries(page);
   await countMoves(page);
@@ -390,6 +415,7 @@ async function backDuringAMerge(page: Page) {
   await pickMarcus(page);
   await holdMerge(page);
   await page.getByRole('button', { name: /^Merge$/i }).click();
+  await answerLastVoice(page);
   await expect(page.getByTestId('merge-cover')).toBeVisible();
   const held = await entries(page);
   await countMoves(page);
