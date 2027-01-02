@@ -263,8 +263,11 @@ describe.each(['main', 'subset'] as const)('#3436 — a %s analysis start while 
     }
   });
 
-  it('(d) race: a render that registers while the start waits on book-op still refuses it, as an SSE error frame; nothing registered', async () => {
-    const { manuscriptId, bookId } = await seedBook(`race-${kind}`);
+  it.each([
+    ['render', /rendering audio/],
+    ['script-review', /reviewing the script/], // #7130
+  ] as const)('(d) race: a %s that registers while the start waits on book-op still refuses it, as an SSE error frame; nothing registered', async (job, sentence) => {
+    const { manuscriptId, bookId } = await seedBook(`race-${job}-${kind}`);
     const waiters = () =>
       (fileLock as unknown as { __keyWaitersForTest: (k: string) => number }).__keyWaitersForTest(`book-op:${bookId}`);
     let release!: () => void;
@@ -278,10 +281,10 @@ describe.each(['main', 'subset'] as const)('#3436 — a %s analysis start while 
     await held;
     let openJob!: () => void;
     const jobGate = new Promise<void>((r) => (openJob = r));
-    const jobP = bookJobs.runBookJob(bookId, 'render', () => jobGate);
-    await waitUntil(() => waiters() >= 1, 'the render job to queue on book-op');
+    const jobP = bookJobs.runBookJob(bookId, job, () => jobGate);
+    await waitUntil(() => waiters() >= 1, 'the job to queue on book-op');
     const routeP = Promise.resolve(start(await analysisApp(), manuscriptId).buffer(true).parse(collectText));
-    await waitUntil(() => waiters() >= 2, 'the analysis start to queue on book-op behind the render');
+    await waitUntil(() => waiters() >= 2, 'the analysis start to queue on book-op behind the job');
     release();
     const res = await routeP;
     const reg = await jobP;
@@ -289,8 +292,8 @@ describe.each(['main', 'subset'] as const)('#3436 — a %s analysis start while 
     try {
       expect(res.status).toBe(200);
       expect(sseText(res)).toContain('"code":"book_busy"');
-      expect(sseText(res)).toMatch(/rendering audio/);
-      expect(bookOp.bookJobKinds(bookId)).toEqual(['render']);
+      expect(sseText(res)).toMatch(sentence);
+      expect(bookOp.bookJobKinds(bookId)).toEqual([job]);
     } finally {
       openJob();
       await reg.done;

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import {
+  chaptersWithOtherLines,
   readLedger,
   upsertChapterEntry,
   resolveOps,
@@ -173,5 +174,27 @@ describe('script-review-ledger', () => {
       rmSync(bookDir1, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       rmSync(bookDir2, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
+  });
+});
+
+describe('chaptersWithOtherLines (#7130)', () => {
+  const line = (chapterId: number, id: number, text: string) => ({ chapterId, id, text });
+  const was = [line(1, 1, 'Are '), line(1, 9, 'you\nsure [laughs] '), line(2, 2, 'Yes.'), line(2, 3, 'No.')];
+  const now = [line(1, 1, 'Are'), line(1, 9, 'you sure'), line(2, 2, 'Yes.'), line(2, 3, 'No.')];
+
+  it('spacing and audio tags are no change', () => {
+    expect(chaptersWithOtherLines(was, now)).toEqual([]);
+  });
+  it.each([
+    ['another word', [line(2, 2, 'Yes.'), line(2, 3, 'Never.')]],
+    ['another number', [line(2, 2, 'Yes.'), line(2, 4, 'No.')]],
+    ['another order', [line(2, 3, 'No.'), line(2, 2, 'Yes.')]],
+    ['a line more', [line(2, 2, 'Yes.'), line(2, 3, 'No.'), line(2, 4, 'Yes.')]],
+    ['a line less', [line(2, 2, 'Yes.')]],
+  ])('%s is a change, of that chapter only', (_name, second) => {
+    expect(chaptersWithOtherLines(was, [...now.slice(0, 2), ...second])).toEqual([2]);
+  });
+  it('a chapter that had no lines counts', () => {
+    expect(chaptersWithOtherLines(null, now)).toEqual([1, 2]);
   });
 });

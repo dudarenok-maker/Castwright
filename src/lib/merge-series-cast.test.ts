@@ -1048,3 +1048,25 @@ describe('mergeSeriesCast over books of two languages (#7053)', () => {
     expect(rows[0].designReaches).toBeUndefined();
   });
 });
+
+/* #7100 - only a design whose language can be told is another language's. */
+describe('mergeSeriesCast - a design no book tells the language of (#7100)', () => {
+  it('keeps the row of its holder, who an English book is linked to on a ready-made voice', () => {
+    const lent = { voiceUuid: 'one-uuid', overrideTtsVoices: { qwen: { name: 'qwen-one-uuid' } } };
+    const holder = char({ id: 'ptitsa', voiceId: 'ptitsa', ttsEngine: 'qwen', ...lent });
+    const linked = char({
+      id: 'wren',
+      voiceId: 'ptitsa',
+      ttsEngine: 'kokoro',
+      matchedFrom: { bookId: 'b1', characterId: 'ptitsa', bookTitle: 'Book One', confidence: 1 },
+      ...lent,
+      borrowedVoice: lent,
+      sourceBookId: 'b2',
+      sourceBookLanguage: 'en',
+    } as Partial<Character> & { id: string });
+    const rows = mergeSeriesCast([holder], [linked], 'b1');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].overrideTtsVoices?.qwen?.name).toBe('qwen-one-uuid');
+    expect(rows[0].someWithoutVoice).toBeUndefined();
+  });
+});

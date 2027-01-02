@@ -56,13 +56,18 @@ import { ReassignLinesModal } from '../modals/reassign-lines';
 import { api } from '../lib/api';
 import { pausedControlProps, useCastReadOnly } from '../components/cast-edits-paused-banner';
 import { handleCastIdentityBusy } from '../store/cast-gate';
-import { selectVisibleReview, unresolvedCountForChapters, scriptReviewActions } from '../store/script-review-slice';
+import {
+  SUGGESTIONS_NOT_LOADED,
+  selectVisibleReview,
+  unresolvedCountForChapters,
+  scriptReviewActions,
+} from '../store/script-review-slice';
 import { selectAnalysisBusyForBook } from '../store/analysis-substage-selectors';
 import { formatSubstageDetail } from '../lib/substage-progress-text';
 import { notificationsActions } from '../store/notifications-slice';
 import { rpdWarningFor } from '../lib/script-review-apply';
 import { effectiveAnalysisModel } from '../lib/models';
-import { runReviewScript, hydrateScriptReview, discardReview } from '../store/script-review-thunk';
+import { runReviewScript, hydrateScriptReview } from '../store/script-review-thunk';
 import type { Character, Chapter, Sentence, CharColor } from '../lib/types';
 import type { SeriesRosterEntry } from '../lib/api';
 
@@ -229,7 +234,7 @@ export function ManuscriptView({
         dispatch(
           notificationsActions.pushToast({
             kind: 'error',
-            message: 'Couldn’t load pending script-review suggestions. They’re saved — reload to try again.',
+            message: SUGGESTIONS_NOT_LOADED,
             dedupeKey: `script-review-hydrate-failed:${bookId}`,
           }),
         );
@@ -944,7 +949,7 @@ export function ManuscriptView({
   const reviewableChapterCount = chapters.filter((c) => !c.excluded).length;
   const rpdWarning = rpdWarningFor(reviewableChapterCount, reviewModelInEffect);
 
-  async function startNewReview(wholeBook: boolean, explicitChapterId?: number) {
+  async function startNewReview(wholeBook: boolean, explicitChapterId?: number, discardChapterIds?: number[]) {
     if (!bookId) return;
     setReviewLoading(true);
     setReviewMenuOpen(false);
@@ -966,6 +971,7 @@ export function ManuscriptView({
         })),
         characterIds: new Set(characters.map((c) => c.id)),
         manuscriptId: manuscriptId ?? '',
+        discardChapterIds,
       });
     } finally {
       setReviewLoading(false);
@@ -1012,28 +1018,20 @@ export function ManuscriptView({
 
   async function handleDiscardAndStartNew() {
     if (!bookId || !confirmGate) return;
+    /* #7130 — an analysis is running: the review would be refused, so discard nothing. The server
+       discards, and only when the first chapter is reviewed. */
+    if (refuseIfLocked()) return;
     const { wholeBook, chapterIds } = confirmGate;
     setConfirmGate(null);
-    try {
-      await discardReview(bookId, chapterIds, { dispatch });
-      // Defensive re-check (PR review round 6) — a sibling chapter's job
-      // could have started between the confirm gate opening and this click
-      // (the same rare cross-tab/multi-mount race handleReviewScript's own
-      // jobActiveForBook check guards against above). Skip starting a new
-      // review in that case rather than clobbering the shared
-      // activeStreams[bookId] progress state out from under the still-
-      // running sibling job — the discard above already completed safely
-      // (it only touches this chapter's ledger entry, not the job registry).
-      if (jobActiveForBook) return;
-      await startNewReview(wholeBook, chapterIds[0]);
-    } catch (err) {
-      dispatch(
-        notificationsActions.pushToast({
-          kind: 'error',
-          message: err instanceof Error ? err.message : 'Failed to discard script-review findings.',
-        }),
-      );
-    }
+    // Defensive re-check (PR review round 6) — a sibling chapter's job
+    // could have started between the confirm gate opening and this click
+    // (the same rare cross-tab/multi-mount race handleReviewScript's own
+    // jobActiveForBook check guards against above). Skip starting a new
+    // review in that case rather than clobbering the shared
+    // activeStreams[bookId] progress state out from under the still-
+    // running sibling job.
+    if (jobActiveForBook) return;
+    await startNewReview(wholeBook, chapterIds[0], chapterIds);
   }
 
   // Finding 7 (PR review round 4): match this file's own existing

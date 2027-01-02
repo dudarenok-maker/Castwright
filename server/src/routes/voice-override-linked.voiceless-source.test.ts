@@ -2141,6 +2141,7 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
     designsDiffer();
     vi.spyOn(console, 'log').mockImplementation(() => {});
     writePt('qwen-one-uuid', 'ONE-VOICE');
+    writePt('qwen-two-uuid', 'TWO-VOICE');
     books.forEach((b, i) => {
       writeBook(titles[i], i + 1, [b.row as Row]);
       const path = join(bookDir(titles[i]), '.audiobook', 'state.json');
@@ -2159,11 +2160,24 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
     }
   };
 
+  /* #7100 - the voice a character is heard in, by what the screens are sent. */
+  const playedIn = async (title: string): Promise<string> => {
+    const [shown] = (await castAsRendered(readRows(title) as never[])) as Row[];
+    return `${shown.ttsEngine}:${shown.overrideTtsVoices?.[shown.ttsEngine]?.name}`;
+  };
+
   it.each(approveStates().map((s) => s.name))('%s', async (stateName) => {
     const s = stateNamed(stateName);
+    if (s.carried === 'qwen-lib-1') {
+      await libraryEntry();
+      onTestFinished(() => removeEntryDir('lib-1'));
+    }
     const before = arrange(s.books);
+    if (s.carried === 'qwen-lib-1') writePt('qwen-lib-1', 'LIB-VOICE');
     await expectShownAs(s.books);
-    const title = titles[s.opened];
+    const title = titles[s.from ?? s.opened];
+    const linked = [0, 1, 2].filter((i) => !s.writes.includes(i));
+    const played = await Promise.all(linked.map((i) => playedIn(titles[i])));
     const name = s.carried ?? (await windowDesign(title, 'wren')).body.voiceId;
 
     const res = await windowApprove(title, 'wren', name);
@@ -2171,18 +2185,28 @@ describe('what the re-voice window says of an approve, done for real (#7053)', (
     expect(res.body.failed).toEqual([]);
     expect(res.body.updated.map((u: Row) => u.bookId).sort()).toEqual(s.writes.map((i) => bookId(titles[i])).sort());
     for (const i of [0, 1, 2]) {
-      if (!s.writes.includes(i)) expect(readFileSync(castPath(titles[i]), 'utf8')).toBe(before[i]);
+      if (s.kept?.includes(i)) expect(readRow(titles[i]).overrideTtsVoices.qwen.name).not.toBe(name);
+      else if (!s.writes.includes(i)) expect(readFileSync(castPath(titles[i]), 'utf8')).toBe(before[i]);
       else expect(readRow(titles[i]).overrideTtsVoices.qwen.name).toBe(name);
     }
+    /* #7100 - the window names a linked character exactly when her voice changed, on any row. */
+    const after = await Promise.all(linked.map((i) => playedIn(titles[i])));
+    expect(linked.filter((_, j) => after[j] !== played[j])).toEqual(s.follows ?? []);
+    /* #7100 - a design for one book leaves the file the other one plays. */
+    if (!s.carried) expect(readPt('qwen-one-uuid')).toBe('ONE-VOICE');
   });
 
   it.each(approveStates().filter((s) => s.carried).map((s) => s.name))(
     'writes no other book when the reopened window approves again: %s',
     async (stateName) => {
       const s = stateNamed(stateName);
+      if (s.carried === 'qwen-lib-1') {
+        await libraryEntry();
+        onTestFinished(() => removeEntryDir('lib-1'));
+      }
       const before = arrange(approved(s));
 
-      await windowApprove(titles[s.opened], 'wren', s.carried!);
+      await windowApprove(titles[s.from ?? s.opened], 'wren', s.carried!);
 
       expect(changed(before).filter((i) => !s.writes.includes(i))).toEqual([]);
     },

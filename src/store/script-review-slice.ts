@@ -26,6 +26,9 @@ import {
 /** ReviewOp extended with the chapterId from the SSE `ops` event envelope. */
 export type ReviewOpWithChapter = ReviewOp & { chapterId: number };
 
+export const SUGGESTIONS_NOT_LOADED =
+  'Couldn’t load pending script-review suggestions. They’re saved — reload to try again.';
+
 /** Serialise an op to its lookup key. */
 export function opKey(chapterId: number, id: number, op: string): string {
   return `${chapterId}:${id}:${op}`;
