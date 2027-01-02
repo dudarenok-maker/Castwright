@@ -28,6 +28,7 @@ import {
   type Row,
 } from './__test-helpers__/own-voice-write-paths.js';
 import supertest from 'supertest';
+import { join } from 'node:path';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 
@@ -1514,5 +1515,192 @@ describe.each(ROUTES)('%s: the followers of the merged character (row 38)', (_na
 
     expect(res.status).toBe(404);
     expect(readRow(Y_BOOK, 'wren')).toEqual(before);
+  });
+});
+
+/* ---- The confirm of a cast: `PUT /state` as the app sends it. ---- */
+
+const confirm = async (title: string) => {
+  const res = await request('put', title, { slice: 'state', patch: { castConfirmed: true } });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res.body;
+};
+const moveLink = async (title: string, to: string) => {
+  const rows = readRows(title).map((r) =>
+    r.id === 'wren' ? { ...r, ...linkTo(SOURCE, to) } : r,
+  );
+  const res = await request('put', title, { slice: 'cast', patch: { characters: rows } });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+};
+
+describe('a confirmed cast: the linked characters take their voice', () => {
+  describe.each(ACTIONS)('%s', (_action, act) => {
+    it.each([
+      ['row 28', Y_BOOK, 'on K', () => onOldFile()],
+      ['row 28', Y_BOOK, 'nothing stored', () => follower()],
+      ['row 29', X_BOOK, 'on K', () => onOldFile()],
+      ['row 29', X_BOOK, 'nothing stored', () => follower()],
+    ])('%s, %s confirmed later, %s: the new voice', async (_row, title, _stored, make) => {
+      linkWorld(make());
+      stateOf(title, { castConfirmed: false });
+      await act();
+      expect(await plays(Y_BOOK, 'wren')).toBe('K');
+
+      const body = await confirm(title);
+
+      expect(await plays(Y_BOOK, 'wren')).toBe('B');
+      expect(body.followers).toEqual({ moved: [named(Y_BOOK)], kept: [], failed: [] });
+      await designZ();
+      expect(await plays(Y_BOOK, 'wren')).toBe('B');
+    });
+  });
+
+  it('row 28, a design of Z, then the confirm: the new voice', async () => {
+    linkWorld();
+    stateOf(Y_BOOK, { castConfirmed: false });
+    await link();
+    await designZ();
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+
+    await confirm(Y_BOOK);
+
+    expect(await plays(Y_BOOK, 'wren')).toBe('B');
+  });
+
+  it('a new voice with no uuid: Y and her follower play its bytes', async () => {
+    linkWorld();
+    writePt('qwen-bob', 'LEGACY');
+    const source = readRows(SOURCE).map((r) =>
+      r.id === 'bob'
+        ? row('bob', {
+            name: 'Bob',
+            ttsEngine: 'qwen',
+            overrideTtsVoices: { qwen: { name: 'qwen-bob' } },
+          })
+        : r,
+    );
+    writeBook(SOURCE, 1, source);
+    writeBook('Book Four', 4, [lent({}, Y_BOOK)]);
+    stateOf(Y_BOOK, { castConfirmed: false });
+    await link();
+
+    const body = await confirm(Y_BOOK);
+
+    expect(await plays(Y_BOOK, 'wren')).toBe('LEGACY');
+    expect(await plays('Book Four', 'wren')).toBe('LEGACY');
+    expect(body.followers.moved).toEqual([named(Y_BOOK), named('Book Four')]);
+  });
+
+  it.each([
+    ['Y first', [Y_BOOK, X_BOOK]],
+    ['X first', [X_BOOK, Y_BOOK]],
+  ])('two linked books, %s: both end on the same voice', async (_n, order) => {
+    linkWorld();
+    stateOf(X_BOOK, { castConfirmed: false });
+    stateOf(Y_BOOK, { castConfirmed: false });
+    await link();
+
+    for (const title of order) await confirm(title);
+
+    expect(await plays(X_BOOK, 'wren')).toBe('B');
+    expect(await plays(Y_BOOK, 'wren')).toBe('B');
+  });
+
+  it('answers the voices of the book as they are after the follow step', async () => {
+    linkWorld();
+    stateOf(Y_BOOK, { castConfirmed: false });
+    await link();
+
+    const body = await confirm(Y_BOOK);
+
+    expect(body.castVoices[0].overrideTtsVoices.qwen.name).toBe('qwen-bob-uuid');
+  });
+
+  it('removes nothing after the character she follows lost her voice', async () => {
+    linkWorld();
+    stateOf(Y_BOOK, { castConfirmed: false });
+    await link('carl');
+    const before = readRows(Y_BOOK);
+
+    const body = await confirm(Y_BOOK);
+
+    expect(readRows(Y_BOOK)).toEqual(before);
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+    expect(body.followers.failed).toEqual([]);
+  });
+
+  it('keeps what she plays when her link moved before the confirm', async () => {
+    linkWorld();
+    stateOf(Y_BOOK, { castConfirmed: false });
+    await moveLink(Y_BOOK, 'bob');
+
+    await confirm(Y_BOOK);
+
+    expect(readRow(Y_BOOK, 'wren').matchedFrom.characterId).toBe('bob');
+    expect(await plays(Y_BOOK, 'wren')).toBe('K');
+  });
+
+  it('keeps what she plays when her link moves after the confirm', async () => {
+    linkWorld();
+    stateOf(Y_BOOK, { castConfirmed: false });
+    await confirm(Y_BOOK);
+    const heard = await plays(Y_BOOK, 'wren');
+
+    await moveLink(Y_BOOK, 'bob');
+
+    expect(await plays(Y_BOOK, 'wren')).toBe(heard);
+  });
+
+  it('leaves a row with no mark that is not on the same file', async () => {
+    linkWorld(
+      follower({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } }),
+    );
+    stateOf(Y_BOOK, { castConfirmed: false });
+    const before = readRows(Y_BOOK);
+
+    await confirm(Y_BOOK);
+
+    expect(readRows(Y_BOOK)).toEqual(before);
+  });
+
+  it('does nothing in a book that was confirmed before', async () => {
+    linkWorld();
+    const before = readRows(Y_BOOK);
+
+    const body = await confirm(Y_BOOK);
+
+    expect(body.followers).toBeUndefined();
+    expect(readRows(Y_BOOK)).toEqual(before);
+  });
+
+  it('names a follower who cannot be written, without a path, and still confirms', async () => {
+    linkWorld();
+    stateOf(Y_BOOK, { castConfirmed: false });
+    await link();
+    renameFault.dest = join(Y_BOOK, '.audiobook', 'cast.json');
+
+    let body;
+    try {
+      body = await confirm(Y_BOOK);
+    } finally {
+      renameFault.dest = '';
+    }
+
+    expect(body.followers).toEqual({
+      moved: [],
+      kept: [],
+      failed: [{ ...named(Y_BOOK), canRetry: false }],
+    });
+    expect(JSON.stringify(body)).not.toMatch(/cast\.json|audiobook-own-voice|[\\/]books/);
+  });
+
+  it('scans the library for nothing when nobody is linked', async () => {
+    writeBook(X_BOOK, 2, [xRow()]);
+    stateOf(X_BOOK, { castConfirmed: false });
+    forkHook.scans = 0;
+
+    await confirm(X_BOOK);
+
+    expect(forkHook.scans).toBe(0);
   });
 });

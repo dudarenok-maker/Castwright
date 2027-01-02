@@ -5630,7 +5630,10 @@ paths:
                   castVoices:
                     type: array
                     items: { $ref: '#/components/schemas/CastVoice' }
-                    description: "#6259 — `cast` slice only: the voices of the rows as saved."
+                    description: "#6259 — the `cast` slice, and a `state` slice that confirms the cast: the voices of the rows as saved."
+                  followers:
+                    allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+                    description: "A `state` slice that confirms the cast only: the linked characters that took a voice, of this book and of the books that follow it."
         '400':
           description: |
             Missing/unknown `slice` or `patch`, a malformed manuscript patch,

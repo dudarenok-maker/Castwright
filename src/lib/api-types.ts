@@ -15368,8 +15368,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         revision: components["schemas"]["SliceRevision"];
-                        /** @description #6259 — `cast` slice only: the voices of the rows as saved. */
+                        /** @description #6259 — the `cast` slice, and a `state` slice that confirms the cast: the voices of the rows as saved. */
                         castVoices?: components["schemas"]["CastVoice"][];
+                        /** @description A `state` slice that confirms the cast only: the linked characters that took a voice, of this book and of the books that follow it. */
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };

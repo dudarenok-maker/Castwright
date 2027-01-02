@@ -325,8 +325,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'the input of the persona generator; it saves through cast-design.ts.',
   },
   'routes/voice-follow.ts': {
-    writes: 19,
-    why: 'what a follower plays is stored on her before the character she follows moves: lent through markFilled, her own under a `{ from }` mark on a locked row; a first mark sets byHand. After that write a follower takes the new voice through takeFromLink; the rest is the voice put in front of it (her own lent values where X has none and the user cleared nothing), the comparison of what is stored, and byHand on a first mark. One more before that write: a uuid with no slot that is the linked row\'s goes into her mark.',
+    writes: 20,
+    why: 'what a follower plays is stored on her before the character she follows moves: lent through markFilled, her own under a `{ from }` mark on a locked row; a first mark sets byHand. After that write a follower takes the new voice through takeFromLink; the rest is the voice put in front of it (her own lent values where X has none and the user cleared nothing), the comparison of what is stored, and byHand on a first mark. One more before that write: a uuid with no slot that is the linked row\'s goes into her mark. And at a confirm, the mark `oldLent` gives an unmarked row is put on it for takeFromLink.',
   },
   'routes/voices.ts': {
     writes: 20,

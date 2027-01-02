@@ -3,8 +3,8 @@
    writes what can only be written while X is still on her old voice: the mark of a follower saved
    before the mark existed (once X has moved, the shared file that proves it is gone), and the voice
    of a follower who has none stored and must not change. `followChange` runs AFTER X's write and
-   moves the followers down the chain. Both are called with no book-op and no cast lock held and
-   take one book at a time. */
+   moves the followers down the chain. `followConfirm` runs the same walk when a cast is confirmed.
+   All are called with no book-op and no cast lock held and take one book at a time. */
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { resolveReusedVoiceFields } from '../tts/hydrate-reused-voice.js';
@@ -29,7 +29,7 @@ import {
   withLinkId,
 } from '../workspace/linked-voice.js';
 import { castJsonPath, castReuseCarryoverJsonPath } from '../workspace/paths.js';
-import { bookStateLanguage, findBookByBookId } from '../workspace/scan.js';
+import { bookStateLanguage, collectBooks, findBookByBookId } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { getResolvedTtsModelKey } from '../workspace/user-settings.js';
 import {
@@ -390,6 +390,8 @@ function moveOne(
     /** The copies made on the way down, by the file copied to: the file it was copied from. */
     copies: Map<string, string>;
     merged?: Merged;
+    /** A confirm: a row with no mark that `oldLent` does not recognise is left alone. */
+    markedOnly?: true;
   },
 ): Promise<Step | undefined> {
   const { bookId, characterId } = follower;
@@ -398,7 +400,7 @@ function moveOne(
     const at = cast?.characters.findIndex((c) => c.id === characterId) ?? -1;
     if (!cast || at < 0) return undefined;
     const stored = cast.characters[at];
-    const row: Row = normaliseCastCharacter(stored);
+    let row: Row = normaliseCastCharacter(stored);
     const from = row.matchedFrom;
     const source = await linkedCast(row, p.merged);
     if (!from?.bookId || !source) return undefined;
@@ -410,6 +412,17 @@ function moveOne(
     const x = await findBookByBookId(p.bookId);
     if (!x || !(await readBookCastConfirmed(x.bookDir))) return untouched;
     if (!(await readBookCastConfirmed(bookDir))) return untouched;
+
+    if (p.markedOnly && !markedForItsLink(row)) {
+      const unmarked: Row = { ...row };
+      delete unmarked.linkedVoice; // a mark for an earlier link must not stop `oldLent`
+      const [seen, lender] = await labelled([unmarked, source.linked]);
+      const mark = oldLent(seen, lender);
+      /* Not written to; the rows below her are still visited. */
+      if (!mark) return { ...untouched, below: true };
+      row = { ...row, linkedVoice: mark };
+      cast.characters[at] = row;
+    }
 
     const state = await readBookState(bookDir);
     if (!state) throw new Error(`no state.json for book ${bookId}`);
@@ -521,6 +534,7 @@ export async function followChange(p: {
   followers: Followers;
   cleared?: true;
   merged?: string;
+  markedOnly?: true;
 }): Promise<FollowAnswer> {
   const out: FollowAnswer = { moved: [], kept: [], failed: [] };
   const changed = new Set([rowKeyOf(p.bookId, p.characterId)]);
@@ -531,6 +545,7 @@ export async function followChange(p: {
     changed,
     copies: new Map<string, string>(),
     merged: p.merged ? { bookId: p.bookId, from: p.merged, to: p.characterId } : undefined,
+    markedOnly: p.markedOnly,
   };
   for (const follower of p.followers.followers) {
     const { shown, ...named } = follower;
@@ -556,4 +571,122 @@ export async function followChange(p: {
     }
   }
   return out;
+}
+
+/* The rows of the book `bookId` that a row of some book is linked to, with those who are. Casts
+   only: the library scan is `findFollowers`', and is run for these rows alone. */
+async function followedRows(bookId: string, rows: Row[], bookDir: string): Promise<Map<string, Named[]>> {
+  const resolver = buildCastResolver<Row>(rows, followableHistory(await loadCastIdHistory(bookDir)));
+  const out = new Map<string, Named[]>();
+  for (const book of await collectBooks()) {
+    let theirs: Row[];
+    try {
+      theirs = await rowsIn(book.bookDir);
+    } catch (e) {
+      console.warn(`[voice-follow] could not read the cast of book ${book.state.bookId}`, e);
+      continue;
+    }
+    for (const row of theirs) {
+      if (row.matchedFrom?.bookId !== bookId) continue;
+      const id = row.matchedFrom.characterId ?? row.id;
+      const followed = rows.find((c) => c.id === id) ?? resolver.resolve(id)?.character;
+      if (!followed) continue;
+      const named = {
+        bookId: book.state.bookId,
+        title: book.state.title,
+        characterId: row.id,
+        name: row.name ?? row.id,
+      };
+      out.set(followed.id, [...(out.get(followed.id) ?? []), named]);
+    }
+  }
+  return out;
+}
+
+/* The linked row `characterId` takes the present values of the row she is linked to, where hers are
+   lent: one step of the walk, as if that row had just changed. */
+async function takePresent(
+  bookId: string,
+  characterId: string,
+  copies: Map<string, string>,
+): Promise<{ named: Named; step: Step } | undefined> {
+  const done = await withBookOp(bookId, async ({ bookDir, state }) => {
+    const stored = (await rowsIn(bookDir)).find((c) => c.id === characterId);
+    if (!stored) return undefined;
+    const row: Row = normaliseCastCharacter(stored);
+    const lenderId = row.matchedFrom?.bookId;
+    const source = await linkedCast(row);
+    const lender = lenderId ? await findBookByBookId(lenderId) : null;
+    if (!lenderId || !source || !lender) return undefined;
+    const named = { bookId, title: state.title, characterId, name: row.name ?? characterId };
+    const step = await moveOne(
+      bookDir,
+      { ...named, shown: await rendered(row) },
+      {
+        bookId: lenderId,
+        language: stateLanguage(await readBookState(lender.bookDir)),
+        changed: new Set([rowKeyOf(lenderId, source.linked.id)]),
+        copies,
+        markedOnly: true,
+      },
+    );
+    return step && { named, step };
+  });
+  return done === BOOK_GONE ? undefined : done;
+}
+
+/** After the cast of `bookId` was confirmed: every linked row of the book takes what the row she is
+    linked to has by now, then the followers of the book's rows move. Nothing is removed. Best
+    effort, because the confirm is saved: it never throws, and no try again is offered, since a
+    second confirm does nothing. The caller holds no book-op and no cast lock. */
+export async function followConfirm(bookId: string): Promise<FollowAnswer> {
+  const moved = new Map<string, Named>();
+  const kept = new Map<string, Named>();
+  const failed = new Map<string, Named>();
+  const add = (to: Map<string, Named>, who: Named) =>
+    to.set(rowKeyOf(who.bookId, who.characterId), who);
+  try {
+    const book = await findBookByBookId(bookId);
+    if (!book) return { moved: [], kept: [], failed: [] };
+    const rows = await rowsIn(book.bookDir);
+
+    /* Before anything moves, as for any change: an unmarked follower is known by the file she
+       shares. */
+    const lookups: { characterId: string; followers: Followers }[] = [];
+    for (const [characterId, theirs] of await followedRows(bookId, rows, book.bookDir)) {
+      try {
+        lookups.push({ characterId, followers: await findFollowers({ bookId, characterId }) });
+      } catch (e) {
+        console.warn(`[voice-follow] could not look up the followers of ${characterId}`, e);
+        for (const who of theirs) add(failed, who);
+      }
+    }
+
+    const copies = new Map<string, string>();
+    for (const row of rows) {
+      if (!row.matchedFrom?.bookId) continue;
+      try {
+        const done = await takePresent(bookId, row.id, copies);
+        if (done?.step.moved) add(moved, done.named);
+        if (done?.step.kept) add(kept, done.named);
+      } catch (e) {
+        console.warn(`[voice-follow] could not move ${row.id} in book ${bookId}`, e);
+        add(failed, { bookId, title: book.state.title, characterId: row.id, name: row.name ?? row.id });
+      }
+    }
+
+    for (const { characterId, followers } of lookups) {
+      const answer = await followChange({ bookId, characterId, followers, markedOnly: true });
+      for (const who of answer.moved) add(moved, who);
+      for (const who of answer.kept) add(kept, who);
+      for (const { canRetry: _, ...who } of answer.failed) add(failed, who);
+    }
+  } catch (e) {
+    console.warn(`[voice-follow] could not follow the confirm of book ${bookId}`, e);
+  }
+  return {
+    moved: [...moved.values()],
+    kept: [...kept.values()],
+    failed: [...failed.values()].map((who) => ({ ...who, canRetry: false })),
+  };
 }

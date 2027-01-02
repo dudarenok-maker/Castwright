@@ -222,6 +222,7 @@ import {
   type DroppedLinks,
 } from './cast-save-links.js';
 import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
+import { followConfirm } from './voice-follow.js';
 import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 
 export const bookStateRouter = Router();
@@ -1277,6 +1278,9 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
     let revision: SliceRevision | undefined;
     /* #6259 — a cast save can give a row a voice (a new link): the client takes it from here. */
     let castVoices: Awaited<ReturnType<typeof castVoicesAfterWrite>>;
+    /* Plan 317 — this request confirmed the cast: read on the locked state, followed once the
+       locks are released. */
+    let confirmedNow = false;
 
     /* #3711 — the whole slice runs under the book's `book-op` lock, resolved
        UNDER it: a folder-renaming PUT queued behind another quick operation on
@@ -1696,6 +1700,7 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           }
           const next = mergeState(state);
           if (check) {
+            confirmedNow = !state.castConfirmed && !!next.castConfirmed;
             assertRevisionFresh(
               'state',
               baseRevision,
@@ -1790,7 +1795,20 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
     if (outcome) return res.status(outcome.status).json(outcome.body);
 
-    res.status(200).json({ revision, castVoices });
+    let followers: Awaited<ReturnType<typeof followConfirm>> | undefined;
+    if (confirmedNow) {
+      followers = await followConfirm(req.params.bookId);
+      /* The confirm is saved: a book that cannot be reached again only leaves the voices out. */
+      const read = await withBookOp(req.params.bookId, ({ bookDir }) =>
+        castVoicesAfterWrite(bookDir),
+      ).catch((e) => {
+        console.warn('[book-state] could not read the voices back after the confirm', e);
+        return undefined;
+      });
+      if (read !== BOOK_GONE) castVoices = read;
+    }
+
+    res.status(200).json({ revision, castVoices, followers });
   } catch (e) {
     const refusal = bookOpRefusal(e, 'rename');
     if (refusal) return res.status(refusal.status).json(refusal.body);
