@@ -238,7 +238,8 @@ describe('Design & compare on a declined row whose new voice carries a consented
     expect(kept.status).toBe(200);
     expect(kept.body.voiceId).toBe(`qwen-${moved}`);
     expect(readRow('Book Three').ttsEngine).toBe('coqui');
-    expect(readRow('Book Two').overrideTtsVoices?.qwen).toBeUndefined();
+    /* #6391 -- the Keep names the slot itself, on her row only: no Save may follow. */
+    expect(readRow('Book Two').overrideTtsVoices?.qwen).toEqual({ name: `qwen-${moved}` });
 
     const saved = await apply(kept.body.voiceId);
     expect(saved.status).toBe(409);
@@ -248,7 +249,7 @@ describe('Design & compare on a declined row whose new voice carries a consented
     expect(three.overrideTtsVoices.qwen).toBeUndefined();
     /* the refused series PUT wrote nothing to Book Two; the real drawer ALSO saves its open book
        through its own cast PUT (onSave), which is not driven here and is clone-safe by itself */
-    expect(readRow('Book Two').overrideTtsVoices?.qwen).toBeUndefined();
+    expect(readRow('Book Two').overrideTtsVoices?.qwen).toEqual({ name: `qwen-${moved}` });
     expect(readRow('Book One')).toEqual(oneBefore);
   });
 

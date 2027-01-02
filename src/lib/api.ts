@@ -4333,6 +4333,8 @@ async function mockDetectInstruct(
 export interface ReviewScriptOpts {
   chapterId?: number;
   model?: string;
+  /** Chapters whose saved suggestions the server drops when the first chapter is reviewed (#7130). */
+  discardChapterIds?: number[];
   signal?: AbortSignal;
   onPhase?: (e: SubstagePhaseEvent) => void;
   onThrottle?: (e: { chapterId: number; waitMs: number; reason: string }) => void;
@@ -4357,11 +4359,12 @@ export class ReviewScriptError extends Error {
 
 async function realReviewScript(
   bookId: string,
-  { chapterId, model, signal, onPhase, onThrottle, onOps, onChapterFailed, onCheckpoint, onHeartbeat }: ReviewScriptOpts = {},
+  { chapterId, model, discardChapterIds, signal, onPhase, onThrottle, onOps, onChapterFailed, onCheckpoint, onHeartbeat }: ReviewScriptOpts = {},
 ): Promise<ReviewScriptResult> {
   const body: Record<string, unknown> = {};
   if (chapterId !== undefined) body.chapterId = chapterId;
   if (model !== undefined) body.model = model;
+  if (discardChapterIds !== undefined) body.discardChapterIds = discardChapterIds;
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/script-review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -4369,6 +4372,13 @@ async function realReviewScript(
     signal,
   });
   if (res.status === 404) throw new ReviewScriptError('Book not found.', 'not_found');
+  /* #7130 -- an analysis is running: the server's sentence says so. */
+  if (res.status === 409) {
+    const refused = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
+    if (refused?.code === 'book_busy' && refused.error) {
+      throw new ReviewScriptError(refused.error, refused.code);
+    }
+  }
   if (!res.ok || !res.body) throw new Error(`Script-review stream failed (${res.status}).`);
 
   const reader = res.body.getReader();
@@ -4557,6 +4567,7 @@ export async function mockReviewScript(bookId: string, opts: ReviewScriptOpts = 
     promise: undefined as unknown as Promise<ReviewScriptResult>,
   };
   inFlightMockReviews.set(bookId, entry);
+  if (opts.discardChapterIds) void mockDiscardScriptReview(bookId, opts.discardChapterIds);
   entry.promise = runMockReviewTimeline(bookId, entry);
   try {
     return await entry.promise;

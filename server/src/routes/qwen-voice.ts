@@ -40,7 +40,7 @@ import {
   utimesSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { findBookByBookId, findStatelessBookDirByBookId, requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
+import { bookStateLanguage, findBookByBookId, findStatelessBookDirByBookId, requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
 import { BOOK_GONE, peekBook, withBookOp, withBookOps, type BookHandle } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { sidecarLanguageName } from '../tts/language.js';
@@ -84,6 +84,7 @@ import {
   lentUuidOf,
   markFilled,
   ownValue,
+  playingEngine,
   type LinkedVoice,
 } from '../workspace/linked-voice.js';
 import {
@@ -101,7 +102,7 @@ import {
 } from '../workspace/separated-voices.js';
 import { isFsError, isLockAcquisitionTimeout, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { EMOTIONS, type Emotion } from '../handoff/schemas.js';
-import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
+import { getResolvedSidecarUrl, getResolvedTtsModelKey } from '../workspace/user-settings.js';
 import { isTtsModelKey, TTS_MODEL_LABELS, type TtsModelKey } from '../tts/index.js';
 import {
   withDesignLock,
@@ -136,6 +137,7 @@ import {
   voiceSampleFilePath,
   voiceSamplePublicUrl,
 } from '../tts/voice-sample-cache.js';
+import { engineForModelKey } from '../tts/model-keys.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import {
@@ -409,6 +411,18 @@ export async function persistEmotionVariant(
   }
 }
 
+/* #6391 -- is the Qwen voice of `row` lent, and the character she is linked to on another file? Then
+   a mood designed for her changes nobody but her, and the voice is her own from then on. Left lent,
+   the next change of the other character would take the mood from her. */
+async function lentButApart(row: CastCharacter): Promise<boolean> {
+  if (!lentOf(row).slots.includes('qwen')) return false;
+  const { bookId, characterId } = (row as FollowerRow).matchedFrom ?? {};
+  if (!bookId || !characterId) return false;
+  const lender = (await createWorkspaceCastLoader()(bookId))?.find((c) => c.id === characterId);
+  if (!lender) return false;
+  return qwenStorageKey(await withLinkedVoice(lender as CastCharacter), characterId) !== qwenStorageKey(row, row.id);
+}
+
 async function writeEmotionVariant(
   bookDir: string,
   characterId: string,
@@ -448,6 +462,10 @@ async function writeEmotionVariant(
   const rowOnly =
     !!(character as BorrowableRow).matchedFrom?.bookId &&
     borrowsVoiceLink(character, cast.characters);
+
+  const herOwn = await lentButApart(character);
+  const withMood = (next: CastCharacter, origin: boolean): CastCharacter =>
+    origin && herOwn ? ownValue(next, 'qwen') : next;
 
   if (seriesFilter) {
     /* Fresh, series-wide re-check immediately before the write — replaces the
@@ -511,13 +529,15 @@ async function writeEmotionVariant(
          different base (a declined, forked row still shares the voiceId). Compared
          by storage key, so a legacy row (no uuid) and a separated one never trade
          slots either (P10-2): render re-derives `<row's key>__<emotion>`. */
-      if (qwenStorageKey(c, c.id) === baseVoiceId) return addVariant(c, baseVoiceId);
+      if (qwenStorageKey(c, c.id) === baseVoiceId) return withMood(addVariant(c, baseVoiceId), isOrigin(c, dir));
       /* #6867 -- "Don't reuse" moved this row after the variant landed, and copied it along.
          #4037 — a mint re-keyed this row after the variant landed on the legacy key. */
       const followed =
         variantOnMintedKey(c, baseVoiceId, emotion, variantVoiceId) ??
         variantCopiedAlong(c, baseVoiceId, emotion, variantVoiceId);
-      return followed ? addVariant(c, qwenStorageKey(c, c.id), followed) : c;
+      return followed
+        ? withMood(addVariant(c, qwenStorageKey(c, c.id), followed), isOrigin(c, dir))
+        : c;
     });
     if (residualSkip) {
       console.warn(
@@ -559,7 +579,7 @@ async function writeEmotionVariant(
         : (variantOnMintedKey(freshCharacter, landedBase, emotion, variantVoiceId) ??
           variantCopiedAlong(freshCharacter, landedBase, emotion, variantVoiceId));
     if (!followed) return 'notFound';
-    fresh.characters[idx] = addVariant(freshCharacter, baseVoiceId, followed);
+    fresh.characters[idx] = withMood(addVariant(freshCharacter, baseVoiceId, followed), true);
     await writeJsonAtomic(castJsonPath(bookDir), fresh);
     return 'applied';
   });
@@ -1084,7 +1104,10 @@ export async function readRowForDesign(
       delete next.voiceUuid;
       if (copy) next = onCopy(next, slot, copy);
     }
-    next = keepLent(row, next);
+    /* #6391 -- a row that left the share ("Only this book") is designed on a copy that only she is on,
+       so the voice is her own from now on. Left lent, the next change of the character she follows
+       would take the design from her. */
+    next = borrowed && copy ? ownValue(next, 'qwen') : keepLent(row, next);
     cast.characters[cast.characters.indexOf(row)] = next;
     try {
       await writeJsonAtomic(castJsonPath(bookDir), cast);
@@ -1249,6 +1272,19 @@ function asDesigned<T extends CastCharacter>(row: T, name: string, confirmed: bo
   const { libraryUuid: _entry, provenance: _from, ...slot } = held.overrideTtsVoices!.qwen!;
   if (slot.name === name) return row;
   return carryLent(row, { ...held, overrideTtsVoices: { ...held.overrideTtsVoices, qwen: { ...slot, name } } });
+}
+
+/* #6391 -- a Keep may be all the user does: `row`, put on the file `name`, gets its slot name, or she
+   would not play it. A row that speaks a ready-made voice with no engine stored is left as it is:
+   the slot would move her to Qwen before the Save. A slot that names a voice is not touched. */
+function withKeptSlot<T extends CastCharacter>(row: T, name: string, language: string): T {
+  const held = normaliseCastCharacter(row) as T;
+  const slot = held.overrideTtsVoices?.qwen;
+  if (slot?.name || slot?.libraryUuid || hasClonedProvenance(held, 'qwen')) return row;
+  const next = { ...held, overrideTtsVoices: { ...held.overrideTtsVoices, qwen: { ...slot, name } } };
+  const context = { engine: engineForModelKey(getResolvedTtsModelKey()), language };
+  const plays = playingEngine(held, context);
+  return plays && playingEngine(next, context) !== plays ? row : next;
 }
 
 /* #6391 -- `next`, `before` moved onto a copy of its voice: what was lent stays lent. A row whose
@@ -1630,6 +1666,7 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
         written = true;
         adopted ||= next.voiceUuid === copy?.voiceUuid;
       },
+      keep,
     );
   } catch (e) {
     if (!written) await copy?.undo();
@@ -1660,13 +1697,16 @@ async function mintGroupCopy(key: string, groupRoot: string | undefined): Promis
 
 /* Write `to` over each member that `moves` still accepts under its lock, one book-op step per row,
    the farthest follower first. `root`: the member the others follow; a left-behind group (#6597)
-   has none. A row that waits to be analysed again is written in the reuse carryover. */
+   has none. A row that waits to be analysed again is written in the reuse carryover.
+   `rootOwns` (#6391): a design for the group is why it moves, so the voice is the root's own from now
+   on. Left lent, the next change of the character she follows would take the design from her. */
 async function writeMembers(
   members: GroupMember[],
   root: GroupMember | undefined,
   moves: (row: CastCharacter, isRoot: boolean, member: GroupMember) => boolean,
   to: (row: CastCharacter, isRoot: boolean) => CastCharacter,
   onWritten: (next: CastCharacter) => void,
+  rootOwns = false,
 ): Promise<void> {
   for (const m of [...members].reverse()) {
     const isRoot = m === root;
@@ -1678,7 +1718,8 @@ async function writeMembers(
         /* #6665 -- no cast is a book that went missing, not a row to pass over. */
         if (!cast) throw new HolderBookGoneError();
         if (!row || !moves(row, isRoot, m)) return;
-        const next = keepLent(row, to(row, isRoot));
+        const moved = to(row, isRoot);
+        const next = isRoot && rootOwns ? ownValue(moved, 'qwen') : keepLent(row, moved);
         cast.characters[cast.characters.indexOf(row)] = next;
         if (waiting) await writeJsonAtomic(castReuseCarryoverJsonPath(bookDir), cast);
         else await writeJsonAtomic(castJsonPath(bookDir), cast);
@@ -3911,7 +3952,10 @@ async function shareTests(bookDir: string, characterId: string): Promise<{ apart
    that fails is logged: the design has landed, and a row it missed keeps its own
    (empty) legacy key. */
 async function shareFirstDesign(
-  p: Pick<DesignQwenVoiceParams, 'bookDir' | 'bookId' | 'seriesFilter' | 'persistSlot'>,
+  p: Pick<DesignQwenVoiceParams, 'bookDir' | 'bookId' | 'seriesFilter' | 'persistSlot'> & {
+    /** A Keep: the language of her book. Each row gets the slot name as withKeptSlot gives it. */
+    keptLanguage?: string;
+  },
   share: FirstDesignShare,
   landed: MarkedCharacter,
   voiceId: string,
@@ -3942,13 +3986,18 @@ async function shareFirstDesign(
   };
   const stamp = (c: MarkedCharacter, dir: string): MarkedCharacter => {
     noteMintedKey(dir, c.id, legacyKey, `qwen-${share.uuid}`); // #6897, as the mint's walk does
-    const next = {
-      ...c,
-      voiceUuid: share.uuid,
-      ...(p.persistSlot
-        ? { overrideTtsVoices: { ...c.overrideTtsVoices, qwen: { ...c.overrideTtsVoices?.qwen, name: voiceId } } }
-        : {}),
-    };
+    const named = (row: MarkedCharacter): MarkedCharacter => ({
+      ...row,
+      overrideTtsVoices: { ...row.overrideTtsVoices, qwen: { ...row.overrideTtsVoices?.qwen, name: voiceId } },
+    });
+    const stamped = { ...c, voiceUuid: share.uuid };
+    const next = p.persistSlot
+      ? named(stamped)
+      : p.keptLanguage === undefined
+        ? stamped
+        : c.overrideTtsVoices?.qwen?.name
+          ? named(stamped)
+          : withKeptSlot(stamped, voiceId, p.keptLanguage);
     /* #6391 -- a linked row that is given this design has it as lent. */
     return lendDesign(keepLent(c, next), share.uuid, followed.get(c));
   };
@@ -4005,15 +4054,57 @@ async function shareFirstDesign(
   }
 }
 
+interface KeptVoice {
+  realVoiceId: string;
+  realFileName: string;
+  voiceUuid?: string;
+  first?: FirstKeptDesign;
+}
+/* #6391 -- the follow step of a Keep (plan 317 part 3). Called after the Keep's protective moves and
+   before it writes her voice, with no book-op and no cast lock held; what it answers runs after the
+   Keep's locks. voice-follow.ts
+   hands it over: that file imports this one, so this one cannot import it. */
+type FollowKeep = () => Promise<object>;
+type KeepFollowStep = (p: {
+  bookId: string;
+  characterId: string;
+  bookDir: string;
+  rows: CastCharacter[];
+}) => Promise<FollowKeep | undefined>;
+let keepFollowStep: KeepFollowStep | undefined;
+export function setKeepFollowStep(step: KeepFollowStep): void {
+  keepFollowStep = step;
+}
 /* PR #4007 pass 12 — a promote that wrote the first real file for a never-designed
    key (`first`): the caller holds the book-ops and the cast locks of `own` and
    `others`. The row is re-read (a decline between the promote's own write and
-   here may have moved it, which shareFirstDesign's uuid check then refuses). No
-   slot is written (no persistSlot): the drawer's Save does, as on the design route. */
+   here may have moved it, which shareFirstDesign's uuid check then refuses). Each
+   row it shares with gets the slot name too (#6391): no Save may follow. */
 interface FirstKeptDesign extends FirstDesignShare {
   voiceId: string;
 }
 async function shareKeptDesign(
+  own: BookHandle,
+  others: BookHandle[],
+  seriesFilter: { author: string; series: string } | null,
+  first: FirstKeptDesign,
+  characterId: string,
+  writeCast: CastWriter,
+): Promise<void> {
+  await shareKeptWithSeries(own, others, seriesFilter, first, characterId, writeCast);
+  /* #6391 -- then her own slot name. */
+  const cast = await readJson<CastFile>(castJsonPath(own.bookDir));
+  const at = cast?.characters?.findIndex((c) => c.id === characterId) ?? -1;
+  if (!cast?.characters || at < 0 || cast.characters[at].voiceUuid !== first.uuid) return;
+  const named = withKeptSlot(cast.characters[at], first.voiceId, bookStateLanguage(own.state));
+  if (named === cast.characters[at]) return;
+  const characters = cast.characters.map((c, i) => (i === at ? named : c));
+  await writeCast(own.bookDir, { ...cast, characters }).catch((e) =>
+    console.error('[qwen-voice] promote: could not name the kept voice on her row', e),
+  );
+}
+
+async function shareKeptWithSeries(
   own: BookHandle,
   others: BookHandle[],
   seriesFilter: { author: string; series: string } | null,
@@ -4026,7 +4117,8 @@ async function shareKeptDesign(
   const row = (await readJson<CastFile>(castJsonPath(own.bookDir)))?.characters?.find((c) => c.id === characterId);
   if (!row) return;
   const tests = await shareTests(own.bookDir, characterId);
-  await shareFirstDesign({ bookDir: own.bookDir, bookId: own.bookId, seriesFilter }, first, row as MarkedCharacter, first.voiceId, others, writeCast, tests);
+  const keptLanguage = bookStateLanguage(own.state);
+  await shareFirstDesign({ bookDir: own.bookDir, bookId: own.bookId, seriesFilter, keptLanguage }, first, row as MarkedCharacter, first.voiceId, others, writeCast, tests);
 }
 
 /* #4028 — the final step: under the row's book-op and cast lock (the locks a
@@ -4987,7 +5079,7 @@ qwenVoiceRouter.post(
       located: BookHandle,
       seriesInfo: { author: string; series: string } | null,
       afterMove: (first: FirstKeptDesign) => Promise<void>,
-    ) => {
+    ): Promise<Response | { moved: KeptVoice }> => {
     const sampleVoiceId = typeof body.sampleVoiceId === 'string' ? body.sampleVoiceId.trim() : '';
     const previewVoiceId =
       typeof body.previewVoiceId === 'string' ? body.previewVoiceId.trim() : '';
@@ -5008,7 +5100,7 @@ qwenVoiceRouter.post(
        but still no reason to pin the lock for even that bounded worst case).
        Global order: design -> book-op -> cast (cast-lock.ts rule 4). */
     const moved = await withCastLock(located.bookDir, async (): Promise<
-      'answered' | { status: number; body: Record<string, unknown> } | { realVoiceId: string; realFileName: string; voiceUuid?: string; first?: FirstKeptDesign }
+      'answered' | { status: number; body: Record<string, unknown> } | KeptVoice
     > => {
       const fresh = await readJson<CastFile>(castJsonPath(located.bookDir));
       const character = fresh?.characters?.find((c) => c.id === characterId);
@@ -5090,7 +5182,14 @@ qwenVoiceRouter.post(
       });
       /* #6886 -- after the files: until this write she plays the clone, from then on the design.
          #6391 -- the slot name and the link mark go in the same write. */
-      const kept = asDesigned(clone ? withKeptOverClone(character, clone, realVoiceId) : character, realVoiceId, confirmed);
+      const designed = asDesigned(clone ? withKeptOverClone(character, clone, realVoiceId) : character, realVoiceId, confirmed);
+      const first =
+        firstFile && seriesInfo && character.voiceUuid && (await isOrdinarySeriesVoice(character))
+          ? { linkId: character.voiceId ?? character.id, uuid: character.voiceUuid, voiceId: realVoiceId }
+          : undefined;
+      /* A first design that is shared gets its slot name after the share (shareKeptDesign): the share
+         would take a row with no voice for a stranger to a slot that is not in her link mark. */
+      const kept = first ? designed : withKeptSlot(designed, realVoiceId, bookStateLanguage(located.state));
       if (kept !== character) {
         const characters = fresh.characters!.map((c) => (c === character ? kept : c));
         try {
@@ -5151,10 +5250,6 @@ qwenVoiceRouter.post(
       );
       if (!auditionMoved) await rm(voiceSampleFilePath(realFileName), { force: true }).catch(() => {});
 
-      const first =
-        firstFile && seriesInfo && character.voiceUuid && (await isOrdinarySeriesVoice(character))
-          ? { linkId: character.voiceId ?? character.id, uuid: character.voiceUuid, voiceId: realVoiceId }
-          : undefined;
       return { realVoiceId, realFileName, voiceUuid: character.voiceUuid ?? undefined, first };
     });
     if (moved === 'answered') return res;
@@ -5163,13 +5258,22 @@ qwenVoiceRouter.post(
        a never-designed key is shared with the linked rows, under every involved
        book's cast lock (the caller's afterMove), re-reading the row. */
     if (moved.first) await afterMove(moved.first);
-
+    return { moved };
+    };
+    /* After the Keep's locks. */
+    const answer = async (moved: KeptVoice, follow: FollowKeep | undefined) => {
     /* Evict the real id from the sidecar's in-memory prompt cache. Best-effort:
        a down/empty sidecar has nothing cached, and generation reads the fresh
        `.pt` from disk regardless. #2127 — bounded by EVICT_FETCH_TIMEOUT_MS
        (evictSidecarVoices), so a blocked-but-listening sidecar
        can't hold this open for undici's 300s default. */
     await evictSidecarVoices([moved.realVoiceId]);
+
+    /* #6391 -- the Keep has succeeded whatever happens here. */
+    const followed = await follow?.().catch((e) => {
+      console.warn('[qwen-voice] promote: could not move the linked characters', e);
+      return undefined;
+    });
 
     /* srv-43 — return voiceUuid so the drawer can stamp it locally; the
        /sample player needs it to hit the uuid-keyed cache on the next play. */
@@ -5179,6 +5283,7 @@ qwenVoiceRouter.post(
       voiceUuid: moved.voiceUuid,
       /* #6429 — Keep may have moved other rows of this book: the page takes their voices. */
       castVoices: await castVoicesAfterWrite(peeked.bookDir),
+      ...(followed ? { followers: followed } : {}),
     });
     };
     const outcome = await withDesignLock(peeked.bookDir, async () => {
@@ -5236,6 +5341,23 @@ qwenVoiceRouter.post(
         /* Keep separates nothing in a confirmed book, so a "Don't reuse" row moves its group too. */
         return moveOwnGroup(writer, key, refuse);
       };
+      /* #6391 -- her linked characters, before the Keep writes her voice: a Keep that gives her a
+         slot she did not have (over a clone or a My voice, or a first design) changes her voice by
+         itself. One that only rewrites the file her slot names leaves that to the Save. None in an
+         unconfirmed book. A failed look-up does not stop the Keep. */
+      let follow: FollowKeep | undefined;
+      const lookUpFollowers = async (): Promise<void> => {
+        const key = await keptKey();
+        if (!key || !(await bookCastConfirmedOrRetry(peeked.bookDir))) return;
+        try {
+          const rows = (await readCast(peeked.bookDir))!.characters;
+          const slot = rows.find((c) => c.id === characterId)?.overrideTtsVoices?.qwen;
+          if (slot?.name === key && !slot.libraryUuid) return;
+          follow = await keepFollowStep?.({ bookId, characterId, bookDir: peeked.bookDir, rows });
+        } catch (e) {
+          console.warn('[qwen-voice] promote: could not look up the linked characters', e);
+        }
+      };
       try {
         /* #6886 -- before the steps below move the row; decided again at the write. */
         const shown = (await readCast(peeked.bookDir))?.characters?.find((c) => c.id === characterId);
@@ -5253,11 +5375,13 @@ qwenVoiceRouter.post(
         if ((await ownGroupFirst()) === 'refused') return;
         const key = await keptKey();
         if (key && (await moveOwnVoiceHolders(writer, key, { refuse })) === 'refused') return;
+        await lookUpFollowers();
       } catch (e) {
         await unsplit();
         return answerFailure(e);
       }
       /* #6391 -- a Keep that throws from here on puts a split row and her preview back too. */
+      let done: KeptVoice;
       try {
         const seriesInfo = peeked.state?.isStandalone === true ? null : await findAuthorSeriesForBookId(bookId);
         const row = seriesInfo
@@ -5289,12 +5413,14 @@ qwenVoiceRouter.post(
           );
         }
         if (split && res.statusCode >= 400) await unsplit();
-        return out;
+        if (out === BOOK_GONE || !('moved' in out)) return out;
+        done = out.moved;
       } catch (e) {
         if (!split) throw e;
         await unsplit();
         return answerFailure(e);
       }
+      return answer(done, follow);
     });
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
     return outcome;

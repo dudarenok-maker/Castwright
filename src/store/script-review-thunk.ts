@@ -39,10 +39,13 @@ export interface RunReviewScriptOpts {
       accumulated from onCheckpoint below, so the bucket carries the same
       identifiers the ledger does. */
   manuscriptId: string;
+  /** "Discard and start new": the chapters whose old suggestions go when the first chapter is
+      reviewed, never before -- a run that cannot begin must not cost them (#7130). */
+  discardChapterIds?: number[];
 }
 
 export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts): Promise<void> {
-  const { dispatch, wholeBook, chapterId, model, sentences, characterIds, manuscriptId } = opts;
+  const { dispatch, wholeBook, chapterId, model, sentences, characterIds, manuscriptId, discardChapterIds } = opts;
   const allOps: ReviewOpWithChapter[] = [];
   const failed: Array<{ chapterId: number; message: string }> = [];
   const versionByChapter: Record<number, number> = {};
@@ -100,10 +103,18 @@ export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts)
   // reducer just re-rounds the same fraction, a no-op for the displayed %).
   let lastProgress = 0;
 
+  /* Called at the first event about a chapter: the server dropped these just before it. */
+  let toDiscard = discardChapterIds;
+  const dropDiscarded = (): void => {
+    if (toDiscard) dispatch(scriptReviewActions.removeChaptersLocally({ bookId, chapterIds: toDiscard }));
+    toDiscard = undefined;
+  };
+
   try {
     await api.reviewScript(bookId, {
       ...(wholeBook ? {} : { chapterId }),
       model,
+      ...(discardChapterIds ? { discardChapterIds } : {}),
       onPhase: ({
         progress,
         label,
@@ -115,6 +126,7 @@ export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts)
         engine,
         fallbackReason,
       }) => {
+        if (chapterIndex !== undefined) dropDiscarded();
         lastProgress = progress;
         dispatch(
           scriptReviewActions.updateProgress({
@@ -562,7 +574,11 @@ export async function hydrateScriptReview(
   opts: { dispatch: AppDispatch; getState: () => RootState; subscribe: (listener: () => void) => () => void },
 ): Promise<void> {
   const { dispatch, getState, subscribe } = opts;
-  const state = await api.getScriptReviewState(bookId);
+  /* #7130 -- the server's list is the only truth: a copy this page kept from an earlier visit may
+     name lines an analysis has replaced since, and an empty list would leave it standing. */
+  if (getState().scriptReview?.byBook[bookId]) dispatch(scriptReviewActions.forgetSuggestions({ bookId }));
+  const linesWereLoaded = snapshotIfReady(getState, bookId) !== null;
+  let state = await api.getScriptReviewState(bookId);
 
   // Finding 2 (PR review round 3): hydrate whatever is currently persisted
   // in the ledger FIRST, even when a job is also running — otherwise
@@ -576,6 +592,8 @@ export async function hydrateScriptReview(
   const chapterEntries = Object.entries(state.entries);
   if (chapterEntries.length > 0) {
     const { sentences, characterIds, manuscriptId } = await waitForManuscriptAndCast(getState, subscribe, bookId);
+    /* #7130 -- the lines came after the list: read it again, or it may be older than they are. */
+    if (!linesWereLoaded) state = await api.getScriptReviewState(bookId);
     hydrateLedgerIntoBucket(bookId, state.entries, { dispatch, sentences, characterIds, manuscriptId });
   }
 

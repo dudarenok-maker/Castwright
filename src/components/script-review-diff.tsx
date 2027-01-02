@@ -29,7 +29,7 @@ import { changeLogActions } from '../store/change-log-slice';
 import { manuscriptActions } from '../store/manuscript-slice';
 import { castActions } from '../store/cast-slice';
 import { notificationsActions } from '../store/notifications-slice';
-import { handleCastIdentityBusy } from '../store/cast-gate';
+import { handleCastIdentityBusy, selectCastReadOnly } from '../store/cast-gate';
 import { api } from '../lib/api';
 import { CreateCharacterForm } from './create-character-form';
 import { IconClose } from '../lib/icons';
@@ -288,6 +288,16 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
     startBookId: string;
   } | null>(null);
 
+  /* #7130 -- the queue holds suggestions of its own, made for the lines an analysis is about to
+     replace: end it when one begins, and stop a batch already being applied. */
+  const readOnly = useAppSelector((s) => selectCastReadOnly(s, bookId));
+  const analysesSeen = useRef(0);
+  useEffect(() => {
+    if (!readOnly) return;
+    analysesSeen.current += 1;
+    setConfirm(null);
+  }, [readOnly]);
+
   /* Accordion expand state — collapsed by default so a whole-book run opens as
      a scannable per-chapter summary, not a wall of cards. `expandedTypes` keys
      are `${chapterId}:${op}`. Both are view-only local UI state. */
@@ -401,6 +411,7 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
       dispatch(scriptReviewActions.hideReview({ bookId: startBookId }));
       return;
     }
+    const seenAtStart = analysesSeen.current;
     const rosterByName = new Map(cast.map((c) => [c.name.trim().toLowerCase(), { id: c.id }]));
     try {
       const { createdCharacters, aborted } = await applyProposedReattributions(finalized, {
@@ -422,7 +433,7 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
           stageBookIdRef.current === startBookId && selectHoldsBook(store.getState(), startBookId),
         // #4098 — an era that rises mid-run drops the manuscript save; resolving
         // the op anyway would lose the suggestion. Stop, toast, resolve nothing more.
-        shouldStop: () => refuseIfLocked(),
+        shouldStop: () => refuseIfLocked() || analysesSeen.current !== seenAtStart,
         onOpApplied: (op) => {
           if (!bucket) return;
           void resolveAppliedOps(dispatch, startBookId, bucket, [op]);

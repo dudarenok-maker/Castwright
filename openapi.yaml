@@ -1156,7 +1156,7 @@ paths:
             has a RENDER job registered (generation,
             a chapter re-record, or an audio-QA repair that writes — the renders that
             rebuild the analysis cache; those renders
-            and analysis on one book are mutually exclusive), or because a voice design is live on it (see
+            and analysis on one book are mutually exclusive), because its script is being reviewed (#7130: the analysis would replace the lines under review), or because a voice design is live on it (see
             below). A splice `remix` (loudness
             fix) and a dry-run QA scan register as `audio-fix`, never refuse an analysis
             start, and are never refused by one.
@@ -1283,7 +1283,7 @@ paths:
             sentence check, when a chapter's saved sentences are in no chapter of the
             book; the sentence names the chapter and says to re-analyse that chapter
             rather than re-parse, from the Generate screen (a subset start whose chapter ids include any such chapter proceeds); the body
-            also carries `chapterId`, the chapter to re-analyse. `book_busy` (#3436, #5154): the book has a RENDER job
+            also carries `chapterId`, the chapter to re-analyse. `book_busy` (#3436, #5154, #7130): the book has a script review running, or a RENDER job
             registered (generation, a chapter re-record or a QA repair that writes; not a
             splice remix or a dry-run scan), or a voice design is live on it, so the run was not started (body `{ error: <curated sentence>,
             code: book_busy }`; arrives as a terminal SSE `error` event with
@@ -2733,6 +2733,7 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/CastVoice' }
                     description: "#6429 — the voices of the book's rows after Keep, which may have moved other rows. Absent when they could not be read back."
+                  followers: { $ref: '#/components/schemas/VoiceFollowers' }
         '400':
           description: previewVoiceId, sampleVoiceId or modelKey missing/invalid
         '404':
@@ -3751,6 +3752,16 @@ paths:
         when the request starts at her. Her followers then move as after any
         change, and the answer names them in `followers`.
 
+        A pick of a ready-made voice with `scope: 'book'` on a character who
+        follows others is asked about first (#6391): when a confirmed book
+        above her in the chain would change, the answer is a 409
+        `confirm_needed` with `needs: ['series']`, and nothing is written.
+        Send the request again with `series: 'all'` (and the `seriesDigest`)
+        to write the linked group, or `series: 'book'` for her alone, which
+        first lets her direct followers keep what they play. No question, and
+        the voice is her own, when no such book would change. A request
+        without `scope` is never asked.
+
         When a repaired book (#3713) is in scope (the series for `scope:
         'series'`, any gated book for the workspace-wide walk), whether or
         not a voice match would write it, and the request lacks the current
@@ -3788,6 +3799,22 @@ paths:
                     scope, or the one book of `scope: 'book'`. Required for
                     both. With `book` or `workspace` it also names the book whose
                     `castVoices` the answer carries (#6259).
+                series:
+                  type: string
+                  enum: [all, book]
+                  description: |
+                    With `scope: 'book'` and a ready-made voice: the answer to
+                    the `confirm_needed` question (#6391). `all` is the whole
+                    series, `book` is only this book.
+                seriesDigest:
+                  type: string
+                  description: |
+                    The `seriesDigest` of the question being answered. Required
+                    with `series: 'all'`; when it is left out or out of date,
+                    the question is asked again.
+                modelKey:
+                  type: string
+                  description: The engine choice the question judges rows without one by.
                 characterId:
                   type: string
                   description: |
@@ -3818,7 +3845,9 @@ paths:
             the request named no book to answer `castVoices` for (or its rows
             could not be read back)
         '400':
-          description: Body is missing or malformed (override must be a BaseVoice or null)
+          description: >-
+            Body is missing or malformed (override must be a BaseVoice or null),
+            or `series` is neither `all` nor `book`
         '200':
           description: >-
             Applied, with the resulting voices of `bookId`'s rows in
@@ -3876,17 +3905,33 @@ paths:
             nothing to do but retry. For a fan-out the write may have been
             partly applied only if the failure came mid-walk, and repeating
             it finishes it.
+            Or (#6391) `code: confirm_needed`: the question for a pick, with
+            `needs`, `engine`, `seriesBooks`, `seriesDigest` and, when the
+            digest sent is out of date, `listChanged`. Nothing was written.
+            Or, with no `code`, a follower of `series: 'book'` could not be
+            saved, or a book of `series: 'all'` is gone or has no book id.
           content:
             application/json:
               schema:
                 type: object
                 required: [error]
                 properties:
+                  needs:
+                    type: array
+                    items: { type: string, enum: [series] }
+                  engine:
+                    type: string
+                    enum: [kokoro, qwen, coqui, gemini, piper]
+                  seriesDigest: { type: string }
+                  listChanged: { type: boolean }
+                  seriesBooks:
+                    type: array
+                    items: { $ref: '#/components/schemas/SeriesBookEntry' }
                   error: { type: string }
                   code:
                     type: string
-                    enum: [scan_blind]
-                    description: Present only on the scan-blind refusal (#5426).
+                    enum: [scan_blind, confirm_needed, book_repaired_reload]
+                    description: Names the refusal (#5426, #6391, #3713).
                   skipped:
                     type: array
                     items:
@@ -4579,21 +4624,7 @@ paths:
                   seriesBooks:
                     type: array
                     description: The other books of the series that hold the same person, one entry per book.
-                    items:
-                      type: object
-                      required: [bookId, title, state, replaces, switchEngine, borrows]
-                      properties:
-                        bookId: { type: string }
-                        title: { type: string }
-                        state:
-                          type: string
-                          enum: [not_confirmed, other_language, kept_different, same, differs]
-                        replaces:
-                          type: string
-                          nullable: true
-                          enum: [designed, my_voice, clone, null]
-                        switchEngine: { type: boolean }
-                        borrows: { type: boolean }
+                    items: { $ref: '#/components/schemas/SeriesBookEntry' }
     delete:
       summary: Remove a library voice's assignment from one character
       operationId: unassignVoiceLibraryEntry
@@ -6524,6 +6555,10 @@ paths:
                     type: string,
                     description: 'Optional analyzer model id override (matches the analysis endpoints).',
                   }
+                discardChapterIds:
+                  type: array
+                  items: { type: integer }
+                  description: 'Chapters whose saved suggestions are removed when the first chapter is about to be reviewed (#7130). A review that is refused, cannot start its analyzer, or joins a running review removes none.'
       responses:
         '200':
           description: SSE stream of ops/phase/result events.
@@ -6533,7 +6568,7 @@ paths:
         '404':
           description: Book not found
         '409':
-          description: Book has not been analysed yet
+          description: 'Book has not been analysed yet. Also `{ error: <curated sentence>, code: book_busy }` (#7130) while the book is being analysed: its lines are being replaced, so no review is started. Wait for the analysis to finish, then try again.'
 
   /api/books/{bookId}/script-review/state:
     get:
@@ -7162,6 +7197,21 @@ components:
         title: { type: string, description: The title of her book. Empty when it could not be read. }
         characterId: { type: string }
         name: { type: string }
+    SeriesBookEntry:
+      type: object
+      required: [bookId, title, state, replaces, switchEngine, borrows]
+      properties:
+        bookId: { type: string }
+        title: { type: string }
+        state:
+          type: string
+          enum: [not_confirmed, other_language, kept_different, same, differs]
+        replaces:
+          type: string
+          nullable: true
+          enum: [designed, my_voice, clone, null]
+        switchEngine: { type: boolean }
+        borrows: { type: boolean }
     VoiceFollowers:
       type: object
       description: What happened to the linked characters after a voice change was saved. A follower in an unconfirmed book is in no list.
@@ -7313,6 +7363,9 @@ components:
         voiceId: { type: string, description: 'character_designed / variant_designed only — the resulting qwen-<uuid> voice id.' }
         viaFallback: { type: boolean, description: variant_designed only — true when the sidecar fell back off the instruct design path. }
         fallbackReason: { type: string, description: variant_designed only, alongside viaFallback. }
+        followers:
+          allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+          description: "character_designed only: the linked characters the design moved, left on their voice, or could not write. Absent when there are none."
         castVoices:
           type: array
           items: { $ref: '#/components/schemas/CastVoice' }
@@ -7436,6 +7489,9 @@ components:
             the slot keeps its name (#4067).
         voiceId: { type: string, description: designed only. }
         url: { type: string, description: designed only. }
+        followers:
+          allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+          description: "designed only: the linked characters the saved design moved, left on their voice, or could not write. Absent when there are none."
         castVoices:
           type: array
           items: { $ref: '#/components/schemas/CastVoice' }

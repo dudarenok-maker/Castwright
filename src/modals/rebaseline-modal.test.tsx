@@ -3393,6 +3393,7 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
 
   it.each(approveStates().map((s) => [s.name, s] as const))('%s', async (_name, s) => {
     const store = await open(s);
+    if (s.tick) fireEvent.click(screen.getByTestId('rebaseline-include-wren'));
     await waitFor(() => expect(screen.getByTestId('rebaseline-approve')).not.toBeDisabled());
 
     expect(designQwenVoice).toHaveBeenCalledTimes(s.carried ? 0 : 1);
@@ -3400,6 +3401,7 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
     const fillIn = screen.queryByTestId('rebaseline-fill-in-wren')?.textContent;
     if (s.fillIn) expect(fillIn).toContain(s.fillIn);
     else expect(fillIn).toBeUndefined();
+    expect(screen.queryByTestId('rebaseline-follows-wren')?.textContent).toBe(s.followsText);
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('rebaseline-approve'));
@@ -3410,16 +3412,41 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
     );
   });
 
-  it.each(approveStates().filter((s) => s.carried).map((s) => [s.name, s] as const))(
+  it.each(approveStates().filter((s) => s.carried || s.after).map((s) => [s.name, s] as const))(
     'shows the character as done when reopened: %s',
     async (_name, s) => {
       await open(s, approved(s));
 
-      expect(screen.getByText('Already on Qwen — kept')).toBeInTheDocument();
+      const wren = within(screen.getByTestId('rebaseline-proposal-wren'));
+      expect(wren.getByText('Already on Qwen — kept')).toBeInTheDocument();
       expect(screen.queryByTestId('rebaseline-replaces-wren')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('rebaseline-also-wren')).not.toBeInTheDocument();
+      /* A row that holds her link target is another's: the window says so of it again. */
+      if (!s.alsoAfter) expect(screen.queryByTestId('rebaseline-also-wren')).not.toBeInTheDocument();
     },
   );
+
+  /* #7100 - a row that is ticked writes her a voice of her own. */
+  it('does not name a linked character whom another ticked row writes', async () => {
+    const s = approveStates().find((x) => x.name.endsWith('opened in her own book'))!;
+    const [one, two, three] = s.books;
+    /* She reads the design through a ready-made engine, so her own row designs one for her. */
+    const shown = {
+      ...three.shown,
+      ttsEngine: 'kokoro',
+      borrowedVoice: { ...(three.shown!.borrowedVoice as object), ttsEngine: 'kokoro' },
+    };
+    await open(s, [one, two, { ...three, shown }]);
+
+    const other = await screen.findByTestId('rebaseline-include-ptitsa');
+    await waitFor(() => expect(other).toBeChecked());
+    await waitFor(() => expect(designQwenVoice).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.queryByTestId('rebaseline-follows-wren')).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(other);
+    expect(screen.getByTestId('rebaseline-follows-wren').textContent).toBe(s.followsText);
+  });
 
   it('does not offer a Russian book a design with no language set that an English book plays', async () => {
     await open({ ...approveStates()[0], opened: 0, carried: undefined }, sharedWithEnglish());
@@ -3430,10 +3457,116 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
   it('nor one it only reads through its link to that design', async () => {
     await open({ ...approveStates()[0], opened: 0, carried: undefined }, linkedToSharedWithEnglish());
 
-    /* Only the link brings the voice: the row is kept, and nothing is sent for it. */
-    expect(screen.queryByTestId('rebaseline-include-wren')).not.toBeInTheDocument();
+    /* #7100 - the design is not for her language, so she has no voice: a new one is designed. */
+    await waitFor(() => expect(designQwenVoice).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('rebaseline-no-offer-wren')).not.toBeInTheDocument();
+  });
+
+  /* #7100 - a linked voice she may have stays as it was. Book Two's row is linked to Book One's. */
+  const linkedTo = (language: string, engine: string, bookId = 'book-1'): ApproveState['books'][number] => {
+    const base = approveStates().find((s) => s.name.startsWith('opened in English on a ready-made'))!.books[1];
+    const matchedFrom = { bookId, characterId: 'wren', bookTitle: 'the linked book', confidence: 1 };
+    return {
+      language,
+      row: { ...base.row, matchedFrom },
+      shown: { ...base.shown!, matchedFrom, ttsEngine: engine },
+    };
+  };
+  const heldIn = (language: string) => {
+    const [ruDesign, , ruReadyMade] = approveStates().find((s) =>
+      s.name.startsWith('opened in English on a ready-made'),
+    )!.books;
+    return [{ ...ruDesign, language }, ruReadyMade];
+  };
+  const openLinked = (holderLanguage: string, linked: ApproveState['books'][number]) => {
+    const [holder, third] = heldIn(holderLanguage);
+    return open({ ...approveStates()[0], opened: 1, carried: 'qwen-one-uuid' }, [holder, linked, third]);
+  };
+
+  it('offers a linked design of her own language, as before', async () => {
+    await openLinked('en', linkedTo('en', 'kokoro'));
+
     expect(designQwenVoice).not.toHaveBeenCalled();
-    expect(screen.getByTestId('rebaseline-approve')).toBeDisabled();
+    expect(screen.getByTestId('rebaseline-proposal-wren')).toHaveTextContent('qwen-one-uuid');
+    expect(screen.queryByTestId('rebaseline-fill-in-wren')).not.toBeInTheDocument();
+  });
+
+  it('keeps a linked design of another language that the row plays it on qwen', async () => {
+    await openLinked('ru', linkedTo('en', 'qwen'));
+
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    expect(screen.getByText('Already on Qwen — kept')).toBeInTheDocument();
+  });
+
+  it('says the link goes to another language when only a later row plays that design', async () => {
+    const [holder, third] = heldIn('ru');
+    await open({ ...approveStates()[0], opened: 0, carried: undefined }, [
+      { ...third, language: 'en' },
+      linkedTo('en', 'qwen', 'book-3'),
+      holder,
+    ]);
+
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    const said = screen.getByTestId('rebaseline-no-offer-wren');
+    expect(said).toHaveTextContent(
+      "This character's voice comes through a link to a book in another language, so it can't be used for this one.",
+    );
+    expect(said).not.toHaveTextContent('not listed here');
+  });
+
+  it('still says so when the book of the linked voice is not listed', async () => {
+    const [, third] = heldIn('ru');
+    await open({ ...approveStates()[0], opened: 1, carried: undefined }, [
+      third,
+      linkedTo('en', 'kokoro', 'book-9'),
+      third,
+    ]);
+
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    expect(screen.getByTestId('rebaseline-no-offer-wren')).toHaveTextContent(
+      'through a link to a book that is not listed here',
+    );
+  });
+
+  /* #7100 - the books that tell the language of a design held with none are all counted. The two
+     that tell are kept apart from the opened row, so only the book with no language is on it. */
+  it.each([
+    ['en', 'ru'],
+    ['ru', 'en'],
+  ])('offers a design with no language set that books of both languages play, opened in %s', async (opened, other) => {
+    const [held] = heldIn('ru');
+    const rowOf = (extra: object = {}) => ({ ...held.row, ...extra, lines: 80 }) as unknown as Character;
+    const anchor = [
+      {
+        ...rowOf(),
+        voiceUuid: undefined,
+        ttsEngine: undefined,
+        overrideTtsVoices: undefined,
+        notLinkedTo: ['book-3', 'book-4'].map((bookId) => ({ bookId, characterId: 'wren' })),
+      },
+    ];
+    getBookState.mockResolvedValue({ state: { language: opened }, cast: { characters: anchor } });
+    getSeriesCast.mockResolvedValue({
+      characters: [undefined, other, opened].map((language, i) => ({
+        ...rowOf(),
+        sourceBookId: `book-${i + 2}`,
+        sourceBookTitle: `Book ${i + 2}`,
+        sourceBookLanguage: language,
+      })),
+    });
+    render(
+      <Provider store={makeStore(anchor, [], { openBookId: null })}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+
+    const [first] = await screen.findAllByTestId('rebaseline-proposal-wren');
+    expect(first).toHaveTextContent('qwen-one-uuid');
+    expect(designQwenVoice).not.toHaveBeenCalled();
   });
 
   it('does not promise a designed voice to the books of another language when they are not loaded', async () => {
@@ -3448,5 +3581,304 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
     expect(await screen.findByTestId('rebaseline-notice')).toHaveTextContent(
       'a designed voice does not reach a book of another language',
     );
+  });
+});
+
+/* #7100 - the server gives a linked character of another language the voice she speaks with as her
+   own before a new design lands (`keepLinkedVoices`), so a Re-design does not move her. */
+describe('RebaselineModal — who follows after a Re-design (#7100)', () => {
+  const linkTo = (bookId: string) => ({
+    matchedFrom: { bookId, characterId: 'wren', bookTitle: 'the linked book', confidence: 1 },
+  });
+  const wren = (extra: object): Character =>
+    ({ ...char('wren', 'Wren', 80), voiceId: 'wren', ...extra }) as Character;
+  const design = (name: string) => ({ overrideTtsVoices: { qwen: { name } } });
+  const lent = { voiceUuid: 'one-uuid', ...design('qwen-one-uuid') };
+  const follower = (bookId: string) =>
+    wren({
+      ...linkTo(bookId),
+      ...lent,
+      ttsEngine: 'qwen',
+      borrowedVoice: { ...lent, ttsEngine: 'qwen' },
+    });
+  const sibling = (n: number, title: string, language: string, row: Character): Character => ({
+    ...row,
+    sourceBookId: `book-${n}`,
+    sourceBookTitle: title,
+    sourceBookLanguage: language,
+  });
+
+  async function proposeAndRedesign(
+    anchor: Character[],
+    siblings: Character[],
+    opened: string,
+    answers: object[],
+  ) {
+    getSeriesCast.mockResolvedValue({ characters: siblings });
+    const store = makeStore(anchor, [], {
+      openBookId: opened,
+      libraryBooks: [{ bookId: opened, language: 'en', languageSet: true }],
+    });
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId={opened} />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await screen.findByTestId('rebaseline-proposal-wren');
+    for (const answer of answers) {
+      designQwenVoice.mockResolvedValueOnce(answer as never);
+      fireEvent.change(screen.getByTestId('rebaseline-persona-wren'), { target: { value: 'p' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rebaseline-redesign-wren'));
+      });
+      await waitFor(() => expect(store.getState().rebaseline.proposals.wren.status).toBe('ready'));
+    }
+    return store;
+  }
+
+  async function approve(store: ReturnType<typeof makeStore>, ...written: string[]): Promise<string> {
+    setVoiceOverrideLinked.mockImplementation(async (_bookId: string, characterId: string) => ({
+      canonicalVoiceId: characterId,
+      updated: written.map((bookId) => ({ bookId, bookTitle: bookId, characterId })),
+      failed: [],
+    }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().notifications.toasts).not.toHaveLength(0));
+    return store.getState().notifications.toasts[0].message;
+  }
+
+  /* A design of a row with a voice of its own gives it a new key, on the loaded book's row only. */
+  const rekeyed = (uuid: string) => ({
+    voiceId: `qwen-${uuid}`,
+    previewUrl: `blob:${uuid}`,
+    castVoices: [
+      { id: 'wren', voiceId: 'wren', voiceUuid: uuid, ttsEngine: 'qwen', ...design(`qwen-${uuid}`) },
+    ],
+  });
+
+  it.each([
+    ['once', ['new-1']],
+    ['twice', ['new-1', 'new-2']],
+  ])('does not name her when the loaded book designs a new key, %s', async (_name, uuids) => {
+    const one = wren({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bf_alice' } } });
+    const two = wren({ ...linkTo('book-1'), ...lent, ttsEngine: 'qwen' });
+    const store = await proposeAndRedesign(
+      [two],
+      [sibling(1, 'Book One', 'en', one), sibling(3, 'Book Three', 'ru', follower('book-2'))],
+      'book-2',
+      uuids.map(rekeyed),
+    );
+    expect(store.getState().cast.characters[0].voiceUuid).toBe(uuids.at(-1));
+
+    expect(screen.queryByTestId('rebaseline-follows-wren')).not.toBeInTheDocument();
+    expect(await approve(store, 'book-1', 'book-2')).toContain(
+      'in 2 books; books in another language kept their own voices',
+    );
+  });
+
+  it('does not name her when the design keeps its key and the row plays a ready-made voice', async () => {
+    const slots = { qwen: { name: 'qwen-one-uuid' }, kokoro: { name: 'bm_george' } };
+    const row = { voiceUuid: 'one-uuid', ttsEngine: 'kokoro' as const, overrideTtsVoices: slots };
+    const store = await proposeAndRedesign(
+      [wren(row)],
+      [sibling(2, 'Book Two', 'ru', wren({ ...linkTo('book-1'), ...row, borrowedVoice: row }))],
+      'book-1',
+      [{ voiceId: 'qwen-one-uuid', previewUrl: 'blob:again' }],
+    );
+
+    expect(screen.queryByTestId('rebaseline-follows-wren')).not.toBeInTheDocument();
+    expect(await approve(store, 'book-1')).toContain(
+      'in 1 book; books in another language kept their own voices',
+    );
+  });
+
+  /* A design gives a row with no voice of its own no slot, so there is none to keep at the next one. */
+  it('still names one linked to a row that had no voice, after two designs', async () => {
+    const readyMade = wren({
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { kokoro: { name: 'bf_alice' } },
+    });
+    const store = await proposeAndRedesign(
+      [readyMade],
+      [
+        sibling(
+          2,
+          'Book Two',
+          'ru',
+          wren({ ...linkTo('book-1'), overrideTtsVoices: { kokoro: { name: 'bf_alice' } } }),
+        ),
+      ],
+      'book-1',
+      ['a', 'b'].map((n) => ({ voiceId: `qwen-${n}`, previewUrl: `blob:${n}` })),
+    );
+
+    expect(screen.getByTestId('rebaseline-follows-wren')).toHaveTextContent(
+      'Through its link, "Book Two" will play the new voice too.',
+    );
+    expect(await approve(store, 'book-1')).toContain(
+      'linked characters in another language follow the new voice',
+    );
+  });
+});
+
+/* #7100 - with two rows ticked, who the other row writes gets that row's voice and follows nobody. */
+describe('RebaselineModal — a linked character beside another ticked row (#7100)', () => {
+  const row = (id: string, name: string, extra: object = {}): Character =>
+    ({ ...char(id, name, 80), voiceId: id, ...extra }) as Character;
+  const linkedToPtitsa = {
+    matchedFrom: { bookId: 'book-3', characterId: 'ptitsa', bookTitle: 'Book Three', confidence: 1 },
+  };
+  const sibling = (n: number, title: string, language: string, c: Character): Character => ({
+    ...c,
+    sourceBookId: `book-${n}`,
+    sourceBookTitle: title,
+    sourceBookLanguage: language,
+  });
+
+  async function propose(
+    anchor: Character[],
+    siblings: Character[],
+    opened: string,
+    language: string,
+  ) {
+    getSeriesCast.mockResolvedValue({ characters: siblings });
+    const store = makeStore(anchor, [], {
+      openBookId: opened,
+      libraryBooks: [{ bookId: opened, language, languageSet: true }],
+    });
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId={opened} />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await screen.findByTestId('rebaseline-proposal-ptitsa');
+    return store;
+  }
+
+  async function approve(
+    store: ReturnType<typeof makeStore>,
+    written: Record<string, Array<[string, string]>>,
+  ): Promise<string> {
+    setVoiceOverrideLinked.mockImplementation(async (_bookId: string, characterId: string) => ({
+      canonicalVoiceId: characterId,
+      updated: written[characterId].map(([bookId, id]) => ({
+        bookId,
+        bookTitle: bookId,
+        characterId: id,
+      })),
+      failed: [],
+    }));
+    await waitFor(() => expect(screen.getByTestId('rebaseline-approve')).not.toBeDisabled());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().notifications.toasts).not.toHaveLength(0));
+    return store.getState().notifications.toasts[0].message;
+  }
+
+  /* Open from Book Three: Ptitsa, Wren in Book One linked to her, Wren in Book Two with no link. */
+  const fromBookThree = (bookTwo: object = {}) =>
+    propose(
+      [row('ptitsa', 'Ptitsa')],
+      [
+        sibling(1, 'Book One', 'ru', row('wren', 'Wren', linkedToPtitsa)),
+        sibling(2, 'Book Two', 'ru', row('wren', 'Wren', bookTwo)),
+      ],
+      'book-3',
+      'en',
+    );
+
+  it('does not name her when the other ticked row changes her from outside its members', async () => {
+    const store = await fromBookThree();
+    await waitFor(() => expect(designQwenVoice).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('rebaseline-follows-ptitsa')).toHaveTextContent('Wren in "Book One"');
+
+    const other = screen.getByTestId('rebaseline-include-wren');
+    expect(other).not.toBeChecked();
+    await act(async () => {
+      fireEvent.click(other);
+    });
+    await waitFor(() => expect(store.getState().rebaseline.proposals.wren.status).toBe('ready'));
+
+    expect(screen.queryByTestId('rebaseline-follows-ptitsa')).not.toBeInTheDocument();
+    expect(
+      await approve(store, {
+        ptitsa: [['book-3', 'ptitsa']],
+        wren: [
+          ['book-2', 'wren'],
+          ['book-1', 'wren'],
+        ],
+      }),
+    ).not.toContain('follow');
+  });
+
+  it('still names her when the other ticked row writes that id in another book only', async () => {
+    const store = await fromBookThree({
+      notLinkedTo: [{ bookId: 'book-1', characterId: 'wren' }],
+    });
+    await waitFor(() => expect(designQwenVoice).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('rebaseline-include-wren')).toBeChecked();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('rebaseline-follows-ptitsa')).toHaveTextContent(
+        'Through its link, Wren in "Book One" will play the new voice too.',
+      ),
+    );
+    expect(
+      await approve(store, { ptitsa: [['book-3', 'ptitsa']], wren: [['book-2', 'wren']] }),
+    ).toContain('linked characters in another language follow the new voice');
+  });
+
+  /* The loaded book has two rows of Wren, the second linked to Ptitsa. The design of their row
+     replaces them in the cast, so she is no longer the object she was at Propose. */
+  it('does not name her when a design in the loaded book has replaced her row', async () => {
+    const saved = { voiceUuid: 'new', overrideTtsVoices: { qwen: { name: 'qwen-new' } } };
+    designQwenVoice.mockImplementation(async (_bookId: string, characterId: string) => ({
+      voiceId: `qwen-${characterId}`,
+      previewUrl: `blob:${characterId}`,
+      ...(characterId === 'wren'
+        ? {
+            castVoices: ['wren', 'wren-2'].map((id) => ({
+              id,
+              voiceId: 'wren',
+              ttsEngine: 'qwen',
+              ...saved,
+            })),
+          }
+        : {}),
+    }));
+    const store = await propose(
+      [
+        row('wren', 'Wren'),
+        row('wren-2', 'Wren', { voiceId: 'wren', ...linkedToPtitsa }),
+      ],
+      [sibling(3, 'Book Three', 'en', row('ptitsa', 'Ptitsa'))],
+      'book-2',
+      'ru',
+    );
+    await waitFor(() => expect(designQwenVoice).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(store.getState().rebaseline.proposals.ptitsa.status).toBe('ready'));
+    expect(store.getState().cast.characters[1].voiceUuid).toBe('new');
+
+    expect(screen.queryByTestId('rebaseline-follows-ptitsa')).not.toBeInTheDocument();
+    expect(
+      await approve(store, {
+        ptitsa: [['book-3', 'ptitsa']],
+        wren: [
+          ['book-2', 'wren'],
+          ['book-2', 'wren-2'],
+        ],
+      }),
+    ).not.toContain('follow');
   });
 });

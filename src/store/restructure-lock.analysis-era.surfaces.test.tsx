@@ -84,11 +84,16 @@ describe('click-time refusals while the book is cast-read-only', () => {
     render(<Provider store={store}><ScriptReviewDiff bookId={BOOK} /></Provider>);
     fireEvent.click(screen.getByTestId('apply-button'));
     expect(screen.getByTestId('create-character-submit')).toHaveTextContent('Reattribute to «Anton»');
-    latchEra();
     const before = sentencesNow();
     const logBefore = JSON.stringify(store.getState().changeLog);
-    fireEvent.click(screen.getByTestId('create-character-submit'));
+    // #7130 — the question closes once the page shows the era, so the click is in the same tick.
+    const submit = screen.getByTestId('create-character-submit');
+    act(() => {
+      store.dispatch(castActions.latchAnalysisEra({ bookId: BOOK }));
+      fireEvent.click(submit);
+    });
     await settle();
+    expect(screen.queryByTestId('confirm-reattribute')).toBeNull();
 
     expect(sentencesNow()).toEqual(before);
     expect(resolve).not.toHaveBeenCalled();

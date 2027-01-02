@@ -828,7 +828,8 @@ describe('Keep over a My voice', () => {
     ])('the next Keep works after a failed write that moved the preview, %s', (_json, json) => {
       it.each([
         ['an unconfirmed book', { castConfirmed: false }, () => ({ voiceUuid: 'u-old' })],
-        ["Don't reuse", {}, () => ({ voiceUuid: 'u-old', declinedVoiceFrom: [bookId(ONE)] })],
+        /* Unconfirmed: in a confirmed book a Keep separates nothing, so the preview stays. */
+        ["Don't reuse", { castConfirmed: false }, () => ({ voiceUuid: 'u-old', declinedVoiceFrom: [bookId(ONE)] })],
         ['an old borrowed link', {}, () => ({ voiceId: 'bob', voiceUuid: 'u-old', matchedFrom: { bookTitle: ONE } })],
       ])('%s', async (_label, state, extra) => {
         await start('cloned', {});
@@ -842,6 +843,7 @@ describe('Keep over a My voice', () => {
         failing.keep = '';
         expect(kept.status, JSON.stringify(kept.body)).toBe(500);
         expect(played(TWO, 'wren')).toBe('LIBRARY-VOICE');
+        expect(existsSync(ptPath(staged)), 'the preview moved').toBe(false);
         const again = await promote(TWO, 'wren', staged, 'lib-1');
         expect(again.status, JSON.stringify(again.body)).toBe(200);
         expect(played(TWO, 'wren')).toBe(NEW);

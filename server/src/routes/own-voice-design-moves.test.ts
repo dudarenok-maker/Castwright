@@ -740,7 +740,7 @@ describe('a design that overlaps other work (#6392)', () => {
     });
     expect(linked.status).toBe(200);
     expect((await PATHS['second rebaseline'].run('Book One')).status).toBe(200);
-    expect((await pick({ engine: 'kokoro', name: 'af_heart' })).status).toBe(200);
+    expect((await pick({ engine: 'kokoro', name: 'af_heart' }, 'book')).status).toBe(200);
     const others = () => readRows('Book Two').filter((r) => r.id !== 'wren-sparrow');
     const before = { others: others(), row: sparrowRow() };
     await preview();

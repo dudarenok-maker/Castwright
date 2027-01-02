@@ -73,6 +73,7 @@ import {
   applyOverrideToCastFiles,
   findClonedVoiceIdsAmongMatches,
 } from './voices.js';
+import { followDesignSave } from './voices-auto.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
@@ -786,6 +787,10 @@ async function runDesignJob(
              applyOverrideToCastFiles/persistEmotionVariant — not escape the
              loop and halt the whole job on the first contended character
              (#3027 follow-up, N1). */
+          /* Plan 317 -- her followers are looked up while she is still on her old voice. */
+          const following = emotion
+            ? undefined
+            : await followDesignSave({ bookDir: job.bookDir, characterId, seriesFilter });
           const { voiceId, fellBackToDesignVoice, fallbackReason, seriesShared } = await designQwenVoiceForCharacter({
             bookId: job.bookId,
             bookDir: job.bookDir,
@@ -818,6 +823,9 @@ async function runDesignJob(
               job.bookDir,
               { bookDir: job.bookDir, characterId },
               { bookDir: job.bookDir, characterId, qwenBefore },
+              undefined,
+              undefined,
+              await following!.mark(voiceId, qwenBefore, !!seriesShared),
             );
             /* #4031 -- a voice picked after the landing released its lock: the
                override declined this row under the book's lock. */
@@ -843,8 +851,10 @@ async function runDesignJob(
               });
             } else {
               job.done += 1;
+              const followers = await following!.after();
               const castVoices = await castVoicesAfterWrite(job.bookDir); // #6429 — moved rows too
-              broadcast(job, { type: 'character_designed', characterId, voiceId, castVoices });
+              broadcast(job, { type: 'character_designed', characterId, voiceId, castVoices,
+                ...(followers.moved.length + followers.kept.length + followers.failed.length ? { followers } : {}) });
             }
           } else {
             /* Variant path — record the slot and propagate it across the

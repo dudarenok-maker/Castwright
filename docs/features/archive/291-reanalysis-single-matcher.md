@@ -616,6 +616,31 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
     gets the entries the run's other rows have as `landed`.
   - Entries an earlier run already added for the same people are candidates like any other. A book
     with two men of one name keeps its question for the man until the user merges the two.
+- **A known gender at the open-question row (#7110, owner decision 2027-01-02).** A `male` row
+  never joins a `female` open-question row, nor the other way round. When only the other gender's row
+  has the open question, the fresh row is `new`, with suggestions to all candidates, the other gender
+  included.
+  - When all candidates have one name (always so at T2), an open-question row of the fresh row's own
+    known gender need not have a question against the candidates of the other gender, only against the
+    rest and against at least one candidate. Otherwise the first open row would be lost as soon as
+    the other gender gets one.
+  - At T3 the candidates can have different names. Then the row must have a question against every
+    candidate. When both genders have an open row, a `male` "Pell" beside "Pell Arden" and "Pell
+    Marsh" can become one entry "Pell". Later ones of exactly that name join it, whatever their
+    gender (a single candidate).
+  - An open-question row that is `neutral` or has no known gender must have a question against every
+    candidate, and so must every one when the fresh row has no known gender: as before.
+  - Only rows planned from now on: a stopped run keeps its plan, so a gender the user changes before
+    the retry does not move the rows already planned.
+  - Of several open rows the one that asks about the others is taken, as before, `neutral` ones
+    included. At most one can, because a pair is stored once.
+  - Rows of one run that the same open-question row turned away share one `new` id. With a row each,
+    none would ask about the other, so no later run would find an open-question row, and each would
+    add more.
+  - That growth is still possible when the rows of one gender got entries of their own in one run
+    because no open-question row was there yet. On `main` before this change, one character found
+    alone in the next run could end it for both genders, now only for its own. Counts and an example
+    are in plan 221.
 - **Field ownership.**
   - Analysis-owned: `lines`, `scenes`, `evidence`, `attributes`, `detectionSource`.
   - Everything else is user-owned, including tone (`src/modals/profile-drawer.tsx:2104-2125`).

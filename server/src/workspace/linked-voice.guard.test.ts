@@ -293,8 +293,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'a uuid that came through the link is dropped, as is one of a never saved voice with no file on a hand link; a never saved voice that has one gets its slot as her own.',
   },
   'routes/qwen-voice.ts': {
-    writes: 66,
-    why: 'designs, Keep, uuid mints, separations, "Don\'t reuse" and emotions: lent values go through keepLent, lendDesign, ownValue, asDesigned or lentCopy; the rest are request values and answers. Steps 25-30 (saves) change the design writes. FINDING: takeUnfinishedUuid adds a voiceUuid to a row without keepLent.',
+    writes: 68,
+    why: 'designs, Keep, uuid mints, separations, "Don\'t reuse" and emotions: lent values go through keepLent, lendDesign, ownValue, asDesigned or lentCopy; withKeptSlot names only an empty slot of the file a Keep just wrote; the rest are request values and answers. Steps 25-30 (saves) change the design writes. FINDING: takeUnfinishedUuid adds a voiceUuid to a row without keepLent.',
   },
   'routes/series-cast.ts': {
     writes: 1,
@@ -323,6 +323,10 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
   'routes/voice-style.ts': {
     writes: 1,
     why: 'the input of the persona generator; it saves through cast-design.ts.',
+  },
+  'routes/pick-question.ts': {
+    writes: 3,
+    why: 'a ready-made voice picked for the whole series: the slot and the engine of each row of the group, as PUT /override writes them; the mark of a linked row comes from markWritten (the pick steps of voices-auto.ts).',
   },
   'routes/voices-auto.ts': {
     writes: 6,
@@ -413,7 +417,7 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'not a cast row: fields of a chapter take.',
   },
   'workspace/linked-voice.ts': {
-    writes: 45,
+    writes: 50,
     why: 'the module itself: the mark and the rows its functions return.',
   },
   'workspace/preserve-cast-voices.ts': {

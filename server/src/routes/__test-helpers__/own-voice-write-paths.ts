@@ -515,10 +515,11 @@ function snap(r: Row): string {
 }
 
 const sparrow = () => `/api/voices/wren-sparrow/override`;
-const pick = (value: Row | null) =>
+/* `series`: the answer to the question a confirmed character above her brings (#6391). */
+const pick = (value: Row | null, series?: 'book') =>
   request(app)
     .put(sparrow())
-    .send({ override: value, scope: 'book', bookId: bookId('Book Two') });
+    .send({ override: value, scope: 'book', bookId: bookId('Book Two'), series });
 const design = (path: string, body: Row) => post('Book Two', path, { modelKey: QWEN_KEY, ...body });
 const libraryEntry = () =>
   writeEntry({

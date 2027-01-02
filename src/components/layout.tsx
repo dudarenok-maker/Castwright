@@ -1734,6 +1734,7 @@ export function Layout() {
       let pillActive = false;
       let skippedWork = false;
       let ctrl: AbortController | null = null;
+      let unsubscribeAnalysis: (() => void) | undefined;
       const readCtrl = new AbortController();
       const timers = new Set<ReturnType<typeof setTimeout>>();
       prosodyReads.current.add(readCtrl);
@@ -1813,6 +1814,16 @@ export function Layout() {
         const holdsAudio = background
           ? (chapterId: number) => chapterHoldsAudio(store.getState().chapters, chapterId)
           : undefined;
+        /* #7130 -- an analysis that BEGINS during the run replaces the lines it was made for: it
+           applies nothing more, even once that analysis is over. One that was already ending as
+           the run started (its era outlives it until the re-read) does not count. */
+        let analysed = false;
+        let readOnly = selectCastReadOnly(store.getState(), id);
+        unsubscribeAnalysis = store.subscribe(() => {
+          const now = selectCastReadOnly(store.getState(), id);
+          if (now && !readOnly) analysed = true;
+          readOnly = now;
+        });
         const { failed, skipped } = await runProsodyPasses(id, {
           dispatch,
           ...(signal ? { signal } : {}),
@@ -1821,7 +1832,8 @@ export function Layout() {
             if (!signal?.aborted)
               dispatch(prosodyActions.updateProgress(buildProsodyProgressPayload(id, f, d)));
           },
-          canApply: () => !signal?.aborted && isOpen() && !selectCastReadOnly(store.getState(), id),
+          canApply: () =>
+            !signal?.aborted && !analysed && isOpen() && !selectCastReadOnly(store.getState(), id),
         });
         /* Yielded, partial or skipped: the start mark stays, and the open
            trigger owns the fill-only re-run — the book stays in `considered`. */
@@ -1835,6 +1847,7 @@ export function Layout() {
            transition; one that started keeps its mark for the open trigger. */
         if (!pillActive) prosodyConsidered.current.delete(id);
       } finally {
+        unsubscribeAnalysis?.();
         timers.forEach(clearTimeout);
         timers.clear();
         prosodyReads.current.delete(readCtrl);

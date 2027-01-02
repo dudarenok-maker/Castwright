@@ -26,24 +26,26 @@
    - `full-cast job`: the job skips her designed base, so the row is left exactly as it was (the
      link included, which main dropped) and the holder is untouched;
    - `emotion variant`: `wren+angry` is now `NEW+angry`; the variant is made on a copy of her base
-     and not beside the holder's. */
+     and not beside the holder's.
+   - `preset pick` on a linked row (#6391): the confirmed Book Zero above her would change, so the
+     answer is the question (409) and nothing is written. */
 export const EXPECTED: Record<string, string> = {
   "preset pick | linked own":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=af_heart",
+    "409 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
   "preset pick | linked own holder-here":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=af_heart",
+    "409 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
   "preset pick | linked own no-slot":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=af_heart",
+    "409 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
   "preset pick | linked own no-slot holder-here":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=af_heart",
+    "409 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
   "preset pick | linked shared":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=af_heart",
+    "409 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
   "preset pick | linked shared holder-here":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=af_heart",
+    "409 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=wren qwen=wren kokoro=-",
   "preset pick | linked shared no-slot":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=af_heart",
+    "409 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
   "preset pick | linked shared no-slot holder-here":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=af_heart",
+    "409 | id=wren shared=wren own=- from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
   "preset pick | unlinked own":
     "200 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=wren qwen=wren kokoro=af_heart",
   "preset pick | unlinked own holder-here":

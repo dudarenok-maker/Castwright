@@ -54,6 +54,7 @@ import {
   dropStagedPreviews,
   mintVoiceCopy,
   onCopy,
+  setKeepFollowStep,
   VoiceFilesMissingError,
   type VoiceCopy,
 } from './qwen-voice.js';
@@ -163,6 +164,27 @@ async function storePlayed(
   return { next, undo: copy?.undo };
 }
 
+/** What was lent on `row`, a row with no mark for its link, before a write: judged against
+    `linked`, the row she is linked to. `proofOnly`: only one designed file on both proves it, so an
+    equal voice does not count (a locked row, "Only this book"). */
+export async function lentBefore(
+  row: Row,
+  linked: Row,
+  state: Awaited<ReturnType<typeof readBookState>>,
+  proofOnly: boolean,
+): Promise<ReturnType<typeof oldLent>> {
+  const unmarked: Row = { ...row };
+  delete unmarked.linkedVoice; // a mark for an earlier link must not stop `oldLent`
+  const [seen, lender] = await labelled([unmarked, linked]);
+  return proofOnly || !state
+    ? oldLent(seen, lender)
+    : lentByPlay(seen, await rendered(linked), {
+        engine: engineForModelKey(getResolvedTtsModelKey()),
+        language: bookStateLanguage(state),
+        shown: await rendered(unmarked),
+      });
+}
+
 /* "Only this book": nothing on her is lent any more, and a Qwen voice that was, or that is stored
    now, gets the own-voice mark. */
 function ownByNow(stored: Row, row: Row, linkedId: string): Row {
@@ -215,20 +237,14 @@ function visit(
     }
 
     if (!markedForItsLink(row) && linked) {
-      const unmarked: Row = { ...row };
-      delete unmarked.linkedVoice; // a mark for an earlier link must not stop `oldLent`
-      const [seen, lender] = await labelled([unmarked, linked]);
-      const state = await readBookState(bookDir);
       /* Before X's write an equal voice is the link's too, so that she goes along. Not for a locked
          row, and not for "Only this book". */
-      const mark =
-        x.only || row.voiceState === 'locked' || !state
-          ? oldLent(seen, lender)
-          : lentByPlay(seen, await rendered(linked), {
-              engine: engineForModelKey(getResolvedTtsModelKey()),
-              language: bookStateLanguage(state),
-              shown: await rendered(unmarked),
-            });
+      const mark = await lentBefore(
+        row,
+        linked,
+        await readBookState(bookDir),
+        !!x.only || row.voiceState === 'locked',
+      );
       if (mark) {
         row = { ...row, linkedVoice: mark };
         changed = true;
@@ -490,6 +506,8 @@ function moveOne(
     merged?: Merged;
     /** A confirm: a row with no mark that `oldLent` does not recognise is left alone. */
     markedOnly?: true;
+    /** The save of a design. */
+    design?: boolean;
   },
 ): Promise<Step | undefined> {
   const { bookId, characterId } = follower;
@@ -584,6 +602,12 @@ function moveOne(
         voiceOf(heard(follower.shown, language)) ===
         voiceOf(heard(await rendered(next), language));
       const own = holdsOwnVoice(next, source.linked.voiceUuid);
+      /* A design does not put its voice behind one of her own where she has no Qwen voice: with
+         its uuid on her row, a later design of hers would write his file. */
+      if (p.design && stays && own && !before.slots.qwen && after.slots.qwen) {
+        await prepared.undo();
+        return { ...untouched, kept: true };
+      }
       const write = !isDeepStrictEqual(before, after);
       if (write) {
         if (!markedForItsLink(stored)) {
@@ -632,6 +656,7 @@ export async function followChange(p: {
   cleared?: true;
   merged?: string;
   markedOnly?: true;
+  design?: boolean;
 }): Promise<FollowAnswer> {
   const out: FollowAnswer = { moved: [], kept: [], failed: [] };
   const changed = new Set([rowKeyOf(p.bookId, p.characterId)]);
@@ -643,6 +668,7 @@ export async function followChange(p: {
     copies: new Map<string, string>(),
     merged: p.merged ? { bookId: p.bookId, from: p.merged, to: p.characterId } : undefined,
     markedOnly: p.markedOnly,
+    design: p.design,
   };
   for (const follower of p.followers.followers) {
     const { shown, ...named } = follower;
@@ -672,7 +698,11 @@ export async function followChange(p: {
 
 /* The rows of the book `bookId` that a row of some book is linked to, with those who are. Casts
    only: the library scan is `findFollowers`', and is run for these rows alone. */
-async function followedRows(bookId: string, rows: Row[], bookDir: string): Promise<Map<string, Named[]>> {
+export async function followedRows(
+  bookId: string,
+  rows: Row[],
+  bookDir: string,
+): Promise<Map<string, Named[]>> {
   const resolver = buildCastResolver<Row>(rows, followableHistory(await loadCastIdHistory(bookDir)));
   const out = new Map<string, Named[]>();
   for (const book of await collectBooks()) {
@@ -787,3 +817,10 @@ export async function followConfirm(bookId: string): Promise<FollowAnswer> {
     failed: [...failed.values()].map((who) => ({ ...who, canRetry: false })),
   };
 }
+
+/* The Keep of a design (qwen-voice.ts, promote-voice): it can change X's voice by itself. */
+setKeepFollowStep(async ({ bookId, characterId, bookDir, rows }) => {
+  if (!(await followedRows(bookId, rows, bookDir)).has(characterId)) return undefined;
+  const followers = await findFollowers({ bookId, characterId });
+  return () => followChange({ bookId, characterId, followers, design: true });
+});
