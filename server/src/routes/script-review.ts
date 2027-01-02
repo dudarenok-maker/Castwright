@@ -47,6 +47,7 @@ import { analyzerSelectionErrorEvent } from './failure-taxonomy.js';
 import { upsertChapterEntry, readLedger, discardChapters, resolveOps, patchSelection } from '../workspace/script-review-ledger.js';
 import { itemFailureReason, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
+import { busySentence } from '../workspace/busy-sentence.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import {
   chunkSentencesByBudget,
@@ -491,7 +492,7 @@ scriptReviewRouter.post(
       if (targetMap.get(registeredKey) === registeredJob) targetMap.delete(registeredKey);
       throw err;
     }
-      });
+      }, { refuseIfLive: 'analysis' });
     } catch (e) {
       console.error('[script-review] job registration failed', e);
       res.status(500).json({ error: requestFailureMessage(e, 'Could not start the script review.') });
@@ -499,6 +500,12 @@ scriptReviewRouter.post(
     }
     if (registered === BOOK_GONE) {
       res.status(404).json({ error: 'Book not found.' });
+      return;
+    }
+    /* #7130 -- an analysis replaces the lines a review reads and names by number. The other
+       direction is in the analysis routes. */
+    if ('busy' in registered) {
+      res.status(409).json({ error: busySentence(registered.busy, 'review'), code: 'book_busy' });
       return;
     }
     registered.done.catch((e) => {

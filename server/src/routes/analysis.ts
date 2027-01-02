@@ -139,6 +139,7 @@ import { slugKeepingTake } from '../workspace/keep-take-slug.js';
 import { readJson, writeJsonAtomic, enqueuePathOp } from '../workspace/state-io.js';
 import { isRestructuring, registerAnalysisBusyProbe } from '../workspace/restructure-gate.js';
 import { rollManuscriptEdits, type RollSnapshot } from '../workspace/edits-roll.js';
+import { suggestionsRemovedMessage } from '../workspace/script-review-ledger.js';
 import { carryTakeStateFields, carryTitleSynthesized } from '../workspace/chapter-uuid.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
@@ -1793,6 +1794,15 @@ function plannedPersistArgs(a: {
   });
 }
 
+/** The long jobs an analysis start is refused behind: a render (#3436), and a script review, whose
+    suggestions name lines the analysis would replace (#7130). */
+const EXCLUDES_ANALYSIS = ['render', 'script-review'] as const;
+
+/** #7130 — the run says so when new lines cost a chapter its saved script-review suggestions. */
+function logSuggestionsRemoved(log: (phaseId: number, message: string) => void, n: number): void {
+  if (n > 0) log(1, suggestionsRemovedMessage(n));
+}
+
 /* Plan 291 (#4031) — one planned persist, classified the same way for both jobs:
    - a `LockAcquisitionTimeoutError` from its cast lock wrote nothing: returned as
      `lockTimeout`, for the caller to park (its remaining writes, state.json, still run
@@ -1809,12 +1819,16 @@ function plannedPersistArgs(a: {
    letting `catch (persistErr)` report success over an unwritten book. */
 async function runPlannedPersist(
   args: Parameters<typeof persistPlannedCast>[0],
+  log: (phaseId: number, message: string) => void,
 ): Promise<{ outcome?: PersistOutcome; editsWriteErr?: unknown; lockTimeout?: unknown }> {
   try {
-    return { outcome: await persistPlannedCast(args) };
+    const outcome = await persistPlannedCast(args);
+    logSuggestionsRemoved(log, outcome.suggestionsRemoved);
+    return { outcome };
   } catch (castErr) {
     if (isLockAcquisitionTimeout(castErr)) return { lockTimeout: castErr };
     const carried = (castErr as PersistOutcomeError | null)?.persistOutcome;
+    if (carried) logSuggestionsRemoved(log, carried.suggestionsRemoved);
     if (carried && !args.driftRefused) return { outcome: carried, editsWriteErr: castErr };
     throw castErr;
   }
@@ -6339,11 +6353,11 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
         return res.status(409).json(refusal);
       }
       /* #3436 -- render and analysis on one book are mutually exclusive: a START is refused while
-         the book has a live render job. The late check (runBookJob's `refuseIfLive`, below) closes
+         the book has a live render job, or a live script review (#7130). The late check (runBookJob's `refuseIfLive`, below) closes
          the window this handler's awaits leave. */
       const busy = rec?.bookId ? bookJobKinds(rec.bookId) : [];
-      if (busy.includes('render')) {
-        console.log(`[analysis] refused book_busy (render) manuscript=${JSON.stringify(manuscriptId)}`);
+      if (EXCLUDES_ANALYSIS.some((k) => busy.includes(k))) {
+        console.log(`[analysis] refused book_busy (${busy.join(', ')}) manuscript=${JSON.stringify(manuscriptId)}`);
         return res.status(409).json({ error: busySentence(busy, 'analyse'), code: 'book_busy' });
       }
       /* #5001 -- a "Design full cast" run is writing per-character voices to this book's
@@ -6728,7 +6742,7 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
   }
   let registered;
   try {
-    registered = await runBookJob(record.bookId, 'analysis', startMain, { refuseIfLive: 'render' });
+    registered = await runBookJob(record.bookId, 'analysis', startMain, { refuseIfLive: EXCLUDES_ANALYSIS });
   } catch (e) {
     console.error('[analysis] job registration failed', e);
     send({ kind: 'error', code: 'lock-contention', message: requestFailureMessage(e, startFailureSentence(e)) });
@@ -6743,7 +6757,7 @@ analysisRouter.post('/:id/analysis', withAnalysisStartClaim(async (req, res, cla
   /* #3436 -- a render registered ahead of this start (atomic with the token add, inside book-op):
      nothing is registered, and the headers are flushed, so the refusal is an SSE terminal frame. */
   if ('busy' in registered) {
-    console.log(`[analysis] refused book_busy (render) manuscript=${JSON.stringify(manuscriptId)}`);
+    console.log(`[analysis] refused book_busy (${registered.busy.join(', ')}) manuscript=${JSON.stringify(manuscriptId)}`);
     send({ kind: 'error', code: 'book_busy', message: busySentence(registered.busy, 'analyse') });
     clearInterval(keepAlive);
     return res.end();
@@ -9194,7 +9208,7 @@ async function runMainAnalyzerJobBody(
              synchronous step that joins the write queue (#3427). */
           /* #4031 (R39) — the chapters this run produced, and the cached-take fallback. */
           const rollSet = rollChapterSet(() => recordRef.chapterHints, sentencesByChapter, () => cachedChapters);
-          await rollManuscriptEdits(
+          const suggestionsRemoved = await rollManuscriptEdits(
             { manuscriptId: job.manuscriptId, candidateBookDir: liveBookDir(job), mode: 'drop' },
             rollSet.snapshot,
             recordRef.bookId ?? undefined,
@@ -9212,6 +9226,7 @@ async function runMainAnalyzerJobBody(
               ),
             rollSet.fallback,
           );
+          logSuggestionsRemoved(log, suggestionsRemoved);
         } catch (persistErr) {
           console.warn('[analysis] failed to roll manuscript-edits.json', persistErr);
         }
@@ -9936,7 +9951,7 @@ async function runMainAnalyzerJobBody(
              run's included (the cache holds them across a resume). cast.json is left
              byte-for-byte alone, except that a missing narrator row the overlay re-created
              is appended (#4100). */
-          const refused = await runPlannedPersist(persistArgs(true));
+          const refused = await runPlannedPersist(persistArgs(true), log);
           if (refused.lockTimeout !== undefined) persistLockTimeout = refused.lockTimeout;
         } else {
           const retirementBookId = bookIdForRetirementCleanup(record);
@@ -9953,7 +9968,7 @@ async function runMainAnalyzerJobBody(
           const { status: historyStatusBeforePersist } = await loadCastIdHistoryWithStatus(writeDir);
           let planned: Awaited<ReturnType<typeof runPlannedPersist>> = {};
           try {
-            planned = await runPlannedPersist(persistArgs(false));
+            planned = await runPlannedPersist(persistArgs(false), log);
           } catch (castErr) {
             persistWriteError = parkPersistFailure('[analysis]', writeDir, castErr);
           }
@@ -10432,11 +10447,11 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
         return res.status(409).json(refusal);
       }
       /* #3436 -- render and analysis on one book are mutually exclusive: a START is refused while
-         the book has a live render job. The late check (runBookJob's `refuseIfLive`, below) closes
+         the book has a live render job, or a live script review (#7130). The late check (runBookJob's `refuseIfLive`, below) closes
          the window this handler's awaits leave. */
       const busy = rec?.bookId ? bookJobKinds(rec.bookId) : [];
-      if (busy.includes('render')) {
-        console.log(`[analysis-subset] refused book_busy (render) manuscript=${JSON.stringify(manuscriptId)}`);
+      if (EXCLUDES_ANALYSIS.some((k) => busy.includes(k))) {
+        console.log(`[analysis-subset] refused book_busy (${busy.join(', ')}) manuscript=${JSON.stringify(manuscriptId)}`);
         return res.status(409).json({ error: busySentence(busy, 'analyse'), code: 'book_busy' });
       }
       /* #5001 -- a "Design full cast" run is writing per-character voices to this book's
@@ -10829,7 +10844,7 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
   }
   let registered;
   try {
-    registered = await runBookJob(record.bookId, 'analysis', startSubset, { refuseIfLive: 'render' });
+    registered = await runBookJob(record.bookId, 'analysis', startSubset, { refuseIfLive: EXCLUDES_ANALYSIS });
   } catch (e) {
     console.error('[analysis-subset] job registration failed', e);
     send({ kind: 'error', code: 'lock-contention', message: requestFailureMessage(e, startFailureSentence(e)) });
@@ -10844,7 +10859,7 @@ analysisRouter.post('/:id/analysis/chapters', withAnalysisStartClaim(async (req,
   /* #3436 -- a render registered ahead of this start (atomic with the token add, inside book-op):
      nothing is registered, and the headers are flushed, so the refusal is an SSE terminal frame. */
   if ('busy' in registered) {
-    console.log(`[analysis-subset] refused book_busy (render) manuscript=${JSON.stringify(manuscriptId)}`);
+    console.log(`[analysis-subset] refused book_busy (${registered.busy.join(', ')}) manuscript=${JSON.stringify(manuscriptId)}`);
     send({ kind: 'error', code: 'book_busy', message: busySentence(registered.busy, 'analyse') });
     clearInterval(keepAlive);
     return res.end();
@@ -11855,7 +11870,7 @@ async function runSubsetAnalyzerJobBody(
              merge's edits remap nor a manuscript PUT to an untouched chapter is
              reverted. */
           const rollSet = rollChapterSet(() => hints, subsetProduced, () => cachedChapters);
-          await rollManuscriptEdits(
+          const suggestionsRemoved = await rollManuscriptEdits(
             { manuscriptId: job.manuscriptId, candidateBookDir: liveBookDir(job), mode: 'drop' },
             rollSet.snapshot,
             record.bookId ?? undefined,
@@ -11863,6 +11878,7 @@ async function runSubsetAnalyzerJobBody(
               resolveCurrentIds(liveBookDir(job) ?? undefined, {}, sentences, priorIds, cache.matchPlan?.decisions, addedIds),
             rollSet.fallback,
           );
+          logSuggestionsRemoved(log, suggestionsRemoved);
         } catch (persistErr) {
           console.warn('[analysis] failed to roll subset manuscript-edits.json', persistErr);
         }
@@ -12253,7 +12269,7 @@ async function runSubsetAnalyzerJobBody(
           /* The refused run writes manuscript-edits.json and removes the pairs its own
              snapshots added; cast.json is left byte-for-byte alone, except that a missing
              narrator row the overlay re-created is appended (#4100). */
-          const refused = await runPlannedPersist(persistArgs(true));
+          const refused = await runPlannedPersist(persistArgs(true), log);
           if (refused.lockTimeout !== undefined) persistLockTimeout = refused.lockTimeout;
         } else {
           const subsetBookId = bookIdForRetirementCleanup(record);
@@ -12263,7 +12279,7 @@ async function runSubsetAnalyzerJobBody(
           const { status: historyStatusBeforePersist } = await loadCastIdHistoryWithStatus(writeDir);
           let planned: Awaited<ReturnType<typeof runPlannedPersist>> = {};
           try {
-            planned = await runPlannedPersist(persistArgs(false));
+            planned = await runPlannedPersist(persistArgs(false), log);
           } catch (castErr) {
             persistWriteError = parkPersistFailure('[analysis-subset]', writeDir, castErr);
           }

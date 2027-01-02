@@ -72,7 +72,7 @@ describe('rollManuscriptEdits ordering (#3427)', () => {
   it('a slow verification on the first roll does not let its older snapshot land last', async () => {
     const done: string[] = [];
     verifyDelays = [40, 0]; // chapter A: transient state.json read; chapter B: immediate
-    const rolls: Array<Promise<void>> = [];
+    const rolls: Array<Promise<number>> = [];
     done.push('A');
     rolls.push(rollManuscriptEdits(opts, () => [...done]));
     await new Promise((r) => setTimeout(r, 5));
@@ -84,7 +84,7 @@ describe('rollManuscriptEdits ordering (#3427)', () => {
 
   it('with no transient read every roll writes the latest snapshot (identical snapshots; order is pinned by the next test)', async () => {
     const done: string[] = [];
-    const rolls: Array<Promise<void>> = [];
+    const rolls: Array<Promise<number>> = [];
     for (const ch of ['A', 'B', 'C']) {
       done.push(ch);
       rolls.push(rollManuscriptEdits(opts, () => [...done]));

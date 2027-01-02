@@ -62,22 +62,26 @@ export interface BookJobLease {
  *  `done` already has a no-op catch attached, so an un-awaited rejection is not
  *  "unhandled".
  *
- *  `refuseIfLive` (#3436): when a job of that kind is already registered for the book, nothing
+ *  `refuseIfLive` (#3436): when a job of that kind (of any kind in a list, #7130) is already registered for the book, nothing
  *  is registered, `fn` never runs, and the result is `{ busy }` carrying the kinds then
  *  registered. The check runs inside the same `withBookOp` span as the token add, so it cannot
  *  race a registration. The result type only gains `busy` when this option is passed. */
-export async function runBookJob<T, R extends BookJobKind | undefined = undefined>(
+export async function runBookJob<
+  T,
+  R extends BookJobKind | readonly BookJobKind[] | undefined = undefined,
+>(
   bookId: string,
   kind: BookJobKind,
   fn: (lease: BookJobLease) => Promise<T>,
   opts: { hintDir?: string; timeoutMs?: number; refuseIfLive?: R } = {},
-): Promise<typeof BOOK_GONE | { done: Promise<T> } | (R extends BookJobKind ? { busy: BookJobKind[] } : never)> {
+): Promise<typeof BOOK_GONE | { done: Promise<T> } | (R extends undefined ? never : { busy: BookJobKind[] })> {
   const { refuseIfLive, ...lockOpts } = opts;
   const registered = await withBookOpRetry(
     bookId,
     async (book) => {
       const live = bookJobKinds(bookId);
-      if (refuseIfLive && live.includes(refuseIfLive)) return { busy: live };
+      const refused: readonly BookJobKind[] = refuseIfLive ? [refuseIfLive].flat() : [];
+      if (refused.some((k) => live.includes(k))) return { busy: live };
       if (kind === 'analysis') {
         /* #6856 -- the way out of a kept journal: a run writes new edits. */
         await consumeRestructureEditsJournal(book, { discardMissing: true });
