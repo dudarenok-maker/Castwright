@@ -614,6 +614,17 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
     gets the entries the run's other rows have as `landed`.
   - Entries an earlier run already added for the same people are candidates like any other. A book
     with two men of one name keeps its question for the man until the user merges the two.
+- **A known gender at the open-question row (#7110, owner decision 2027-01-02).** For a `male` row the
+  `female` candidates do not count when the open-question row is looked for, and the other way round:
+  none of them can be it, and it need not have a question against them. It must have a question
+  against at least one candidate. When only the other gender's row has the open question, the fresh
+  row is `new`, with suggestions to all candidates, the other gender included.
+  - `neutral` or a missing gender on either side: as before, over all candidates.
+  - Of several open rows the one that asks about the others is taken, as before, `neutral` ones
+    included. At most one can, because a pair is stored once.
+  - Rows of one run that the same open-question row turned away share one `new` id. With a row each,
+    none would ask about the other, so no later run would find an open-question row, and each would
+    add more.
 - **Field ownership.**
   - Analysis-owned: `lines`, `scenes`, `evidence`, `attributes`, `detectionSource`.
   - Everything else is user-owned, including tone (`src/modals/profile-drawer.tsx:2104-2125`).

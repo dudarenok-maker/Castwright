@@ -12,7 +12,9 @@
      make a plain `new` row. Aliases are never matched.
      With several candidates of the exact name (T2), a `male` or `female` row
      joins the only candidate of its gender (#6893), unless another row of the
-     run joins that one or would pick it too. */
+     run joins that one or would pick it too.
+     A `male` row never takes a `female` open-question row, nor the other way
+     round (#7110). */
 
 import { normaliseForMatch } from '../util/text-match.js';
 import { normaliseNameKey } from '../util/safe-id.js';
@@ -163,7 +165,9 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
 
   const out: Record<string, MatchDecision> = {};
   /* #6893 - rows whose gender picks one of their candidates, settled after all others. */
-  const picks: Array<{ raw: string; pick: PriorRow; cands: PriorRow[] }> = [];
+  const picks: Array<{ raw: string; gender?: string; pick: PriorRow; cands: PriorRow[] }> = [];
+  /* #7110 - open-question row -> the new row of those it turned away for their gender. */
+  const turnedAway = new Map<string, MatchDecision>();
   const assigned = new Set<string>();
 
   const joinTo = (raw: string, priorId: string, tier: JoinTier): void => {
@@ -193,10 +197,16 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
     };
   };
 
-  const ambiguous = (raw: string, cands: ReadonlyArray<PriorRow>): void => {
-    const open = openQuestionRow(cands, openSuggestions);
-    if (open) joinTo(raw, open.id, 'open-question');
+  const ambiguous = (raw: string, cands: ReadonlyArray<PriorRow>, gender: string | undefined): void => {
+    const own = openQuestionRow(cands, openSuggestions, gender);
+    if (own) return joinTo(raw, own.id, 'open-question');
+    /* #7110 - rows that would have met on the other gender's open row meet on one new row.
+       With one each, none would ask about the others, and every analysis would add more. */
+    const other = openQuestionRow(cands, openSuggestions, undefined);
+    const met = other && turnedAway.get(other.id);
+    if (met) out[raw] = { ...met, rawId: raw };
     else newRow(raw, cands);
+    if (other) turnedAway.set(other.id, out[raw]);
   };
 
   const keepAsNew = (raw: string): void => {
@@ -275,8 +285,8 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
       joinTo(r.id, cands[0].id, tier);
     } else if (cands.length > 1) {
       const pick = tier === 'name' ? onlyOneOfGender(cands, r.gender) : null;
-      if (pick) picks.push({ raw: r.id, pick, cands });
-      else ambiguous(r.id, cands);
+      if (pick) picks.push({ raw: r.id, gender: r.gender, pick, cands });
+      else ambiguous(r.id, cands, r.gender);
     } else {
       newRow(r.id, []);
     }
@@ -285,9 +295,9 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
   /* The gender tells two people apart, it never puts two analyzer rows on one entry. */
   const landed = new Set(input.landed);
   for (const d of Object.values(out)) if (d.kind === 'join') landed.add(d.priorId);
-  for (const { raw, pick, cands } of picks) {
+  for (const { raw, gender, pick, cands } of picks) {
     const shared = landed.has(pick.id) || picks.some((o) => o.raw !== raw && o.pick.id === pick.id);
-    if (shared) ambiguous(raw, cands);
+    if (shared) ambiguous(raw, cands, gender);
     else joinTo(raw, pick.id, 'name');
   }
   return out;
@@ -303,15 +313,21 @@ function onlyOneOfGender(cands: ReadonlyArray<PriorRow>, gender: string | undefi
 /** The one candidate an earlier run created as `new` whose open suggestions
     cover every other candidate, so a repeat ambiguous name lands on the open
     question. Only a suggestion that names its `newRow` and `candidate`
-    qualifies; a legacy one never does. */
+    qualifies; a legacy one never does.
+    #7110 - for a `male` row the `female` candidates are left out, and the other
+    way round: none of them is returned, and none needs to be covered. */
 function openQuestionRow(
   cands: ReadonlyArray<PriorRow>,
   suggestions: ReadonlyArray<StoredSuggestion>,
+  gender: string | undefined,
 ): PriorRow | null {
-  const qualifying = cands.filter((q) =>
-    cands.every(
-      (o) => o.id === q.id || suggestions.some((s) => s.newRow === q.id && s.candidate === o.id),
-    ),
+  const other = gender === 'male' ? 'female' : gender === 'female' ? 'male' : null;
+  const own = cands.filter((c) => other === null || c.gender !== other);
+  const asks = (q: PriorRow, o: PriorRow): boolean =>
+    suggestions.some((s) => s.newRow === q.id && s.candidate === o.id);
+  /* A row that is alone in `own` must still have an open question. */
+  const qualifying = own.filter(
+    (q) => cands.some((o) => asks(q, o)) && own.every((o) => o.id === q.id || asks(q, o)),
   );
   return qualifying.length === 1 ? qualifying[0] : null;
 }

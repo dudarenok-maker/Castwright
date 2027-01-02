@@ -1341,5 +1341,113 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       ]);
       expect(readSuggestions(b.bookDir)).toEqual([]);
     });
+
+    /* #7110 - a man's open question entry is never a woman's, nor the other way round. */
+    describe('#7110: the entry with the open question', () => {
+      const QUIET = 'The hall was quiet.\n\nNothing moved.';
+      const two = () => seed([NARR as unknown as Row, entry('pell-1', 'male', 'v1'), entry('pell-2', 'male', 'v2')], undefined, QUIET);
+      /* Two men on disk; a man under a new id has the question (and the two have one about their voices, #7033). */
+      const open = async (b = two()) => {
+        await analyse(b, found('man-0', 'male'));
+        expect(entries(b)).toEqual([['pell-1', 'male', 'v1', 0], ['pell-2', 'male', 'v2', 0], ['man-0', 'male', null, 9]]);
+        expect(readSuggestions(b.bookDir)).toHaveLength(3);
+        return b;
+      };
+      const lines = (b: HarnessBook) => entries(b).map((e) => [e[0], e[3]]);
+
+      it('a woman found next to the man gets her own entry with questions, and four more analyses add nothing', async () => {
+        const b = await open();
+        for (let i = 1; i <= 5; i++) {
+          const rows = [found(`man-${i}`, 'male'), found(`woman-${i}`, 'female')];
+          await analyse(b, ...(i % 2 ? rows : rows.reverse()));
+          expect(entries(b)).toEqual([
+            ['pell-1', 'male', 'v1', 0],
+            ['pell-2', 'male', 'v2', 0],
+            ['man-0', 'male', null, i % 2 ? 5 : 4],
+            ['woman-1', 'female', null, i % 2 ? 4 : 5],
+          ]);
+          expect(readSuggestions(b.bookDir)).toHaveLength(6);
+        }
+      });
+
+      it('two women in every analysis: one entry for both, and then no more', async () => {
+        const b = await open();
+        for (let i = 1; i <= 4; i++) {
+          await analyse(b, found(`w-${i}a`, 'female'), found(`m-${i}`, 'male'), found(`w-${i}b`, 'female'));
+          expect(lines(b)).toEqual([['pell-1', 0], ['pell-2', 0], ['man-0', 3], ['w-1a', 6]]);
+          expect(readSuggestions(b.bookDir)).toHaveLength(6);
+        }
+      });
+
+      it('the gender the user gave the open entry counts', async () => {
+        const b = await open();
+        const cast = readCast(b.bookDir).map((c) => (c.id === 'man-0' ? { ...c, gender: 'female' } : c));
+        expect((await putCast(mkApp(), b.bookId, cast)).status).toBe(200);
+        for (let i = 1; i <= 2; i++) {
+          await analyse(b, found(`man-${i}`, 'male'), found(`woman-${i}`, 'female'));
+          expect(lines(b)).toEqual([['pell-1', 0], ['pell-2', 0], ['man-0', 4], ['man-1', 5]]);
+        }
+      });
+
+      it('"not the same person" answers: the pairs are not asked again, and no entry is added', async () => {
+        const b = await open();
+        await analyse(b, found('man-1', 'male'), found('woman-1', 'female'));
+        for (const targetId of ['pell-1', 'man-0']) {
+          const res = await request(mkApp())
+            .post(`/api/books/${b.bookId}/cast/merge-suggestions/dismiss`)
+            .send({ sourceId: 'woman-1', targetId });
+          expect(res.status).toBe(200);
+        }
+        for (let i = 2; i <= 3; i++) {
+          await analyse(b, found(`man-${i}`, 'male'), found(`woman-${i}`, 'female'));
+          expect(lines(b)).toEqual([['pell-1', 0], ['pell-2', 0], ['man-0', 5], ['woman-1', 4]]);
+          expect(readSuggestions(b.bookDir).map((x) => [x.sourceId, x.targetId])).toEqual([
+            ['pell-2', 'pell-1'],
+            ['man-0', 'pell-1'],
+            ['man-0', 'pell-2'],
+            ['woman-1', 'pell-2'],
+          ]);
+        }
+      });
+
+      it('one chapter analysed again, in which the speaker is now a woman', async () => {
+        const b = await open();
+        for (const id of ['woman-1', 'woman-2']) {
+          await run(b.manuscriptId, b.bookDir, 'subset', undefined, {
+            seedCache: false,
+            chapters: [2],
+            phase0: { ...phase0([]), runStage1Chapter: async () => ({ characters: [NARR, found(id, 'female')] }) },
+            phase1: phase1Script(() => [0, 1, 2].map(() => given(b, id))),
+          });
+          expect(lines(b)).toEqual([['pell-1', 0], ['pell-2', 0], ['man-0', 6], ['woman-1', 3]]);
+        }
+      });
+
+      it('a man and a woman, one chapter analysed again and again with new ids: two more entries, and then no more', async () => {
+        const b = both();
+        for (let i = 0; i < 4; i++) {
+          const ids = [`m${i}`, `w${i}`];
+          await run(b.manuscriptId, b.bookDir, i ? 'subset' : 'main', undefined, {
+            seedCache: false,
+            ...(i ? { chapters: [2] } : {}),
+            phase0: { ...phase0([]), runStage1Chapter: async () => ({ characters: [NARR, found(ids[0], 'male'), found(ids[1], 'female')] }) },
+            phase1: phase1Script(() => Array.from({ length: 8 }, (_, k) => given(b, ids[k % 2]))),
+          });
+          expect(lines(b)).toEqual(i ? [['pell-m', 8], ['pell-f', 8], ['m1', 4], ['w1', 4]] : [['pell-m', 12], ['pell-f', 12]]);
+          expect(readSuggestions(b.bookDir)).toHaveLength(i ? 4 : 0);
+        }
+      });
+
+      it('a stopped run, then its retry', async () => {
+        const b = await open();
+        const rows = [found('man-1', 'male'), found('woman-1', 'female')];
+        setPhase1Hook(abortAtFirstPhase1());
+        await analyse(b, ...rows);
+        setPhase1Hook(undefined as never);
+        await runSubsetRetry(b, { roster: [NARR, ...rows], speakerId: [] }, inTurn(b, rows));
+        expect(lines(b)).toEqual([['pell-1', 0], ['pell-2', 0], ['man-0', 5], ['woman-1', 4]]);
+        expect(readSuggestions(b.bookDir)).toHaveLength(6);
+      });
+    });
   });
 });
