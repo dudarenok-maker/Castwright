@@ -28,8 +28,9 @@ import {
   findDamagedBookDir,
   findSnapshotsOfDamagedBook,
   placeSnapshotOnDamagedBook,
+  SnapshotsUncertainError,
 } from '../workspace/damaged-book-restore.js';
-import { requestFailureMessageFs } from '../workspace/file-lock.js';
+import { isFsError, isPermanentFsError, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { getResolvedBackupConfig } from '../workspace/user-settings.js';
 import { BookTakesError, TakeRepairPendingError } from '../workspace/chapter-take.js';
 import { busySentence } from './book-state.js';
@@ -62,8 +63,13 @@ backupRouter.get('/:bookId/backups', async (req: Request, res: Response) => {
   if (row.damaged) {
     const dir = await findDamagedBookDir(bookId, folder);
     if (!dir) return res.status(404).json({ error: 'book not found' });
-    const damaged = await findSnapshotsOfDamagedBook(dir);
-    return res.json({ backups: damaged?.snapshots ?? [] });
+    try {
+      const damaged = await findSnapshotsOfDamagedBook(dir);
+      return res.json({ backups: damaged?.snapshots ?? [] });
+    } catch (err) {
+      if (!(err instanceof SnapshotsUncertainError)) throw err;
+      return res.status(409).json({ error: err.message, code: 'snapshots_uncertain' });
+    }
   }
   const found = await findBookByBookId(bookId);
   if (!found) return res.status(404).json({ error: 'book not found' });
@@ -126,6 +132,9 @@ backupRouter.post('/:bookId/backups/restore', async (req: Request, res: Response
     if (err instanceof DamagedBookChangedError) {
       return res.status(409).json({ error: err.message, code: 'book_changed' });
     }
+    if (err instanceof SnapshotsUncertainError) {
+      return res.status(409).json({ error: err.message, code: 'snapshots_uncertain' });
+    }
     if (err instanceof DamagedCopyError) {
       return res.status(500).json({ error: requestFailureMessageFs(err, err.message) });
     }
@@ -147,6 +156,11 @@ backupRouter.post('/:bookId/backups/restore', async (req: Request, res: Response
       return res.status(409).json({ error: err.message, code: err.code });
     }
     if (err instanceof BookTakesError) return res.status(500).json({ error: err.message });
+    /* A state file that another program keeps open cannot be moved aside. */
+    if (isFsError(err)) {
+      const sentence = requestFailureMessageFs(err, 'The snapshot could not be restored.');
+      return res.status(isPermanentFsError(err) ? 500 : 503).json({ error: sentence });
+    }
     throw err;
   }
 });

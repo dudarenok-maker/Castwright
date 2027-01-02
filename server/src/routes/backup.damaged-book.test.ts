@@ -143,6 +143,15 @@ async function damagedFiles(id: string, folder?: string): Promise<string[]> {
   return (res.body.backups as { file: string }[]).map((s) => s.file);
 }
 
+/** Snapshots may be there, but it is not certain whose they are. */
+async function expectUncertain(id: string): Promise<void> {
+  const res = await list(id, { idFromFolder: '1' });
+  expect(res.status).toBe(409);
+  expect(res.body.code).toBe('snapshots_uncertain');
+  expect(res.body.error).toMatch(/can't tell for certain which snapshots belong to this book/);
+  expectNoPath(res.body);
+}
+
 function expectNoPath(body: { error: string }): void {
   expect(body.error).not.toContain(workspaceRoot);
   expect(body.error).not.toMatch(/[\\/]/);
@@ -173,12 +182,12 @@ describe('GET /:bookId/backups?idFromFolder=1 — the snapshots of a damaged boo
     expect(await damagedFiles(ROW_ID)).toEqual([own]);
   });
 
-  it('files all zeros, never analysed: nothing', async () => {
+  it('files all zeros, never analysed: uncertain', async () => {
     await importBook('Book');
     await snapshot(dirOf('Book'));
     zero(dirOf('Book'));
 
-    expect(await damagedFiles(ROW_ID)).toEqual([]);
+    await expectUncertain(ROW_ID);
   });
 
   it('renamed through the real PUT: finds the snapshots from before and after the rename', async () => {
@@ -249,24 +258,24 @@ describe('GET /:bookId/backups?idFromFolder=1 — the snapshots of a damaged boo
     }
   });
 
-  it('a copied folder, the copy damaged and the original fine: nothing', async () => {
+  it('a copied folder, the copy damaged and the original fine: uncertain', async () => {
     await importBook('Book');
     await snapshot(dirOf('Book'));
     cpSync(dirOf('Book'), dirOf('Copy'), { recursive: true });
     cut(dirOf('Copy'));
 
-    expect(await damagedFiles('two__saga__copy')).toEqual([]);
+    await expectUncertain('two__saga__copy');
   });
 
-  it('both copies damaged: nothing for both', async () => {
+  it('both copies damaged: uncertain for both', async () => {
     await importBook('Book');
     await snapshot(dirOf('Book'));
     cpSync(dirOf('Book'), dirOf('Copy'), { recursive: true });
     cut(dirOf('Book'));
     cut(dirOf('Copy'));
 
-    expect(await damagedFiles(ROW_ID)).toEqual([]);
-    expect(await damagedFiles('two__saga__copy')).toEqual([]);
+    await expectUncertain(ROW_ID);
+    await expectUncertain('two__saga__copy');
   });
 
   it('the original folder is gone: the damaged copy finds the snapshots', async () => {
@@ -279,7 +288,7 @@ describe('GET /:bookId/backups?idFromFolder=1 — the snapshots of a damaged boo
     expect(await damagedFiles('two__saga__copy')).toEqual([own]);
   });
 
-  it('a new import took the id while the book was damaged: nothing', async () => {
+  it('a new import took the id while the book was damaged: uncertain', async () => {
     await importBook('Book');
     const put = await request(app)
       .put(`/api/books/${ROW_ID}/state`)
@@ -289,10 +298,10 @@ describe('GET /:bookId/backups?idFromFolder=1 — the snapshots of a damaged boo
     cut(dirOf('Renamed'));
     expect(await importBook('Book')).toBe(ROW_ID);
 
-    expect(await damagedFiles('two__saga__renamed')).toEqual([]);
+    await expectUncertain('two__saga__renamed');
   });
 
-  it('a readable book with the manuscript under another id: nothing', async () => {
+  it('a readable book with the manuscript under another id: uncertain', async () => {
     await importBook('Book');
     await snapshot(dirOf('Book'));
     await importBook('Other');
@@ -303,17 +312,17 @@ describe('GET /:bookId/backups?idFromFolder=1 — the snapshots of a damaged boo
     );
     cut(dirOf('Book'));
 
-    expect(await damagedFiles(ROW_ID)).toEqual([]);
+    await expectUncertain(ROW_ID);
   });
 
-  it('the matching snapshots name two book ids: nothing', async () => {
+  it('the matching snapshots name two book ids: uncertain', async () => {
     await importBook('Book');
     await snapshot(dirOf('Book'));
     const { manuscriptId } = stateOf(dirOf('Book'));
     plant('someone_else', '20260101-000000.json', JSON.stringify({ bookId: 'someone_else', manuscriptId }));
     cut(dirOf('Book'));
 
-    expect(await damagedFiles(ROW_ID)).toEqual([]);
+    await expectUncertain(ROW_ID);
   });
 
   it('leaves out a snapshot that does not parse, and one in a folder that is not its book id', async () => {
@@ -357,6 +366,40 @@ describe('GET /:bookId/backups?idFromFolder=1 — the snapshots of a damaged boo
       expect((await list(ROW_ID, { idFromFolder: '1', folder })).status).toBe(404);
     }
     expect((await list('two__saga__other', { idFromFolder: '1' })).status).toBe(404);
+  });
+
+  it('no snapshot of any book and no id left: none, not uncertain', async () => {
+    await importBook('Book');
+    zero(dirOf('Book'));
+
+    expect(await damagedFiles(ROW_ID)).toEqual([]);
+  });
+
+  it('state.json missing and the rolling copies torn: damaged, as in the library', async () => {
+    await importBook('Book');
+    const own = await snapshot(dirOf('Book'));
+    cut(dirOf('Book'));
+    rmSync(paths.stateJsonPath(dirOf('Book')));
+
+    expect(await damagedFiles(ROW_ID)).toEqual([own]);
+  });
+
+  it('marks a snapshot of another import of the book (#7018)', async () => {
+    await importBook('Book');
+    const other = await snapshot(dirOf('Book'));
+    const old = readFileSync(paths.stateJsonPath(dirOf('Book')), 'utf8');
+    expect((await request(app).delete(`/api/books/${ROW_ID}`)).status).toBe(204);
+    await importBook('Book');
+    const own = await snapshot(dirOf('Book'));
+    cut(dirOf('Book'));
+    writeFileSync(`${paths.stateJsonPath(dirOf('Book'))}.bak.2`, old.slice(0, old.indexOf('"chapters"')));
+
+    const res = await list(ROW_ID, { idFromFolder: '1' });
+
+    expect(res.body.backups).toEqual([
+      { file: own, sizeBytes: expect.any(Number), createdAt: expect.any(String) },
+      expect.objectContaining({ file: other, otherImport: true }),
+    ]);
   });
 
   it('a missing state.json is not a damaged row', async () => {

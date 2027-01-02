@@ -1,22 +1,31 @@
-/* #7012 — which automatic snapshots belong to a damaged book (one whose state.json
-   and rolling copies are all there and none parses), and how one is put in place.
+/* #7012 — which automatic snapshots belong to a damaged book (one with state
+   files of which none parses, as the library scan judges it), and how one is put in place.
    The key is the manuscriptId,
    never a title, a folder name or a date, and nothing is said when it is not
    certain: a wrong answer puts one book's chapters into another. */
 
 import { randomBytes } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { copyFile, readdir, readFile, rm } from 'node:fs/promises';
-import { basename, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { clearAnalysisCacheWithRetry } from '../store/analysis-cache.js';
+import { parseManuscript } from '../parsers/index.js';
+import { extractorVersionOf, MANUSCRIPT_EXTRACTOR_VERSION } from '../parsers/version.js';
 import { buildManuscriptRecord, removeManuscript } from '../store/manuscripts.js';
-import { BackupRestoreError, listBackups, type BackupSnapshot } from './auto-backup.js';
+import {
+  BackupRestoreError,
+  listBackups,
+  markOtherImports,
+  type BackupSnapshot,
+} from './auto-backup.js';
 import { BookBusyError, bookDirsInWalkOrder, bookJobKinds, withBookPathClaim } from './book-op-lock.js';
 import { isUnaddressedDir } from './book-dir-key.js';
 import { BookLookupHeldError } from './book-state-unreadable.js';
 import { withStateJsonLock } from './file-lock.js';
 import { judgeParsePairing } from './hints-mismatch.js';
+import { normaliseForProof, normaliseSentenceForProof, PROOF_EVIDENCE_MIN_LEN } from './hints-proof.js';
 import { readEditsForHintsCheck, sentencesOf, type EditsForCheck } from './hints-proof-io.js';
+import { hintsFromPersisted, readManuscriptHints } from './manuscript-hints.js';
 import {
   analysisLastOutcomeJsonPath,
   analysisStateJsonPath,
@@ -42,7 +51,15 @@ import {
 const SNAPSHOT_RE = /^\d{8}-\d{6}\.json$/;
 /* A closed string only: a value cut off half way is not an id. */
 const MANUSCRIPT_ID_RE = /"manuscriptId"\s*:\s*"([^"\\\r\n]+)"/g;
+const EXTRACTOR_VERSION_RE = /"manuscriptExtractorVersion"\s*:\s*(\d+)\s*[,}]/;
+const OUTDATED_RE = /"sentencesPredateChapters"\s*:\s*true\b/;
 const READS = 32;
+
+/* state.json and its rolling copies, newest first. */
+const stateFilesOf = (dir: string): string[] => {
+  const state = stateJsonPath(dir);
+  return [state, ...Array.from({ length: STATE_BACKUP_KEEP }, (_, i) => `${state}.bak.${i + 1}`)];
+};
 
 const isAbsent = (err: unknown) => {
   const code = (err as NodeJS.ErrnoException).code;
@@ -77,9 +94,12 @@ async function readOrNull(path: string): Promise<string | null> {
 async function readState(
   dir: string,
 ): Promise<{ damaged: boolean; bookId?: string; manuscriptId?: string }> {
+  const path = stateJsonPath(dir);
   try {
-    const state = await readStateJsonWithRecovery(stateJsonPath(dir));
-    return { damaged: false, bookId: state?.bookId, manuscriptId: state?.manuscriptId };
+    const state = await readStateJsonWithRecovery(path);
+    /* As scanBook: state files are there and none parsed, also when the main one is missing. */
+    if (!state) return { damaged: existsSync(path) || existsSync(`${path}.bak.1`) };
+    return { damaged: false, bookId: state.bookId, manuscriptId: state.manuscriptId };
   } catch (err) {
     if (err instanceof SyntaxError) return { damaged: true };
     console.warn('[damaged-book] state.json read failed', err);
@@ -87,13 +107,11 @@ async function readState(
   }
 }
 
-/** Every manuscriptId the folder's files still name, damaged or not. */
+/** Every manuscriptId the folder's files still name, damaged or not, the newest state file's first. */
 async function manuscriptIdsIn(dir: string): Promise<string[]> {
-  const state = stateJsonPath(dir);
   /* Raw text on purpose: the recovering read has nothing to give for these. */
   const files = [
-    state,
-    ...Array.from({ length: STATE_BACKUP_KEEP }, (_, i) => `${state}.bak.${i + 1}`),
+    ...stateFilesOf(dir),
     analysisLastOutcomeJsonPath(dir),
     analysisStateJsonPath(dir),
     droppedQuotesJsonPath(dir),
@@ -136,17 +154,25 @@ function isInOwnFolder(bookId: string, folderName: string): boolean {
   }
 }
 
-/** Every snapshot, in any book's folder, that names one of `ids`. */
-async function snapshotsNaming(ids: Set<string>): Promise<Array<{ bookId: string; file: string }>> {
+/** Every snapshot file of every book. */
+async function allSnapshots(): Promise<Array<{ folder: string; file: string }>> {
   const root = join(WORKSPACE_ROOT, '.backups');
   const folders = await namesIn(root);
-  const files = (
+  return (
     await inParallel(folders, async (folder) =>
       (await namesIn(join(root, folder)))
         .filter((file) => SNAPSHOT_RE.test(file))
         .map((file) => ({ folder, file })),
     )
   ).flat();
+}
+
+/** Those of `files` that name one of `ids`. */
+async function snapshotsNaming(
+  files: Array<{ folder: string; file: string }>,
+  ids: Set<string>,
+): Promise<Array<{ bookId: string; file: string }>> {
+  const root = join(WORKSPACE_ROOT, '.backups');
   const matches = await inParallel(files, async ({ folder, file }) => {
     const text = await readOrNull(join(root, folder, file));
     if (text === null) return null;
@@ -164,17 +190,31 @@ async function snapshotsNaming(ids: Set<string>): Promise<Array<{ bookId: string
   return matches.filter((m) => m !== null);
 }
 
-/** The real bookId of the damaged book in `dir` and its snapshots, newest first;
-    null when there is none or it is not certain whose they are. Throws
+/** There may be snapshots of the book, but it is not certain whose they are. */
+export class SnapshotsUncertainError extends Error {
+  constructor() {
+    super(
+      "Castwright can't tell for certain which snapshots belong to this book, so it offers none. That happens when the book's folder was copied, when the same book was imported again, or when too little of the damaged files is left. If there is a second copy of this book in your library, delete the one you don't need, then try again. Otherwise import a full backup (.zip) or the manuscript, and keep the damaged book until you have what you need from it.",
+    );
+  }
+}
+
+/** The real bookId of the damaged book in `dir` and its snapshots, newest first, each
+    of another import marked as in the normal list (#7018); null when there is none.
+    Throws `SnapshotsUncertainError` when it is not certain whose they are, and
     `BookLookupHeldError` when a file that could settle it cannot be read. */
 export async function findSnapshotsOfDamagedBook(
   dir: string,
 ): Promise<{ bookId: string; snapshots: BackupSnapshot[] } | null> {
-  const ids = new Set(await manuscriptIdsIn(dir));
-  if (ids.size === 0) return null;
-  const matches = await snapshotsNaming(ids);
+  const named = await manuscriptIdsIn(dir);
+  const all = await allSnapshots();
+  if (all.length === 0) return null;
+  if (named.length === 0) throw new SnapshotsUncertainError();
+  const ids = new Set(named);
+  const matches = await snapshotsNaming(all, ids);
+  if (matches.length === 0) return null;
   const bookIds = new Set(matches.map((m) => m.bookId));
-  if (bookIds.size !== 1) return null;
+  if (bookIds.size > 1) throw new SnapshotsUncertainError();
   const [bookId] = bookIds;
 
   /* Could any other folder own them? */
@@ -186,11 +226,11 @@ export async function findSnapshotsOfDamagedBook(
     }
     return (await manuscriptIdsIn(other)).some((id) => ids.has(id));
   });
-  if (claimed.includes(true)) return null;
+  if (claimed.includes(true)) throw new SnapshotsUncertainError();
 
   const files = new Set(matches.map((m) => m.file));
   const snapshots = (await listBackups(bookId)).filter((s) => files.has(s.file));
-  return { bookId, snapshots };
+  return { bookId, snapshots: await markOtherImports(bookId, named[0], snapshots) };
 }
 
 /** The book is no longer the damaged one that was asked for. */
@@ -230,9 +270,69 @@ async function readSnapshot(bookId: string, file: string): Promise<BookStateJson
   return value as BookStateJson;
 }
 
-/* Whether the saved sentences are shown to fit the snapshot's chapters, under the
-   conditions of the analysis start check (`parseHintsStartCheck`). Anything that
-   cannot be judged does not fit. */
+/* Whether the book's sentences come from the text extraction of `snapshot` (#4217), as
+   far as the damaged files tell. When the newest one no longer says, the two extractions
+   have to give the same chapters. */
+async function sameExtraction(
+  dir: string,
+  snapshot: BookStateJson,
+  stateTexts: Array<string | null>,
+): Promise<boolean> {
+  const version = extractorVersionOf(snapshot);
+  const named = stateTexts.map((t) => EXTRACTOR_VERSION_RE.exec(t ?? '')?.[1]).map((v) => v && Number(v));
+  if (named[0]) return named[0] === version;
+  if (named.some((v) => v && v !== version)) return false;
+  if (version === MANUSCRIPT_EXTRACTOR_VERSION) return true;
+  const buffer = await readFile(join(dir, snapshot.manuscriptFile));
+  const [then, now] = await Promise.all(
+    [version, MANUSCRIPT_EXTRACTOR_VERSION].map(async (extractorVersion) => {
+      const { chapters } = await parseManuscript({
+        buffer,
+        fileName: snapshot.manuscriptFile,
+        extractorVersion,
+      });
+      return JSON.stringify(chapters.map((c) => [c.title, c.body]));
+    }),
+  );
+  return then === now;
+}
+
+/* The chapters an analysis would read after this restore, in the snapshot's order, or null
+   when they are not certain. A book whose chapters were ever changed has a hints file: its
+   newest entry holds the chapters the sentences are keyed to, so the snapshot has to match
+   that one. Without the file it is the manuscript as parsed, under the conditions of the
+   analysis start check (`parseHintsStartCheck`). */
+async function chaptersAfterRestore(
+  dir: string,
+  snapshot: BookStateJson,
+): Promise<Array<{ title: string | null; body: string }> | null> {
+  const record = await buildManuscriptRecord(dir, snapshot);
+  if (!record) return null;
+  const file = await readManuscriptHints(dir);
+  if (file !== null) {
+    const entries = (file as { entries?: unknown[] }).entries?.slice(0, 1);
+    const newest = hintsFromPersisted({ ...file, entries }, snapshot, record.sourceSha256!);
+    return newest.ok ? newest.hints : null;
+  }
+  const { chapterHints, parseTitles } = record;
+  assertHintsPairWithState(snapshot, chapterHints);
+  const pure =
+    parseTitles !== undefined &&
+    chapterHints.length === parseTitles.length &&
+    chapterHints.every((h, i) => h.parseIndex === i);
+  const positional =
+    snapshot.chapters.every((c, i) => c.id === i + 1) &&
+    chapterHints.every((h, i) => h.id === i + 1);
+  if (!pure || !positional) return null;
+  return chapterHints.map((h, i) => ({ title: parseTitles[i] ?? null, body: h.body }));
+}
+
+/* At least this part of a chapter's lines has to be in it when all are too short for
+   `judgeParsePairing`, which lets such a chapter pass. */
+const SHORT_LINES_IN_CHAPTER = 0.8;
+
+/* Whether the saved sentences are shown to fit the snapshot's chapters. Anything that
+   cannot be judged does not fit: a wrong yes would mix chapters up. */
 async function sentencesFit(
   dir: string,
   snapshot: BookStateJson,
@@ -240,22 +340,27 @@ async function sentencesFit(
 ): Promise<boolean> {
   if (edits.kind !== 'ok') return false;
   try {
-    const record = await buildManuscriptRecord(dir, snapshot);
-    if (record?.hintsSource !== 'parse') return false;
-    const { chapterHints, parseTitles } = record;
-    assertHintsPairWithState(snapshot, chapterHints);
-    const pure =
-      parseTitles !== undefined &&
-      chapterHints.length === parseTitles.length &&
-      chapterHints.every((h, i) => h.parseIndex === i);
-    const positional =
-      snapshot.chapters.every((c, i) => c.id === i + 1) &&
-      chapterHints.every((h, i) => h.id === i + 1);
-    if (!pure || !positional) return false;
+    const stateTexts = await Promise.all(stateFilesOf(dir).map(readOrNull));
+    if (stateTexts.some((t) => OUTDATED_RE.test(t ?? ''))) return false;
+    if (!(await sameExtraction(dir, snapshot, stateTexts))) return false;
+    const parse = await chaptersAfterRestore(dir, snapshot);
+    if (!parse) return false;
+    const sentences = sentencesOf(edits.value);
+    /* `judgeParsePairing` ignores a line of a chapter the snapshot does not have. */
+    const known = new Set(snapshot.chapters.map((c) => c.id));
+    if (sentences.some((s) => !known.has(s.chapterId))) return false;
+    for (const [i, { id }] of snapshot.chapters.entries()) {
+      const lines = sentences
+        .filter((s) => s.chapterId === id && s.vocalization !== true)
+        .map((s) => normaliseSentenceForProof(String(s.text ?? '')));
+      if (lines.length === 0 || lines.some((l) => l.length >= PROOF_EVIDENCE_MIN_LEN)) continue;
+      const text = normaliseForProof(`${parse[i].title ?? ''}\n${parse[i].body}`);
+      if (lines.filter((l) => text.includes(l)).length < lines.length * SHORT_LINES_IN_CHAPTER) return false;
+    }
     const verdict = judgeParsePairing({
       stateChapters: snapshot.chapters,
-      sentences: sentencesOf(edits.value),
-      parse: chapterHints.map((h, i) => ({ title: parseTitles[i] ?? null, body: h.body })),
+      sentences,
+      parse,
       evidenceLess: 'count-id',
     });
     return verdict.kind === 'paired';
@@ -266,16 +371,26 @@ async function sentencesFit(
 }
 
 /* All the copies or none. Without them the next saves push the damaged files out
-   of the rolling copies for good. */
+   of the rolling copies for good. A file whose bytes an earlier try has already
+   kept, under whatever name, is not copied again. */
 async function keepDamagedFiles(dir: string): Promise<void> {
-  const state = stateJsonPath(dir);
   const suffix = `.damaged-${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}-${randomBytes(4).toString('hex')}`;
   const kept: string[] = [];
   try {
-    for (const path of [
-      state,
-      ...Array.from({ length: STATE_BACKUP_KEEP }, (_, i) => `${state}.bak.${i + 1}`),
-    ]) {
+    const folder = dirname(stateJsonPath(dir));
+    const earlier = await Promise.all(
+      (await readdir(folder))
+        .filter((name) => name.startsWith('state.json') && name.includes('.damaged-'))
+        .map((name) => readFile(join(folder, name))),
+    );
+    for (const path of stateFilesOf(dir)) {
+      if (earlier.length > 0) {
+        const bytes = await readFile(path).catch((err: unknown) => {
+          if (isAbsent(err)) return null;
+          throw err;
+        });
+        if (bytes && earlier.some((e) => e.equals(bytes))) continue;
+      }
       /* Listed first: a copy that fails half way leaves a part of a file. */
       kept.push(path + suffix);
       try {

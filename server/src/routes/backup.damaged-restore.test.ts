@@ -26,6 +26,8 @@ const faults = vi.hoisted(() => ({
   failCopy: 0,
   /* The next take reconcile (part B only) fails. */
   failPartB: false,
+  /* Moving the main state.json fails with this code. */
+  failMove: '',
 }));
 
 vi.mock('../cover/store.js', async (importOriginal) => ({
@@ -54,7 +56,17 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     }
     return real.copyFile(...args);
   };
-  return { ...real, default: { ...real, copyFile }, copyFile };
+  const rename: typeof real.rename = async (from, to) => {
+    if (faults.failMove && String(from).endsWith('state.json')) {
+      throw Object.assign(new Error(`${faults.failMove}: ${String(from)}`), {
+        code: faults.failMove,
+        syscall: 'rename',
+        path: String(from),
+      });
+    }
+    return real.rename(from, to);
+  };
+  return { ...real, default: { ...real, copyFile, rename }, copyFile, rename };
 });
 
 vi.mock('../workspace/chapter-take.js', async (importOriginal) => {
@@ -104,6 +116,7 @@ let paths: typeof import('../workspace/paths.js');
 let backup: typeof import('../workspace/auto-backup.js');
 let cache: typeof import('../store/analysis-cache.js');
 let lock: typeof import('../workspace/book-op-lock.js');
+let manuscripts: typeof import('../store/manuscripts.js');
 
 beforeAll(async () => {
   workspaceRoot = mkdtempSync(join(tmpdir(), 'damaged-book-restore-'));
@@ -113,14 +126,17 @@ beforeAll(async () => {
   backup = await import('../workspace/auto-backup.js');
   cache = await import('../store/analysis-cache.js');
   lock = await import('../workspace/book-op-lock.js');
+  manuscripts = await import('../store/manuscripts.js');
   const { importRouter } = await import('./import.js');
   const { bookStateRouter } = await import('./book-state.js');
   const { backupRouter } = await import('./backup.js');
+  const { chaptersRestructureRouter } = await import('./chapters-restructure.js');
   app = express();
   app.use(express.json());
   app.use('/api', importRouter);
   app.use('/api/books', bookStateRouter);
   app.use('/api/books', backupRouter);
+  app.use('/api/books', chaptersRestructureRouter);
 });
 
 afterAll(() => {
@@ -139,6 +155,7 @@ afterEach(() => {
   faults.onEditsRead = null;
   faults.failCopy = 0;
   faults.failPartB = false;
+  faults.failMove = '';
 });
 
 const dirOf = (title: string, author = AUTHOR) => join(workspaceRoot, 'books', author, SERIES, title);
@@ -171,6 +188,13 @@ async function snapshot(dir: string): Promise<string> {
     { keep: 99, now: new Date(2026, 0, 1, 0, 0, hour) },
   );
   return file!;
+}
+
+/** Only the end is missing: every field is still named, and nothing parses. */
+function cutTail(dir: string): void {
+  const text = readFileSync(paths.stateJsonPath(dir), 'utf8').trimEnd().slice(0, -1);
+  writeFileSync(paths.stateJsonPath(dir), text);
+  for (const n of [1, 2, 3]) writeFileSync(`${paths.stateJsonPath(dir)}.bak.${n}`, '{');
 }
 
 /** Cut short: the text still names the manuscript. Each copy differs, so a mix-up shows. */
@@ -420,7 +444,7 @@ describe('POST /:bookId/backups/restore?idFromFolder=1 — restoring a damaged b
     expect(tree(dirOf('Book'))).toEqual(expected);
   });
 
-  it('the original came back since the list: the rule says 404, nothing changed', async () => {
+  it('the original came back since the list: refused as uncertain, nothing changed', async () => {
     await importBook('Book');
     const file = await snapshot(dirOf('Book'));
     cpSync(dirOf('Book'), dirOf('Copy'), { recursive: true });
@@ -437,8 +461,8 @@ describe('POST /:bookId/backups/restore?idFromFolder=1 — restoring a damaged b
 
     const res = await restore('two__saga__copy', file);
 
-    expect(res.status).toBe(404);
-    expect(res.body.error).toBe('backup not found');
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('snapshots_uncertain');
     expect(tree(dirOf('Copy'))).toEqual(before);
   });
 
@@ -560,6 +584,228 @@ describe('POST /:bookId/backups/restore?idFromFolder=1 — restoring a damaged b
     expect((await restore(ROW_ID, file)).status).toBe(200);
 
     expect(stateOf(dirOf('Book')).sentencesPredateChapters).toBe(true);
+  });
+
+  /* Review of PR #7129: the sentences are judged against the chapters as they are now. */
+  describe('chapters changed through the real routes', () => {
+    const change = async (path: string, body: object) => {
+      const res = await request(app).post(`/api/books/${ROW_ID}/chapters/${path}`).send(body);
+      expect(res.status).toBe(200);
+    };
+    const rename = () => change('2/rename', { title: 'A new name' });
+    const reorder = () => change('reorder', { order: [2, 1, 3] });
+    const merge = () => change('merge', { chapterIds: [1, 2] });
+    const mergeLast = () => change('merge', { chapterIds: [2, 3] });
+    const splitLast = () => change('split', { chapterId: 3, afterSentenceId: 5 });
+
+    async function analysedBook(): Promise<string> {
+      await importBook('Book');
+      saveSentences(dirOf('Book'), [ONE, TWO, THREE]);
+      /* Opening the book gives each chapter its uuid. */
+      expect((await request(app).get(`/api/books/${ROW_ID}/state`)).status).toBe(200);
+      expect(stateOf(dirOf('Book')).chapters.every((c) => c.uuid)).toBe(true);
+      return stateOf(dirOf('Book')).manuscriptId;
+    }
+
+    /** Restore `file` onto the damaged book; whether it must be analysed again. */
+    async function restoredMarked(manuscriptId: string, file: string): Promise<boolean> {
+      await cache.saveAnalysisCache(manuscriptId, { chapters: { 1: [] } });
+      cut(dirOf('Book'));
+      expect((await restore(ROW_ID, file)).status).toBe(200);
+      const marked = stateOf(dirOf('Book')).sentencesPredateChapters === true;
+      expect(await cachedChapters(manuscriptId)).toEqual(marked ? [] : ['1']);
+      return marked;
+    }
+
+    it.each([
+      ['renamed', rename],
+      ['reordered', reorder],
+      ['merged', merge],
+      ['split', splitLast],
+    ])('%s before the snapshot: no mark, the cache is kept', async (_what, act) => {
+      const id = await analysedBook();
+      await act();
+      expect(await restoredMarked(id, await snapshot(dirOf('Book')))).toBe(false);
+    });
+
+    it('renamed after the snapshot: no mark, the sentences still fit', async () => {
+      const id = await analysedBook();
+      const file = await snapshot(dirOf('Book'));
+      await rename();
+      expect(await restoredMarked(id, file)).toBe(false);
+    });
+
+    it.each([
+      ['reordered', reorder],
+      ['merged', merge],
+      ['merged at the end', mergeLast],
+      /* The judge ignores the lines of a chapter the snapshot does not have. */
+      ['split at the end', splitLast],
+    ])('%s after the snapshot: marked, the cache cleared', async (_what, act) => {
+      const id = await analysedBook();
+      const file = await snapshot(dirOf('Book'));
+      await act();
+      expect(await restoredMarked(id, file)).toBe(true);
+    });
+
+    it('reordered before and again after the snapshot: marked, though the older hints match it', async () => {
+      const id = await analysedBook();
+      await reorder();
+      const file = await snapshot(dirOf('Book'));
+      await change('reorder', { order: [3, 1, 2] });
+      expect(await restoredMarked(id, file)).toBe(true);
+    });
+
+    it('chapters with short lines only, reordered after the snapshot: marked', async () => {
+      await importBook('Book');
+      const lines = [['Yes.'], ['No.'], ['Hm.']];
+      const text = CHAPTERS.map((c, i) => `# ${c.title}\n\n${lines[i][0]}\n`).join('\n');
+      writeFileSync(join(dirOf('Book'), stateOf(dirOf('Book')).manuscriptFile), text);
+      const id = stateOf(dirOf('Book')).manuscriptId;
+      manuscripts.removeManuscript(id);
+      const file = await snapshot(dirOf('Book'));
+      saveSentences(dirOf('Book'), [lines[1], lines[0], lines[2]]);
+      expect(await restoredMarked(id, file)).toBe(true);
+    });
+
+    it('a hints file that is damaged too: marked', async () => {
+      const id = await analysedBook();
+      await reorder();
+      const file = await snapshot(dirOf('Book'));
+      writeFileSync(dot(dirOf('Book'), 'manuscript-hints.json'), '{"schema":1,');
+      expect(await restoredMarked(id, file)).toBe(true);
+    });
+
+    it('sentences that do not fit the hints: marked', async () => {
+      const id = await analysedBook();
+      await reorder();
+      const file = await snapshot(dirOf('Book'));
+      saveSentences(dirOf('Book'), [ONE, TWO, THREE]);
+      expect(await restoredMarked(id, file)).toBe(true);
+    });
+  });
+
+  /* #4217 — the two extractions of one file give different sentences. */
+  describe('a snapshot of an older text extraction', () => {
+    async function book(quoted: boolean): Promise<string> {
+      await importBook('Book');
+      const dir = dirOf('Book');
+      if (quoted) {
+        /* Version 12 drops a block quote's marks from a Markdown text. */
+        const text = CHAPTERS.map((c) => `# ${c.title}\n\n${c.lines[0]}\n\n> ${c.lines[1]}\n`).join('\n');
+        writeFileSync(join(dir, 'manuscript.md'), text);
+      }
+      const now = { ...stateOf(dir), ...(quoted ? { manuscriptFile: 'manuscript.md' } : {}) };
+      saveSentences(dir, [ONE, TWO, THREE]);
+      writeFileSync(paths.stateJsonPath(dir), JSON.stringify({ ...now, manuscriptExtractorVersion: 11 }));
+      const file = await snapshot(dir);
+      writeFileSync(paths.stateJsonPath(dir), JSON.stringify(now));
+      return file;
+    }
+    const markedAfter = async (file: string) => {
+      expect((await restore(ROW_ID, file)).status).toBe(200);
+      return stateOf(dirOf('Book')).sentencesPredateChapters === true;
+    };
+
+    it('the damaged file still names a newer one: marked, as the normal restore does', async () => {
+      const file = await book(false);
+      cutTail(dirOf('Book'));
+      expect(await markedAfter(file)).toBe(true);
+    });
+
+    it('the version is lost and the text differs between the two: marked', async () => {
+      const file = await book(true);
+      cut(dirOf('Book'));
+      expect(await markedAfter(file)).toBe(true);
+    });
+
+    it('the version is lost and the text is the same: no mark', async () => {
+      const file = await book(false);
+      cut(dirOf('Book'));
+      expect(await markedAfter(file)).toBe(false);
+    });
+  });
+
+  it('the damaged file still says its sentences are outdated: marked', async () => {
+    await importBook('Book');
+    saveSentences(dirOf('Book'), [ONE, TWO, THREE]);
+    const file = await snapshot(dirOf('Book'));
+    writeFileSync(
+      paths.stateJsonPath(dirOf('Book')),
+      JSON.stringify({ ...stateOf(dirOf('Book')), sentencesPredateChapters: true }),
+    );
+    cutTail(dirOf('Book'));
+
+    expect((await restore(ROW_ID, file)).status).toBe(200);
+
+    expect(stateOf(dirOf('Book')).sentencesPredateChapters).toBe(true);
+  });
+
+  it('state.json missing and every rolling copy torn: restored', async () => {
+    const { bookId, file } = await damagedBook();
+    rmSync(paths.stateJsonPath(dirOf('Book')));
+
+    const res = await restore(ROW_ID, file);
+
+    expect(res.status).toBe(200);
+    expect(stateOf(dirOf('Book')).bookId).toBe(bookId);
+  });
+
+  const keptFiles = () =>
+    readdirSync(join(dirOf('Book'), '.audiobook')).filter((f) => f.includes('.damaged-'));
+
+  it('a damaged file that cannot be moved: a plain sentence, and trying again adds no copies', async () => {
+    const { file } = await damagedBook();
+    const damaged = STATE_FILES.map((f) => readFileSync(dot(dirOf('Book'), f), 'utf8'));
+    faults.failMove = 'EBUSY';
+
+    const res = await restore(ROW_ID, file);
+
+    expect(res.status).toBe(503);
+    expect(res.body.error).toBe('Files could not be read or written right now. Try again.');
+    const kept = keptFiles();
+    expect(kept).toHaveLength(4);
+
+    expect((await restore(ROW_ID, file)).status).toBe(503);
+    expect(keptFiles()).toEqual(kept);
+
+    faults.failMove = '';
+    expect((await restore(ROW_ID, file)).status).toBe(200);
+    expect(keptFiles()).toEqual(kept);
+    expect(kept.map((f) => readFileSync(dot(dirOf('Book'), f), 'utf8')).sort()).toEqual(damaged.sort());
+  }, 90_000);
+
+  it('a full disk while moving: a sentence that does not promise a retry', async () => {
+    const { file } = await damagedBook();
+    faults.failMove = 'ENOSPC';
+
+    const res = await restore(ROW_ID, file);
+
+    expect(res.status).toBe(500);
+    expect(res.body.error).toBe(
+      'Files could not be read or written. Check free disk space and folder permissions.',
+    );
+  });
+
+  it('part B fails: the new epoch, the stated language and a dropped manuscript record are there already', async () => {
+    await importBook('Book');
+    const dir = dirOf('Book');
+    const { language: _drop, ...rest } = stateOf(dir);
+    writeFileSync(paths.stateJsonPath(dir), JSON.stringify(rest));
+    const file = await snapshot(dir);
+    cut(dir);
+    const { manuscriptId, editEpoch } = rest;
+    const record = { ...(await manuscripts.buildManuscriptRecord(dir, rest as State))! };
+    manuscripts.putManuscript(record);
+    faults.failPartB = true;
+
+    expect((await restore(ROW_ID, file)).status).toBe(500);
+
+    const now = stateOf(dir) as State & { language: unknown };
+    expect(now.editEpoch).toEqual(expect.any(String));
+    expect(now.editEpoch).not.toBe(editEpoch);
+    expect(now).toHaveProperty('language', null);
+    expect(manuscripts.getManuscript(manuscriptId)).toBeUndefined();
   });
 
   it.each([[{ idFromFolder: 'yes' }], [{ idFromFolder: '0', folder: 'Two/Saga/Book' }]])(
