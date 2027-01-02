@@ -831,6 +831,42 @@ describe('#7110: a known gender counts at the open-question entry too', () => {
     expect(brief(plan([g('x', 'male')], rows, { openSuggestions: [...both, ...asks('q', 'n')] }))).toEqual({ x: 'q' });
   });
 
+  it.each(['neutral', undefined, '', 'unknown'])('an open entry of gender %j that does not ask about everyone takes nobody', (none) => {
+    const rows = [e('f1', 'female'), e('f2', 'female'), e('n', none)];
+    const openSuggestions = asks('n', 'f2');
+    for (const gender of ['male', 'neutral', undefined]) {
+      expect(brief(plan([g('x', gender)], rows, { openSuggestions }))).toEqual({ x: { x: ['f1', 'f2', 'n'] } });
+    }
+    expect(brief(plan([g('x1', 'male'), g('x2', 'male')], rows, { openSuggestions }))).toEqual({
+      x1: { x1: ['f1', 'f2', 'n'] },
+      x2: { x2: ['f1', 'f2', 'n'] },
+    });
+  });
+
+  it('an open man and an open neutral entry beside a woman: the one that asks about the other, if it asks about all it must', () => {
+    const rows = [M1, M2, F, e('q', 'male'), e('n', 'neutral')];
+    const man = (...openSuggestions: StoredSuggestion[][]) => brief(plan([g('x', 'male')], rows, { openSuggestions: openSuggestions.flat() }));
+    const own = { x: { x: ['f', 'm1', 'm2', 'n', 'q'] } };
+    expect(man(asks('q', 'm1', 'm2', 'n'), asks('n', 'm1', 'm2', 'f'))).toEqual({ x: 'q' });
+    expect(man(asks('q', 'm1', 'm2'), asks('n', 'm1', 'm2', 'f', 'q'))).toEqual({ x: 'n' });
+    expect(man(asks('q', 'm1', 'm2'), asks('n', 'm1', 'm2', 'q'))).toEqual(own);
+    expect(man(asks('q', 'm1', 'm2'), asks('n', 'm1', 'm2', 'f'))).toEqual(own);
+  });
+
+  it('only the surname matches: an open entry of the own gender must ask about everyone too', () => {
+    const rows = [M1, M2, e('q', 'male'), e('w', 'female')];
+    const pell = [{ id: 'x', name: 'Pell', gender: 'male' }];
+    const openSuggestions = [...asks('q', 'm1', 'm2'), ...asks('w', 'm1', 'm2', 'q')];
+    expect(brief(plan(pell, rows, { openSuggestions }))).toEqual({ x: { x: ['m1', 'm2', 'q', 'w'] } });
+    expect(brief(plan([g('x', 'male')], rows, { openSuggestions }))).toEqual({ x: 'q' });
+    /* An open entry that does ask about everyone: its own gender joins, the other does not. */
+    const three = rows.slice(0, 3);
+    expect(brief(plan(pell, three, { openSuggestions: asks('q', 'm1', 'm2') }))).toEqual({ x: 'q' });
+    expect(brief(plan([{ ...pell[0], gender: 'female' }], three, { openSuggestions: asks('q', 'm1', 'm2') }))).toEqual({
+      x: { x: ['m1', 'm2', 'q'] },
+    });
+  });
+
   it('two men of one analysis do not go to the one old man because the open entry is a woman', () => {
     const openSuggestions = asks('q', 'm1', 'f');
     expect(brief(plan([g('x1', 'male'), g('x2', 'male')], [M1, F, e('q', 'female')], { openSuggestions }))).toEqual({

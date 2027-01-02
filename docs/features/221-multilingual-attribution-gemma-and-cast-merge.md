@@ -331,8 +331,10 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > **A known gender also counts at the open-question entry, as of #7110 (owner decision, 2027-01-02):**
 > a `male` character does not join a `female` entry that has the open question, nor the other way
 > round. It takes the open entry of its own gender, or gets a new entry with a question against each
-> entry of the name. With `neutral` or no gender on either side the two still join. The gender of the
-> entry is the one on disk, so one the user set counts. For a turned-away character that usually
+> entry of the name. With `neutral` or no gender on either side everything is as before: the two join
+> when the entry has a question against every other entry of the name. The gender of the
+> entry is the one on disk, so one the user set counts, but not for a stopped analysis that is
+> continued: it keeps what it had already decided. For a turned-away character that usually
 > costs one more entry, and later analyses land on it. Known limits:
 > - Two women (or two men) of one analysis who are turned away share the one new entry. Before, they
 >   shared the other gender's.
@@ -340,6 +342,10 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   only one (#6893), so that character then goes to the new entry until the user merges the two.
 > - Only the open-question entry is checked. An entry that is the only one with exactly the name still takes a character of
 >   either gender, also when it has an open question: a new "Pell" beside "Pell Arden" and "Pell Marsh".
+>   Since #7110 this also happens when a woman "Pell" is turned away from a man "Pell Arden" and gets
+>   an entry "Pell": a later man "Pell" joins it. Before, both went to the man's entry.
+> - When only the surname matches and both a man and a woman have an open entry, a character gets one
+>   more entry under the short name. Later ones of that name go there.
 > The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
 > holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
 > A `neutral` and a known-gender row are still merged there, unless their voices, engines or personas

@@ -614,12 +614,21 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
     gets the entries the run's other rows have as `landed`.
   - Entries an earlier run already added for the same people are candidates like any other. A book
     with two men of one name keeps its question for the man until the user merges the two.
-- **A known gender at the open-question row (#7110, owner decision 2027-01-02).** For a `male` row the
-  `female` candidates do not count when the open-question row is looked for, and the other way round:
-  none of them can be it, and it need not have a question against them. It must have a question
-  against at least one candidate. When only the other gender's row has the open question, the fresh
-  row is `new`, with suggestions to all candidates, the other gender included.
-  - `neutral` or a missing gender on either side: as before, over all candidates.
+- **A known gender at the open-question row (#7110, owner decision 2027-01-02).** A `male` row
+  never joins a `female` open-question row, nor the other way round. When only the other gender's row
+  has the open question, the fresh row is `new`, with suggestions to all candidates, the other gender
+  included.
+  - With an exact name (T2), an open-question row of the fresh row's own known gender need not have
+    a question against the candidates of the other gender, only against the rest and against at least
+    one candidate. Otherwise the first open row would be lost as soon as the other gender gets one.
+  - An open-question row that is `neutral` or has no known gender must have a question against every
+    candidate, and so must every one when the fresh row has no known gender: as before.
+  - Surname matches (T3) too: the row must have a question against every candidate. When both genders
+    have an open row, a `male` "Pell" beside "Pell Arden" entries becomes one entry "Pell". Later
+    ones of exactly that name join it, whatever their gender (a single candidate), so the cast does
+    not grow with every analysis.
+  - Only rows planned from now on: a stopped run keeps its plan, so a gender the user changes before
+    the retry does not move the rows already planned.
   - Of several open rows the one that asks about the others is taken, as before, `neutral` ones
     included. At most one can, because a pair is stored once.
   - Rows of one run that the same open-question row turned away share one `new` id. With a row each,

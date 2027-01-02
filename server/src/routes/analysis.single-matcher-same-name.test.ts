@@ -1438,6 +1438,48 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         }
       });
 
+      const voices = (b: HarnessBook) => entries(b).map((e) => [e[0], e[2], e[3]]);
+
+      it('a `neutral` open entry that does not ask about the woman found with it: a man of a later analysis is not read in its voice', async () => {
+        const b = seed(
+          [NARR as unknown as Row, entry('m1', 'male', 'mv'), entry('f1', 'female', 'v1'), entry('f2', 'female', 'v2')],
+          undefined,
+          QUIET,
+        );
+        const rows = [found('man-a', 'male'), found('woman-a', 'female'), found('kid-a', 'neutral')];
+        await run(b.manuscriptId, b.bookDir, kind, { roster: [NARR, ...rows], speakerId: [] }, {
+          requestedFresh: true,
+          phase1: phase1Script(() => Array.from({ length: 9 }, (_, k) => given(b, rows[k % 3].id))),
+        });
+        const cast = readCast(b.bookDir).map((c) => (c.id === 'kid-a' ? { ...c, overrideTtsVoices: { qwen: { name: 'kv' } } } : c));
+        expect((await putCast(mkApp(), b.bookId, cast)).status).toBe(200);
+        await run(b.manuscriptId, b.bookDir, 'subset', undefined, {
+          seedCache: false,
+          chapters: [2],
+          phase0: { ...phase0([]), runStage1Chapter: async () => ({ characters: [NARR, found('man-b', 'male')] }) },
+          phase1: phase1Script(() => [0, 1, 2].map(() => given(b, 'man-b'))),
+        });
+        expect(voices(b)).toEqual([
+          ['m1', 'mv', 6], ['f1', 'v1', 0], ['f2', 'v2', 0], ['woman-a', null, 6], ['kid-a', 'kv', 6], ['man-b', null, 3],
+        ]);
+        expect(readSuggestions(b.bookDir).filter((x) => x.sourceId === 'man-b')).toHaveLength(5);
+      });
+
+      it('a `neutral` open entry with one question answered: a man gets his own entry, and his lines stay his after the merge', async () => {
+        const b = seed([NARR as unknown as Row, entry('f1', 'female', 'v1'), entry('f2', 'female', 'v2')], undefined, QUIET);
+        await analyse(b, found('n0', 'neutral'));
+        const answer = async (how: 'accept' | 'dismiss', targetId: string) => {
+          const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge-suggestions/${how}`).send({ sourceId: 'n0', targetId });
+          expect(res.status).toBe(200);
+        };
+        await answer('dismiss', 'f1');
+        await analyse(b, found('man', 'male'));
+        expect(lines(b)).toEqual([['f1', 0], ['f2', 0], ['n0', 0], ['man', 9]]);
+        expect(readSuggestions(b.bookDir).filter((x) => x.sourceId === 'man')).toHaveLength(3);
+        await answer('accept', 'f2');
+        expect(speakers(b)).toEqual(Array(9).fill('man'));
+      });
+
       it('a stopped run, then its retry', async () => {
         const b = await open();
         const rows = [found('man-1', 'male'), found('woman-1', 'female')];
