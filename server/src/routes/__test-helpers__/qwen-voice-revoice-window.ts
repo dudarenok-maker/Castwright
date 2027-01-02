@@ -252,7 +252,7 @@ const post = (t: string, path: string, body: Row) =>
 const design = (extra: Row = {}, t = ONE) =>
   post(t, 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren', moveOffUnreadable: true, ...extra });
 const approve = (name: string, t = ONE) =>
-  post(t, 'wren/voice-override-linked', { override: { engine: 'qwen', name } });
+  post(t, 'wren/voice-override-linked', { confirmLastVoice: true, override: { engine: 'qwen', name } });
 const updatedBooks = (res: { body: Row }): string[] => res.body.updated.map((u: Row) => u.bookTitle);
 
 /* Every voice file, by name. */
@@ -378,7 +378,7 @@ async function assignToOneAlone(voiceUuid: string) {
   const casts = [TWO, THREE].map((t) => [file(t, 'cast.json'), readFileSync(file(t, 'cast.json'))] as const);
   const res = await request(app)
     .post(`/api/voice-library/${voiceUuid}/assign`)
-    .send({ bookId: bookId(ONE), characterId: 'wren', modelKey: QWEN_KEY });
+    .send({ bookId: bookId(ONE), characterId: 'wren', modelKey: QWEN_KEY, confirmLastVoice: true });
   expect(res.status).toBe(200);
   for (const [path, bytes] of casts) writeFileSync(path, bytes);
 }

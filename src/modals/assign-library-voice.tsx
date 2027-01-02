@@ -15,6 +15,7 @@ import type { Character, LibraryBook, LibraryBookStatus, TtsEngine } from '../li
 import { IconClose, IconSpinner } from '../lib/icons';
 import { borrowsVoiceLink } from '../lib/voice-status';
 import { listOf } from '../lib/list-of';
+import { lastVoiceQuestion } from '../lib/last-voice-text';
 import { SeriesChoice, type Series, type SeriesBook } from '../components/series-choice';
 
 interface Props {
@@ -35,6 +36,8 @@ interface Question {
   seriesDigest?: string;
   /** The picked row as the server read it for this question. */
   picked?: AssignLibraryVoiceRefusal['picked'];
+  lastVoice?: AssignLibraryVoiceRefusal['lastVoice'];
+  lastVoiceBySeries?: AssignLibraryVoiceRefusal['lastVoiceBySeries'];
   /** Set when the last answer was for a list that is out of date. */
   notice?: string;
 }
@@ -232,6 +235,8 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
       answered: outcome.listChanged ? again : confirm,
       seriesDigest: outcome.seriesDigest,
       picked: outcome.picked,
+      lastVoice: outcome.lastVoice,
+      lastVoiceBySeries: outcome.lastVoiceBySeries,
       notice: outcome.listChanged ? outcome.message : undefined,
     });
   }
@@ -516,6 +521,10 @@ function QuestionBody({
   sharing: string[];
 }) {
   const { needs, seriesBooks, picked } = question;
+  /* While the series is asked, the count is the chosen one's. */
+  const lastVoice = question.lastVoiceBySeries
+    ? effective && question.lastVoiceBySeries[effective]
+    : question.lastVoice;
   const cloned = entry.provenance === 'cloned';
   const rewrittenByAll = (b: SeriesBook) => b.state === 'differs' || b.state === 'same';
   const borrowers = seriesBooks
@@ -572,6 +581,11 @@ function QuestionBody({
               : effective === 'all'
                 ? 'The characters there will follow the new voice.'
                 : null}
+        </p>
+      )}
+      {lastVoice && (
+        <p data-testid="assign-last-voice" role="alert" className="font-medium">
+          {lastVoiceQuestion(lastVoice)}
         </p>
       )}
       <p className="text-[12px] text-ink/60">{CHAPTERS_NOTE}</p>

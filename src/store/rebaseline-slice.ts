@@ -21,6 +21,7 @@
    Modal open/close is owned by `ui-slice` (`rebaselineModalOpen`). */
 
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import type { LastVoice } from '../lib/last-voice-text';
 
 /* Per-character proposal lifecycle:
    - held:       would need a design that also changes a character of another row, so nothing
@@ -63,6 +64,8 @@ export interface Proposal {
   /** Whether this row is included in the approve write. Defaults true on a
       ready row; the user can untick it. */
   include: boolean;
+  /** Plan 317 part 5: approving it drops a designed voice's last use. The next approve is the yes. */
+  lastVoice?: LastVoice;
   /** #6604 — the tick a re-queued row had; a failed design goes back to it. */
   includeBefore?: boolean;
 }
@@ -150,6 +153,7 @@ export const rebaselineSlice = createSlice({
         }
         p.status = 'pending';
         p.error = undefined;
+        delete p.lastVoice;
         p.includeBefore ??= p.include;
         p.include = true;
       }
@@ -191,6 +195,7 @@ export const rebaselineSlice = createSlice({
       p.persona = a.payload.persona;
       p.proposedVoiceId = a.payload.proposedVoiceId;
       p.previewUrl = a.payload.previewUrl;
+      delete p.lastVoice;
       p.status = 'ready';
       p.error = undefined;
       if (a.payload.include !== undefined) p.include = a.payload.include;
@@ -250,6 +255,16 @@ export const rebaselineSlice = createSlice({
     proposalApplied: (s, a: PayloadAction<{ characterId: string }>) => {
       const p = s.proposals[a.payload.characterId];
       if (p) p.status = 'applied';
+    },
+    /* The write of this row was not made: the server asks about a last voice first. */
+    proposalAsks: (s, a: PayloadAction<{ characterId: string; lastVoice: LastVoice }>) => {
+      const p = s.proposals[a.payload.characterId];
+      if (p) p.lastVoice = a.payload.lastVoice;
+    },
+    /* Approve stopped at a question: back to the proposals, where a second press is the yes. */
+    approvePaused: (s, a: PayloadAction<{ appliedCount: number }>) => {
+      s.status = 'proposed';
+      s.appliedCount = a.payload.appliedCount;
     },
     /* Approve completed — record how many landed for the toast. */
     approveDone: (s, a: PayloadAction<{ appliedCount: number }>) => {

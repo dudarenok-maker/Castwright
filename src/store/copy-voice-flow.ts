@@ -3,6 +3,7 @@
    copy, and mirrors the answer into whatever this tab still holds. */
 
 import { api } from '../lib/api';
+import type { LastVoice } from '../lib/last-voice-text';
 import type { TtsEngine, Voice } from '../lib/types';
 import type { AppDispatch, RootState } from '.';
 import {
@@ -16,7 +17,8 @@ import { castActions } from './cast-slice';
 import { notificationsActions } from './notifications-slice';
 import { selectHoldsBook } from './open-book';
 
-export type CopyVoiceOutcome = 'done' | 'voice_exists' | 'failed';
+/* The object form is `voice_exists` for a replace that also drops a designed voice's last use. */
+export type CopyVoiceOutcome = 'done' | 'voice_exists' | 'failed' | { lastVoice: LastVoice };
 
 export function copyVoiceFlow(args: {
   bookId: string;
@@ -44,7 +46,8 @@ export function copyVoiceFlow(args: {
         replace,
       });
     } catch (err) {
-      if ((err as { code?: unknown }).code === 'voice_exists') return 'voice_exists';
+      const { code, lastVoice } = err as { code?: unknown; lastVoice?: LastVoice };
+      if (code === 'voice_exists') return lastVoice ? { lastVoice } : 'voice_exists';
       if (dispatch(handleCastIdentityBusy(bookId, err))) return 'failed';
       return fail((err as Error).message);
     }

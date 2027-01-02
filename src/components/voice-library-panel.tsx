@@ -5,6 +5,8 @@ import type { Character, TtsModelKey, Voice } from '../lib/types';
 import { findCharacterForVoice } from '../lib/voice-character-link';
 import { engineForModelKey, modelKeyForEngineChoice } from '../lib/tts-models';
 import { useStore } from 'react-redux';
+import { ConfirmDialog } from '../modals/confirm-dialog';
+import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { assignVoice, type VoiceLibraryEntry } from '../store/voice-library-slice';
@@ -123,6 +125,12 @@ export function VoiceLibraryPanel({
      own "My voices" assign dispatch was fire-and-forget, so a server
      rejection (revoked / not-ready / wrong-engine 409) had nowhere to
      surface. Same local-error idiom, one component over. */
+  /* Plan 317 part 5: the assign waits for a yes. */
+  const [lastVoiceAsk, setLastVoiceAsk] = useState<{
+    name: string;
+    lastVoice: LastVoice;
+    yes: () => void;
+  } | null>(null);
   const [myVoicesAssignError, setMyVoicesAssignError] = useState<string | null>(null);
   /* #6434, #6508 — notes on a SUCCESSFUL assign (Coqui decline, server `warning`);
      amber, never the error slot. */
@@ -248,6 +256,20 @@ export function VoiceLibraryPanel({
         data-testid="voice-library-scroll"
         className="p-5 overflow-y-auto scrollbar-thin space-y-2"
       >
+        {lastVoiceAsk && (
+          <ConfirmDialog
+            open
+            takesKeyboard
+            title={`Use ${lastVoiceAsk.name}?`}
+            body={lastVoiceQuestion(lastVoiceAsk.lastVoice)}
+            confirmLabel="Change voice"
+            onConfirm={() => {
+              setLastVoiceAsk(null);
+              lastVoiceAsk.yes();
+            }}
+            onClose={() => setLastVoiceAsk(null)}
+          />
+        )}
         {myVoices.length > 0 && bookId && characters && (
           <div
             data-testid="voice-library-my-voices-group"
@@ -267,7 +289,7 @@ export function VoiceLibraryPanel({
                     cur === entry.voiceUuid ? null : entry.voiceUuid,
                   )
                 }
-                onAssignTo={(characterId) => {
+                onAssignTo={function assignTo(characterId: string, confirmLastVoice?: true) {
                   /* Fix wave 3 (T6b re-review) — this group has no pending
                      engine picker of its own, so derive the intended engine
                      CHOICE from the target character's already-PERSISTED
@@ -290,10 +312,25 @@ export function VoiceLibraryPanel({
                   setAssigningLibraryUuid(null);
                   const before = store.getState().cast.characters;
                   void dispatch(
-                    assignVoice({ voiceUuid: entry.voiceUuid, bookId, characterId, modelKey }),
+                    assignVoice({
+                      voiceUuid: entry.voiceUuid,
+                      bookId,
+                      characterId,
+                      modelKey,
+                      confirmLastVoice,
+                    }),
                   )
                     .unwrap()
-                    .then(({ written, warning, castVoices }) => {
+                    .then((answer) => {
+                      if ('lastVoice' in answer) {
+                        setLastVoiceAsk({
+                          name: entry.name,
+                          lastVoice: answer.lastVoice,
+                          yes: () => assignTo(characterId, true),
+                        });
+                        return;
+                      }
+                      const { written, warning, castVoices } = answer;
                       if (!selectHoldsBook(store.getState(), bookId)) return; // #3519
                       /* Gate 2 C-2 — mirror the profile drawer's `assignMyVoice`
                          reconcile-from-the-response discipline: a 200 only

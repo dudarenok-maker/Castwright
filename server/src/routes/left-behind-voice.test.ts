@@ -389,7 +389,7 @@ describe('a row that waits for a new analysis (#6597)', () => {
       const before = await world(linked());
 
       const res = await post('Book One', 'cast/zed/voice-override-linked', {
-        override: { engine: 'qwen', name: 'qwen-k' },
+        confirmLastVoice: true, override: { engine: 'qwen', name: 'qwen-k' },
       });
 
       expect(res.status).toBe(200);
@@ -676,7 +676,7 @@ describe('a linked row whose source has another voice (#6597)', () => {
     const change = await request(app)
       .put('/api/voices/wren/override')
       .send({
-        override: { engine: 'kokoro', name: 'af_heart' },
+        confirmLastVoice: true, override: { engine: 'kokoro', name: 'af_heart' },
         scope: 'book',
         bookId: bookId('Book One'),
       });
@@ -1630,7 +1630,7 @@ describe('rows that share a file (#6597)', () => {
     const first = await ask(t, id, { moveOffUnreadable: true });
     expect(first.status, JSON.stringify(first.body)).toBe(200);
     const res = await post(t, `cast/${id}/voice-override-linked`, {
-      override: { engine: 'qwen', name: first.body.voiceId },
+      confirmLastVoice: true, override: { engine: 'qwen', name: first.body.voiceId },
     });
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
   };

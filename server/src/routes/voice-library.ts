@@ -120,9 +120,12 @@ import {
   followChange,
   followedRows,
   keepFollowers,
+  lastVoiceOf,
+  type FollowerChange,
   type Followers,
   type Named,
 } from './voice-follow.js';
+import { lastVoiceBody } from '../workspace/last-voice.js';
 import { before as beforeAuto, beforeSeriesWrite, marker, relink } from './voices-auto.js';
 import { ownValue } from '../workspace/linked-voice.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
@@ -1071,6 +1074,8 @@ voiceLibraryRouter.post('/:voiceUuid/sample', async (req: Request, res: Response
 interface AssignBody {
   bookId?: unknown;
   characterId?: unknown;
+  /** The yes to `last_voice`, for a request without `confirm`. */
+  confirmLastVoice?: unknown;
   /** Fix wave 2 (review) — the model key the CALLER actually intends to
       render with (e.g. the profile drawer's PENDING engine-picker choice,
       not yet Saved). Optional; the wrong-engine guard below falls back to
@@ -2301,10 +2306,28 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
               return res.status(409).json({ error: SERIES_CHANGED_MESSAGE });
             }
           }
+          /* Plan 317 part 5. How many books a last voice changes depends on the choice. */
+          const picked = { bookId, characterId };
+          const follows: FollowerChange =
+            entry.provenance === 'cloned' ? 'keep' : { qwen: true, designed: false };
+          const others = writtenBooks(series).flatMap((book) =>
+            book.rows
+              .filter((r) => r.state === 'differs')
+              .map((r) => ({ bookId: book.entry.bookId, characterId: r.id })),
+          );
+          const asksSeries = series.seriesBooks.some((b) => b.state === 'differs' || b.borrows);
+          const lastBySeries = asksSeries
+            ? {
+                all: await lastVoiceOf([picked, ...others], follows),
+                book: await lastVoiceOf([picked], 'keep'),
+              }
+            : undefined;
+          const lastPlain = lastBySeries ? undefined : await lastVoiceOf([picked], follows);
+          const anyLast = lastBySeries ? (lastBySeries.all ?? lastBySeries.book) : lastPlain;
           /* "All books" also replaces and switches in the books it rewrites. */
           const rewritten = all ? series.seriesBooks.filter((b) => b.state === 'differs') : [];
-          const asksSeries = series.seriesBooks.some((b) => b.state === 'differs' || b.borrows);
-          const digest = seriesDigest(heldVoices(base, copy), series);
+          const lastPart = anyLast ? `.${hashOf([lastBySeries, lastPlain])}` : '';
+          const digest = `${seriesDigest(heldVoices(base, copy), series)}${lastPart}`;
           /* An answer is for what the question showed. Every answer that names it is asked
              again when the picked row's voice changed since; "All books" also has to name it,
              and is asked again when the list changed. */
@@ -2313,11 +2336,33 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
              store a voice on a listed follower, so only the picked row is compared again. */
           const sent = lookedUp?.digest ?? confirm.seriesDigest;
           const rowChanged = sent !== undefined && pickedRowChanged(String(sent), digest);
-          const listChanged = rowChanged || (all && !lookedUp && sent !== undefined && sent !== digest);
+          /* A last voice the answered question did not show. Not asked once the follower step has
+             run: it changes who counts. */
+          const lastChanged =
+            !!anyLast &&
+            sent !== undefined &&
+            !keptFirst &&
+            !followers &&
+            !lookedUp &&
+            !String(sent).endsWith(lastPart);
+          const listChanged =
+            rowChanged ||
+            lastChanged ||
+            (all && !lookedUp && sent !== undefined && sent !== digest);
           const stale = listChanged || (all && sent === undefined && series.seriesBooks.length > 0);
           const answered: typeof confirm = stale ? {} : confirm;
+          const last =
+            lastBySeries && answered.series !== undefined
+              ? lastBySeries[answered.series as 'all' | 'book']
+              : anyLast;
           const needs = [
-            ...((hasVoice || rewritten.some((b) => b.replaces)) && answered.replace !== true ? ['replace'] : []),
+            /* A last voice goes into a question asked anyway; with none, it is asked as `replace`. */
+            ...((hasVoice ||
+              rewritten.some((b) => b.replaces) ||
+              (last && !needsSwitch && !asksSeries)) &&
+            answered.replace !== true
+              ? ['replace']
+              : []),
             ...((needsSwitch || rewritten.some((b) => b.switchEngine)) && answered.switchEngine !== true
               ? ['switch_engine']
               : []),
@@ -2346,6 +2391,13 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
                 },
               },
               ...(listChanged ? { listChanged: true } : {}),
+              ...(lastBySeries && answered.series === undefined
+                ? anyLast
+                  ? { lastVoiceBySeries: lastBySeries }
+                  : {}
+                : last
+                  ? { lastVoice: last }
+                  : {}),
             });
           }
           /* Every other row must be able to play a clone on the engine it would use. */
@@ -2363,6 +2415,15 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
               }
             }
           }
+        }
+
+        /* Without `confirm` there is no question to put the sentence in, so it is asked alone. */
+        if (!confirm && body.confirmLastVoice !== true) {
+          const last = await lastVoiceOf(
+            [{ bookId, characterId }],
+            entry.provenance === 'cloned' ? 'keep' : { qwen: true, designed: false },
+          );
+          if (last) return res.status(409).json(lastVoiceBody(last));
         }
 
         /* "Only this book": a fresh uuid recorded as a "Don't reuse" voice, the old one and

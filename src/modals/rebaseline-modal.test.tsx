@@ -3882,3 +3882,73 @@ describe('RebaselineModal — a linked character beside another ticked row (#710
     ).not.toContain('follow');
   });
 });
+
+describe('RebaselineModal — a last voice is asked about in the dialog (plan 317 part 5)', () => {
+  /* Plan 317 part 5 — the three forms of the sentence. */
+  const LAST_VOICE = [
+    ['1 book', { books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    ['3 books', { books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      'an unreadable book',
+      { books: 3, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 3 books. Change it anyway?',
+    ],
+  ] as const;
+
+  /* The server's answer for Marlow until the request carries the yes. */
+  const askForMarlow = (lastVoice: { books: number; unreadable?: boolean }) =>
+    setVoiceOverrideLinked.mockImplementation((async (...args: unknown[]) => {
+      const [, characterId, , opts] = args as [string, string, unknown, unknown];
+      if (characterId === 'marlow' && !opts)
+        throw Object.assign(new Error('last voice'), { code: 'last_voice', ...lastVoice });
+      return { canonicalVoiceId: `v_${characterId}`, updated: [], failed: [] };
+    }) as never);
+
+  async function approveOnce() {
+    const store = makeStore(CHARACTERS, VOICES);
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId="book-1" />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await waitFor(() => expect(screen.getByTestId('rebaseline-approve')).not.toBeDisabled());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await screen.findByTestId('rebaseline-last-voice');
+    return store;
+  }
+
+  it.each(LAST_VOICE)('names it (%s), and the second press confirms', async (_label, lastVoice, sentence) => {
+    askForMarlow(lastVoice);
+    const store = await approveOnce();
+    expect(screen.getByTestId('rebaseline-last-voice').textContent).toBe(sentence);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(store.getState().rebaseline.status).toBe('proposed');
+    setVoiceOverrideLinked.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().rebaseline.status).not.toBe('approving'));
+    /* Only the asked row goes again, and with the yes. */
+    expect(setVoiceOverrideLinked.mock.calls).toEqual([
+      ['book-1', 'marlow', { engine: 'qwen', name: 'qwen-marlow' }, { confirmLastVoice: true }],
+    ]);
+    expect(screen.queryByTestId('rebaseline-last-voice')).not.toBeInTheDocument();
+    expect(store.getState().rebaseline.appliedCount).toBe(2);
+  });
+
+  it('cancel after the question sends nothing more', async () => {
+    askForMarlow({ books: 1 });
+    await approveOnce();
+    setVoiceOverrideLinked.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    });
+    expect(setVoiceOverrideLinked).not.toHaveBeenCalled();
+  });
+});

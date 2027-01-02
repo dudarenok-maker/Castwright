@@ -62,7 +62,8 @@ import { castJsonPath } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { qwenVariantBaseKey } from '../workspace/variant-base-rev.js';
-import { dropPreviews } from './voice-follow.js';
+import { dropPreviews, lastVoiceOf } from './voice-follow.js';
+import { lastVoiceBody } from '../workspace/last-voice.js';
 import { anyFollowers, beforeSeriesWrite, marker } from './voices-auto.js';
 import { onCopy } from './assign-series-all.js';
 import { itemFailureReason, requestFailureMessageFs } from '../workspace/file-lock.js';
@@ -521,11 +522,28 @@ voiceOverrideLinkedRouter.post(
       /* Plan 317 -- the followers of every written row are looked up before the first write, with no
          book-op held: this step lets go, and runs again once they are. */
       const written = [
-        ...sourceIds.map((id) => ({ bookDir: sourceLocated.bookDir, characterId: id })),
+        ...sourceIds.map((id) => ({ bookDir: sourceLocated.bookDir, bookId, characterId: id })),
         ...siblings
           .filter((rec) => byBook.get(rec.bookId)?.ids.includes(rec.character.id))
-          .map((rec) => ({ bookDir: rec.bookDir, characterId: rec.character.id })),
+          .map((rec) => ({ bookDir: rec.bookDir, bookId: rec.bookId, characterId: rec.character.id })),
       ];
+      /* Plan 317 part 5, before anything is written, copies included. A voice of another engine
+         leaves the Qwen slot where it is. The written rows are no users of what they leave. */
+      if (req.body?.confirmLastVoice !== true && (override === null || override.engine === 'qwen')) {
+        const from = holder?.row ?? source;
+        const to = handOn ? undefined : holder ? holder.row.voiceUuid : canonicalVoiceUuid;
+        const last = await lastVoiceOf(
+          written,
+          override === null ? 'clear' : { qwen: true, designed: !handOn },
+          override === null
+            ? undefined
+            : new Set([
+                handOn ? `qwen-${handOn.libraryUuid}` : qwenStorageKey(from, from.id),
+                to ? `qwen-${to}` : qwenStorageKey({ voiceId: canonicalVoiceId }, source.id),
+              ]),
+        );
+        if (last) return res.status(409).json(lastVoiceBody(last));
+      }
       if (followers === undefined) {
         if (await anyFollowers(written)) {
           lookFirst = written;

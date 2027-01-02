@@ -5168,6 +5168,47 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     expect(api.copyVoice).toHaveBeenCalledTimes(1);
   });
 
+  /* Plan 317 part 5 — the three forms of the sentence. */
+  const LAST_VOICE = [
+    ['1 book', { books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    ['3 books', { books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      'an unreadable book',
+      { books: 3, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 3 books. Change it anyway?',
+    ],
+  ] as const;
+
+  it.each(LAST_VOICE)(
+    'the replace question names a last voice (%s), and its yes sends replace: true',
+    async (_label, lastVoice, sentence) => {
+      vi.mocked(api.copyVoice).mockRejectedValueOnce(
+        Object.assign(new Error('exists'), { code: 'voice_exists', lastVoice }),
+      );
+      renderAssign();
+      await tapAssign();
+      const dialog = screen.getByRole('dialog', { name: "Replace Mr. Marrow's voice?" });
+      expect(dialog).toHaveTextContent(sentence);
+      expect(screen.getAllByRole('dialog', { name: /^Replace/ })).toHaveLength(1);
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Replace voice' }));
+      });
+      expect(api.copyVoice).toHaveBeenLastCalledWith({ ...ownersIds, replace: true });
+      expect(screen.queryByRole('dialog', { name: /^Replace/ })).toBeNull();
+    },
+  );
+
+  it('cancel on the replace question with a last voice sends nothing more', async () => {
+    vi.mocked(api.copyVoice).mockRejectedValueOnce(
+      Object.assign(new Error('exists'), { code: 'voice_exists', lastVoice: { books: 1 } }),
+    );
+    renderAssign();
+    await tapAssign();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current voice' }));
+    expect(screen.queryByRole('dialog', { name: /^Replace/ })).toBeNull();
+    expect(api.copyVoice).toHaveBeenCalledTimes(1);
+  });
+
   /* #6860 — the same assign, started from the character's name button (wide table). */
   async function nameAssign(user: ReturnType<typeof userEvent.setup>) {
     vi.mocked(api.copyVoice).mockRejectedValueOnce(

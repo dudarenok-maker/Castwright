@@ -4221,6 +4221,13 @@ export interface components {
             /** @description With `last_voice`, set when a book could not be read, so another character may use the voice. */
             unreadable?: boolean;
         };
+        /** @description A change would leave a designed voice with no character using it (#6391). */
+        LastVoice: {
+            /** @description The number of books the change would write. */
+            books: number;
+            /** @description A book could not be read, so another character may use the voice. */
+            unreadable?: boolean;
+        };
         /** @description A character linked to the one whose voice changed. */
         VoiceFollower: {
             bookId: string;
@@ -13585,6 +13592,8 @@ export interface operations {
             content: {
                 "application/json": {
                     override: components["schemas"]["BaseVoice"] | null;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
                 };
             };
         };
@@ -13621,12 +13630,19 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Source book has no cast yet or its cast cannot be read, or a repaired book needs a reload (book_repaired_reload) */
+            /**
+             * @description Source book has no cast yet or its cast cannot be read, or a repaired book needs a
+             *     reload (book_repaired_reload). Or (#6391) `code: last_voice`: the write would leave a
+             *     designed voice with no character outside it. Nothing was written. Send the request
+             *     again with `confirmLastVoice: true`.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["LastVoiceRefusal"];
+                };
             };
         };
     };
@@ -14171,6 +14187,11 @@ export interface operations {
                          */
                         seriesDigest?: string;
                     };
+                    /**
+                     * @description The yes to `last_voice` (#6391), for a request without `confirm`. With
+                     *     `confirm`, `replace` is the yes.
+                     */
+                    confirmLastVoice?: boolean;
                 };
             };
         };
@@ -14268,7 +14289,10 @@ export interface operations {
                 content?: never;
             };
             /**
-             * @description With `confirm` only: `code: confirm_needed` (an answer is missing;
+             * @description Without `confirm`, `code: last_voice` (#6391): a designed voice would lose its last
+             *     character. Nothing was written. Send the request again with `confirmLastVoice: true`.
+             *
+             *     With `confirm` only: `code: confirm_needed` (an answer is missing;
              *     `needs`, `engine` and `seriesBooks` say which; nothing was written),
              *     `code: voice_files_missing` (a designed or imported voice's Qwen file
              *     is gone), `code: book_busy` (an analysis or voice design is running
@@ -14308,7 +14332,18 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "confirm_needed" | "voice_files_missing" | "book_busy" | "scan_blind" | "book_repaired_reload";
+                        code?: "confirm_needed" | "voice_files_missing" | "book_busy" | "scan_blind" | "book_repaired_reload" | "last_voice";
+                        /** @description With `last_voice`: the number of books the assign would change. */
+                        books?: number;
+                        /** @description With `last_voice`. */
+                        unreadable?: boolean;
+                        /** @description With `confirm_needed`: saying yes (`replace`) also drops the last use of a designed voice. */
+                        lastVoice?: components["schemas"]["LastVoice"];
+                        /** @description In place of `lastVoice` while `series` is asked: the same for each choice. A choice that drops none is absent. */
+                        lastVoiceBySeries?: {
+                            all?: components["schemas"]["LastVoice"];
+                            book?: components["schemas"]["LastVoice"];
+                        };
                         needs?: ("replace" | "switch_engine" | "series")[];
                         /**
                          * @description The engine the character renders on now.
@@ -16079,7 +16114,7 @@ export interface operations {
                 "application/json": {
                     sourceBookId: string;
                     sourceCharacterId: string;
-                    /** @description Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`. */
+                    /** @description Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`. Also the yes to its `lastVoice`. */
                     replace?: boolean;
                 };
             };
@@ -16117,13 +16152,21 @@ export interface operations {
              * @description Nothing changed. `code` is one of `book_busy` (an analysis holds the
              *     target book), `book_repaired_reload` (either book was repaired; reload),
              *     `cloned_voice`, `target_cloned`, `no_voice`, `wrong_language`,
-             *     `voice_exists` or `voice_files_missing`.
+             *     `voice_exists` or `voice_files_missing`. `voice_exists` carries `lastVoice` (#6391)
+             *     when a designed voice would also lose its last character, and is then answered
+             *     whatever the target holds.
              */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        error: string;
+                        code?: string;
+                        lastVoice?: components["schemas"]["LastVoice"];
+                    };
+                };
             };
             /**
              * @description The voice is being saved at that moment, a disk error, or a lock

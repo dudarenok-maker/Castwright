@@ -36,7 +36,8 @@ import { castJsonPath, castReuseCarryoverJsonPath } from '../workspace/paths.js'
 import { bookStateLanguage, collectBooks, findBookByBookId } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { getResolvedTtsModelKey } from '../workspace/user-settings.js';
-import { lastUse, type LastVoice } from '../workspace/last-voice.js';
+import { designedFile, lastUse, type LastVoice } from '../workspace/last-voice.js';
+import { withoutDeadSlots } from '../workspace/borrowed-voice-link.js';
 import {
   chainFollowers,
   CharacterGoneError,
@@ -460,8 +461,12 @@ async function takesChange(
 }
 
 /** Plan 317 part 5: would these changes leave a designed voice with no character on it? Reads only,
-    so it can be asked before the first write and again under the locks. */
-export async function askLastVoice(changes: LastVoiceChange[]): Promise<LastVoice | undefined> {
+    so it can be asked before the first write and again under the locks. `kept`: files that the
+    change leaves in use. */
+export async function askLastVoice(
+  changes: LastVoiceChange[],
+  kept?: ReadonlySet<string>,
+): Promise<LastVoice | undefined> {
   const books = new Map<string, Row[]>();
   const waiting = new Map<string, Row[]>();
   let unreadable = false;
@@ -510,11 +515,43 @@ export async function askLastVoice(changes: LastVoiceChange[]): Promise<LastVoic
   const listed = (from: Map<string, Row[]>) => [...from].map(([dir, rows]) => ({ dir, rows }));
   const gone = [...leaving.values()];
   const answer = lastUse(gone, { books: listed(books), waiting: listed(waiting), unreadable });
-  if (!answer.files.length) return undefined;
+  if (!answer.files.some((file) => !kept?.has(file))) return undefined;
   return {
     books: new Set(gone.map((row) => row.bookId)).size,
     ...(answer.unreadable ? { unreadable: true as const } : {}),
   };
+}
+
+/** `askLastVoice` for a write that gives every row of `rows` another voice, or none. Reads only.
+    The library is not scanned when no row has a designed voice to leave and nobody follows one. */
+export async function lastVoiceOf(
+  rows: { bookId: string; characterId: string }[],
+  followers: FollowerChange,
+  kept?: ReadonlySet<string>,
+): Promise<LastVoice | undefined> {
+  let atStake = false;
+  for (const { bookId, characterId } of rows) {
+    const book = await findBookByBookId(bookId);
+    if (!book) continue;
+    const theirs = await rowsIn(book.bookDir);
+    /* A slot that no file backs is no voice to lose. */
+    const row = (await withoutDeadSlots(theirs)).find((c) => c.id === characterId);
+    const file = row && designedFile(row);
+    atStake =
+      (!!file && !kept?.has(file)) ||
+      (await followedRows(bookId, theirs, book.bookDir)).has(characterId);
+    if (atStake) break;
+  }
+  if (!atStake) return undefined;
+  const changes: LastVoiceChange[] = [];
+  for (const row of rows) {
+    try {
+      changes.push({ look: await lookUpFollowers(row), leaves: true, followers });
+    } catch (e) {
+      if (!(e instanceof CharacterGoneError)) throw e;
+    }
+  }
+  return askLastVoice(changes, kept);
 }
 
 /** A follower `keepFollowers` could not write. */

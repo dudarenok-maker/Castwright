@@ -51,6 +51,8 @@ import { selectHoldsBook } from '../store/open-book';
 import { flushBookPersistence, type BookFlushOutcome } from '../store/persistence-middleware';
 import { refreshVoiceCards, saveVoiceOverride } from '../store/assign-voice-shared';
 import { PickQuestionDialog } from '../components/pick-question-dialog';
+import { ConfirmDialog } from './confirm-dialog';
+import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
 import type { Series } from '../components/series-choice';
 import { takeCastVoices } from '../store/take-cast-voices';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
@@ -571,7 +573,11 @@ export function ProfileDrawer({
      stream: "the server already persisted it — this is local-only, no
      persist rule") so Save/Play behave as if this character had been
      designed, without waiting on a full cast refetch. */
-  async function assignMyVoice(entry: VoiceLibraryEntry) {
+  const [lastVoiceAsk, setLastVoiceAsk] = useState<{
+    entry: VoiceLibraryEntry;
+    lastVoice: LastVoice;
+  } | null>(null);
+  async function assignMyVoice(entry: VoiceLibraryEntry, confirmLastVoice?: true) {
     if (!bookId) return;
     setLibraryActionError(null);
     setLibraryActionNotice(null);
@@ -589,14 +595,17 @@ export function ProfileDrawer({
          server judges the one the row renders with then. */
       const lentEngine = !lockedToQwen && engineChoice === character.borrowedVoice?.ttsEngine;
       const before = store.getState().cast.characters;
-      const { written, warning, castVoices } = await dispatch(
+      const answer = await dispatch(
         assignVoice({
           voiceUuid: entry.voiceUuid,
           bookId,
           characterId: character.id,
           modelKey: lentEngine ? ttsModelKey : intendedModelKey,
+          confirmLastVoice,
         }),
       ).unwrap();
+      if ('lastVoice' in answer) return setLastVoiceAsk({ entry, lastVoice: answer.lastVoice });
+      const { written, warning, castVoices } = answer;
       /* fs-38 Wave 3c Task 26 — target the engine this character is actually
          routed to (same PENDING-choice source as intendedModelKey above),
          not a hardcoded qwen slot: a coqui-routed character's "use a My
@@ -2677,6 +2686,20 @@ export function ProfileDrawer({
         </div>
       </div>
       {personaGuardModal}
+      {lastVoiceAsk && (
+        <ConfirmDialog
+          open
+          takesKeyboard
+          title={`Use ${lastVoiceAsk.entry.name} for ${character.name}?`}
+          body={lastVoiceQuestion(lastVoiceAsk.lastVoice)}
+          confirmLabel="Change voice"
+          onConfirm={() => {
+            setLastVoiceAsk(null);
+            void assignMyVoice(lastVoiceAsk.entry, true);
+          }}
+          onClose={() => setLastVoiceAsk(null)}
+        />
+      )}
       {pickAsk && bookId && (
         <PickQuestionDialog
           characterName={character.name}

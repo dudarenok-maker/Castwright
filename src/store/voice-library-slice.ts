@@ -156,14 +156,33 @@ export const assignVoice = createAsyncThunk(
        guard checks against what will actually render, not just the
        persisted account default. Omit when the caller has no meaningful
        engine context; the server falls back on its own. */
-    args: { voiceUuid: string; bookId: string; characterId: string; modelKey?: TtsModelKey },
+    args: {
+      voiceUuid: string;
+      bookId: string;
+      characterId: string;
+      modelKey?: TtsModelKey;
+      confirmLastVoice?: true;
+    },
     { dispatch },
   ) => {
-    const result = await api.assignLibraryVoice(args.voiceUuid, {
-      bookId: args.bookId,
-      characterId: args.characterId,
-      ...(args.modelKey ? { modelKey: args.modelKey } : {}),
-    });
+    let result;
+    try {
+      result = await api.assignLibraryVoice(args.voiceUuid, {
+        bookId: args.bookId,
+        characterId: args.characterId,
+        ...(args.modelKey ? { modelKey: args.modelKey } : {}),
+        ...(args.confirmLastVoice ? { confirmLastVoice: true } : {}),
+      });
+    } catch (err) {
+      /* A question, not a failure: the caller asks it and sends the request again. */
+      const { code, books, unreadable } = err as {
+        code?: string;
+        books?: number;
+        unreadable?: boolean;
+      };
+      if (code !== 'last_voice' || books === undefined) throw err;
+      return { lastVoice: { books, unreadable } };
+    }
     await dispatch(fetchVoiceLibrary());
     return result;
   },

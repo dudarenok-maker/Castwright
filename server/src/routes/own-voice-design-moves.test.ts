@@ -166,7 +166,7 @@ describe('a design of a row with a voice of its own (#6392)', () => {
 /* #6419 review pass 1. */
 describe('a series rebaseline after a design moved her onto a copy (#6392)', () => {
   const rebaseline = (t: string) =>
-    post(t, 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } });
+    post(t, 'wren/voice-override-linked', { confirmLastVoice: true, override: { engine: 'qwen', name: KEY } });
   const start = (here: boolean) => {
     world({ linked: false, mark: 'ownVoiceId', slot: true, here });
     return here ? 'Book Two' : 'Book One';
@@ -353,7 +353,7 @@ describe('a redesign and a same-id row in another book (#6409)', () => {
   const seriesPick = (name: string) =>
     request(app)
       .put('/api/voices/wren/override')
-      .send({ override: { engine: 'qwen', name }, scope: 'series', bookId: bookId('Book One') });
+      .send({ confirmLastVoice: true, override: { engine: 'qwen', name }, scope: 'series', bookId: bookId('Book One') });
   const redesigns: Record<string, () => PromiseLike<unknown>> = {
     'single design': () =>
       post('Book One', 'wren/design-voice/stream', {
@@ -390,7 +390,7 @@ describe('a redesign and a same-id row in another book (#6409)', () => {
     twoBooks(kokoro);
     const res = await request(app)
       .put('/api/voices/wren/override')
-      .send({ override: { engine: 'qwen', name: KEY }, scope: 'book', bookId: bookId('Book Two') });
+      .send({ confirmLastVoice: true, override: { engine: 'qwen', name: KEY }, scope: 'book', bookId: bookId('Book Two') });
     expect(res.status).toBe(200);
     expect(readRow('Book Two', 'wren')).toMatchObject({
       voiceUuid: 'wren-uuid',
@@ -1112,7 +1112,7 @@ describe('a design of the other character and a row that left her voice (#6429)'
     const before = start();
     expect((await wrenDesign(before.holder)).status).toBe(200);
     const res = await post(before.holder, 'wren/voice-override-linked', {
-      override: { engine: 'qwen', name: KEY },
+      confirmLastVoice: true, override: { engine: 'qwen', name: KEY },
     });
     expect(res.status).toBe(200);
     expect(sparrowRow().voiceUuid).toBe('wren-uuid');

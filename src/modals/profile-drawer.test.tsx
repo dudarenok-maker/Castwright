@@ -2460,6 +2460,31 @@ describe('ProfileDrawer "My voices" picker + "Save to my voices" (fs-38 Wave 1, 
     );
   });
 
+  it.each([
+    ['yes', 'Change voice', 2],
+    ['cancel', 'Cancel', 1],
+  ])('asks before a "My voices" pick takes a last voice (%s)', async (_label, button, sent) => {
+    assignLibraryVoice.mockRejectedValueOnce(
+      Object.assign(new Error('last voice'), { code: 'last_voice', books: 3 }),
+    );
+    renderDrawer(
+      { ...baseChar, ttsEngine: 'qwen' },
+      { bookId: 'book-1', myVoices: myVoicesFixture },
+    );
+    fireEvent.click(screen.getByTestId('profile-drawer-my-voice-lib1'));
+    const dialog = await screen.findByRole('dialog', { name: /^Use Captain Halloran \(library\) for/ });
+    expect(dialog).toHaveTextContent(
+      'No other character uses this voice. This changes 3 books. Change it anyway?',
+    );
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: button }));
+    });
+    expect(screen.queryByRole('dialog', { name: /^Use / })).toBeNull();
+    expect(assignLibraryVoice).toHaveBeenCalledTimes(sent);
+    if (sent === 2)
+      expect(assignLibraryVoice.mock.calls[1][1]).toMatchObject({ confirmLastVoice: true });
+  });
+
   /* Fix wave 2 (review) — the "ordering trap". The engine picker's choice is
      held in LOCAL drawer state (`engineChoice`) and only written onto
      `character.ttsEngine` on Save; assignMyVoice fires the assign IMMEDIATELY,

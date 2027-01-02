@@ -83,6 +83,7 @@ import type {
   StructuredOutputMode,
 } from './types';
 import type { components as ApiComponents, paths as ApiPaths } from './api-types';
+import type { LastVoice } from './last-voice-text';
 import { revisionOpFailureFrom } from './revision-op-failure';
 import { type DesignPhase, DESIGN_PHASE_ORDER } from './design-phase';
 import { engineForModelKey } from './tts-models';
@@ -1057,6 +1058,7 @@ async function mockSetVoiceOverrideLinked(
   _bookId: string,
   characterId: string,
   _override: BaseVoice | null,
+  _opts?: { confirmLastVoice: true },
 ): Promise<LinkedOverrideResponse> {
   /* Single-book mock workspace — no series-mates to propagate to. Echo a
      benign success so the rebaseline approve round-trips under VITE_USE_MOCKS. */
@@ -2765,23 +2767,27 @@ async function realSetVoiceOverrideLinked(
   bookId: string,
   characterId: string,
   override: BaseVoice | null,
+  opts?: { confirmLastVoice: true },
 ): Promise<LinkedOverrideResponse> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/voice-override-linked`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ override }),
+      body: JSON.stringify({ override, ...opts }),
     },
   );
   if (!res.ok) {
-    let detail = '';
+    let body: { error?: string; code?: string; books?: number; unreadable?: boolean } = {};
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      body = await res.json();
     } catch {
       /* not json */
     }
-    throw new Error(detail || `The voice could not be saved (${res.status}).`);
+    const failure = new Error(body.error || `The voice could not be saved (${res.status}).`);
+    if (body.code !== 'last_voice') throw failure;
+    const { code, books, unreadable } = body;
+    throw Object.assign(failure, { code, books, unreadable });
   }
   return res.json();
 }
@@ -5818,16 +5824,36 @@ async function realCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
   if (!res.ok) {
     let detail = '';
     let code: string | undefined;
+    let lastVoice: LastVoice | undefined;
     try {
-      const body = (await res.json()) as { error?: string; code?: string };
+      const body = (await res.json()) as { error?: string; code?: string; lastVoice?: LastVoice };
       detail = body.error ?? '';
       code = body.code;
+      lastVoice = body.lastVoice;
     } catch {
       /* not json */
     }
-    throw Object.assign(new Error(detail || DECLINE_UNREACHABLE), { code });
+    throw Object.assign(new Error(detail || DECLINE_UNREACHABLE), { code, lastVoice });
   }
   return res.json();
+}
+
+/* The mock's `lastUse` (plan 317 part 5): does giving `leaving` another voice leave a designed
+   one with no character on it? */
+function mockLastVoice(leaving: { bookId: string; characterId: string }[]): LastVoice | undefined {
+  const gone = new Set(leaving.map((r) => `${r.bookId}|${r.characterId}`));
+  const left = new Set<string>();
+  const used = new Set<string>();
+  for (const [bookId, state] of MOCK_BOOK_STATES) {
+    for (const row of state.cast?.characters ?? []) {
+      const slot = row.overrideTtsVoices?.qwen;
+      if (!slot?.name) continue;
+      if (!gone.has(`${bookId}|${row.id}`)) used.add(slot.name);
+      else if (!slot.libraryUuid && slot.provenance !== 'cloned') left.add(slot.name);
+    }
+  }
+  if (![...left].some((name) => !used.has(name))) return undefined;
+  return { books: new Set(leaving.map((r) => r.bookId)).size };
 }
 
 async function mockCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
@@ -5835,9 +5861,11 @@ async function mockCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
   const prev = MOCK_BOOK_STATES.get(args.bookId);
   const target = prev?.cast?.characters.find((c) => c.id === args.characterId);
   if (!prev?.cast || !target) throw new Error('That character is no longer in this book.');
+  const lastVoice = args.replace ? undefined : mockLastVoice([args]);
   if (target.overrideTtsVoices?.qwen?.name && !args.replace) {
     throw Object.assign(new Error('This character already has a designed voice.'), {
       code: 'voice_exists',
+      lastVoice,
     });
   }
   const voiceUuid = makeSecureUuid();
@@ -11635,6 +11663,7 @@ async function realAssignLibraryVoice(
   if (res.status === 409) {
     const err = (await res.json().catch(() => ({}))) as Partial<AssignLibraryVoiceRefusal>;
     const { code, needs, engine, seriesBooks, seriesDigest, listChanged, picked } = err;
+    const { lastVoice, lastVoiceBySeries, books, unreadable } = err;
     throw Object.assign(new Error(err.error || 'Voice library assign failed.'), {
       code,
       needs,
@@ -11643,6 +11672,10 @@ async function realAssignLibraryVoice(
       seriesDigest,
       listChanged,
       picked,
+      lastVoice,
+      lastVoiceBySeries,
+      books,
+      unreadable,
     });
   }
   if (!res.ok)
@@ -12259,6 +12292,18 @@ function _mockAssignConfirmed(
   const seriesDigest = `${pickedPart}\n${JSON.stringify(
     series.map((s) => [s.found, s.rows.map((c) => c.overrideTtsVoices)]),
   )}`;
+  const picking = { bookId: body.bookId, characterId: row.id };
+  const differing = series.flatMap((s) =>
+    s.found.state === 'differs'
+      ? s.rows.map((c) => ({ bookId: s.found.bookId, characterId: c.id }))
+      : [],
+  );
+  const asksSeries = series.some((s) => s.found.state === 'differs');
+  const lastVoiceBySeries = asksSeries
+    ? { all: mockLastVoice([picking, ...differing]), book: mockLastVoice([picking]) }
+    : undefined;
+  const lastPlain = asksSeries ? undefined : mockLastVoice([picking]);
+  const anyLast = lastVoiceBySeries ? (lastVoiceBySeries.all ?? lastVoiceBySeries.book) : lastPlain;
   const sent = confirm.seriesDigest;
   const rowChanged = sent !== undefined && sent.split('\n')[0] !== pickedPart;
   const listChanged = rowChanged || (all && sent !== undefined && sent !== seriesDigest);
@@ -12266,7 +12311,14 @@ function _mockAssignConfirmed(
   const answered: AssignLibraryVoiceConfirm = stale ? {} : confirm;
   const needs: NonNullable<AssignLibraryVoiceRefusal['needs']> = [];
   const hasVoice = replaces(row) !== null;
-  if ((hasVoice || rewritten.some((s) => s.found.replaces)) && !answered.replace) {
+  const last =
+    lastVoiceBySeries && answered.series ? lastVoiceBySeries[answered.series] : anyLast;
+  if (
+    (hasVoice ||
+      rewritten.some((s) => s.found.replaces) ||
+      (last && !needsSwitch(row) && !asksSeries)) &&
+    !answered.replace
+  ) {
     needs.push('replace');
   }
   if ((needsSwitch(row) || rewritten.some((s) => s.found.switchEngine)) && !answered.switchEngine) {
@@ -12293,6 +12345,8 @@ function _mockAssignConfirmed(
         overrideTtsVoices: row.overrideTtsVoices ?? {},
       },
       ...(listChanged ? { listChanged: true } : {}),
+      ...(lastVoiceBySeries && !answered.series && anyLast ? { lastVoiceBySeries } : {}),
+      ...((!lastVoiceBySeries || answered.series) && last ? { lastVoice: last } : {}),
     });
   }
 

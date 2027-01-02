@@ -4002,6 +4002,9 @@ paths:
                   oneOf:
                     - $ref: '#/components/schemas/BaseVoice'
                     - type: 'null'
+                confirmLastVoice:
+                  type: boolean
+                  description: The yes to `last_voice` (#6391).
       responses:
         '200':
           description: Written to every book in the group
@@ -4018,7 +4021,14 @@ paths:
         '404':
           description: Book or character not found
         '409':
-          description: Source book has no cast yet or its cast cannot be read, or a repaired book needs a reload (book_repaired_reload)
+          description: |
+            Source book has no cast yet or its cast cannot be read, or a repaired book needs a
+            reload (book_repaired_reload). Or (#6391) `code: last_voice`: the write would leave a
+            designed voice with no character outside it. Nothing was written. Send the request
+            again with `confirmLastVoice: true`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LastVoiceRefusal' }
 
   # --- Voice library (fs-38 Wave 1) --------------------------------
   /api/voice-library:
@@ -4497,6 +4507,11 @@ paths:
                         every question is asked again. `series` `all` must send it: without it,
                         or when the listed books or the voices to be replaced have changed,
                         the same happens.
+                confirmLastVoice:
+                  type: boolean
+                  description: |
+                    The yes to `last_voice` (#6391), for a request without `confirm`. With
+                    `confirm`, `replace` is the yes.
       responses:
         '200':
           description: Character's overrideTtsVoices slot(s) updated
@@ -4588,6 +4603,9 @@ paths:
           description: No library entry, book, or character matching the request
         '409':
           description: |
+            Without `confirm`, `code: last_voice` (#6391): a designed voice would lose its last
+            character. Nothing was written. Send the request again with `confirmLastVoice: true`.
+
             With `confirm` only: `code: confirm_needed` (an answer is missing;
             `needs`, `engine` and `seriesBooks` say which; nothing was written),
             `code: voice_files_missing` (a designed or imported voice's Qwen file
@@ -4626,7 +4644,20 @@ paths:
                 required: [error]
                 properties:
                   error: { type: string }
-                  code: { type: string, enum: [confirm_needed, voice_files_missing, book_busy, scan_blind, book_repaired_reload] }
+                  code: { type: string, enum: [confirm_needed, voice_files_missing, book_busy, scan_blind, book_repaired_reload, last_voice] }
+                  books:
+                    type: integer
+                    description: "With `last_voice`: the number of books the assign would change."
+                  unreadable: { type: boolean, description: 'With `last_voice`.' }
+                  lastVoice:
+                    allOf: [{ $ref: '#/components/schemas/LastVoice' }]
+                    description: "With `confirm_needed`: saying yes (`replace`) also drops the last use of a designed voice."
+                  lastVoiceBySeries:
+                    type: object
+                    description: "In place of `lastVoice` while `series` is asked: the same for each choice. A choice that drops none is absent."
+                    properties:
+                      all: { $ref: '#/components/schemas/LastVoice' }
+                      book: { $ref: '#/components/schemas/LastVoice' }
                   needs:
                     type: array
                     items: { type: string, enum: [replace, switch_engine, series] }
@@ -6271,7 +6302,7 @@ paths:
                 sourceCharacterId: { type: string }
                 replace:
                   type: boolean
-                  description: Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`.
+                  description: Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`. Also the yes to its `lastVoice`.
       responses:
         '200':
           description: The target character as it is now. `copied` false means it already uses that voice through a full link to another book, so nothing changed.
@@ -6296,7 +6327,18 @@ paths:
             Nothing changed. `code` is one of `book_busy` (an analysis holds the
             target book), `book_repaired_reload` (either book was repaired; reload),
             `cloned_voice`, `target_cloned`, `no_voice`, `wrong_language`,
-            `voice_exists` or `voice_files_missing`.
+            `voice_exists` or `voice_files_missing`. `voice_exists` carries `lastVoice` (#6391)
+            when a designed voice would also lose its last character, and is then answered
+            whatever the target holds.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+                  code: { type: string }
+                  lastVoice: { $ref: '#/components/schemas/LastVoice' }
         '500':
           description: |
             The voice is being saved at that moment, a disk error, or a lock
@@ -7255,6 +7297,15 @@ components:
         unreadable:
           type: boolean
           description: With `last_voice`, set when a book could not be read, so another character may use the voice.
+    LastVoice:
+      type: object
+      description: A change would leave a designed voice with no character using it (#6391).
+      required: [books]
+      properties:
+        books: { type: integer, description: The number of books the change would write. }
+        unreadable:
+          type: boolean
+          description: A book could not be read, so another character may use the voice.
     VoiceFollower:
       type: object
       description: A character linked to the one whose voice changed.

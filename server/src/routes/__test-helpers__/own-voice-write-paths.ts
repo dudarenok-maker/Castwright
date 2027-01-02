@@ -519,7 +519,7 @@ const sparrow = () => `/api/voices/wren-sparrow/override`;
 const pick = (value: Row | null, series?: 'book') =>
   request(app)
     .put(sparrow())
-    .send({ override: value, scope: 'book', bookId: bookId('Book Two'), series });
+    .send({ confirmLastVoice: true, override: value, scope: 'book', bookId: bookId('Book Two'), series });
 const design = (path: string, body: Row) => post('Book Two', path, { modelKey: QWEN_KEY, ...body });
 const libraryEntry = () =>
   writeEntry({
@@ -604,7 +604,7 @@ const PATHS: Record<
     run: (b) =>
       request(app)
         .put('/api/voices/wren/override')
-        .send({ override: { engine: 'kokoro', name: 'bm_george' }, scope: 'series', bookId: bookId(b) }),
+        .send({ confirmLastVoice: true, override: { engine: 'kokoro', name: 'bm_george' }, scope: 'series', bookId: bookId(b) }),
   },
   'a later book links to it': {
     run: () =>
@@ -618,12 +618,12 @@ const PATHS: Record<
   'rebaseline from the row itself': {
     run: () =>
       post('Book Two', 'wren-sparrow/voice-override-linked', {
-        override: { engine: 'qwen', name: KEY },
+        confirmLastVoice: true, override: { engine: 'qwen', name: KEY },
       }),
   },
   'second rebaseline': {
     run: (b) =>
-      post(b, 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } }),
+      post(b, 'wren/voice-override-linked', { confirmLastVoice: true, override: { engine: 'qwen', name: KEY } }),
   },
 };
 

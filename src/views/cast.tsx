@@ -58,6 +58,7 @@ import {
   SAVE_FAILED_BEFORE_MERGE,
 } from '../store/cast-gate';
 import { copyVoiceFlow } from '../store/copy-voice-flow';
+import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
 import { assignPresetFlow, cardRefusal, type PresetQuestion } from '../store/assign-preset-flow';
 import { PickQuestionDialog } from '../components/pick-question-dialog';
 import type { Series } from '../components/series-choice';
@@ -510,6 +511,7 @@ export function CastView({
     bookId: string;
     charId: string;
     voice: Voice;
+    lastVoice?: LastVoice;
   } | null>(null);
   const copyingVoice = useRef(false);
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>([]);
@@ -1341,6 +1343,8 @@ export function CastView({
         copyVoiceFlow({ bookId, characterId: charId, owner, engine: ttsEngine, replace }),
       );
       if (outcome === 'voice_exists') setReplaceAsk({ bookId, charId, voice });
+      else if (typeof outcome === 'object')
+        setReplaceAsk({ bookId, charId, voice, lastVoice: outcome.lastVoice });
     });
   }
 
@@ -2686,7 +2690,9 @@ export function CastView({
       <ConfirmDialog
         open={replaceOpen}
         title={`Replace ${replaceName}'s voice?`}
-        body={`${replaceName} already has a designed voice. Assigning will replace it with a copy of ${replaceAsk?.voice.voiceOwner?.character}'s voice, including any emotion variants. This can't be undone.`}
+        body={`${replaceName} already has a designed voice. Assigning will replace it with a copy of ${replaceAsk?.voice.voiceOwner?.character}'s voice, including any emotion variants. This can't be undone.${
+          replaceAsk?.lastVoice ? ` ${lastVoiceQuestion(replaceAsk.lastVoice)}` : ''
+        }`}
         confirmLabel="Replace voice"
         cancelLabel="Keep current voice"
         onConfirm={() => {

@@ -25,7 +25,14 @@ export type AssignLibraryVoiceOutcome =
   | { kind: 'done'; warning?: string; books?: AssignLibraryVoiceResult['books'] }
   | ({ kind: 'confirm'; message: string } & Pick<
       AssignLibraryVoiceRefusal,
-      'needs' | 'engine' | 'seriesBooks' | 'seriesDigest' | 'listChanged' | 'picked'
+      | 'needs'
+      | 'engine'
+      | 'seriesBooks'
+      | 'seriesDigest'
+      | 'listChanged'
+      | 'picked'
+      | 'lastVoice'
+      | 'lastVoiceBySeries'
     >)
   | { kind: 'failed'; message: string };
 
@@ -56,6 +63,7 @@ export function assignLibraryVoiceFlow(args: {
       const refusal = err as Error & Partial<AssignLibraryVoiceRefusal>;
       const { message, needs, seriesBooks, seriesDigest, listChanged, picked } = refusal;
       if (refusal.code !== 'confirm_needed') return { kind: 'failed', message };
+      const { lastVoice, lastVoiceBySeries } = refusal;
       return {
         kind: 'confirm',
         message,
@@ -65,6 +73,8 @@ export function assignLibraryVoiceFlow(args: {
         seriesDigest,
         listChanged,
         picked,
+        lastVoice,
+        lastVoiceBySeries,
       };
     }
 

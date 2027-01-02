@@ -294,3 +294,190 @@ describe('the actions with no question of their own', () => {
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
   });
 });
+
+/* Copy, assign and the rebaseline put the sentence into the question they ask (#6987). */
+const copy = (replace?: boolean) =>
+  post('Book One', 'wren/copy-voice', {
+    sourceBookId: bookId('Book One'),
+    sourceCharacterId: 'bob',
+    replace,
+  });
+const assign = (body: Row = {}) =>
+  supertest(app)
+    .post('/api/voice-library/lib-1/assign')
+    .send({ bookId: bookId('Book One'), characterId: 'wren', ...body });
+const rebaseline = (confirmLastVoice?: true) =>
+  post('Book One', 'wren/voice-override-linked', {
+    override: { engine: 'qwen', name: 'qwen-new-uuid' },
+    confirmLastVoice,
+  });
+
+const myVoice = async () => {
+  await libraryEntry();
+  writePt('qwen-lib-1', 'LIB');
+};
+/* Wren in Book Two is the same person on another voice: assign asks "this book or all". */
+async function seriesWorld() {
+  await myVoice();
+  writeBook('Book One', 1, [designed('wren', K)]);
+  writeBook('Book Two', 2, [designed('wren', 'new-uuid')]);
+}
+
+/* Sends `first`, then `yes` with what the question named, and counts the 409 answers. */
+async function untilDone(
+  first: () => PromiseLike<{ status: number; body: Row }>,
+  yes: (asked: Row) => PromiseLike<{ status: number; body: Row }>,
+) {
+  let res = await first();
+  let questions = 0;
+  while (res.status === 409 && questions < 3) {
+    questions += 1;
+    res = await yes(res.body);
+  }
+  done(res);
+  return questions;
+}
+
+describe('copy a voice: the sentence is in the voice_exists question', () => {
+  function copyWorld() {
+    writeBook('Book One', 1, [designed('wren', K), bob()]);
+    writeBook('Book Two', 2, [follower('Book One')]);
+  }
+
+  it('row 50: nothing changed until the yes', async () => {
+    copyWorld();
+    const before = snapshot();
+
+    const res = await copy();
+
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body).toMatchObject({ code: 'voice_exists', lastVoice: { books: 2 } });
+    expect(snapshot()).toEqual(before);
+    done(await copy(true));
+    expect(uses('Book One')).not.toBe(`qwen-${K}`);
+  });
+
+  it('asks one question', async () => {
+    copyWorld();
+
+    expect(await untilDone(() => copy(), () => copy(true))).toBe(1);
+  });
+
+  it('says nothing about a last voice when somebody else is on the file', async () => {
+    copyWorld();
+    writeBook('Book Nine', 9, [twin()]);
+
+    const res = await copy();
+
+    expect(res.body.code).toBe('voice_exists');
+    expect(res.body.lastVoice).toBeUndefined();
+  });
+});
+
+describe('assign a My voice: the sentence is in the question of the assign', () => {
+  const yes = (series?: 'book' | 'all') => (asked: Row) =>
+    assign({ confirm: { replace: true, series, seriesDigest: asked.seriesDigest } });
+
+  it.each([
+    ['book', 1],
+    ['all', 2],
+  ] as const)('row 50, "%s": nothing changed until the yes', async (series, books) => {
+    await seriesWorld();
+    const before = snapshot();
+
+    const res = await assign({ confirm: {} });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.code).toBe('confirm_needed');
+    expect(res.body.needs).toEqual(['replace', 'series']);
+    expect(res.body.lastVoiceBySeries[series]).toEqual({ books });
+    expect(snapshot()).toEqual(before);
+    done(await yes(series)(res.body));
+    expect(uses('Book One')).toBe('qwen-lib-1');
+  });
+
+  it.each(['book', 'all'] as const)('asks one question, "%s"', async (series) => {
+    await seriesWorld();
+
+    expect(await untilDone(() => assign({ confirm: {} }), yes(series))).toBe(1);
+  });
+
+  it('with no other book: one count', async () => {
+    await myVoice();
+    writeBook('Book One', 1, [designed('wren', K)]);
+
+    const res = await assign({ confirm: {} });
+
+    expect(res.body).toMatchObject({ needs: ['replace'], lastVoice: { books: 1 } });
+    expect(res.body.lastVoiceBySeries).toBeUndefined();
+  });
+
+  it('"Only this book" keeps the followers on the file, so only "all" drops it', async () => {
+    await myVoice();
+    writeBook('Book One', 1, [designed('wren', K)]);
+    writeBook('Book Two', 2, [follower('Book One')]);
+
+    const res = await assign({ confirm: {} });
+
+    expect(res.body.lastVoiceBySeries).toEqual({ all: { books: 2 } });
+  });
+
+  it('asks again when the voice became a last one since the question', async () => {
+    await myVoice();
+    writeBook('Book One', 1, [designed('wren', K)]);
+    writeBook('Book Nine', 9, [twin()]);
+    const first = await assign({ confirm: {} });
+    expect(first.body.lastVoice).toBeUndefined();
+    writeBook('Book Nine', 9, []);
+
+    const res = await yes()(first.body);
+
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body).toMatchObject({ listChanged: true, lastVoice: { books: 1 } });
+    expect(uses('Book One')).toBe(`qwen-${K}`);
+    done(await yes()(res.body));
+  });
+
+  it('without `confirm` it asks alone, and `confirmLastVoice` is the yes', async () => {
+    await myVoice();
+    writeBook('Book One', 1, [designed('wren', K)]);
+    const before = snapshot();
+
+    asked(await assign(), 1);
+
+    expect(snapshot()).toEqual(before);
+    done(await assign({ confirmLastVoice: true }));
+    expect(uses('Book One')).toBe('qwen-lib-1');
+  });
+});
+
+describe('the series rebaseline', () => {
+  function rebaselineWorld(extra: Row[] = []) {
+    writeBook('Book One', 1, [designed('wren', 'new-uuid')]);
+    writeBook('Book Two', 2, [designed('wren', K)]);
+    writeBook('Book Nine', 9, extra);
+  }
+
+  it('row 50: nothing changed until the yes', async () => {
+    rebaselineWorld();
+    const before = snapshot();
+
+    asked(await rebaseline(), 2);
+
+    expect(snapshot()).toEqual(before);
+    done(await rebaseline(true));
+    expect(uses('Book Two')).toBe('qwen-new-uuid');
+  });
+
+  it('asks one question', async () => {
+    rebaselineWorld();
+
+    expect(await untilDone(() => rebaseline(), () => rebaseline(true))).toBe(1);
+  });
+
+  it('a user outside the write: no question', async () => {
+    rebaselineWorld([twin()]);
+
+    done(await rebaseline());
+  });
+});

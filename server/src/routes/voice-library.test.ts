@@ -3522,7 +3522,7 @@ describe('POST /api/voice-library/:voiceUuid/assign', () => {
 
     const res = await request(app)
       .post('/api/voice-library/assign-variants-1/assign')
-      .send({ bookId: 'book-variants', characterId: 'char-marlow' });
+      .send({ bookId: 'book-variants', characterId: 'char-marlow', confirmLastVoice: true });
 
     expect(res.status).toBe(200);
 
@@ -4196,7 +4196,7 @@ describe('POST /:uuid/assign — wrong-engine guard (fs-38 Wave 3b2, Task 6b)', 
 
     const res = await request(app)
       .post('/api/voice-library/clone-coqui-route/assign')
-      .send({ bookId: 'book-coqui-route', characterId: 'char-marlow' });
+      .send({ bookId: 'book-coqui-route', characterId: 'char-marlow', confirmLastVoice: true });
 
     expect(res.status).toBe(200);
     const cast = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'cast.json'), 'utf8')) as {

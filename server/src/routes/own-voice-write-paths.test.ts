@@ -239,7 +239,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     const put = (series?: 'book') =>
       request(app)
         .put(`/api/voices/${SPARROW}/override`)
-        .send({ override: value, scope: 'book', bookId: bookId(t), series });
+        .send({ confirmLastVoice: true, override: value, scope: 'book', bookId: bookId(t), series });
     let res = await put();
     /* #6391 -- with a confirmed character above her that would change, the pick is asked about. */
     if (res.body?.code === 'confirm_needed') res = await put('book');
@@ -781,7 +781,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     const rebaseline = async () => {
       const name = `qwen-${readRow('Book One', 'wren').voiceUuid}`;
       const res = await post('Book One', 'wren/voice-override-linked', {
-        override: { engine: 'qwen', name },
+        confirmLastVoice: true, override: { engine: 'qwen', name },
       });
       expect(res.status).toBe(200);
     };
@@ -1206,7 +1206,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
   const slotName = (t: string, id: string): string => readRow(t, id).overrideTtsVoices.qwen.name;
   const rebaseline = async (from = 'wren', name: string | null = slotName('Book One', from)) => {
     const res = await post('Book One', `${from}/voice-override-linked`, {
-      override: name === null ? null : { engine: 'qwen', name },
+      confirmLastVoice: true, override: name === null ? null : { engine: 'qwen', name },
     });
     expect([res.status, res.body.failed ?? res.text]).toEqual([200, []]);
     expect(res.status).toBe(200);
@@ -1338,7 +1338,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
     mkdirSync(blocked, { recursive: true });
     const before = readRows('Book One');
     const res = await post('Book One', 'wren/voice-override-linked', {
-      override: { engine: 'qwen', name: 'qwen-bob-uuid' },
+      confirmLastVoice: true, override: { engine: 'qwen', name: 'qwen-bob-uuid' },
     });
     expect(res.status).toBe(207);
     expect(res.body.updated).toEqual([]);
@@ -1407,7 +1407,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
     const linked = { matchedFrom: { bookId: bookId('Book One'), characterId: 'wren', confidence: 1 } };
     writeBook('Book Two', 2, [row('wren', { voiceUuid: 'bob-uuid', ttsEngine: 'kokoro', ...linked })]);
     const res = await post('Book Two', 'wren/voice-override-linked', {
-      override: { engine: 'qwen', name: 'qwen-bob-uuid' },
+      confirmLastVoice: true, override: { engine: 'qwen', name: 'qwen-bob-uuid' },
     });
     expect([res.status, res.body.failed]).toEqual([200, []]);
     for (const t of ['Book One', 'Book Two']) {
@@ -1431,7 +1431,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
   const refused = async (words: string) => {
     const before = readRows('Book One');
     const res = await post('Book One', 'wren/voice-override-linked', {
-      override: { engine: 'qwen', name: slotName('Book One', 'wren') },
+      confirmLastVoice: true, override: { engine: 'qwen', name: slotName('Book One', 'wren') },
     });
     expect(res.status).toBe(207);
     expect(res.body.updated).toEqual([]);
@@ -1565,7 +1565,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
   };
   const rebaselineFrom = async (t: string) => {
     const res = await post(t, 'wren/voice-override-linked', {
-      override: { engine: 'qwen', name: slotName(t, 'wren') },
+      confirmLastVoice: true, override: { engine: 'qwen', name: slotName(t, 'wren') },
     });
     expect([res.status, res.body.failed ?? res.text]).toEqual([200, []]);
   };
@@ -1615,7 +1615,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
     renameSync(folder, `${folder}-away`);
     try {
       const res = await post('Book Two', 'wren/voice-override-linked', {
-        override: { engine: 'qwen', name: 'qwen-wren-uuid' },
+        confirmLastVoice: true, override: { engine: 'qwen', name: 'qwen-wren-uuid' },
       });
       expect(res.status).toBe(207);
       expect(res.body.failed[0].error).toContain('voices folder');
@@ -1756,7 +1756,7 @@ describe('the save after a design leaves other people\'s rows alone (#6609)', ()
     const res = await request(app)
       .put(`/api/voices/${voiceId ?? 'wren'}/override`)
       .send({
-        override: { engine: 'qwen', name },
+        confirmLastVoice: true, override: { engine: 'qwen', name },
         scope: 'series',
         bookId: bookId('Book Two'),
         characterId: 'wren',
@@ -1962,7 +1962,7 @@ describe('"Don\'t reuse" keeps the voice that came through the link (#6391)', ()
   const put = (override: Row | null) =>
     request(app)
       .put('/api/voices/wren/override')
-      .send({ override, scope: 'series', bookId: bookId('Book Five'), characterId: 'wren' })
+      .send({ confirmLastVoice: true, override, scope: 'series', bookId: bookId('Book Five'), characterId: 'wren' })
       .then((res) => expect(res.status, JSON.stringify(res.body)).toBeLessThan(300));
   const fromThirdBook: Record<string, () => Promise<unknown>> = {
     'a pick': () => put({ engine: 'kokoro', name: 'bm_george' }),

@@ -37,7 +37,13 @@ import {
 } from './qwen-voice.js';
 import { castIdentityBusyRefusal } from './book-state.js';
 import { normaliseCastCharacter } from './voices.js';
-import { findFollowers, followChange, type FollowAnswer, type Followers } from './voice-follow.js';
+import {
+  findFollowers,
+  followChange,
+  lastVoiceOf,
+  type FollowAnswer,
+  type Followers,
+} from './voice-follow.js';
 import { CharacterGoneError, RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 
@@ -173,8 +179,15 @@ castCopyVoiceRouter.post(
             own.kind === 'unreadable' ||
             (own.kind === 'voice' && !sameVoice) ||
             !!libraryVoiceForEngine(target, 'coqui');
-          if (hasVoice && b.replace !== true) {
-            return refuse(409, `${target.name} already has a designed voice.`, 'voice_exists');
+          /* Plan 317 part 5: the question says when a last voice goes, and `replace` answers both. */
+          const lastVoice =
+            b.replace === true
+              ? undefined
+              : await lastVoiceOf([{ bookId, characterId }], { qwen: true, designed: true });
+          if (b.replace !== true && (hasVoice || lastVoice)) {
+            const asked = refuse(409, `${target.name} already has a designed voice.`, 'voice_exists');
+            if (lastVoice) asked.body.lastVoice = lastVoice;
+            return asked;
           }
 
           /* On one shared voice the target can list a variant the source does not: it comes along. */
@@ -264,6 +277,7 @@ castCopyVoiceRouter.post(
           code: 'voice_files_missing',
         });
       }
+      if (refuseIfScanBlind(e, res)) return;
       console.error('[copy-voice] failed', e);
       return res.status(500).json({
         error: requestFailureMessageFs(

@@ -133,7 +133,7 @@ function callLinked(bookId: string, characterId: string, body: object) {
   return request(app)
     .post(`/api/books/${bookId}/cast/${characterId}/voice-override-linked`)
     .set('Content-Type', 'application/json')
-    .send(body);
+    .send({ confirmLastVoice: true, ...body });
 }
 
 describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () => {

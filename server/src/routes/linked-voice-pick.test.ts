@@ -1670,7 +1670,7 @@ const myVoices = async () => {
 const assign = async (title: string, voiceUuid: 'lib-1' | 'lib-2', id = 'wren') => {
   const res = await request(app)
     .post(`/api/voice-library/${voiceUuid}/assign`)
-    .send({ bookId: bookId(title), characterId: id });
+    .send({ confirmLastVoice: true, bookId: bookId(title), characterId: id });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res;
 };
@@ -2027,7 +2027,7 @@ const assignAll = async (title: string, voiceUuid: 'lib-1' | 'lib-2' = 'lib-1', 
 };
 
 const rebaseline = async (title: string, override: Row | null, id = 'wren') => {
-  const res = await post(title, `${id}/voice-override-linked`, { override });
+  const res = await post(title, `${id}/voice-override-linked`, { confirmLastVoice: true, override });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return res;
 };
