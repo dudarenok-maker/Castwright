@@ -64,7 +64,7 @@ export async function hasSentencesToLose(
         const cache = await loadAnalysisCache(state.manuscriptId);
         return cache.confirmReached === true || Object.values(cache.chapters).some((list) => list.length > 0);
       } catch (err) {
-        console.warn('[chapters-restructure] the analysis cache could not be read:', err);
+        console.warn('[edits-read] the analysis cache could not be read:', err);
         return true;
       }
     }))

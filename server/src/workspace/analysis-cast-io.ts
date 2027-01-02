@@ -47,7 +47,7 @@ import { ABSENT, UNREADABLE, readJsonWithStatus } from './cast-fingerprint.js';
 import { PriorCastUnreadableError } from './prior-cast-error.js';
 import { applyStaleLinkPrune, type LinkableCharacter } from './series-reuse-link.js';
 import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } from './paths.js';
-import { rememberEdits, type RememberedEdits } from './edits-read.js';
+import type { RememberedEdits } from './edits-read.js';
 import { savedVoicesDamaged, setAsideDamagedSavedVoices } from './saved-voices.js';
 import { waitingVoicesNoted } from './voice-uuid-fork.js';
 import { dropStaleVariants } from './variant-base-rev.js';
@@ -684,7 +684,8 @@ export async function persistPlannedCast(a: {
   runAddedPairs: Array<[string, string]>;
   driftRefused: boolean;
   mainLedger?: RunAddedLedger;
-  /** #6933 - the run's memory of the edits: read when the file is absent, updated on a write. */
+  /** #6933 - the run's memory of the edits, read when the file is absent. This is the run's last
+      save, so it is not updated here. */
   remembered?: RememberedEdits;
   /** #6889 - the analyzer rows before the dedup (see `overlayPlanOntoCast`). */
   analysed?: ReadonlyArray<{ id: string; name: string; into: string }>;
@@ -899,7 +900,6 @@ export async function persistPlannedCast(a: {
           ...(carried ? { emptiedChapterIds: carried } : {}),
         };
         await writeJsonAtomicOrdered(manuscriptEditsJsonPath(a.bookDir), written);
-        rememberEdits(a.remembered, written);
         suggestionsRemoved += await dropSuggestionsMissed(a.bookDir, a.bookId, changed);
       } catch (err) {
         editsErr = err ?? new Error('manuscript-edits.json write failed');
