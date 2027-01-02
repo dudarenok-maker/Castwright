@@ -390,7 +390,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > - Two characters with different names can share the open entry without a question: a woman "Pell
 >   Marsh" turned away from a man "Pell Marsh" goes to the open woman "Pell", also when that analysis
 >   finds a woman "Pell" too. Two that the same entry turns away in one analysis also share their new
->   entry; it then has the questions of both.
+>   entry; it then has the questions of both. After an answer on that entry, the one with the other
+>   name can get her own entry and be asked about once more.
 > - Only exact names: a woman "Pell" still joins a man "Pell Arden" when he is the only entry her name
 >   fits, also while he has a question.
 >
