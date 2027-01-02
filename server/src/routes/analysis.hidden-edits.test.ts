@@ -95,6 +95,7 @@ import {
 import { analysisRouter } from './analysis.js';
 import { ANALYSIS_CACHE_VERSION, saveAnalysisCache } from '../store/analysis-cache.js';
 import { rollManuscriptEdits } from '../workspace/edits-roll.js';
+import { rememberEdits, type RememberedEdits } from '../workspace/edits-read.js';
 
 const TIMEOUT = 90_000;
 
@@ -316,6 +317,17 @@ describe('an analysis over a hidden sentences file (#6933)', { timeout: TIMEOUT 
     expectOnlyNewLines(e);
   });
 
+  /* Red when: nothing is remembered for edits that are keyed to an older chapter list. */
+  it('edits older than the chapter list: a hide at every save keeps the marks', async () => {
+    const book = await seed({ analysed: [1, 3], emptied: [3] });
+    const statePath = join(book.bookDir, '.audiobook', 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8')) as Record<string, unknown>;
+    writeFileSync(statePath, JSON.stringify({ ...state, sentencesPredateChapters: true }));
+    spy.misses = new Set(Array.from({ length: 20 }, (_, i) => i + 2));
+    await analyse('whole analysis', book);
+    expect(readBook(book).mergedAwayKeys).toEqual(TOMBSTONES);
+  });
+
   it.each(KINDS)('%s: a damaged file is refused and left as it is', async (kind) => {
     const book = await seedFor(kind);
     writeFileSync(editsPath(book), '{ not json');
@@ -335,6 +347,19 @@ describe('an analysis over a hidden sentences file (#6933)', { timeout: TIMEOUT 
 });
 
 describe('the interim save remembers what it wrote (#6933)', () => {
+  /* Red when: the memory is the caller's own object. */
+  it('a later change to the caller\'s rows does not reach the memory', () => {
+    const content = { sentences: [line(101, FRESH_ID, 'Kept.')], mergedAwayKeys: [...TOMBSTONES] };
+    const remembered: RememberedEdits = {};
+    rememberEdits(remembered, content);
+    content.sentences[0].characterId = 'narrator';
+    content.mergedAwayKeys.push('1:104');
+    expect(remembered.content).toEqual({
+      sentences: [line(101, FRESH_ID, 'Kept.')],
+      mergedAwayKeys: TOMBSTONES,
+    });
+  });
+
   it('the second of two saves keeps the lines the first one wrote', async () => {
     const book = mkBook([{ ...NARR }] as unknown as Array<Record<string, unknown>>);
     books.push(book);

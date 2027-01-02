@@ -238,6 +238,18 @@ describe.each(ROUTES)('%s over a hidden sentences file (#6933)', (name, path) =>
     expect(bad).toEqual([]);
   });
 
+  /* Red when: the merge does not wait for the file before it takes the cast lock. */
+  it('hidden for 75 ms when the merge starts, it completes', async () => {
+    spy.hideAt = 1;
+    const { res } = await merge(path);
+    expect(spy.back).not.toBeNull();
+    await spy.back;
+
+    expect(res.status).toBe(200);
+    expect(castIds()).toEqual(['narr', 'sam']);
+    expect(speakers().filter((who) => who === 'wren')).toEqual([]);
+  });
+
   /* Red when: the refusal is taken out, or made after a file has been written. */
   it('gone for good on a book with sentences: refused, and no file changes', async () => {
     rmSync(editsPath());
