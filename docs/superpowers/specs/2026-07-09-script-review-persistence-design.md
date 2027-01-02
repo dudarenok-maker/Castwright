@@ -391,6 +391,10 @@ unactioned findings on Apply would defeat the point of this feature, so both cal
   checks for this before ever sending the request, so the 409 in practice only fires on a genuine race
   (e.g. two tabs clicking within the same moment) — when it does, the client surfaces it as "a review is
   already running for [scope]; wait for it to finish."
+- **A chapter is analysed again while the ledger has an entry for it (#7130):** the `manuscriptId` stays,
+  so the scoping below does not see it. The analysis removes the entry before it stores other lines for the
+  chapter (`dropSuggestionsOf`, `script-review-ledger.ts`), and the page follows (`cast-gate.ts`). A review
+  and an analysis of one book never run together.
 - **A book is reparsed while a ledger has pending entries:** entries are scoped by `manuscriptId` (§4.2);
   on the next hydration, any entry whose `manuscriptId` doesn't match the book's current one is dropped
   outright rather than run through `planApply` (which would otherwise mark everything permanently
