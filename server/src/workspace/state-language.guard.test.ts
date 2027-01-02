@@ -299,8 +299,8 @@ const G3_STATE_SITES: Record<string, number> = {
   'routes/import.ts': 2,
   'routes/library-sync-manifest.ts': 1,
   'routes/samples.ts': 3,
-  /* #6391: the book's language, and its id. Reads. */
-  'routes/voices-auto.ts': 2,
+  /* #6391: the book's language, and its id, and the language of a row's book for its first link mark. Reads. */
+  'routes/voices-auto.ts': 3,
   'routes/voices.ts': 5,
   'store/attribution-health-io.ts': 2,
   'tts/resolve-voice-for-copy.ts': 1,

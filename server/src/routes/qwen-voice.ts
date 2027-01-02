@@ -409,6 +409,18 @@ export async function persistEmotionVariant(
   }
 }
 
+/* #6391 -- is the Qwen voice of `row` lent, and the character she is linked to on another file? Then
+   a mood designed for her changes nobody but her, and the voice is her own from then on. Left lent,
+   the next change of the other character would take the mood from her. */
+async function lentButApart(row: CastCharacter): Promise<boolean> {
+  if (!lentOf(row).slots.includes('qwen')) return false;
+  const { bookId, characterId } = (row as FollowerRow).matchedFrom ?? {};
+  if (!bookId || !characterId) return false;
+  const lender = (await createWorkspaceCastLoader()(bookId))?.find((c) => c.id === characterId);
+  if (!lender) return false;
+  return qwenStorageKey(await withLinkedVoice(lender as CastCharacter), characterId) !== qwenStorageKey(row, row.id);
+}
+
 async function writeEmotionVariant(
   bookDir: string,
   characterId: string,
@@ -448,6 +460,10 @@ async function writeEmotionVariant(
   const rowOnly =
     !!(character as BorrowableRow).matchedFrom?.bookId &&
     borrowsVoiceLink(character, cast.characters);
+
+  const herOwn = await lentButApart(character);
+  const withMood = (next: CastCharacter, origin: boolean): CastCharacter =>
+    origin && herOwn ? ownValue(next, 'qwen') : next;
 
   if (seriesFilter) {
     /* Fresh, series-wide re-check immediately before the write — replaces the
@@ -511,13 +527,15 @@ async function writeEmotionVariant(
          different base (a declined, forked row still shares the voiceId). Compared
          by storage key, so a legacy row (no uuid) and a separated one never trade
          slots either (P10-2): render re-derives `<row's key>__<emotion>`. */
-      if (qwenStorageKey(c, c.id) === baseVoiceId) return addVariant(c, baseVoiceId);
+      if (qwenStorageKey(c, c.id) === baseVoiceId) return withMood(addVariant(c, baseVoiceId), isOrigin(c, dir));
       /* #6867 -- "Don't reuse" moved this row after the variant landed, and copied it along.
          #4037 — a mint re-keyed this row after the variant landed on the legacy key. */
       const followed =
         variantOnMintedKey(c, baseVoiceId, emotion, variantVoiceId) ??
         variantCopiedAlong(c, baseVoiceId, emotion, variantVoiceId);
-      return followed ? addVariant(c, qwenStorageKey(c, c.id), followed) : c;
+      return followed
+        ? withMood(addVariant(c, qwenStorageKey(c, c.id), followed), isOrigin(c, dir))
+        : c;
     });
     if (residualSkip) {
       console.warn(
@@ -559,7 +577,7 @@ async function writeEmotionVariant(
         : (variantOnMintedKey(freshCharacter, landedBase, emotion, variantVoiceId) ??
           variantCopiedAlong(freshCharacter, landedBase, emotion, variantVoiceId));
     if (!followed) return 'notFound';
-    fresh.characters[idx] = addVariant(freshCharacter, baseVoiceId, followed);
+    fresh.characters[idx] = withMood(addVariant(freshCharacter, baseVoiceId, followed), true);
     await writeJsonAtomic(castJsonPath(bookDir), fresh);
     return 'applied';
   });
@@ -1084,7 +1102,10 @@ export async function readRowForDesign(
       delete next.voiceUuid;
       if (copy) next = onCopy(next, slot, copy);
     }
-    next = keepLent(row, next);
+    /* #6391 -- a row that left the share ("Only this book") is designed on a copy that only she is on,
+       so the voice is her own from now on. Left lent, the next change of the character she follows
+       would take the design from her. */
+    next = borrowed && copy ? ownValue(next, 'qwen') : keepLent(row, next);
     cast.characters[cast.characters.indexOf(row)] = next;
     try {
       await writeJsonAtomic(castJsonPath(bookDir), cast);
@@ -1630,6 +1651,7 @@ async function moveVoiceGroup(group: VoiceGroup, keep: boolean): Promise<void> {
         written = true;
         adopted ||= next.voiceUuid === copy?.voiceUuid;
       },
+      keep,
     );
   } catch (e) {
     if (!written) await copy?.undo();
@@ -1660,13 +1682,16 @@ async function mintGroupCopy(key: string, groupRoot: string | undefined): Promis
 
 /* Write `to` over each member that `moves` still accepts under its lock, one book-op step per row,
    the farthest follower first. `root`: the member the others follow; a left-behind group (#6597)
-   has none. A row that waits to be analysed again is written in the reuse carryover. */
+   has none. A row that waits to be analysed again is written in the reuse carryover.
+   `rootOwns` (#6391): a design for the group is why it moves, so the voice is the root's own from now
+   on. Left lent, the next change of the character she follows would take the design from her. */
 async function writeMembers(
   members: GroupMember[],
   root: GroupMember | undefined,
   moves: (row: CastCharacter, isRoot: boolean, member: GroupMember) => boolean,
   to: (row: CastCharacter, isRoot: boolean) => CastCharacter,
   onWritten: (next: CastCharacter) => void,
+  rootOwns = false,
 ): Promise<void> {
   for (const m of [...members].reverse()) {
     const isRoot = m === root;
@@ -1678,7 +1703,8 @@ async function writeMembers(
         /* #6665 -- no cast is a book that went missing, not a row to pass over. */
         if (!cast) throw new HolderBookGoneError();
         if (!row || !moves(row, isRoot, m)) return;
-        const next = keepLent(row, to(row, isRoot));
+        const moved = to(row, isRoot);
+        const next = isRoot && rootOwns ? ownValue(moved, 'qwen') : keepLent(row, moved);
         cast.characters[cast.characters.indexOf(row)] = next;
         if (waiting) await writeJsonAtomic(castReuseCarryoverJsonPath(bookDir), cast);
         else await writeJsonAtomic(castJsonPath(bookDir), cast);

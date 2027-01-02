@@ -163,6 +163,27 @@ async function storePlayed(
   return { next, undo: copy?.undo };
 }
 
+/** What was lent on `row`, a row with no mark for its link, before a write: judged against
+    `linked`, the row she is linked to. `proofOnly`: only one designed file on both proves it, so an
+    equal voice does not count (a locked row, "Only this book"). */
+export async function lentBefore(
+  row: Row,
+  linked: Row,
+  state: Awaited<ReturnType<typeof readBookState>>,
+  proofOnly: boolean,
+): Promise<ReturnType<typeof oldLent>> {
+  const unmarked: Row = { ...row };
+  delete unmarked.linkedVoice; // a mark for an earlier link must not stop `oldLent`
+  const [seen, lender] = await labelled([unmarked, linked]);
+  return proofOnly || !state
+    ? oldLent(seen, lender)
+    : lentByPlay(seen, await rendered(linked), {
+        engine: engineForModelKey(getResolvedTtsModelKey()),
+        language: bookStateLanguage(state),
+        shown: await rendered(unmarked),
+      });
+}
+
 /* "Only this book": nothing on her is lent any more, and a Qwen voice that was, or that is stored
    now, gets the own-voice mark. */
 function ownByNow(stored: Row, row: Row, linkedId: string): Row {
@@ -215,20 +236,14 @@ function visit(
     }
 
     if (!markedForItsLink(row) && linked) {
-      const unmarked: Row = { ...row };
-      delete unmarked.linkedVoice; // a mark for an earlier link must not stop `oldLent`
-      const [seen, lender] = await labelled([unmarked, linked]);
-      const state = await readBookState(bookDir);
       /* Before X's write an equal voice is the link's too, so that she goes along. Not for a locked
          row, and not for "Only this book". */
-      const mark =
-        x.only || row.voiceState === 'locked' || !state
-          ? oldLent(seen, lender)
-          : lentByPlay(seen, await rendered(linked), {
-              engine: engineForModelKey(getResolvedTtsModelKey()),
-              language: bookStateLanguage(state),
-              shown: await rendered(unmarked),
-            });
+      const mark = await lentBefore(
+        row,
+        linked,
+        await readBookState(bookDir),
+        !!x.only || row.voiceState === 'locked',
+      );
       if (mark) {
         row = { ...row, linkedVoice: mark };
         changed = true;
@@ -672,7 +687,11 @@ export async function followChange(p: {
 
 /* The rows of the book `bookId` that a row of some book is linked to, with those who are. Casts
    only: the library scan is `findFollowers`', and is run for these rows alone. */
-async function followedRows(bookId: string, rows: Row[], bookDir: string): Promise<Map<string, Named[]>> {
+export async function followedRows(
+  bookId: string,
+  rows: Row[],
+  bookDir: string,
+): Promise<Map<string, Named[]>> {
   const resolver = buildCastResolver<Row>(rows, followableHistory(await loadCastIdHistory(bookDir)));
   const out = new Map<string, Named[]>();
   for (const book of await collectBooks()) {

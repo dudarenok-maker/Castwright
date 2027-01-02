@@ -532,6 +532,40 @@ export function dropLink<T extends Row>(row: T): T {
   return next;
 }
 
+/** The row a series write, or a pick, made of `before` by writing a ready-made voice on `engine`,
+    with its mark (plan 317, "Series writes", rule 2). `lenderWritten`: the character she is linked
+    to was written as well, so what was written is lent. Otherwise what changed is her own: the
+    voice she already had stays as it was. A row with no mark for its link gets one from `judged`,
+    what was lent before the write, and counts as linked by hand. A row with no link is returned as
+    it is. */
+export function markWritten<T extends Row>(
+  before: Row,
+  next: T,
+  engine: TtsEngine,
+  lenderWritten: boolean,
+  judged?: LinkedVoice,
+): T {
+  const { bookId, characterId } = next.matchedFrom ?? {};
+  if (!bookId || !characterId) return next;
+  const present = markedForItsLink(before);
+  const mark: LinkedVoice = structuredClone(
+    present ? before.linkedVoice! : (judged ?? { from: { bookId, characterId } }),
+  );
+  let out: T = { ...next, linkedVoice: mark };
+  const had = normaliseCastCharacter(before).overrideTtsVoices?.[engine];
+  const slot = next.overrideTtsVoices?.[engine];
+  if (lenderWritten) {
+    if (hasVoice(slot)) (mark.slots ??= {})[engine] = slotMark(slot);
+    if (next.ttsEngine === engine) mark.ttsEngine = engine;
+  } else {
+    const changed = had?.name !== slot?.name || had?.libraryUuid !== slot?.libraryUuid;
+    if (changed) out = ownValue(out, engine);
+    if (changed || before.ttsEngine !== next.ttsEngine) delete out.linkedVoice!.ttsEngine;
+  }
+  if (!present) out = { ...out, matchedFrom: { ...out.matchedFrom, byHand: true } };
+  return out;
+}
+
 /** This engine's voice is the row's own now: it leaves the mark. The row's values do not change. */
 export function ownValue<T extends Row>(row: T, engine: TtsEngine): T {
   if (!row.linkedVoice) return { ...row };

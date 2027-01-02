@@ -281,6 +281,26 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     });
   });
 
+  /* Plan 317, decision 1. Nothing here is a mood, so only the move to a copy can tell. */
+  it.each([
+    ['alone', false],
+    ['with a follower of her own', true],
+  ])('a voice designed for a linked row that left the share is hers, %s', async (_name, followed) => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Three' });
+    for (const t of ['Book Two', 'Book Three'])
+      patch(t, SPARROW, { voiceId: 'wren', ownVoiceId: undefined, sharedVoiceId: 'wren' });
+    if (!followed) rmSync(bookDir('Book Four'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await presetThenBack('Book Three');
+    await routes['the JSON design']('Book Three', SPARROW);
+    tag('Book Three', SPARROW, 'THREE');
+    const hers = readRow('Book Three', SPARROW);
+    await override('Book Two', { engine: 'kokoro', name: 'am_adam' });
+    const after = readRow('Book Three', SPARROW);
+    expect(after.voiceUuid).toBe(hers.voiceUuid);
+    expect(ptOf(after)).toBe('THREE');
+    expect(ptOf(readRow('Book Two', SPARROW))).toBe('WREN-VOICE');
+  });
+
   it('two linked rows each given a voice of their own on one file both change with either', async () => {
     await start({ here: false, confirmed: true, marks: [], by: 'Wren' });
     patch('Book Three', SPARROW, { ownVoiceId: 'wren', voiceId: 'wren' });
@@ -784,6 +804,12 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       patch('Book Three', three, { matchedFrom: res.body.matchedFrom });
       if (together) await rebaseline();
     }
+    /* Book Three's character plays a voice of her own, on the file she is on now. With a lent one she
+       goes along when Book Two's character gets another voice (plan 317). */
+    const makeHers = (three: string) => {
+      const { from } = readRow('Book Three', three).linkedVoice;
+      patch('Book Three', three, { ttsEngine: 'qwen', linkedVoice: { from } });
+    };
     /* Stop the next move of the group after the follower landed. */
     async function stoppedWrenDesign(three: string) {
       const was = readRow('Book Three', three).voiceUuid;
@@ -806,6 +832,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await presetThenBack('Book Two');
           await designWren('WREN-V1');
           await rebaseline();
+          makeHers(three);
           await presetThenBack('Book Two');
         },
       ],
@@ -831,6 +858,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await routes['a variant']('Book Two', SPARROW);
           tag('Book Two', SPARROW, 'V0');
           await rebaseline();
+          makeHers(three);
           await presetThenBack('Book Two');
         },
       ],
@@ -843,6 +871,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await stoppedWrenDesign(three);
           await rebaseline();
           await designWren('WREN-V2');
+          makeHers(three);
           await presetThenBack('Book Two');
         },
       ],
@@ -882,6 +911,37 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       const before = others.map(sounds);
       await routes[route](by, byId);
       expect(others.map(sounds)).toEqual(before);
+    });
+
+    /* Plan 317, decision 2: nobody chose a voice for her, so a copy she was left behind on is no
+       voice of her own. */
+    it('a follower left behind with a lent voice goes along with the next pick in Book Two', async () => {
+      await begin(CAPTAIN, 'Captain Sparrow');
+      await presetThenBack('Book Two');
+      await designWren('WREN-V1');
+      await rebaseline();
+      expect(ptOf(readRow('Book Three', CAPTAIN))).toBe('V0');
+      await override('Book Two', { engine: 'kokoro', name: 'bm_george' });
+      const [two, captain] = [readRow('Book Two', SPARROW), readRow('Book Three', CAPTAIN)];
+      expect(captain.ttsEngine).toBe('kokoro');
+      expect(captain.overrideTtsVoices.kokoro.name).toBe('bm_george');
+      expect(captain.voiceUuid).toBe(two.voiceUuid);
+      expect(ptOf(captain)).toBe('WREN-V1');
+    });
+
+    it('a mood designed for a follower who was left behind makes the voice her own', async () => {
+      await begin(CAPTAIN, 'Captain Sparrow');
+      await presetThenBack('Book Two');
+      await designWren('WREN-V1');
+      await rebaseline();
+      await routes['a variant']('Book Three', CAPTAIN);
+      const hers = readRow('Book Three', CAPTAIN);
+      expect(hers.linkedVoice.slots?.qwen).toBeUndefined();
+      expect(hers.linkedVoice.voiceUuid).toBeUndefined();
+      await override('Book Two', { engine: 'kokoro', name: 'am_adam' });
+      const after = readRow('Book Three', CAPTAIN);
+      expect(after.voiceUuid).toBe(hers.voiceUuid);
+      expect(after.overrideTtsVoices.qwen).toEqual(hers.overrideTtsVoices.qwen);
     });
 
     it.each([
@@ -960,6 +1020,8 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
         await rebaseline();
         await routes['a variant']('Book Three', CAPTAIN);
         writePt(`qwen-${readRow('Book Three', CAPTAIN).voiceUuid}__angry`, 'HERS-ANGRY');
+        /* The mood made the voice hers; the Kokoro pick above still has her on a lent engine. */
+        if (step === 'a design in Book Three') makeHers(CAPTAIN);
         await presetThenBack('Book Two');
         const [t, id, route] =
           step === 'a design in Book Three'
@@ -979,6 +1041,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       await leftOpen('not closed', () => design('Book Two', SPARROW, { emotion: 'angry' }));
       writePt(`qwen-${readRow('Book Three', CAPTAIN).voiceUuid}__angry`, 'MOOD-1');
       await rebaseline();
+      makeHers(CAPTAIN);
       await presetThenBack('Book Two');
       await nobodyElseChanges(['Book Two', SPARROW], () => routes['a variant']('Book Two', SPARROW));
     });
@@ -1013,6 +1076,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
         /* What a new design of Wren leaves when its `.pt` lands and its json does not: new
            bytes under the old `rev`. */
         writePt(KEY, 'WREN-V2');
+        makeHers(CAPTAIN);
         await presetThenBack('Book Two');
         await nobodyElseChanges(['Book Two', SPARROW], () => routes[route]('Book Two', SPARROW));
       },

@@ -130,6 +130,18 @@ export interface AutoSteps {
 
 export { normaliseCastCharacter };
 
+/* Plan 317 -- the steps a pick of a ready-made voice needs from voices-auto.ts. */
+export interface PickSteps {
+  /** Before the write, over the rows it reaches: how each of them is marked (`markWritten`). */
+  marker(
+    rows: RowRef[],
+    engine: TtsEngine,
+  ): Promise<(before: CastCharacter, next: CastCharacter, bookDir: string) => CastCharacter>;
+  /** Before the write, with no book-op and no cast lock held: finds the followers it will not
+      reach itself. */
+  before: AutoSteps['before'];
+}
+
 /* #4446 — `skipped[].bookDir` is an absolute book folder the client only counts;
    collapse the home dir for LAN clients. Response copy only. */
 export function skippedForWire<T extends { bookDir: string }>(req: Request, skipped: T[]): T[] {
@@ -1024,7 +1036,10 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     /* The checks, the write and the answer for one scope (the series, the whole
        workspace, or one book). */
     const steps = parsed === null ? (res.locals.autoSteps as AutoSteps | undefined) : undefined;
-    /* Where the write starts, the rows it passes over, and for an Auto the rows it reaches. */
+    const pick = parsed !== null && parsed.engine !== 'qwen' ? parsed.engine : undefined;
+    const picks = pick ? (res.locals.pickSteps as PickSteps | undefined) : undefined;
+    /* Where the write starts, the rows it passes over, and for an Auto or a pick the rows it
+       reaches. */
     const reach = async (
       filter: { author: string; series: string } | undefined,
       onlyBook: OnlyBook | undefined,
@@ -1038,12 +1053,37 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
         typeof onlyBook !== 'object' && (parsed === null || parsed.engine !== 'qwen')
           ? await strangersTo(origin, { design: false })
           : undefined;
-      if (!steps) return { origin, checked: strangers, passOver: strangers, rows: [], start: undefined };
+      const isOrigin = (c: CastCharacter, dir: string): boolean =>
+        !!origin && c.id === origin.characterId && resolve(dir) === resolve(origin.bookDir);
+      /* The rows of the scope the write does not pass over. */
+      const reached = async (checked: ApartTest): Promise<RowRef[]> => {
+        const apart = await apartFromOrigin(origin, !filter && !!onlyBook);
+        const rows: RowRef[] = [];
+        await forEachMatchingCastCharacter(
+          voiceId,
+          filter,
+          (c, dir) => {
+            if (!apart(c, dir) && !checked(c, dir)) rows.push({ bookDir: dir, characterId: c.id });
+            return c;
+          },
+          onlyBook,
+        );
+        return rows;
+      };
+      if (!steps) {
+        /* Plan 317 -- a pick does not write a locked linked row unless it starts at her. */
+        const checked: ApartTest = (c, dir) =>
+          !!strangers?.(c, dir) ||
+          (!!pick &&
+            (c as BorrowableRow & CastCharacter).voiceState === 'locked' &&
+            !!(c as BorrowableRow).matchedFrom?.bookId &&
+            !isOrigin(c as CastCharacter, dir));
+        const rows = picks ? await reached(checked) : [];
+        return { origin, checked, passOver: checked, rows, start: undefined };
+      }
       /* Plan 317 -- a linked row is written only when the Auto starts at her, and then she takes
          the linked voice again; the rows she takes it from are left alone. */
       const lenders = origin ? await steps.lenders(origin) : new Set<string>();
-      const isOrigin = (c: CastCharacter, dir: string): boolean =>
-        !!origin && c.id === origin.characterId && resolve(dir) === resolve(origin.bookDir);
       /* A link to a character that is gone counts as none: the row is cleared. */
       const isStart = (c: CastCharacter, dir: string): boolean => lenders.size > 0 && isOrigin(c, dir);
       const checked: ApartTest = (c, dir) => {
@@ -1057,21 +1097,10 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
           lenders.has(steps.rowKey({ bookDir: dir, characterId: id }))
         );
       };
-      const apart = await apartFromOrigin(origin, !filter && !!onlyBook);
-      const rows: RowRef[] = [];
-      let start: RowRef | undefined;
-      await forEachMatchingCastCharacter(
-        voiceId,
-        filter,
-        (c, dir) => {
-          if (apart(c, dir) || checked(c, dir)) return c;
-          const ref = { bookDir: dir, characterId: c.id };
-          rows.push(ref);
-          if (isStart(c, dir)) start = ref;
-          return c;
-        },
-        onlyBook,
-      );
+      const rows = await reached(checked);
+      const start = lenders.size
+        ? rows.find((r) => r.characterId === origin!.characterId && resolve(r.bookDir) === resolve(origin!.bookDir))
+        : undefined;
       const passOver: ApartTest = (c, dir) => checked(c, dir) || isStart(c as CastCharacter, dir);
       return { origin, checked, passOver, rows, start };
     };
@@ -1080,7 +1109,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       filter: { author: string; series: string } | undefined,
       onlyBook: OnlyBook | undefined,
     ): Promise<{ status: number; body?: unknown }> => {
-      const { origin, checked, passOver, start } = await reach(filter, onlyBook);
+      const { origin, checked, passOver, rows, start } = await reach(filter, onlyBook);
       if (
         parsed === null &&
         (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin, checked))
@@ -1115,7 +1144,8 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       /* #6891 -- a drawer opened before a My voice was deleted still sends its name. */
       const uuid = parsed?.engine === 'qwen' ? /^qwen-(.+)$/.exec(parsed.name)?.[1] : undefined;
       const nameGone = !!uuid && (await voiceIsGone(uuid));
-      const written = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin, passOver, nameGone);
+      const mark = picks ? await picks.marker(rows, pick!) : undefined;
+      const written = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin, passOver, nameGone, mark);
       const { skipped, leftOrigin, voiceDeleted } = written;
       const updated = written.updated + (start && !skipped.length && (await steps!.relink(start)) ? 1 : 0);
       if (voiceDeleted) {
@@ -1158,9 +1188,11 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       const castVoices = book ? await castVoicesAfterWrite(book.bookDir) : undefined;
       return castVoices ? { status: 200, body: { ...(out.body as object | undefined), castVoices } } : out;
     };
-    /* An Auto's followers are looked up before its write, outside every book-op, and move after. */
+    /* The followers of an Auto or a pick are looked up before its write, outside every book-op, and
+       move after. */
+    const follows = steps ?? picks;
     let plan: Awaited<ReturnType<AutoSteps['before']>> | undefined;
-    if (steps) {
+    if (follows) {
       const onlyBook: OnlyBook | undefined =
         scope === 'workspace'
           ? undefined
@@ -1179,8 +1211,8 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
         if (!onlyBook && (await refuseGatedSeriesFanOut(seriesFilter, req, res))) return;
         const { origin, checked, rows } = await reach(filter, onlyBook);
         /* A clone refuses the whole write, so nothing is prepared for it. */
-        if (!(await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin, checked))) {
-          plan = await steps.before(rows);
+        if (!(await hasClonedSlotAmongMatches(voiceId, filter, pick, onlyBook, undefined, origin, checked))) {
+          plan = await follows.before(rows);
           if (plan.bookIds.length && (await refuseUnreadRepairedBooks(plan.bookIds, req, res))) return;
         }
       }
@@ -1540,6 +1572,8 @@ export async function applyOverrideToCastFiles(
   /* #6891 -- no My voices entry and no voice file answer to the name: only a row it already
      belongs to takes it. */
   nameGone?: boolean,
+  /* Plan 317 -- a pick: the mark of each linked row it writes. */
+  mark?: (before: CastCharacter, next: CastCharacter, bookDir: string) => CastCharacter,
 ): Promise<{
   updated: number;
   skipped: Array<{ bookDir: string; characterId: string; reason: string }>;
@@ -1787,7 +1821,8 @@ export async function applyOverrideToCastFiles(
       const written =
         override?.engine === 'qwen' && had === override.name ? carryLent(original, replacement) : replacement;
       const left = typeof onlyBook === 'object' ? withOwnVoice(written) : written;
-      return override === null ? withoutSpentOwnMark(left) : left;
+      if (override === null) return withoutSpentOwnMark(left);
+      return mark ? mark(original, left, dir) : left;
     },
     onlyBook,
   );

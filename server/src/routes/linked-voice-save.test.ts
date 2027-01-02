@@ -1348,9 +1348,13 @@ describe.each(Object.entries(PICKS))('%s by voice id', (_pick, override) => {
 
     await byId(BOB, override);
 
-    /* Step 25: an Auto clears his voice, so what she was lent of it goes with it (row 26). A pick
-       does not move her yet. */
+    /* Step 25: an Auto clears his voice, so what she was lent of it goes with it (row 26).
+       Step 27: after a pick the follow step fills an engine she has nothing on, lent. */
     const expected = structuredClone(before);
+    if (override?.engine === 'coqui') {
+      expected.overrideTtsVoices.coqui = { name: override.name };
+      expected.linkedVoice.slots.coqui = { name: override.name };
+    }
     if (!override) {
       delete expected.voiceUuid;
       delete expected.overrideTtsVoices.qwen;
@@ -1370,7 +1374,23 @@ describe.each(Object.entries(PICKS))('%s by voice id', (_pick, override) => {
 
     await byId(BOB, override);
 
-    expect(readRow(WREN, 'wren')).toEqual(before);
+    /* Step 27: the walk passes her over, and the follow step of a pick fills what she had nothing
+       on: his Qwen voice, and a Coqui pick, all lent. Her Kokoro voice stays hers. */
+    const expected = structuredClone(before);
+    if (override) {
+      const coqui = override.engine === 'coqui' ? { coqui: { name: override.name } } : {};
+      const gaps = { ...coqui, qwen: { name: 'qwen-bob-uuid' } };
+      Object.assign(expected.overrideTtsVoices, gaps);
+      expected.voiceUuid = 'bob-uuid';
+      expected.matchedFrom.byHand = true;
+      expected.linkedVoice = {
+        from: { bookId: bookId(BOB), characterId: 'wren' },
+        voiceUuid: 'bob-uuid',
+        slots: gaps,
+      };
+    }
+    expect(readRow(WREN, 'wren')).toEqual(expected);
+    expect(await plays(WREN, 'wren')).toBe('af_heart');
   });
 
   it('writes a linked row without a mark that plays the voice he has', async () => {
@@ -2826,7 +2846,7 @@ describe('step 9: the rows an earlier "Don\'t reuse" left behind', () => {
 });
 
 describe('step 9: a design gives a row a copy of its own', () => {
-  it('lent before, lent after, with the emotion versions', async () => {
+  it('a mood for her alone: the voice is her own, with the emotion versions', async () => {
     await libraryEntry();
     writePt('qwen-lib-1', 'LIB-VOICE');
     writePt('qwen-lib-1__sad', 'LIB-SAD');
@@ -2845,8 +2865,9 @@ describe('step 9: a design gives a row a copy of its own', () => {
 
     const after = herRow();
     expect(after.voiceUuid).not.toBe('lib-1');
-    expect(await lent(WREN)).toEqual(ALL_LENT);
-    expect(after.linkedVoice.voiceUuid).toBe(after.voiceUuid);
+    /* Bob is on another file, so the mood is hers alone (step 27); the rest stays lent. */
+    expect(await lent(WREN)).toEqual({ ...ALL_LENT, slots: [] });
+    expect(after.linkedVoice.voiceUuid).toBeUndefined();
     expect(Object.keys(after.overrideTtsVoices.qwen.variants).sort()).toEqual(['angry', 'sad']);
     expect(readPt(`qwen-${after.voiceUuid}__sad`)).toBe('LIB-SAD');
     expect(await plays(WREN, 'wren')).toBe('LIB-VOICE');

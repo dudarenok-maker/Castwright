@@ -1,6 +1,6 @@
-/* Plan 317, "Auto is the way back". `PUT /api/voices/:voiceId/override` with `override: null` lives
-   in voices.ts; the steps that need the follow step are here and are handed to it on `res.locals`,
-   because voice-follow.ts imports qwen-voice.ts, which imports voices.ts. Mounted before
+/* Plan 317, "Auto is the way back", and the pick of a ready-made voice. `PUT
+   /api/voices/:voiceId/override` lives in voices.ts; the steps of an Auto (`override: null`) and of
+   a pick that need the follow step are here and are handed to it on `res.locals`, because voice-follow.ts imports qwen-voice.ts, which imports voices.ts. Mounted before
    `voicesRouter`. */
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -8,7 +8,16 @@ import { Router } from 'express';
 import { normaliseCastCharacter } from '../tts/normalise-cast-character.js';
 import { withBookOp } from '../workspace/book-op-lock.js';
 import { withCastLock } from '../workspace/cast-lock.js';
-import { lentOf, markedForItsLink, ownValue, takeFromLink, withLinkId } from '../workspace/linked-voice.js';
+import type { TtsEngine } from '../tts/model-keys.js';
+import type { CastCharacter } from '../tts/synthesise-chapter.js';
+import {
+  lentOf,
+  markedForItsLink,
+  markWritten,
+  ownValue,
+  takeFromLink,
+  withLinkId,
+} from '../workspace/linked-voice.js';
 import { castJsonPath, stateJsonPath } from '../workspace/paths.js';
 import { bookStateLanguage, findBookByBookId } from '../workspace/scan.js';
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
@@ -19,11 +28,13 @@ import {
   dropPreviews,
   findFollowers,
   followChange,
+  followedRows,
+  lentBefore,
   linkedCast,
   type FollowAnswer,
   type Followers,
 } from './voice-follow.js';
-import type { AutoSteps } from './voices.js';
+import type { AutoSteps, PickSteps } from './voices.js';
 
 type RowRef = { bookDir: string; characterId: string };
 
@@ -159,19 +170,8 @@ async function move({ ref, bookId, before, followers }: Planned): Promise<Follow
   return { ...answer, failed: [...answer.failed, ...unwritten] };
 }
 
-async function before(rows: RowRef[]) {
-  const planned: Planned[] = [];
-  for (const ref of rows) {
-    const bookId = (await readStateJsonWithRecovery(stateJsonPath(ref.bookDir)))?.bookId;
-    const row = (await rowsIn(ref.bookDir)).find((c) => c.id === ref.characterId);
-    if (!bookId || !row) continue;
-    try {
-      const followers = await findFollowers({ bookId, characterId: ref.characterId });
-      planned.push({ ref, bookId, before: row, followers });
-    } catch (e) {
-      if (!(e instanceof CharacterGoneError)) throw e;
-    }
-  }
+/* The follower lookups of a write, and what is done with them after it. */
+function afterWrite(planned: Planned[], run: (plan: Planned) => Promise<FollowAnswer>) {
   const own = new Set(planned.map((p) => p.bookId));
   const bookIds = [...new Set(planned.flatMap((p) => p.followers.followers.map((f) => f.bookId)))];
   return {
@@ -182,7 +182,7 @@ async function before(rows: RowRef[]) {
       for (const plan of planned) {
         let answer: FollowAnswer;
         try {
-          answer = await move(plan);
+          answer = await run(plan);
         } catch (e) {
           console.error('[voices-auto] the followers could not be moved', e);
           answer = {
@@ -204,10 +204,101 @@ async function before(rows: RowRef[]) {
   };
 }
 
+const bookIdOf = async (bookDir: string): Promise<string | undefined> =>
+  (await readStateJsonWithRecovery(stateJsonPath(bookDir)))?.bookId;
+
+async function before(rows: RowRef[]) {
+  const planned: Planned[] = [];
+  for (const ref of rows) {
+    const bookId = await bookIdOf(ref.bookDir);
+    const row = (await rowsIn(ref.bookDir)).find((c) => c.id === ref.characterId);
+    if (!bookId || !row) continue;
+    try {
+      const followers = await findFollowers({ bookId, characterId: ref.characterId });
+      planned.push({ ref, bookId, before: row, followers });
+    } catch (e) {
+      if (!(e instanceof CharacterGoneError)) throw e;
+    }
+  }
+  return afterWrite(planned, move);
+}
+
+/* A pick: only the followers of a written row that the write does not reach itself get the follow
+   step. */
+async function beforePick(rows: RowRef[]) {
+  const ids = new Map<string, string>();
+  for (const ref of rows) {
+    const bookId = await bookIdOf(ref.bookDir);
+    if (bookId) ids.set(rowKey(ref), bookId);
+  }
+  const written = new Set(rows.map((ref) => `${ids.get(rowKey(ref))}|${ref.characterId}`));
+  const isWritten = (who: { bookId: string; characterId: string }): boolean =>
+    written.has(`${who.bookId}|${who.characterId}`);
+  const planned: Planned[] = [];
+  for (const ref of rows) {
+    const bookId = ids.get(rowKey(ref));
+    if (!bookId) continue;
+    const cast = await rowsIn(ref.bookDir);
+    const row = cast.find((c) => c.id === ref.characterId);
+    const theirs = (await followedRows(bookId, cast, ref.bookDir)).get(ref.characterId);
+    if (!row || !theirs || theirs.every(isWritten)) continue;
+    try {
+      const found = await findFollowers({ bookId, characterId: ref.characterId });
+      const followers = {
+        ...found,
+        followers: found.followers.filter((f) => !isWritten(f)),
+        failed: found.failed.filter((f) => !isWritten(f)),
+      };
+      planned.push({ ref, bookId, before: row, followers });
+    } catch (e) {
+      if (!(e instanceof CharacterGoneError)) throw e;
+    }
+  }
+  return afterWrite(planned, ({ bookId, ref, followers }) =>
+    followChange({ bookId, characterId: ref.characterId, followers }),
+  );
+}
+
+/* Rule 2 of the series writes, judged before the write: once the lender has her new voice, an old
+   row no longer shows what was lent. */
+async function marker(rows: RowRef[], engine: TtsEngine) {
+  const written = new Set(rows.map(rowKey));
+  const judged = new Map<string, { lenderWritten: boolean; lent?: Row['linkedVoice'] }>();
+  for (const ref of rows) {
+    const stored = (await rowsIn(ref.bookDir)).find((c) => c.id === ref.characterId);
+    if (!stored?.matchedFrom?.bookId) continue;
+    const row: Row = normaliseCastCharacter(stored);
+    const src = await source(row);
+    const book = src && (await findBookByBookId(row.matchedFrom!.bookId!));
+    /* With nothing to compare with, a row with no mark is left without one. */
+    if (!src || !book) {
+      if (markedForItsLink(row)) judged.set(rowKey(ref), { lenderWritten: false });
+      continue;
+    }
+    judged.set(rowKey(ref), {
+      lenderWritten: written.has(rowKey({ bookDir: book.bookDir, characterId: src.linked.id })),
+      lent: markedForItsLink(row)
+        ? undefined
+        : await lentBefore(
+            row,
+            src.linked,
+            await readStateJsonWithRecovery(stateJsonPath(ref.bookDir)),
+            row.voiceState === 'locked',
+          ),
+    });
+  }
+  return (was: CastCharacter, next: CastCharacter, bookDir: string): CastCharacter => {
+    const found = judged.get(rowKey({ bookDir, characterId: was.id }));
+    return found ? markWritten(was as Row, next as Row, engine, found.lenderWritten, found.lent) : next;
+  };
+}
+
 const steps: AutoSteps = { lenders, rowKey, relink, before };
+const pickSteps: PickSteps = { marker, before: beforePick };
 
 export const voicesAutoRouter = Router();
 voicesAutoRouter.put('/:voiceId/override', (_req, res, next) => {
   res.locals.autoSteps = steps;
+  res.locals.pickSteps = pickSteps;
   next();
 });
