@@ -17,7 +17,7 @@ import { uiSlice } from '../store/ui-slice';
 import { settingsSlice } from '../store/settings-slice';
 import { upgradeSlice } from '../store/upgrade-slice';
 import { AccountView } from './account';
-import type { UserSettings } from '../lib/types';
+import type { LibraryBook, UserSettings } from '../lib/types';
 
 vi.mock('../lib/api', () => ({
   api: {
@@ -136,21 +136,21 @@ describe('AccountView — Backups card (srv-2)', () => {
   /* A snapshot is state.json alone: a restore never brings back cast.json. */
   it('does not promise the cast in a snapshot', () => {
     renderView();
-    expect(screen.getByText(/Automatic snapshots of each book's state\.json/)).not.toHaveTextContent(/cast/i);
+    expect(screen.getByText(/Automatic snapshots of each book's details and chapters/)).not.toHaveTextContent(/cast/i);
   });
 
   it('says where snapshots are: not in the folder of the book', () => {
     renderView();
-    expect(screen.getByText(/Automatic snapshots of each book's state\.json/)).toHaveTextContent(
+    expect(screen.getByText(/Automatic snapshots of each book's details and chapters/)).toHaveTextContent(
       "Snapshots are kept in the .backups folder of your workspace, not in the book's own folder.",
     );
   });
 
-  /* #7017 — no backup route finds a book whose id came from its folder. */
+  /* #7017 — a book whose id came from its folder is found only as a damaged one (#7012). */
   it('offers a book that cannot be opened as disabled, and says so', () => {
-    const damaged = { ...SB_BOOK, bookId: 'dmg', title: 'Damaged', status: 'unreadable' as const, idFromFolder: true };
-    renderView({}, { ...LIBRARY_FIXTURE, books: [damaged, { ...SB_BOOK, idFromFolder: false }] });
-    expect(screen.getByRole('option', { name: "Damaged (can't be opened)" })).toBeDisabled();
+    const partial = { ...SB_BOOK, bookId: 'dmg', title: 'Partial', idFromFolder: true };
+    renderView({}, { ...LIBRARY_FIXTURE, books: [partial, { ...SB_BOOK, idFromFolder: false }] });
+    expect(screen.getByRole('option', { name: "Partial (can't be opened)" })).toBeDisabled();
     expect(screen.getByRole('option', { name: 'Solway Bay' })).toBeEnabled();
   });
 
@@ -227,7 +227,7 @@ describe('AccountView — Backups card (srv-2)', () => {
       expect(api.listBookBackups).toHaveBeenCalledWith('sb');
     });
     expect(await screen.findByText('state.2026-05-31.json')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^restore$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^restore the snapshot from/i })).toBeInTheDocument();
   });
 
   it('refreshes the library from the server after a successful restore (#424)', async () => {
@@ -257,7 +257,7 @@ describe('AccountView — Backups card (srv-2)', () => {
     await user.selectOptions(screen.getByTestId('account-backup-book-picker'), 'sb');
     await screen.findByText('20260531-080000.json');
 
-    await user.click(screen.getByRole('button', { name: /^restore$/i }));
+    await user.click(screen.getByRole('button', { name: /^restore the snapshot from/i }));
 
     await waitFor(() => {
       expect(api.restoreBookBackup).toHaveBeenCalledWith('sb', '20260531-080000.json');
@@ -299,7 +299,7 @@ describe('AccountView — snapshots of a different import (#7018)', () => {
     await screen.findByText(OTHER.file);
     const [own, other] = screen.getAllByTestId('account-backup-snapshot');
     const restoreIn = (row: HTMLElement) =>
-      within(row).getByRole('button', { name: /^restore$/i });
+      within(row).getByRole('button', { name: /^restore the snapshot from/i });
     return { user, own, other, restoreIn, confirmSpy };
   }
 
@@ -358,7 +358,7 @@ describe('AccountView — snapshots of a different import (#7018)', () => {
     const { user, own, restoreIn, confirmSpy } = await openList();
     await user.click(restoreIn(own));
     expect(confirmSpy).toHaveBeenCalledWith(
-      `Restore this book from "${OWN.file}"? The current state.json will be overwritten.`,
+      `Restore this book from "${OWN.file}"? The book's current details and chapters will be replaced.`,
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(api.restoreBookBackup).not.toHaveBeenCalled();
@@ -411,7 +411,7 @@ describe('AccountView — a list belongs to the book picked now (#7018)', () => 
     const user = userEvent.setup();
     const pick = (id: string) =>
       user.selectOptions(screen.getByTestId('account-backup-book-picker'), id);
-    const restoreButton = () => screen.getByRole('button', { name: /^restore$/i });
+    const restoreButton = () => screen.getByRole('button', { name: /^restore the snapshot from/i });
     return { user, pick, restoreButton };
   }
   const row = () => screen.getByTestId('account-backup-snapshot');
@@ -585,5 +585,166 @@ describe('AccountView — a list belongs to the book picked now (#7018)', () => 
     fireEvent.change(screen.getByTestId('account-backup-book-picker'), { target: { value: 'nw' } });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(api.restoreBookBackup).not.toHaveBeenCalled();
+  });
+});
+
+describe('AccountView — restoring a damaged book (#7012)', () => {
+  const NONE =
+    'No snapshot was found for this book. Import a full backup (.zip) or the manuscript, then delete the damaged book.';
+  const ANALYSIS =
+    'If your saved lines may not fit its chapters, the book must be analysed again, and your corrections to lines are not carried over.';
+  const FOLDER = 'Marin Vale/Northern Coast Trilogy/Solway Bay';
+  /* Same id as the healthy book, as a renamed and re-imported book leaves it. */
+  const DAMAGED = {
+    ...SB_BOOK,
+    status: 'unreadable' as const,
+    idFromFolder: true,
+    folder: FOLDER,
+  };
+  const HEALTHY = { ...SB_BOOK, title: 'Healthy' };
+  const RESTORED = { ...SB_BOOK, bookId: 'real', title: 'Restored' };
+  const SNAP = { file: '20260101-080000.json', sizeBytes: 100, createdAt: '2026-01-01T08:00:00.000Z' };
+  const mocked = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
+  const libraryOf = (...books: LibraryBook[]) => ({
+    authors: [{ name: 'Marin Vale', series: [{ name: 'Northern Coast Trilogy', books }] }],
+  });
+
+  beforeEach(() => {
+    mocked(api.listBookBackups).mockResolvedValue([SNAP]);
+    mocked(api.restoreBookBackup).mockResolvedValue({ bookId: 'real' });
+    mocked(api.getLibrary).mockResolvedValue(libraryOf(HEALTHY, RESTORED));
+  });
+
+  function open() {
+    /* Through the real reducer: its flat `books` leaves out a damaged row whose id a healthy
+       book has. */
+    const library = librarySlice.reducer(
+      undefined,
+      librarySlice.actions.hydrate(libraryOf(DAMAGED, HEALTHY)),
+    );
+    const view = renderView({}, library);
+    const user = userEvent.setup();
+    const picker = screen.getByTestId('account-backup-book-picker') as HTMLSelectElement;
+    const pick = (name: string) =>
+      user.selectOptions(picker, screen.getByRole('option', { name }));
+    const restore = async () => {
+      vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+      await user.click(await screen.findByRole('button', { name: /^restore the snapshot from/i }));
+    };
+    const selected = () => picker.selectedOptions[0].textContent;
+    return { ...view, pick, restore, selected };
+  }
+
+  it('is in the picker as damaged, with no "Back up now"', async () => {
+    const { pick } = open();
+    expect(screen.getByRole('option', { name: 'Solway Bay (damaged)' })).toBeEnabled();
+    await pick('Solway Bay (damaged)');
+    await screen.findByText(SNAP.file);
+    expect(screen.queryByRole('button', { name: /back up now/i })).toBeNull();
+  });
+
+  it('tells two rows with one id apart', async () => {
+    const { pick, selected } = open();
+    await pick('Healthy');
+    await screen.findByText(SNAP.file);
+    expect(api.listBookBackups).toHaveBeenLastCalledWith('sb');
+    expect(screen.getByRole('button', { name: /back up now/i })).toBeInTheDocument();
+    await pick('Solway Bay (damaged)');
+    await waitFor(() =>
+      expect(api.listBookBackups).toHaveBeenLastCalledWith('sb', true, FOLDER),
+    );
+    expect(selected()).toBe('Solway Bay (damaged)');
+    expect(screen.queryByRole('button', { name: /back up now/i })).toBeNull();
+  });
+
+  it('lists and restores with both parameters, then selects the returned id', async () => {
+    const { pick, restore, selected, store } = open();
+    await pick('Solway Bay (damaged)');
+    await screen.findByText(SNAP.file);
+    expect(api.listBookBackups).toHaveBeenCalledWith('sb', true, FOLDER);
+    await restore();
+    expect(api.restoreBookBackup).toHaveBeenCalledWith('sb', SNAP.file, true, FOLDER);
+    await waitFor(() => expect(selected()).toBe('Restored'));
+    await waitFor(() => expect(api.listBookBackups).toHaveBeenLastCalledWith('real'));
+    expect(screen.getByText(`Restored from ${SNAP.file}.`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /back up now/i })).toBeInTheDocument();
+    /* The damaged row is gone: its list is not asked for again. */
+    expect(api.listBookBackups).toHaveBeenCalledTimes(2);
+    expect(store.getState().bookMeta.libraryAhead?.real).toBe(true);
+  });
+
+  it('says what is left when there is no snapshot', async () => {
+    mocked(api.listBookBackups).mockResolvedValue([]);
+    const { pick } = open();
+    await pick('Solway Bay (damaged)');
+    expect(await screen.findByText(NONE)).toBeInTheDocument();
+  });
+
+  it('shows why the list was refused, not that there is no snapshot', async () => {
+    mocked(api.listBookBackups).mockRejectedValue(new Error('in use, try again'));
+    const { pick } = open();
+    await pick('Solway Bay (damaged)');
+    expect(await screen.findByText('in use, try again')).toBeInTheDocument();
+    expect(screen.queryByText(NONE)).toBeNull();
+  });
+
+  it('after a refused restore reads the library again and keeps the reason', async () => {
+    mocked(api.restoreBookBackup).mockRejectedValue(new Error('the book is busy'));
+    mocked(api.getLibrary).mockResolvedValue(libraryOf(DAMAGED, HEALTHY));
+    const { pick, restore, selected, store } = open();
+    await pick('Solway Bay (damaged)');
+    await restore();
+    await waitFor(() => expect(api.getLibrary).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.listBookBackups).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('the book is busy')).toBeInTheDocument();
+    expect(selected()).toBe('Solway Bay (damaged)');
+    expect(store.getState().bookMeta.libraryAhead?.sb).toBe(true);
+  });
+
+  /* The snapshot went into place and the rest failed: the damaged row no longer exists. */
+  it('drops the selection, not the reason, when a refused restore left no damaged row', async () => {
+    mocked(api.restoreBookBackup).mockRejectedValue(new Error('the rest failed'));
+    const { pick, restore, selected } = open();
+    await pick('Solway Bay (damaged)');
+    await restore();
+    await waitFor(() => expect(selected()).toBe('Select a book…'));
+    expect(screen.getByText('the rest failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('account-backup-snapshot')).toBeNull();
+  });
+
+  it('reads the library again when the list says "book not found", and drops the row that is gone', async () => {
+    mocked(api.listBookBackups).mockRejectedValue(
+      Object.assign(new Error('book not found'), { status: 404 }),
+    );
+    const { pick, selected } = open();
+    await pick('Solway Bay (damaged)');
+    await waitFor(() => expect(selected()).toBe('Select a book…'));
+    expect(screen.getByText('This book has changed. Pick it again.')).toBeInTheDocument();
+    expect(api.getLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('says that the book may need a new analysis, without the corrections to lines', async () => {
+    const { pick } = open();
+    await pick('Solway Bay (damaged)');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    await userEvent.click(await screen.findByRole('button', { name: /^restore the snapshot from/i }));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining(ANALYSIS));
+  });
+
+  it('asks the question of another import with that sentence (#7018)', async () => {
+    mocked(api.listBookBackups).mockResolvedValue([{ ...SNAP, otherImport: true }]);
+    const { pick } = open();
+    await pick('Solway Bay (damaged)');
+    await userEvent.click(await screen.findByRole('button', { name: /^restore the snapshot from/i }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('from a different import of this book');
+    expect(screen.getByRole('dialog')).toHaveTextContent(ANALYSIS);
+  });
+
+  it('names no state.json in the card', () => {
+    const { container } = renderView();
+    expect(container).not.toHaveTextContent('state.json');
+    expect(
+      screen.getByText('Pick a book to list its snapshots, take a fresh one, or roll back to an earlier snapshot.'),
+    ).toBeInTheDocument();
   });
 });

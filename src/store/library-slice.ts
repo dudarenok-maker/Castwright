@@ -236,13 +236,18 @@ export function filterBooks(
   });
 }
 
-/* srv-2 — flat list of every book in the library, for the Account view's
-   backup-restore book picker. Defensive read covers a test-harness path
-   where `preloadedState.library` is constructed without all initial
-   fields (a real production store always has it via `initialState`). */
-export const selectLibraryBooks = createSelector(
-  [(s: { library?: LibraryState }) => s.library?.books ?? []],
-  (books): LibraryBook[] => books.slice(),
+/** `books` plus the damaged rows it leaves out because a healthy book has their id (#7012):
+    for the Account view's backup-restore picker (srv-2), which names a row by `libraryRowKey`,
+    never by id alone. */
+export const selectLibraryRows = createSelector(
+  [
+    (s: { library?: LibraryState }) => s.library?.books ?? [],
+    (s: { library?: LibraryState }) => s.library?.authors ?? [],
+  ],
+  (books, authors): LibraryBook[] => {
+    const own = new Set(books.filter((b) => !b.idFromFolder).map((b) => b.bookId));
+    return [...books, ...flattenAuthors(authors).filter((b) => b.idFromFolder && own.has(b.bookId))];
+  },
 );
 
 export const libraryActions = librarySlice.actions;

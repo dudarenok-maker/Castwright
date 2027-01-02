@@ -39,6 +39,7 @@ import type { LibraryAuthor, LibraryBook, LibrarySeries } from '../../lib/types'
 import { SAMPLE } from '../../lib/tour-steps';
 import { isNotAFailureHaltCode } from '../../lib/analysis-phase-state';
 import { STATUS_UI, cannotOpenNote, deleteAlsoLoses, libraryRowKey } from './library-status-ui';
+import { DamagedBookActions } from './damaged-book-actions';
 import { EmptyLibrary, LibrarySkeleton } from './library-empty-states';
 import { SeriesMemoryChip } from '../series-memory/series-memory-chip';
 import { SeriesSparkline } from '../series-memory/series-sparkline';
@@ -444,10 +445,16 @@ function BookCard({
             share.
           </p>
         )}
-        {(lockedNote || book.status === 'orphaned') && (
-          <p className="mb-3 text-xs text-red-700 leading-relaxed">
-            {lockedNote ?? 'manuscript file missing from disk.'}
-          </p>
+        {book.status === 'unreadable' ? (
+          <div className="mb-3">
+            <DamagedBookActions book={book} />
+          </div>
+        ) : (
+          (lockedNote || book.status === 'orphaned') && (
+            <p className="mb-3 text-xs text-red-700 leading-relaxed">
+              {lockedNote ?? 'manuscript file missing from disk.'}
+            </p>
+          )
         )}
 
         <div className="grid grid-cols-3 gap-3 text-center pt-3 border-t border-ink/5">

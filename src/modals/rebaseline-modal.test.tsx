@@ -1905,9 +1905,9 @@ describe('RebaselineModal - a row linked to an earlier book, with a voice of its
 
 describe('RebaselineModal — a book of the series cannot be read (#6601)', () => {
   const ONE =
-    'Castwright can\'t read "Book Three", so its characters aren\'t listed and its voices won\'t change. Close other programs that may be using its files, then open this window again. If it still can\'t be read, re-parse that book. If that doesn\'t work, import a full backup (.zip) of it, or its manuscript, and delete the damaged book. Then re-voice the series once more.';
+    'Castwright can\'t read "Book Three", so its characters aren\'t listed and its voices won\'t change. Close other programs that may be using its files, then open this window again. If it still can\'t be read and the library shows it as damaged, restore a snapshot of it there; otherwise re-parse that book. If that doesn\'t work, import a full backup (.zip) of it, or its manuscript, and delete the damaged book. Then re-voice the series once more.';
   const MORE =
-    "Castwright can't read these books, so their characters aren't listed and their voices won't change: Book Three, Book Four. Close other programs that may be using their files, then open this window again. If they still can't be read, re-parse them. If that doesn't work, import a full backup (.zip) of each, or its manuscript, and delete the damaged books. Then re-voice the series once more.";
+    "Castwright can't read these books, so their characters aren't listed and their voices won't change: Book Three, Book Four. Close other programs that may be using their files, then open this window again. If they still can't be read, restore a snapshot of each one the library shows as damaged, and re-parse the others. If that doesn't work, import a full backup (.zip) of each, or its manuscript, and delete the damaged books. Then re-voice the series once more.";
   const FAILED =
     "The other books of this series could not be loaded, so only this book's characters are listed. A voice you approve is still used in the other books, but a designed voice does not reach a book of another language. Close this window and open it again to try once more.";
 
