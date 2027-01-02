@@ -1,6 +1,6 @@
 # Stage 2 on server-numbered units (#2366, revises plan 298)
 
-> **The shape changed on 2026-12-24** after the first on-box run failed: the reply now carries the unit number. See [plan 298](../../features/298-stage2-compact-output.md), "Revision 2026-12-24", which wins where this design differs.
+> **The shape changed on 2026-12-24** after the first on-box run failed: the reply now carries the unit number. See [plan 298](../../features/archive/298-stage2-compact-output.md), "Revision 2026-12-24", which wins where this design differs.
 
 Date: 2026-12-11. Status: design, awaiting owner approval. Revised the same day after an
 adversarial review of plan 298 and an offline calibration of the shift check
@@ -8,7 +8,7 @@ adversarial review of plan 298 and an offline calibration of the shift check
 shift measure, the glyph rule, the language gate and the go bars below are the revised
 ones. The owner then chose the one-word drift echo (2026-12-11, "Owner decisions" below).
 Issue: [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366). Revises
-[plan 298](../../features/298-stage2-compact-output.md), whose shape (B-trim) failed
+[plan 298](../../features/archive/298-stage2-compact-output.md), whose shape (B-trim) failed
 its real-book replay gate.
 
 ## Intent

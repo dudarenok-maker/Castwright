@@ -1,13 +1,13 @@
 ---
-status: active
-shipped: null
+status: stable
+shipped: 2026-12-31
 owner: null
 ---
 
 # 318: Russian dash lines are cut where speech and narration meet (#6593)
 
-> Status: active. The parser part is built and measured, and the short-format comparison is done (2026-12-30: on for the local model, plan [308](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593)). A real Russian book was analysed on 2026-12-30 (on-box row B115, since removed from the register; see "Real-book acceptance").
-> Issue: [#6593](https://github.com/dudarenok-maker/Castwright/issues/6593). Follow-up of plans [298](298-stage2-compact-output.md) and [308](308-stage2-format-matrix.md). Engine: plan [247](247-dialogue-structure-attribution.md).
+> Status: stable, shipped 2026-12-31 (see "Ship notes"). The parser part is built and measured, and the short-format comparison is done (2026-12-30: on for the local model, plan [308](308-stage2-format-matrix.md#russian-on-the-local-model-2026-12-30-6593)). A real Russian book was analysed on 2026-12-30 (on-box row B115, since removed from the register; see "Real-book acceptance").
+> Issue: [#6593](https://github.com/dudarenok-maker/Castwright/issues/6593). Follow-up of plans [298](298-stage2-compact-output.md) and [308](308-stage2-format-matrix.md). Engine: plan [247](../247-dialogue-structure-attribution.md).
 > Key files, all under `server/src/`: `analyzer/dialogue-structure/ru-dash-seams.ts` (new), `parser.ts`, `paragraph-recovery.ts` and `legibility.ts` in the same folder, `parsers/audio-tags.ts`, `analyzer/stage2-coverage.ts`. For full replies: `analyzer/dialogue-structure/split-lumped.ts` (new), `runStructureEngine` and `recoverNarratorLines` in `routes/analysis.ts`, `analyzer/recover-tagged-lines.ts`
 > URL surface: none (book analysis)
 > OpenAPI ops: none
@@ -225,7 +225,7 @@ All test sentences are invented.
 
 ### Real-book acceptance (on-box row B115, since removed from the register)
 
-**Run on 2026-12-30** ([observations](../testing/onbox-2026-12-30/6593-russian-book.md)): a present-day Russian novel, 3 chapters, `qwen38-cw-iq3-80k`, short format, server `66d353210`. The analysis finished. In the 12 sections answered in the short format 234 of 235 narration pieces inside dialogue lines were on the narrator; the other one was on a character with its dash kept (0.4%, so the first known limit does not need work on this book). In the 2 sections redone in full it was 2 of 38 ([#6841](https://github.com/dudarenok-maker/Castwright/issues/6841), since fixed: see "Full replies"). Speech was all on one character in 255 of 255 lines. Of 110 lines with a tag naming a cast member, none had its speech on another character. The steps that were run:
+**Run on 2026-12-30** ([observations](../../testing/onbox-2026-12-30/6593-russian-book.md)): a present-day Russian novel, 3 chapters, `qwen38-cw-iq3-80k`, short format, server `66d353210`. The analysis finished. In the 12 sections answered in the short format 234 of 235 narration pieces inside dialogue lines were on the narrator; the other one was on a character with its dash kept (0.4%, so the first known limit does not need work on this book). In the 2 sections redone in full it was 2 of 38 ([#6841](https://github.com/dudarenok-maker/Castwright/issues/6841), since fixed: see "Full replies"). Speech was all on one character in 255 of 255 lines. Of 110 lines with a tag naming a cast member, none had its speech on another character. The steps that were run:
 
 1. On a scratch copy of the workspace, with the structure engine on and `allowCloudFallback` off, analyse at least 3 chapters of a present-day Russian novel with dash dialogue. Record the model, the build and the number of chapters. Never write down the title, author or path.
 2. Take all dash lines in which the parser finds narration, or 100 at random when there are more. For each, look at the stored sentences and count:
@@ -240,4 +240,15 @@ The choice of stage-2 format is not decided here. The short format was compared 
 
 ## Ship notes
 
-(Filled in when the status becomes `stable`.)
+Shipped 2026-12-31. Merge commits:
+
+- #6805, `47b0a32d7`, 2026-12-30: the parser rules.
+- #6837, `d56ccecad`, 2026-12-30: the short format for Russian on the local model; closed #6593.
+- #6875, `a240297d6`, 2026-12-31: full replies cut too (#6841).
+- #6900, `2d95648dd`, 2026-12-31: the next paragraph's line (#6888).
+- #6914, `69ffb4713`, 2026-12-31: the line before a tag in the next paragraph (#6898).
+- #7010, `33329011a`, 2026-12-31: the person spoken to is not the speaker (#6902).
+
+**What differs from the plan:** the plan began with the parser. The server's cut of full replies and the fixes around a tag in the next or previous paragraph were added to it afterwards.
+
+**Follow-ups left:** the cases under "Known limits". The Spanish and French gap named there (#6804) was fixed by #6873 (`827c04737`). Russian stays on the long format on Gemini (not measured, private passages), on an OpenAI-compatible endpoint (not measured; [#7159](https://github.com/dudarenok-maker/Castwright/issues/7159) (srv-106)) and in chapters with line breaks inside their paragraphs ([#7158](https://github.com/dudarenok-maker/Castwright/issues/7158)). All the places where the long format is still used: [plan 298, "Ship notes"](298-stage2-compact-output.md#ship-notes).
