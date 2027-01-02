@@ -21,6 +21,10 @@ const fault = vi.hoisted(() => ({
   /** How many writes of the saved list fail. */
   ledgerWrites: 0,
   editsWrite: false,
+  /** How long a wait for the ledger lock may take (ms); 0 is the real 10 s. */
+  ledgerWait: 0,
+  /** The next reads of the saved list that find no file. */
+  ledgerHidden: 0,
   /** What the ledger held at each write of the edits. */
   atEditsWrite: [] as string[][],
 }));
@@ -35,6 +39,7 @@ const savedChapters = (dir: string): string[] => {
 import {
   FRESH_ID,
   NARR,
+  PHASE1_GLOBAL,
   abortAtFirstPhase1,
   cleanupBook,
   mkBook,
@@ -42,6 +47,7 @@ import {
   readEdits,
   resetHarness,
   runJob,
+  sel,
   setPhase1Hook,
   getLastJob,
   type HarnessBook,
@@ -61,7 +67,13 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/state-io.js')>();
   return {
     ...actual,
-    readJson: vi.fn(actual.readJson),
+    readJson: vi.fn(async (path: string) => {
+      if (fault.ledgerHidden > 0 && path.endsWith('script-review-pending.json')) {
+        fault.ledgerHidden -= 1;
+        return null;
+      }
+      return actual.readJson(path);
+    }),
     writeJsonAtomic: async (...args: Parameters<typeof actual.writeJsonAtomic>) => {
       if (fault.ledgerWrites > 0 && String(args[0]).endsWith('script-review-pending.json')) {
         fault.ledgerWrites -= 1;
@@ -74,6 +86,16 @@ vi.mock('../workspace/state-io.js', async (importOriginal) => {
       return actual.writeJsonAtomic(...args);
     },
   };
+});
+vi.mock('../workspace/file-lock.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../workspace/file-lock.js')>();
+  const withKeyLock: typeof actual.withKeyLock = (key, fn, timeoutMs) =>
+    actual.withKeyLock(
+      key,
+      fn,
+      (key.startsWith('script-review-ledger:') && fault.ledgerWait) || timeoutMs,
+    );
+  return { ...actual, withKeyLock };
 });
 vi.mock('../workspace/ordered-write.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../workspace/ordered-write.js')>();
@@ -123,17 +145,18 @@ const OLD = 'Are you sure this will work';
 const NEW = 'Olga nodded and looked away.';
 const keyOf = (chapterId: number) => `${chapterId}:1:strip_tag`;
 
-/** An analyzer whose line 1 of every chapter is another line of its text. */
-const otherLines = (): Analyzer => {
+const rewritten = (change: (text: string) => string): Analyzer => {
   const base = phase1(FRESH_ID);
   return {
     ...base,
     runStage2Chapter: (async (...args: Parameters<Analyzer['runStage2Chapter']>) => {
       const out = await base.runStage2Chapter(...args);
-      return { ...out, sentences: out.sentences.map((s) => (s.text === OLD ? { ...s, text: NEW } : s)) };
+      return { ...out, sentences: out.sentences.map((s) => ({ ...s, text: change(s.text) })) };
     }) as Analyzer['runStage2Chapter'],
   };
 };
+/** An analyzer whose line 1 of every chapter is another line of its text. */
+const otherLines = () => rewritten((text) => (text === OLD ? NEW : text));
 const again = (chapters?: number[]) => ({ phase1: otherLines(), seedCache: false, chapters });
 
 /** Line 1 of every chapter. */
@@ -145,11 +168,11 @@ const ledgerPath = (book: HarnessBook) =>
 
 const books: HarnessBook[] = [];
 /** A book whose three chapters were analysed and then reviewed: one suggestion per chapter. */
-async function reviewedBook(opts: { ledger?: boolean } = {}): Promise<HarnessBook> {
+async function reviewedBook(opts: { ledger?: boolean; phase1?: Analyzer } = {}): Promise<HarnessBook> {
   const book = mkBook([{ ...NARR }]);
   books.push(book);
-  await runJob('subset')(book);
-  expect(textsOf(book)).toEqual([OLD, OLD, OLD]);
+  await runJob('subset')(book, undefined, { phase1: opts.phase1 });
+  if (!opts.phase1) expect(textsOf(book)).toEqual([OLD, OLD, OLD]);
   if (opts.ledger !== false) {
     writeFileSync(
       ledgerPath(book),
@@ -198,6 +221,8 @@ afterEach(async () => {
   resetHarness();
   fault.ledgerWrites = 0;
   fault.editsWrite = false;
+  fault.ledgerWait = 0;
+  fault.ledgerHidden = 0;
   fault.atEditsWrite = [];
   for (const b of books.splice(0)) await cleanupBook(b);
 });
@@ -258,6 +283,49 @@ describe('an analysis that stores new lines (#7130)', () => {
   });
 });
 
+/** Line 1 of chapter 1 as the page saves it once the user has changed it. */
+function editOnPage(book: HarnessBook, pieces: string[]): void {
+  const path = join(book.bookDir, '.audiobook', 'manuscript-edits.json');
+  const edits = JSON.parse(readFileSync(path, 'utf8'));
+  const at = edits.sentences.findIndex((s: { chapterId: number; id: number }) => s.chapterId === 1 && s.id === 1);
+  const line = edits.sentences[at];
+  const highest = Math.max(...edits.sentences.map((s: { id: number }) => s.id));
+  edits.sentences.splice(at, 1, ...pieces.map((text, i) => ({ ...line, text, id: i === 0 ? line.id : highest + i })));
+  writeFileSync(path, JSON.stringify(edits));
+}
+
+describe('a chapter nobody analysed keeps its suggestions, however its lines are spaced (#7130)', () => {
+  it.each([
+    ['edited, no space at its edges', ['Are you quite sure this will work']],
+    ['split', ['Are ', 'you', ' sure this will work']],
+  ])('chapter 1 was %s on the page, chapter 2 is analysed again', async (_name, pieces) => {
+    const book = await reviewedBook();
+    editOnPage(book, pieces);
+    const before = await saved(book);
+    await runJob('subset')(book, undefined, again([2]));
+    expect(await saved(book)).toEqual({ 1: before[1], 3: before[3] });
+  });
+
+  it('a whole-book run that analyses no chapter removes nothing', async () => {
+    const book = await reviewedBook();
+    editOnPage(book, ['Are ', 'you', ' sure this will work']);
+    const before = await saved(book);
+    const events = await runJob('main')(book, undefined, { phase1: otherLines() });
+    expect(events.some((e) => e.kind === 'result')).toBe(true);
+    expect(textsOf(book)).toEqual(['Are', OLD, OLD]);
+    expect(await saved(book)).toEqual(before);
+    expect(told(events)).toEqual([]);
+  });
+
+  it('the analyzer had answered lines with a line break in them', async () => {
+    const book = await reviewedBook({ phase1: rewritten((t) => t.replace('you sure', 'you\nsure')) });
+    expect(textsOf(book)).toEqual(Array(3).fill(OLD.replace('you sure', 'you\nsure')));
+    const before = await saved(book);
+    await runJob('subset')(book, undefined, again([2]));
+    expect(await saved(book)).toEqual({ 1: before[1], 3: before[3] });
+  });
+});
+
 describe('a saved list that cannot be changed (#7130)', () => {
   it('no new line is stored, the run fails, and no path is sent', async () => {
     const book = await reviewedBook();
@@ -288,6 +356,37 @@ describe('a saved list that cannot be changed (#7130)', () => {
     expect(Object.keys(await saved(book))).toEqual(['1', '3']);
   });
 
+  it('a wait for its lock that runs out: no new line is stored, the run fails, and no key is sent', async () => {
+    const book = await reviewedBook();
+    let open!: () => void;
+    const held = withLedgerLock(book.bookId, () => new Promise<void>((r) => (open = r)));
+    fault.ledgerWait = 50;
+    try {
+      const events = await runJob('subset')(book, undefined, again([2]));
+      expect(textsOf(book)).toEqual([OLD, OLD, OLD]);
+      expect(Object.keys(await saved(book))).toEqual(['1', '2', '3']);
+      expect(events.some((e) => e.kind === 'result')).toBe(false);
+      const errors = events.filter((e) => e.kind === 'error');
+      expect(errors).toMatchObject([{ code: 'lock-contention' }]);
+      expect(JSON.stringify(errors)).not.toMatch(/script-review-ledger|audiobook-7130/);
+    } finally {
+      open();
+      await held;
+    }
+    await runJob('subset')(book, undefined, again([2]));
+    expect(textsOf(book)).toEqual([OLD, NEW, OLD]);
+    expect(Object.keys(await saved(book))).toEqual(['1', '3']);
+  });
+
+  it('a list hidden for a moment is looked at again once the lines are stored', async () => {
+    const book = await reviewedBook();
+    fault.ledgerHidden = 1;
+    const events = await runJob('subset')(book, undefined, again([2]));
+    expect(textsOf(book)).toEqual([OLD, NEW, OLD]);
+    expect(Object.keys(await saved(book))).toEqual(['1', '3']);
+    expect(told(events)).toHaveLength(1);
+  });
+
   it('a book with no saved list never waits on its lock', async () => {
     const book = await reviewedBook({ ledger: false });
     let open!: () => void;
@@ -304,6 +403,7 @@ describe('a saved list that cannot be changed (#7130)', () => {
 });
 
 describe('a review and an analysis of one book exclude each other (#7130)', () => {
+  const startOver = { chapterId: 1, discardChapterIds: [1] };
   async function holdJob(bookId: string, kind: BookJobKind) {
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
@@ -335,12 +435,21 @@ describe('a review and an analysis of one book exclude each other (#7130)', () =
     }
   });
 
+  it('a review that starts over removes the old suggestions of its chapters once it runs', async () => {
+    const book = await reviewedBook();
+    const before = await saved(book);
+    (globalThis as Record<string, unknown>)[PHASE1_GLOBAL] = sel(phase1(FRESH_ID), 'review-model');
+    const res = await request(app).post(`/api/books/${book.bookId}/script-review`).send(startOver);
+    expect(res.status).toBe(200);
+    expect(await saved(book)).toEqual({ 2: before[2], 3: before[3] });
+  });
+
   it('a review is refused while the book is analysed, and stores nothing', async () => {
     const book = await reviewedBook();
     const before = await saved(book);
     const finish = await holdJob(book.bookId, 'analysis');
     try {
-      const res = await request(app).post(`/api/books/${book.bookId}/script-review`).send({ chapterId: 1 });
+      const res = await request(app).post(`/api/books/${book.bookId}/script-review`).send(startOver);
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
         code: 'book_busy',

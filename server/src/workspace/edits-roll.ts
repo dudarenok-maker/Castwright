@@ -8,7 +8,7 @@ import { carryEmptiedChapterIds, emptiedChapterIds } from './emptied-chapters.js
 import { applyMergeTombstones, tombstoneKeys } from './merge-tombstones.js';
 import { manuscriptEditsJsonPath } from './paths.js';
 import { writeJsonAtomicOrdered } from './ordered-write.js';
-import { chaptersWithOtherLines, dropSuggestionsOf } from './script-review-ledger.js';
+import { chaptersWithOtherLines, dropSuggestionsMissed, dropSuggestionsOf } from './script-review-ledger.js';
 import { readJson } from './state-io.js';
 
 /** The two fields a roll reads off a sentence; the rest is passed through. */
@@ -112,16 +112,14 @@ export async function rollManuscriptEdits(
         [...own, ...seed.filter((x) => !present.has(x.chapterId) && !drop.has(x.chapterId))],
       );
       const carried = carryEmptiedChapterIds(emptied, sentences); // #5319
-      suggestionsRemoved = await dropSuggestionsOf(
-        bookDir,
-        bookId,
-        chaptersWithOtherLines(have, sentences, new Set(snap.chapterIds)),
-      );
+      const changed = chaptersWithOtherLines(have, sentences, new Set(snap.chapterIds));
+      suggestionsRemoved = await dropSuggestionsOf(bookDir, bookId, changed);
       await writeJsonAtomicOrdered(path, {
         sentences,
         ...(mergedAwayKeys ? { mergedAwayKeys } : {}),
         ...(carried ? { emptiedChapterIds: carried } : {}),
       });
+      suggestionsRemoved += await dropSuggestionsMissed(bookDir, bookId, changed);
     };
     /* #3784 — the write is `book`-locked, shared with the slice PUT's manuscript
        revision check + write, so a roll cannot land between them. The analysis

@@ -39,10 +39,13 @@ export interface RunReviewScriptOpts {
       accumulated from onCheckpoint below, so the bucket carries the same
       identifiers the ledger does. */
   manuscriptId: string;
+  /** "Discard and start new": the chapters whose old suggestions go once the server has accepted
+      the run, never before -- a refused one must not cost them (#7130). */
+  discardChapterIds?: number[];
 }
 
 export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts): Promise<void> {
-  const { dispatch, wholeBook, chapterId, model, sentences, characterIds, manuscriptId } = opts;
+  const { dispatch, wholeBook, chapterId, model, sentences, characterIds, manuscriptId, discardChapterIds } = opts;
   const allOps: ReviewOpWithChapter[] = [];
   const failed: Array<{ chapterId: number; message: string }> = [];
   const versionByChapter: Record<number, number> = {};
@@ -100,10 +103,18 @@ export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts)
   // reducer just re-rounds the same fraction, a no-op for the displayed %).
   let lastProgress = 0;
 
+  /* The run is accepted: the server has dropped these, so drop this page's copy too. */
+  let toDiscard = discardChapterIds;
+  const dropDiscarded = (): void => {
+    if (toDiscard) dispatch(scriptReviewActions.removeChaptersLocally({ bookId, chapterIds: toDiscard }));
+    toDiscard = undefined;
+  };
+
   try {
     await api.reviewScript(bookId, {
       ...(wholeBook ? {} : { chapterId }),
       model,
+      ...(discardChapterIds ? { discardChapterIds } : {}),
       onPhase: ({
         progress,
         label,
@@ -115,6 +126,7 @@ export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts)
         engine,
         fallbackReason,
       }) => {
+        dropDiscarded();
         lastProgress = progress;
         dispatch(
           scriptReviewActions.updateProgress({
@@ -155,6 +167,7 @@ export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts)
         }
       },
     });
+    dropDiscarded();
     /* Task 9d (#2407) — batch shape. The route fails each chapter on its own
        `chapter-failed` event rather than a whole-request 409, so an unset
        language surfaces as a clean run in which every chapter failed. Route it

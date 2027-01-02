@@ -118,7 +118,7 @@ function dropReplacedSuggestions(
     dispatch(
       notificationsActions.pushToast({
         kind: 'info',
-        message: `${gone.length} script-review suggestion${gone.length === 1 ? ' was' : 's were'} removed: the analysis replaced the lines ${gone.length === 1 ? 'it was' : 'they were'} made for. Review the script again to get new ones.`,
+        message: `${gone.length} script-review suggestion${gone.length === 1 ? ' was' : 's were'} removed: the book was analysed, and its saved list does not hold ${gone.length === 1 ? 'it' : 'them'}. Review the script again to get new ones.`,
         dedupeKey: `script-review-replaced:${bookId}`,
       }),
     );

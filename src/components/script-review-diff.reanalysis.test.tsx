@@ -175,7 +175,7 @@ describe('the page after an analysis gave chapter 2 other lines (#7130)', () => 
       expect(offered(store)).toEqual([1]);
       expect(store.getState().scriptReview.byBook.A?.selected).toEqual({ '1:1:strip_tag': false });
       expect(toasts(store)).toContain(
-        '1 script-review suggestion was removed: the analysis replaced the lines it was made for. Review the script again to get new ones.',
+        '1 script-review suggestion was removed: the book was analysed, and its saved list does not hold it. Review the script again to get new ones.',
       );
 
       act(() => void store.dispatch(scriptReviewActions.toggleOp({ bookId: 'A', key: '1:1:strip_tag' })));

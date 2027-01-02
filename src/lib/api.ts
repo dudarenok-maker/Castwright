@@ -4289,6 +4289,8 @@ async function mockDetectInstruct(
 export interface ReviewScriptOpts {
   chapterId?: number;
   model?: string;
+  /** Chapters whose saved suggestions the server drops once it has accepted the run (#7130). */
+  discardChapterIds?: number[];
   signal?: AbortSignal;
   onPhase?: (e: SubstagePhaseEvent) => void;
   onThrottle?: (e: { chapterId: number; waitMs: number; reason: string }) => void;
@@ -4313,11 +4315,12 @@ export class ReviewScriptError extends Error {
 
 async function realReviewScript(
   bookId: string,
-  { chapterId, model, signal, onPhase, onThrottle, onOps, onChapterFailed, onCheckpoint, onHeartbeat }: ReviewScriptOpts = {},
+  { chapterId, model, discardChapterIds, signal, onPhase, onThrottle, onOps, onChapterFailed, onCheckpoint, onHeartbeat }: ReviewScriptOpts = {},
 ): Promise<ReviewScriptResult> {
   const body: Record<string, unknown> = {};
   if (chapterId !== undefined) body.chapterId = chapterId;
   if (model !== undefined) body.model = model;
+  if (discardChapterIds !== undefined) body.discardChapterIds = discardChapterIds;
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/script-review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -4520,6 +4523,7 @@ export async function mockReviewScript(bookId: string, opts: ReviewScriptOpts = 
     promise: undefined as unknown as Promise<ReviewScriptResult>,
   };
   inFlightMockReviews.set(bookId, entry);
+  if (opts.discardChapterIds) void mockDiscardScriptReview(bookId, opts.discardChapterIds);
   entry.promise = runMockReviewTimeline(bookId, entry);
   try {
     return await entry.promise;

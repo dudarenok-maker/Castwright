@@ -50,7 +50,7 @@ import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } fro
 import { savedVoicesDamaged, setAsideDamagedSavedVoices } from './saved-voices.js';
 import { waitingVoicesNoted } from './voice-uuid-fork.js';
 import { dropStaleVariants } from './variant-base-rev.js';
-import { chaptersWithOtherLines, dropSuggestionsOf } from './script-review-ledger.js';
+import { chaptersWithOtherLines, dropSuggestionsMissed, dropSuggestionsOf } from './script-review-ledger.js';
 import {
   followableHistory,
   loadCastIdHistoryRechecked,
@@ -836,11 +836,8 @@ export async function persistPlannedCast(a: {
       if (mergedAwayKeys) sentences = applyMergeTombstones(sentences, mergedAwayKeys);
       /* #7130 -- before the first write, so a failure here leaves the whole persist undone. Speakers
          are not compared: a cast change renames them in chapters this run did not analyse. */
-      suggestionsRemoved = await dropSuggestionsOf(
-        a.bookDir,
-        a.bookId,
-        chaptersWithOtherLines(onDisk?.sentences, sentences),
-      );
+      const changed = chaptersWithOtherLines(onDisk?.sentences, sentences);
+      suggestionsRemoved = await dropSuggestionsOf(a.bookDir, a.bookId, changed);
 
       // A drift-refused persist leaves cast.json alone except for one thing (#4100): when the
       // re-read cast holds no narrator-id row and the overlay produced one, that row is appended.
@@ -896,6 +893,7 @@ export async function persistPlannedCast(a: {
           ...(mergedAwayKeys ? { mergedAwayKeys } : {}),
           ...(carried ? { emptiedChapterIds: carried } : {}),
         });
+        suggestionsRemoved += await dropSuggestionsMissed(a.bookDir, a.bookId, changed);
       } catch (err) {
         editsErr = err ?? new Error('manuscript-edits.json write failed');
       }

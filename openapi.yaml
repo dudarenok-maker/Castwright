@@ -6444,6 +6444,10 @@ paths:
                     type: string,
                     description: 'Optional analyzer model id override (matches the analysis endpoints).',
                   }
+                discardChapterIds:
+                  type: array
+                  items: { type: integer }
+                  description: 'Chapters whose saved suggestions are removed once the review is accepted (#7130). A refused review, or one that joins a running review, removes none.'
       responses:
         '200':
           description: SSE stream of ops/phase/result events.

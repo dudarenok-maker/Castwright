@@ -15,6 +15,7 @@
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { scriptReviewLedgerJsonPath } from './paths.js';
 import { withKeyLock } from './file-lock.js';
+import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import type { RestructureSentence, SentenceRemap } from './restructure.js';
 
 export interface LedgerEntry {
@@ -124,7 +125,9 @@ interface StoredLine {
 
 /** #7130 -- the chapters of `after` whose lines are not the ones in `before` (line number and
     text, in order; the speaker too for a chapter in `withSpeaker`). A chapter `before` lacks
-    counts: nothing says which lines its suggestions were made on. */
+    counts: nothing says which lines its suggestions were made on. Texts are compared as the
+    analysis cache holds them: a run carries the chapters it did not analyse through that cache,
+    which trims their white space and takes their audio tags out. */
 export function chaptersWithOtherLines(
   before: unknown,
   after: readonly StoredLine[],
@@ -134,7 +137,8 @@ export function chaptersWithOtherLines(
     const out = new Map<number, unknown[]>();
     for (const s of lines) {
       if (!s) continue; // a saved file can hold an empty entry (#5437)
-      const line = [s.id, s.text, withSpeaker.has(s.chapterId) ? s.characterId : null];
+      const text = typeof s.text === 'string' ? extractInlineEmotion(s.text).text : s.text;
+      const line = [s.id, text, withSpeaker.has(s.chapterId) ? s.characterId : null];
       out.set(s.chapterId, [...(out.get(s.chapterId) ?? []), line]);
     }
     return out;
@@ -173,6 +177,20 @@ export async function dropSuggestionsOf(
       .reduce((n, [, entry]) => n + (Array.isArray(entry.ops) ? entry.ops.length : 0), 0);
   };
   return bookId ? withLedgerLock(bookId, drop) : drop();
+}
+
+/** #7130 -- the lines are stored: look once more, without waiting. A ledger the first look did
+    not find may only have been hidden, and must not keep suggestions for the old lines. Costs one
+    read where chapters changed. A failure here is logged: the lines cannot be taken back. */
+export async function dropSuggestionsMissed(
+  ...args: Parameters<typeof dropSuggestionsOf>
+): Promise<number> {
+  try {
+    return await dropSuggestionsOf(...args);
+  } catch (e) {
+    console.error('[script-review] the saved suggestions could not be read again', e);
+    return 0;
+  }
 }
 
 /** The run-log line for `dropSuggestionsOf`'s count. */

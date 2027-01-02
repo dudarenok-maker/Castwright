@@ -325,6 +325,9 @@ scriptReviewRouter.post(
       typeof req.body?.chapterId === 'number' ? req.body.chapterId : undefined;
     const requestedModel: string | undefined =
       typeof req.body?.model === 'string' ? req.body.model : undefined;
+    const discardChapterIds: number[] = Array.isArray(req.body?.discardChapterIds)
+      ? req.body.discardChapterIds.filter((id: unknown) => typeof id === 'number')
+      : [];
 
     /* #3711 — the review run is a registered `script-review` job (it makes LLM calls with
        no few-second bound and checkpoints into the book): a folder move/delete is refused
@@ -427,6 +430,12 @@ scriptReviewRouter.post(
 
       const castFile = await readJson<CastFile>(castJsonPath(located.bookDir));
       const roster: CastCharacterSlim[] = castFile?.characters ?? [];
+
+      /* #7130 -- "Discard and start new": only here is it certain that the review runs, so a
+         refused one costs no saved suggestion. */
+      if (discardChapterIds.length > 0 && chapterIds.length > 0) {
+        await discardChapters(located.bookDir, bookId, discardChapterIds);
+      }
 
       setUpSse(res);
       if (byChapter.size === 0) {

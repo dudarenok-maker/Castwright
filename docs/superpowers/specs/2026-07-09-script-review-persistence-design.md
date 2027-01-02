@@ -394,7 +394,8 @@ unactioned findings on Apply would defeat the point of this feature, so both cal
 - **A chapter is analysed again while the ledger has an entry for it (#7130):** the `manuscriptId` stays,
   so the scoping below does not see it. The analysis removes the entry before it stores other lines for the
   chapter (`dropSuggestionsOf`, `script-review-ledger.ts`), and the page follows (`cast-gate.ts`). A review
-  and an analysis of one book never run together.
+  and an analysis of one book never run together. "Discard and start new" therefore sends its chapters with the
+  start request (`discardChapterIds`); the server discards them once it has accepted the review.
 - **A book is reparsed while a ledger has pending entries:** entries are scoped by `manuscriptId` (§4.2);
   on the next hydration, any entry whose `manuscriptId` doesn't match the book's current one is dropped
   outright rather than run through `planApply` (which would otherwise mark everything permanently

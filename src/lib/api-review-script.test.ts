@@ -53,6 +53,19 @@ describe('realReviewScript — refused while the book is analysed (#7130)', () =
   });
 });
 
+describe('reviewScript — starting over (#7130)', () => {
+  beforeEach(() => vi.restoreAllMocks());
+  it('the chapters to discard go with the start request', async () => {
+    const fetched = vi.fn().mockResolvedValue(sseResponse([
+      JSON.stringify({ kind: 'result', done: true, reviewedChapters: 1, totalOps: 0 }),
+    ]));
+    vi.stubGlobal('fetch', fetched);
+    const { api } = await import('./api');
+    await api.reviewScript('bk', { chapterId: 2, discardChapterIds: [2] });
+    expect(JSON.parse(fetched.mock.calls[0][1].body)).toEqual({ chapterId: 2, discardChapterIds: [2] });
+  });
+});
+
 describe('realReviewScript — chapter/ETA fields', () => {
   beforeEach(() => vi.restoreAllMocks());
   it('parses chapterIndex/totalChapters/estRemainingMs from a phase event', async () => {
