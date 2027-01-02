@@ -303,10 +303,10 @@ const G3_STATE_SITES: Record<string, number> = {
   'workspace/book-state-update.ts': 1,
   'workspace/book-dir-guard.ts': 1,
   'workspace/book-op-lock.ts': 10,
-  /* #7012 -- a damaged book's restore: the paths to copy aside, the lock key and
-     the write (writeStateJsonAtomic). The two reads above them are not counted:
-     the tokenizer takes the quote inside MANUSCRIPT_ID_RE for a string. */
-  'workspace/damaged-book-restore.ts': 3,
+  /* #7012 -- a damaged book's restore: the paths read and copied aside, the read
+     that says it is damaged, the folder of the copies, the lock key and the write
+     (writeStateJsonAtomic). */
+  'workspace/damaged-book-restore.ts': 5,
   'workspace/fsck-orphan-audio.ts': 1,
   'workspace/library-cast-scan.ts': 1,
   'workspace/move-relist.ts': 2,

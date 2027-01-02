@@ -49,10 +49,12 @@ import {
 } from './state-migrate.js';
 
 const SNAPSHOT_RE = /^\d{8}-\d{6}\.json$/;
-/* A closed string only: a value cut off half way is not an id. */
-const MANUSCRIPT_ID_RE = /"manuscriptId"\s*:\s*"([^"\\\r\n]+)"/g;
-const EXTRACTOR_VERSION_RE = /"manuscriptExtractorVersion"\s*:\s*(\d+)\s*[,}]/;
-const OUTDATED_RE = /"sentencesPredateChapters"\s*:\s*true\b/;
+/* A closed string only: a value cut off half way is not an id.
+   `\x22` is the quote: a bare one in a pattern hides the rest of this file from the
+   state.json guards. */
+const MANUSCRIPT_ID_RE = /\x22manuscriptId\x22\s*:\s*\x22([^\x22\\\r\n]+)\x22/g;
+const EXTRACTOR_VERSION_RE = /\x22manuscriptExtractorVersion\x22\s*:\s*(\d+)\s*[,}]/;
+const OUTDATED_RE = /\x22sentencesPredateChapters\x22\s*:\s*true\b/;
 const READS = 32;
 
 /* state.json and its rolling copies, newest first. */
