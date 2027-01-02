@@ -526,6 +526,9 @@ export const STEPS = [
            core. extraFiles are literal paths (no globs), so each is named. */
         'server/src/analyzer/attribution-eval/__fixtures__/anchor-offset-vectors.json',
         'server/src/analyzer/attribution-eval/__fixtures__/review-apply-vectors.json',
+        /* #7120 — script-review-diff.restructure.test.tsx imports what the restructure route
+           writes. */
+        'server/src/routes/__fixtures__/script-review-restructure.json',
         /* The clone-readiness selectors and help-topics.clone-labels.test.tsx
            import this server module directly, so an edit to it alone must
            schedule the frontend suite. */

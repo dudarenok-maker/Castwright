@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { configureStore, type Middleware } from '@reduxjs/toolkit';
-import { Provider } from 'react-redux';
+import { Provider, useSelector } from 'react-redux';
 import { act, render, renderHook, screen, within, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { uiSlice } from '../store/ui-slice';
@@ -4296,6 +4296,87 @@ describe('CastView — a refused merge-suggestion dismissal (#6862)', () => {
     expect(screen.getByTestId('merge-suggestion-card')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('merge-suggestion-dismiss'));
     await waitFor(() => expect(screen.queryByTestId('merge-suggestion-card')).toBeNull());
+  });
+});
+
+/* #7033 — a card that names an entry which is gone can only give an error. */
+describe('CastView — suggestions that name an entry which is gone (#7033)', () => {
+  const sable = { ...marrow, id: 'sable', name: 'Sable' };
+  const card = (sourceId: string, targetId: string) => ({ sourceId, targetId, reason: 'Same name' }) as never;
+  const cards = () => screen.queryAllByTestId('merge-suggestion-card').map((c) => c.textContent);
+  const Connected = () => {
+    const characters = useSelector((s: { cast: { characters: Character[] } }) => s.cast.characters);
+    return (
+      <CastView
+        characters={characters}
+        setCharacters={() => {}}
+        library={library}
+        title="The Northern Star"
+        onOpenProfile={() => {}}
+        onShowMatchDetail={() => {}}
+        driftEvents={[]}
+        onShowDrift={() => {}}
+        onContinueToManuscript={() => {}}
+      />
+    );
+  };
+  const mount = async () => {
+    vi.mocked(api.listMergeSuggestions).mockResolvedValueOnce([
+      card('marrow', 'sable'),
+      card('wren', 'marrow'),
+      card('wren', 'sable'),
+    ]);
+    const { manuscriptSlice } = await import('../store/manuscript-slice');
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+    });
+    store.dispatch(uiSlice.actions.openBook({ id: 'b_current', status: 'voices_pending' }));
+    store.dispatch(manuscriptSlice.actions.resetForBook('b_current'));
+    store.dispatch(
+      castSlice.actions.hydrateCharacters([narrator, marrow, sable, { ...marrow, id: 'wren', name: 'Wren' }]),
+    );
+    render(
+      <Provider store={store}>
+        <Connected />
+      </Provider>,
+    );
+    await waitFor(() => expect(cards()).toHaveLength(3));
+    return store;
+  };
+
+  it('accepting one removes every card of the merged entry at once, and keeps the other pair', async () => {
+    const store = await mount();
+    const rows = store.getState().cast.characters.filter((c) => c.id !== 'marrow');
+    vi.mocked(api.acceptMergeSuggestion).mockResolvedValueOnce({ characters: rows } as never);
+    vi.mocked(api.listMergeSuggestions).mockClear();
+    fireEvent.click(screen.getAllByTestId('merge-suggestion-merge')[0]);
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    expect(cards()[0]).toContain('Wren');
+    expect(cards()[0]).toContain('Sable');
+    expect(api.listMergeSuggestions).not.toHaveBeenCalled();
+  });
+
+  it('a manual merge removes the cards of the merged entry too', async () => {
+    const store = await mount();
+    const rows = store.getState().cast.characters.filter((c) => c.id !== 'marrow');
+    act(() => {
+      store.dispatch(castSlice.actions.applyMerge({ characters: rows, sourceId: 'marrow', targetId: 'sable' }));
+    });
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('a dismissal removes its own card only', async () => {
+    await mount();
+    fireEvent.click(screen.getAllByTestId('merge-suggestion-dismiss')[0]);
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    expect(cards().every((c) => c?.includes('Wren'))).toBe(true);
   });
 });
 

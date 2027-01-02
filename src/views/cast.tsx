@@ -883,6 +883,11 @@ export function CastView({
      maintained in local state so accept/dismiss updates remove the card immediately
      without a round-trip. */
   const [mergeSuggestions, setMergeSuggestions] = useState<MergeSuggestion[]>([]);
+  /* #7033 — a card that names an entry which is gone (merged here or by hand) is not shown: its
+     Merge could only fail. The list route leaves such pairs out too. */
+  const openSuggestions = mergeSuggestions.filter((s) =>
+    [s.sourceId, s.targetId].every((id) => characters.some((c) => c.id === id)),
+  );
   /* One accept at a time: a second click would be refused and read as a failed merge. */
   const [mergeBusy, setMergeBusy] = useState(false);
   useEffect(() => {
@@ -1926,9 +1931,9 @@ export function CastView({
             (#1662, e.g. a role word shared by two rows). Rendered generically
             off any MergeSuggestion; accept folds the source character into the
             target, dismiss hides the card without merging. */}
-        {mergeSuggestions.length > 0 && (
+        {openSuggestions.length > 0 && (
           <div data-testid="merge-suggestions-list" className="mb-4 space-y-0">
-            {mergeSuggestions.map((s) => {
+            {openSuggestions.map((s) => {
               const sourceName = characters.find((c) => c.id === s.sourceId)?.name ?? s.sourceId;
               const targetName = characters.find((c) => c.id === s.targetId)?.name ?? s.targetId;
               return (

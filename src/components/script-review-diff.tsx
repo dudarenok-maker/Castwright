@@ -18,7 +18,7 @@ import {
   opKey,
   type ReviewOpWithChapter,
 } from '../store/script-review-slice';
-import { planApply, dispatchAcceptedOps } from '../lib/script-review-apply';
+import { planApply, dispatchAcceptedOps, SUPERSEDED_REASONS } from '../lib/script-review-apply';
 import { discardReview } from '../store/script-review-thunk';
 import {
   applyProposedReattributions,
@@ -538,6 +538,18 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
     const roster = new Set(cast.map((c) => c.id));
     const { appliable, unappliable: planUnappliable } = planApply(selectedOps, live, roster);
 
+    // #7122 — a suggestion refused for a line this Apply splits or joins goes with them: offered
+    // again, it would write the old line over the new one. Reading the saved list back already
+    // set such a suggestion aside in `unappliable`, so look there too.
+    // Each on its own: one that is not applied must not use up the line for the next.
+    const setAside = unappliable.flatMap(({ op }) =>
+      planApply([...appliable, op], live, roster).unappliable.filter((u) => u.op === op),
+    );
+    const supersededOps = [...planUnappliable, ...setAside]
+      .filter((u) => SUPERSEDED_REASONS.has(u.reason))
+      .map((u) => u.op as ReviewOpWithChapter);
+    const refused = new Set([...planUnappliable.map((u) => u.op), ...supersededOps]);
+
     // D2 — surface partial application: with the summary's bulk-approve it's
     // easy to select ~1000 ops at once, and planApply drops any that no longer
     // validate (stale text, one-structural-op-per-id collisions). Count the
@@ -547,8 +559,8 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
     // without conflict) and off-roster reattributes still pending the confirm
     // queue (which may yet be applied or cancelled), both of which would make
     // the warning fire falsely / overstate the count.
-    if (planUnappliable.length > 0) {
-      const n = planUnappliable.length;
+    if (refused.size > 0) {
+      const n = refused.size;
       // "stale or invalid" (matching the unappliable-notice copy), NOT
       // "conflicting edits": planApply drops ops for reasons well beyond edit
       // conflicts — a malformed analyzer op (invalid emotion, bad merge arity),
@@ -584,8 +596,9 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
     // whenever there are any, before the proposedOps early-return below. A
     // mixed batch (some direct ops + some off-roster proposed ops) would
     // otherwise skip past the old tail entirely and never resolve directOps.
-    if (bucket && directOps.length > 0) {
-      void resolveAppliedOps(dispatch, startBookId, bucket, directOps);
+    const doneOps = [...directOps, ...supersededOps];
+    if (bucket && doneOps.length > 0) {
+      void resolveAppliedOps(dispatch, startBookId, bucket, doneOps);
     }
 
     if (proposedOps.length > 0) {

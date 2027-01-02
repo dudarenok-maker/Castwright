@@ -444,18 +444,22 @@ describe('overlayPlanOntoCast', () => {
       ['a series voice and a picked one', series, vb, 'apart'],
       ['two different series voices', series, { ...series, matchedFrom: { bookId: 'bk-0', characterId: 'y' } }, 'apart'],
       ['the same series voice', series, series, 'joined'],
-      ['a series voice, and the same voice without the link', { ...series, matchedFrom: null, ...tuned }, series, 'apart'],
+      ['a series voice, and the same voice without the link', { ...series, matchedFrom: null, ...tuned }, series, 'joined'],
       ['two voice ids', { voiceId: 'x', ...tuned }, { voiceId: 'y' }, 'apart'],
       ['two voice uuids', { voiceUuid: 'x', ...tuned }, { voiceUuid: 'y' }, 'apart'],
       ['two engines', { ttsEngine: 'kokoro', ...tuned }, { ttsEngine: 'coqui' }, 'apart'],
       ['two personas', { voiceStyle: 'gruff', ...tuned }, { voiceStyle: 'warm' }, 'apart'],
-      ['a voice on the first only, and the second has lines too', { ...va, ...tuned }, { lines: 1 }, 'apart'],
+      /* #7033 - the clean-up keeps the row with the voice, whichever has more lines or is `tuned`. */
+      ['a voice on the first only, and the second has lines too', { ...va, ...tuned }, { lines: 1 }, 'joined'],
       ['the same voice', { ...va, ...tuned }, va, 'joined'],
       ['a voice on the first only', { ...va, ...tuned }, {}, 'joined'],
       ['a voice on the second only', {}, vb, 'joined'],
       ['a series voice on the first only', series, {}, 'joined'],
-      ['a voice on the first only, which the clean-up would drop', va, {}, 'apart'],
+      ['a voice on the first only, which is not `tuned`', va, {}, 'joined'],
       ['an empty voice map on the second only', tuned, { overrideTtsVoices: {} }, 'joined'],
+      ['a series voice on the first only, which is `tuned` too', { ...series, ...tuned }, {}, 'joined'],
+      ['a series voice the other entry refuses', { ...tuned, declinedVoiceFrom: ['bk-0'] }, series, 'apart'],
+      ['a `tuned` series voice the second entry refuses', { ...series, ...tuned }, { declinedVoiceFrom: ['bk-0'] }, 'apart'],
       ['no voice', {}, {}, 'joined'],
     ])('a gender corrected on the second entry, %s', (_label, a, b, expected) => {
       const [x, y] = rows('male', 'female');
@@ -473,11 +477,11 @@ describe('overlayPlanOntoCast', () => {
       expect(genders({ ...o, disk: [{ ...x, ...series, ttsEngine: 'qwen' }, { ...y, ttsEngine: 'kokoro', ...tuned }] })[0]).toBe('female');
     });
 
-    /* An entry nobody edited keeps the clean-up waiting, and by then the lines may have moved. */
-    it('a persona on the corrected entry only, next to one nobody edited: whoever has more lines, it stays', () => {
+    /* #7033 - the entry that stays takes the persona, whichever has more lines by then. */
+    it('a persona on the corrected entry only, next to one nobody edited: joined', () => {
       const [x, y] = rows('male', 'female');
       const o = { disk: [{ ...x, lines: 0 }, { ...y, lines: 9, voiceStyle: 'warm' }], written: ['male', 'male'] as [string, string] };
-      expect(genders({ ...o, touched: ['newt-2'] })[0]).toBe('male');
+      expect(genders({ ...o, touched: ['newt-2'] })[0]).toBe('female');
       expect(genders({ ...o, touched: ['newt', 'newt-2'] })[0]).toBe('female');
     });
 

@@ -22,9 +22,10 @@
  *   ch1 validate_instruct id:1 (quarantined at seed — no existing instruct; not counted)
  *   ch3 reattribute    id:3   proposed «Ferra» (default OFF — off-roster, higher risk)
  *   ch3 flag_nonstory  id:15  (default OFF — higher risk)
- * `initialSentences` seeds all targets in chapterId:3. */
+ * `initialSentences` holds chapter 3's lines; `seedChapterOneLine` adds chapter 1's. */
 
 import { test, expect } from '@playwright/test';
+import { seedChapterOneLine } from './helpers';
 
 type Store = {
   getState: () => {
@@ -80,6 +81,8 @@ test.describe('fs-58 — script-review per-chapter accept flow', () => {
       store.dispatch({ type: 'chapters/setChapters', payload: patched });
     }, pastRenderedAt);
 
+    await seedChapterOneLine(page);
+
     /* Click the per-chapter "Review Script" button. The mock resolves in ~60 ms.
        The button label flips to "Reviewing…" then back; wait for the modal. */
     const reviewBtn = page.getByTestId('review-script-chapter');
@@ -126,6 +129,13 @@ test.describe('fs-58 — script-review per-chapter accept flow', () => {
     });
     expect(sentenceUpdated, 'sentence id:1 text should be "x" after accept').toBe(true);
 
+    /* #7120 — chapter 1's suggestion changed chapter 1's line 1, not chapter 3's. */
+    const chapterOneText = await page.evaluate(() => {
+      const store = (window as unknown as { __store__: Store }).__store__;
+      return store.getState().manuscript.sentences.find((s) => s.id === 1 && s.chapterId === 1)?.text;
+    });
+    expect(chapterOneText).toBe('x');
+
     /* Navigate to the Generate view. The stale badge for chapter 3 should be
        visible because a boundary_move was logged for chapterId:3 AFTER
        pastRenderedAt, satisfying isChapterStaleFromReassign. */
@@ -167,6 +177,8 @@ test.describe('fs-58 Unit B — reattribute + flag_nonstory accept flow', () => 
       );
       store.dispatch({ type: 'chapters/setChapters', payload: patched });
     }, pastRenderedAt);
+
+    await seedChapterOneLine(page);
 
     /* Open the review modal. */
     const reviewBtn = page.getByTestId('review-script-chapter');
