@@ -112,7 +112,9 @@ const soundOf = (c?: Character) =>
 
 /* The write reached a book this tab holds that is not the picked one. The answer
    does not name its rows, so read them: written rows carry the picked row's uuid,
-   and a row that only follows it is a linked one whose voice reads differently. */
+   and a row that only follows it is a linked one whose voice reads differently.
+   Under "Only this book" there are no `books`: the linked characters are in
+   `followers.kept` and sound as before, so nothing is refreshed for them. */
 function mirrorHeldSeriesRows(
   answer: AssignLibraryVoiceResult,
   engine: TtsEngine,

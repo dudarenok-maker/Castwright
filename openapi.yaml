@@ -4372,8 +4372,7 @@ paths:
                       The picked book first. With `confirm.series` `all`, one entry per book:
                       `assigned` got the voice, `unchanged` already had it, `follows` is not
                       written but borrows the voice from the picked character, `left_alone` is
-                      as before. With `book`, only when later books borrow the voice: the
-                      picked book and those, as `follows`.
+                      as before. Absent with `book`: see `followers`.
                     items:
                       type: object
                       required: [bookId, title, outcome]
@@ -4381,6 +4380,9 @@ paths:
                         bookId: { type: string }
                         title: { type: string }
                         outcome: { type: string, enum: [assigned, unchanged, follows, left_alone] }
+                  followers:
+                    allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+                    description: "With `confirm.series` `book` only, when linked characters follow the picked one: they kept their voice (`kept`)."
                   written:
                     type: array
                     items: { type: string, enum: [qwen, coqui] }

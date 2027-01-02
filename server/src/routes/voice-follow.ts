@@ -4,6 +4,7 @@
    before the mark existed (once X has moved, the shared file that proves it is gone), and the voice
    of a follower who has none stored and must not change. `followChange` runs AFTER X's write and
    moves the followers down the chain. `followConfirm` runs the same walk when a cast is confirmed.
+   `keepFollowers` is the other choice, "Only this book": the direct followers keep what they play.
    All are called with no book-op and no cast lock held and take one book at a time. */
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -12,8 +13,10 @@ import { createWorkspaceCastLoader, voiceFileThere } from '../tts/hydrate-reused
 import { hasClonedProvenance } from '../tts/clone-engines.js';
 import { engineForModelKey } from '../tts/model-keys.js';
 import { normaliseCastCharacter } from '../tts/normalise-cast-character.js';
+import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { followableHistory, loadCastIdHistory } from '../store/cast-id-history.js';
+import { withOwnVoice } from '../workspace/borrowed-voice-link.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { withCastLock } from '../workspace/cast-lock.js';
@@ -159,13 +162,38 @@ async function storePlayed(
   return { next, undo: copy?.undo };
 }
 
+/* "Only this book": nothing on her is lent any more, and a Qwen voice that was, or that is stored
+   now, gets the own-voice mark. */
+function ownByNow(stored: Row, row: Row, linkedId: string): Row {
+  const { bookId, characterId } = row.matchedFrom!;
+  const mark = markedForItsLink(row) ? row.linkedVoice! : undefined;
+  const lent = lentOf(row);
+  const wasLent = !!mark && (lent.slots.length > 0 || lent.ttsEngine || lent.voiceStyle);
+  const gained = !stored.overrideTtsVoices?.qwen && !!row.overrideTtsVoices?.qwen;
+  let next: Row = {
+    ...row,
+    linkedVoice: { from: mark?.from ?? { bookId: bookId!, characterId: characterId ?? linkedId } },
+  };
+  if ((wasLent || gained) && next.overrideTtsVoices?.qwen) {
+    const voiceId = next.voiceId ?? next.id;
+    next = { ...withOwnVoice(next), voiceId, ownVoiceId: voiceId };
+  }
+  return next;
+}
+
 /* One follower, under the cast lock of her book (the caller holds her book-op). Answers her row as a
    render shows it, or undefined
-   when she is gone. */
+   when she is gone. `only`: "Only this book" on the character `only.characterId` of `only.bookId`;
+   undefined too when she does not follow that one directly, or declined the book. */
 function visit(
   bookDir: string,
   characterId: string,
-  x: { confirmed: boolean; language: string | undefined; keep?: true },
+  x: {
+    confirmed: boolean;
+    language: string | undefined;
+    keep?: true;
+    only?: { bookId: string; characterId: string };
+  },
 ): Promise<Row | undefined> {
   return withCastLock(bookDir, async () => {
     const cast = await readJson<{ characters: Row[] }>(castJsonPath(bookDir));
@@ -175,6 +203,15 @@ function visit(
     let row: Row = structuredClone(normaliseCastCharacter(stored));
     const linked = (await linkedCast(row))?.linked;
     let changed = false;
+
+    if (x.only) {
+      if (row.matchedFrom?.bookId !== x.only.bookId || linked?.id !== x.only.characterId) {
+        return undefined;
+      }
+      if (row.declinedVoiceFrom?.includes(x.only.bookId)) return undefined;
+      /* A locked row with a voice stored has it for good. */
+      if (row.voiceState === 'locked' && hasAnyVoice(row)) return rendered(row);
+    }
 
     if (!markedForItsLink(row) && linked) {
       const unmarked: Row = { ...row };
@@ -217,6 +254,11 @@ function visit(
     if (kept) {
       row = kept.next;
       changed = true;
+    }
+    if (x.only) {
+      const own = ownByNow(stored, row, x.only.characterId);
+      changed ||= !isDeepStrictEqual(own, row);
+      row = own;
     }
     if (!changed) return shown;
 
@@ -297,6 +339,51 @@ export async function findFollowers(p: {
       console.warn(`[voice-follow] could not prepare ${characterId} in book ${bookId}`, e);
       out.followers.push(named);
       out.failed.push(named);
+    }
+  }
+  return out;
+}
+
+/** A follower `keepFollowers` could not write. */
+export class FollowerNotKeptError extends Error {
+  constructor(
+    readonly follower: Named,
+    cause: unknown,
+  ) {
+    super('a linked character could not keep her voice', { cause });
+    this.name = 'FollowerNotKeptError';
+  }
+}
+
+/** "Only this book", before X's write: her direct followers keep what they play, as their own. Their
+    own followers go on following them and are not touched. Answers those in a confirmed book.
+    Throws when one could not be written; X must then not be changed, and those already written
+    play what they played. `row`: X before her write. The caller holds no book-op and no cast lock. */
+export async function keepFollowers(p: {
+  bookId: string;
+  characterId: string;
+  row: CastCharacter & { declinedVoiceFrom?: string[] };
+}): Promise<Named[]> {
+  const book = await findBookByBookId(p.bookId);
+  if (!book) throw new CharacterGoneError();
+  const theirs = await followedRows(p.bookId, await rowsIn(book.bookDir), book.bookDir);
+  const facts = {
+    confirmed: await readBookCastConfirmed(book.bookDir),
+    language: stateLanguage(await readBookState(book.bookDir)),
+    keep: true as const,
+    only: { bookId: p.bookId, characterId: p.characterId },
+  };
+  const out: Named[] = [];
+  for (const named of theirs.get(p.characterId) ?? []) {
+    if (p.row.declinedVoiceFrom?.includes(named.bookId)) continue;
+    try {
+      const done = await withBookOp(named.bookId, async ({ bookDir }) => {
+        const shown = await visit(bookDir, named.characterId, facts);
+        return shown && (await readBookCastConfirmed(bookDir));
+      });
+      if (done === true) out.push(named);
+    } catch (e) {
+      throw new FollowerNotKeptError(named, e);
     }
   }
   return out;

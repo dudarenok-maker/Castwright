@@ -112,6 +112,8 @@ import {
   writtenBooks,
 } from './assign-series-all.js';
 import { forgetSeparatedVoice, recordSeparatedVoice } from '../workspace/separated-voices.js';
+import { FollowerNotKeptError, keepFollowers, type Named } from './voice-follow.js';
+import { ownValue } from '../workspace/linked-voice.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
@@ -1791,6 +1793,15 @@ function advisoryMessage(block: CloneAssignBlock, engine: CloneEngine, voiceName
    The asking mode also names the other books of the series that hold the same
    person. `series: 'book'` separates this row from them ("Don't reuse"); `series: 'all'`
    writes the voice to every one of them that differs, all of them or none. */
+/* The assign is ready to write X under "Only this book", and her followers come first. */
+class KeepFirst {
+  constructor(
+    readonly row: CastCharacter & { declinedVoiceFrom?: string[] },
+    readonly declineBooks: string[],
+    readonly borrowers: string[],
+  ) {}
+}
+
 voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response) => {
   try {
     const { voiceUuid } = req.params;
@@ -1924,7 +1935,10 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         }
       }
 
-      const assignOutcome = await withBookOps([bookId, ...(planned?.books.map((b) => b.bookId) ?? [])], async (locked) => {
+      /* "Only this book": the linked characters keep their voice (plan 317). `keepFollowers` takes a
+         book-op, so the first pass stops before X's write, and the second one writes. */
+      let keptFirst: { followers: Named[]; declineBooks: string[] } | undefined;
+      const write = () => withBookOps([bookId, ...(planned?.books.map((b) => b.bookId) ?? [])], async (locked) => {
       const located = locked.find((b) => b.bookId === bookId)!;
       if (confirm) {
         /* Under book-op, so no job can register between this check and the write.
@@ -2304,10 +2318,18 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
            the earlier books that differ marked as declined. Later books are kept apart by
            the uuid alone: a mark on one would split the voice again at its next design. */
         const separatedUuid = confirm?.series === 'book' ? nanoid() : undefined;
+        if (separatedUuid && !keptFirst) {
+          return new KeepFirst(
+            character,
+            series?.declineBooks ?? [],
+            series?.seriesBooks.filter((b) => b.borrows).map((b) => b.bookId) ?? [],
+          );
+        }
         let row: AssignRow = base;
         if (separatedUuid) {
           let marked = withDeclineMark(base as MarkedCharacter, undefined, base.voiceUuid);
-          for (const id of series?.declineBooks ?? []) marked = withDeclineMark(marked, id, undefined);
+          /* As read before the followers were written. */
+          for (const id of keptFirst!.declineBooks) marked = withDeclineMark(marked, id, undefined);
           row = { ...(marked as AssignRow), voiceUuid: separatedUuid };
         }
 
@@ -2409,7 +2431,13 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           ];
         } else {
           /* #6283 — this row now has a voice of its own. */
-          nextCharacters[charIndex] = withOwnVoice(voiced(row, base, engine));
+          /* The voice is assigned to her: it is her own, also when she had it through her link. */
+          let assigned = ownValue(
+            withOwnVoice(voiced(row, base, engine)) as unknown as CastCharacter,
+            'qwen',
+          );
+          if (shouldWriteCoquiSlot) assigned = ownValue(assigned, 'coqui');
+          nextCharacters[charIndex] = assigned as unknown as AssignRow;
 
           if (separatedUuid) await recordSeparatedVoice(separatedUuid);
           try {
@@ -2417,13 +2445,6 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           } catch (e) {
             if (separatedUuid) await forgetSeparatedVoice(separatedUuid);
             throw e;
-          }
-          const followers = series?.seriesBooks.filter((b) => b.borrows) ?? [];
-          if (followers.length > 0) {
-            books = [
-              { bookId, title: located.state.title, outcome: 'assigned' },
-              ...followers.map((b) => ({ bookId: b.bookId, title: b.title, outcome: 'follows' as const })),
-            ];
           }
         }
 
@@ -2451,10 +2472,31 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           ...(warning ? { warning } : {}),
           ...(confirm ? { character: nextCharacters[charIndex] } : {}),
           ...(books ? { books } : {}),
+          ...(keptFirst?.followers.length
+            ? { followers: { moved: [], kept: keptFirst.followers, failed: [] } }
+            : {}),
           castVoices,
         });
       });
       });
+      let assignOutcome = await write();
+      if (assignOutcome instanceof KeepFirst) {
+        const { row, declineBooks, borrowers } = assignOutcome;
+        if (await refuseUnreadRepairedBooks(borrowers, req, res)) return;
+        try {
+          keptFirst = {
+            followers: await keepFollowers({ bookId, characterId, row }),
+            declineBooks,
+          };
+        } catch (e) {
+          if (!(e instanceof FollowerNotKeptError)) throw e;
+          console.error('[voice-library] a linked character could not keep her voice', e.cause);
+          return res.status(409).json({
+            error: `"${e.follower.name}" in "${e.follower.title}" could not be saved, so the voice was not assigned. Try again.`,
+          });
+        }
+        assignOutcome = await write();
+      }
       if (assignOutcome === BOOK_GONE) {
         /* "All books" holds several: name the one that went, when it is not the picked one. */
         if (planned && (await peekBook(bookId))) {

@@ -341,7 +341,7 @@ describe('assignLibraryVoiceFlow', () => {
       },
     });
     const store = makeStore('b2', 'robert');
-    await run(store, { series: 'book' });
+    await run(store, { series: 'all' });
     expect(row(store).overrideTtsVoices).toEqual(after.overrideTtsVoices);
     expect(store.getState().ui.staleAudio?.chapterIds).toEqual([1]);
   });
@@ -355,7 +355,23 @@ describe('assignLibraryVoiceFlow', () => {
       cast: { characters: [{ ...before, id: 'robert', overrideTtsVoices: after.overrideTtsVoices }] },
     });
     const store = makeStore('b2', 'robert');
+    await run(store, { series: 'all' });
+    expect(row(store).overrideTtsVoices).toBeUndefined();
+    expect(store.getState().ui.staleAudio).toBeNull();
+  });
+
+  it('does not read or announce a held follower under "Only this book"', async () => {
+    assignLibraryVoice.mockResolvedValue({
+      ...answer,
+      followers: {
+        moved: [],
+        kept: [{ bookId: 'b2', title: 'Two', characterId: 'robert', name: 'Robert' }],
+        failed: [],
+      },
+    });
+    const store = makeStore('b2', 'robert');
     await run(store, { series: 'book' });
+    expect(getBookState).not.toHaveBeenCalled();
     expect(row(store).overrideTtsVoices).toBeUndefined();
     expect(store.getState().ui.staleAudio).toBeNull();
   });

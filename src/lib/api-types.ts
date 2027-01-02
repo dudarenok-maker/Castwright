@@ -14016,8 +14016,7 @@ export interface operations {
                          * @description The picked book first. With `confirm.series` `all`, one entry per book:
                          *     `assigned` got the voice, `unchanged` already had it, `follows` is not
                          *     written but borrows the voice from the picked character, `left_alone` is
-                         *     as before. With `book`, only when later books borrow the voice: the
-                         *     picked book and those, as `follows`.
+                         *     as before. Absent with `book`: see `followers`.
                          */
                         books?: {
                             bookId: string;
@@ -14025,6 +14024,8 @@ export interface operations {
                             /** @enum {string} */
                             outcome: "assigned" | "unchanged" | "follows" | "left_alone";
                         }[];
+                        /** @description With `confirm.series` `book` only, when linked characters follow the picked one: they kept their voice (`kept`). */
+                        followers?: components["schemas"]["VoiceFollowers"];
                         /**
                          * @description The engine slots this assign actually PERSISTED (fs-38 Wave 3c).
                          *     `qwen` is always written; `coqui` only when the entry is
