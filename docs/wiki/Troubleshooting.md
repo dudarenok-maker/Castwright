@@ -427,7 +427,7 @@ Review Script, in the Manuscript view, reads back over a chapter for the small m
 
 ### How does Castwright know a character already has a voice?
 
-Link a character to one from an earlier book in the series — offered on the Confirm Cast screen — and they keep the voice you designed for them, no redesigning a returning character book after book. Once a real cast has carried across books, a chip appears on your library shelf tallying how many voices and how many books; open it to see the returning cast, which books each one appears in, and how steady the run has been. It only shows up once carried voices exist, so a shelf of stock voices never sees it. From that panel you can also lift a shareable card naming the voices you have designed.
+Link a character to one from an earlier book in the series — offered on the Confirm Cast screen — and they take that character's voice, no redesigning a returning character book after book. Once a real cast has carried across books, a chip appears on your library shelf tallying how many voices and how many books; open it to see the returning cast, which books each one appears in, and how steady the run has been. It only shows up once carried voices exist, so a shelf of stock voices never sees it. From that panel you can also lift a shareable card naming the voices you have designed. A voice you designed or picked for a character stays theirs when you link them. Change the voice of the one they follow and linked characters in later books change too, unless you choose "Only this book" or gave one of them a voice of their own.
 
 ### A voice engine says "Needs repair"
 

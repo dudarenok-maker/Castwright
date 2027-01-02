@@ -58,7 +58,7 @@ A row another lane published to the live view has to be carried by every later p
 
 | Group | Setup | Rows |
 |---|---|---|
-| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 38 |
+| **A** | The GPU box (single 8 GB for most; the 2-card boot for a few) | 39 |
 | **B** | Local Ollama analyzer only, no TTS sidecar | 6 |
 | **C** | One *Ночной дозор* re-analysis session | 1 |
 | **D** | Multi-language TTS render + ASR | 0 |
@@ -68,12 +68,12 @@ A row another lane published to the live view has to be carried by every later p
 | — | **Blocked** (hardware absent) | 8 |
 | — | **Unconfirmed** (not debts until substantiated) | 0 |
 
-**58 owed.** Oldest: **2026-06-01** (plan 161, row A11).
+**59 owed.** Oldest: **2026-06-01** (plan 161, row A11).
 
 ---
 ## Group A — the GPU box
 
-<!-- next-id: A163 -->
+<!-- next-id: A164 -->
 
 Most rows need only a **single GPU with Qwen resident**. A few specifically need
 the **2-card boot** (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the
@@ -773,6 +773,20 @@ The automated tests use small synthetic books and a mocked sidecar, and nobody h
 **Setup:** The GPU box with a real Qwen sidecar, a rendered book with designed voices.
 
 **Criteria:** The bullets above; plan 316, "Manual acceptance walkthrough".
+
+### A163 · A linked character takes the new voice on the real engine, and the characters that follow her keep it ([#6391](https://github.com/dudarenok-maker/Castwright/issues/6391), plan [317](../features/317-relink-takes-voice.md)) · **the GPU box, a real Qwen sidecar, a real three-book series**
+
+The automated tests use a fake voice engine and compare file bytes. Nobody has heard a linked or a following character's voice after a change.
+
+**Owed:**
+
+- **Set-up step.** Take three books with confirmed casts. Link Wren in Two to Wren in One and Wren in Three to Wren in Two, and make a chapter in Three. **Pass:** Wren in Three sounds like Wren in One.
+- **A new link.** Link Wren in Two to another character, then make the chapter in Three again. **Pass:** the page says her voice also changed in Three, and she speaks in the new character's voice, on Qwen, by ear.
+- **"Only this book".** Give Wren in Two a voice from My voices with "Only this book", design the voice of the character she is linked to again, and make the chapter in Three again. **Pass:** Wren in Three sounds as in the step before.
+
+**Setup:** The GPU box with a real Qwen sidecar, three books of one series with designed voices, one voice in My voices.
+
+**Criteria:** The bullets above; plan 317, "Manual acceptance walkthrough".
 
 ## Group B — local Ollama analyzer only
 

@@ -21,6 +21,8 @@ owner: null
 
 A reused Qwen character carries `voiceId` + `matchedFrom` but its bespoke voice (`ttsEngine` + `overrideTtsVoices`) and persona (`voiceStyle`) live on the SOURCE book's character. Plan 138 added denormalise-on-write for the voice link at three reuse write sites; plan 149 added read-time + backfill for the persona but deliberately deferred the write-time copy (filed as `srv-18`). Until that copy exists, a fresh reuse lands without a denormalised `voiceStyle` on disk — masked by the drawer's read-time fallback, but the on-disk `cast.json` is not self-consistent until the next `scripts/backfill-qwen-voicestyle.mjs` run. This plan makes the three write sites copy `voiceStyle` alongside the voice they already denormalise.
 
+Since plan 317 (#6391) the hand link no longer has its own inline block or a `shouldDenormaliseVoice` gate: `cast-link-prior.ts` goes through `prepare-link.ts` and `takeFromLink`, which take the persona together with the voice and record it as lent. Where this plan speaks of the inline site, that is how it was.
+
 ## Architectural impact
 
 - **Shared resolver carries the field:** `ReuseHydratable` and `ResolvedReusedVoice` (`server/src/tts/hydrate-reused-voice.ts`) gain `voiceStyle?: string`. `resolveReusedVoiceFields` returns `source.voiceStyle` when it finds the source that owns the bespoke voice; `hydrateCharacterVoice` widens its return `Pick<…>` to include `voiceStyle` and merges it `character.voiceStyle ?? resolved.voiceStyle` (own value wins — never clobbers). This single change carries the field through the two sites that funnel the resolver:
