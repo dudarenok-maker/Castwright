@@ -11,6 +11,7 @@ vi.mock('../lib/api', () => ({ api: { putBookState } }));
 import {
   persistenceMiddleware,
   flushBookPersistence,
+  hasFailedChapterChange,
   dropRetainedSaves,
   beginFullRead,
   learnSliceRevisions,
@@ -3327,6 +3328,30 @@ describe('a save the server cannot take yet is kept and explained (#7044)', () =
     putBookState.mockResolvedValue(undefined);
     await expect(flush(store)).resolves.toEqual({ failedSlices: [] });
     expect(putBookState).toHaveBeenCalledTimes(5);
+    restore();
+  });
+
+  /* #6933 -- red when: the page drops the save, says the refusal again on each re-send, or
+     marks the book as after a failed chapter change. */
+  it('sentences_unreadable: said once, and the save is sent again and lands', async () => {
+    const { store, restore } = setup();
+    const hidden = Object.assign(new Error(`Book state PUT failed (409): ${SENTENCE}`), {
+      code: 'sentences_unreadable',
+    });
+    putBookState.mockRejectedValue(hidden);
+    edit(store);
+    await advance(500 + 7000);
+
+    expect(putBookState).toHaveBeenCalledTimes(4);
+    expect(toasts(store).map((t) => t.message)).toEqual([
+      `Your changes to "The Northern Star" aren't saved yet. ${SENTENCE}`,
+    ]);
+    expect(store.dispatch(hasFailedChapterChange('b1'))).toBe(false);
+    putBookState.mockResolvedValue(undefined);
+    await expect(flush(store)).resolves.toEqual({ failedSlices: [] });
+    expect(putBookState).toHaveBeenCalledTimes(5);
+    expect(putBookState.mock.calls[4][1].patch).toEqual(putBookState.mock.calls[0][1].patch);
+    expect(flush(store)).toBeNull();
     restore();
   });
 

@@ -15430,6 +15430,13 @@ export interface operations {
              *     for the book), so the sentences were not written; `error` is a
              *     fixed, path-free sentence to show as is.
              *
+             *     #6933 — `sentences_unreadable`: a `manuscript` save with an EMPTY
+             *     sentence list, on a book that has sentences but whose edits file
+             *     could not be found. Nothing was written; `error` is a fixed,
+             *     path-free sentence to show as is. It is answered before the
+             *     out-of-date check. A list with lines over an absent file is judged
+             *     and saved as usual.
+             *
              *     #4341 — `slug_bound` (`{ error: 'slug_bound', message }`): a state
              *     save carrying `chapters` is refused, and nothing is written, when it
              *     changes a matched chapter's `slug` or `excluded`, gives an unmatched
@@ -15455,7 +15462,7 @@ export interface operations {
                         /** @description Present with `error: slug_bound`; a fixed, path-free sentence. */
                         message?: string;
                         /** @enum {string} */
-                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision" | "take_repair_pending" | "restructure_pending";
+                        code?: "book_busy" | "book_path_taken" | "book_folder_in_use" | "stale_revision" | "take_repair_pending" | "restructure_pending" | "sentences_unreadable";
                         /** @description Present only with `code: stale_revision`: the carried fields whose base revision is stale (names from the slice's fixed field list). Never a path or lock text. */
                         fields?: string[];
                     };

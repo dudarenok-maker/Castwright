@@ -41,8 +41,12 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { voicesAreWaiting } from '../workspace/voices-waiting.js';
 import { ABSENT, UNREADABLE, readJsonWithStatus } from '../workspace/cast-fingerprint.js';
 import { setAsideDamagedSavedVoices } from '../workspace/saved-voices.js';
-import { onRecheck } from '../workspace/rename-optional.js';
-import { readEditsPatiently } from '../workspace/edits-read.js';
+import { ABSENT_RECHECK_MS, onRecheck, recheckWait } from '../workspace/rename-optional.js';
+import {
+  hasSentencesToLose,
+  readEditsPatiently,
+  SentencesHiddenError,
+} from '../workspace/edits-read.js';
 import {
   CAST_REVISION_FIELDS,
   CHANGELOG_REVISION_FIELDS,
@@ -1359,16 +1363,35 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           throw new StaleRevisionError([...MANUSCRIPT_REVISION_FIELDS]);
         }
         const editsPath = manuscriptEditsJsonPath(bookDir);
+        /* #6933 -- wait for a hidden sentences file before the book lock: both guards below
+           judge the lines that are there. */
+        await readEditsPatiently(bookDir, book.state);
         const refusal = await withBookLock(book.bookId, async () => {
           /* readJson itself already returns null for a missing file — do NOT
              additionally catch here. A JSON.parse failure on a corrupt/truncated
              file must propagate to the route's outer catch (500), not collapse
              to the same "no existing content" null the wipe-guard below relies
              on to decide whether it's safe to accept an empty sentence list. */
-          const existing = await readJson<{
-            sentences?: { chapterId: number }[];
-            emptiedChapterIds?: unknown;
-          }>(editsPath);
+          const look = () =>
+            readJson<{
+              sentences?: { chapterId: number }[];
+              emptiedChapterIds?: unknown;
+            }>(editsPath);
+          let existing = await look();
+          if (!existing && (await hasSentencesToLose(bookDir, book.state))) {
+            /* #6933 -- two looks, twice as far apart as elsewhere: a save with lines goes
+               through over a miss, and would lose the marks. */
+            await recheckWait(2 * ABSENT_RECHECK_MS);
+            existing = await look();
+            /* Before the out-of-date check, which would blame another writer. A list with lines
+               is saved: it is the way out for a file that is really gone. */
+            if (!existing && parsed.data.sentences.length === 0) {
+              return {
+                status: 409,
+                body: { error: new SentencesHiddenError().message, code: 'sentences_unreadable' },
+              };
+            }
+          }
           const salt = await readRevisionSalt(bookDir, book.state);
           assertRevisionFresh(
             'manuscript',

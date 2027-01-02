@@ -2,7 +2,7 @@
  * the older lines of the analysis cache. Real route, real files, and the waits of production. */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +17,9 @@ const spy = vi.hoisted(() => {
     /* Reads of the edits so far. */
     reads: 0,
     held: false,
+    /* From the `hideAt`th read (0: never) the file is not found for 75 ms. */
+    hideAt: 0,
+    hiddenUntil: 0,
     /* Run once, right after the route has found its book. */
     onLocate: null as null | (() => void),
   };
@@ -28,7 +31,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...real,
     readFile: (async (...args: Parameters<typeof real.readFile>) => {
       if (String(args[0]).endsWith('manuscript-edits.json')) {
-        spy.reads++;
+        if (++spy.reads === spy.hideAt) spy.hiddenUntil = Date.now() + 75;
+        if (Date.now() < spy.hiddenUntil) throw Object.assign(new Error('mock ENOENT'), { code: 'ENOENT' });
         if (spy.held) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
       }
       return real.readFile(...args);
@@ -121,7 +125,7 @@ afterAll(() => {
 });
 
 beforeEach(async () => {
-  Object.assign(spy, { reads: 0, held: false, onLocate: null });
+  Object.assign(spy, { reads: 0, held: false, hideAt: 0, hiddenUntil: 0, onLocate: null });
   rmSync(bookDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   mkdirSync(join(bookDir, '.audiobook'), { recursive: true });
   writeFileSync(join(bookDir, 'manuscript.md'), '# Chapter One\n\nAlpha first.\nAlpha second.\n');
@@ -193,5 +197,77 @@ describe('opening a book over a hidden sentences file (#6933)', () => {
     expect(existsSync(editsPath())).toBe(true);
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ error: 'Failed to read book state.' });
+  });
+});
+
+/* The manuscript save: the guard against an empty list and the mark of an emptied chapter both
+   need the lines that are there. */
+const TWO_CHAPTERS = [
+  { id: 1, chapterId: 1, characterId: 'narr', text: 'Alpha first.' },
+  { id: 1, chapterId: 2, characterId: 'narr', text: 'Beta first.' },
+];
+const REFUSED = {
+  error: expect.stringContaining("Castwright could not read this book's sentences"),
+  code: 'sentences_unreadable',
+};
+
+async function save(sentences: unknown[], baseRevision?: Record<string, string>) {
+  spy.reads = 0;
+  const started = performance.now();
+  const res = await request(app)
+    .put(`/api/books/${bookId}/state`)
+    .send({ slice: 'manuscript', patch: { sentences }, ...(baseRevision ? { baseRevision } : {}) });
+  return { res, ms: Math.round(performance.now() - started) };
+}
+const saved = () => JSON.parse(readFileSync(editsPath(), 'utf8')) as Record<string, unknown>;
+
+describe('a sentence save over a hidden sentences file (#6933)', () => {
+  beforeEach(() => writeFileSync(editsPath(), JSON.stringify({ sentences: TWO_CHAPTERS })));
+
+  /* Red when: a miss is taken for "no file", before the lock or under it. */
+  it.each([1, 2])('hidden for 75 ms from read %i, the emptied chapter is marked', async (n) => {
+    spy.hideAt = n;
+    const { res } = await save([TWO_CHAPTERS[0]]);
+    console.log(
+      `[#6933] save, hidden from read ${n}: ${res.status}, ${spy.reads} read(s), mark ${JSON.stringify(saved().emptiedChapterIds)}`,
+    );
+    expect(spy.reads).toBeGreaterThanOrEqual(n);
+    expect(res.status).toBe(200);
+    expect(saved().emptiedChapterIds).toEqual([2]);
+  });
+
+  /* Red when: the empty list is judged after the out-of-date check (the case with a revision). */
+  it.each([
+    ['without a revision', false],
+    ['with a revision', true],
+  ])('an empty list while the file is gone is refused, %s', async (_name, based) => {
+    const base = based ? (await save(TWO_CHAPTERS)).res.body.revision : undefined;
+    if (based) expect(base.sentences).toEqual(expect.any(String));
+    rmSync(editsPath());
+    const { res, ms } = await save([], base);
+    console.log(`[#6933] empty save, file gone: ${res.status} ${res.body.code} after ${ms} ms`);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual(REFUSED);
+    expect(existsSync(editsPath())).toBe(false);
+  });
+
+  /* Red when: a save with lines is refused too. It is the way out for a file that is really gone. */
+  it('a list with lines over an absent file is saved', async () => {
+    rmSync(editsPath());
+    const { res } = await save([TWO_CHAPTERS[0]]);
+    expect(res.status).toBe(200);
+    expect(saved().sentences).toEqual([TWO_CHAPTERS[0]]);
+  });
+
+  it('the first save of a new book without sentences is not waited for', async () => {
+    seedState(false);
+    rmSync(editsPath());
+    const { saveAnalysisCache } = await import('../store/analysis-cache.js');
+    await saveAnalysisCache(MANUSCRIPT_ID, { version: 2, chapters: {} } as never);
+    const { res, ms } = await save([]);
+    console.log(`[#6933] first save, new book: ${res.status}, ${ms} ms, ${spy.reads} read(s)`);
+    expect(res.status).toBe(200);
+    expect(spy.reads).toBeLessThanOrEqual(2);
+    expect(ms).toBeLessThan(950);
   });
 });
