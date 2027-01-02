@@ -200,7 +200,7 @@ A second check on the set-aside books: 336 cuts that the old rule did not make, 
 - A chapter counts as having lines that break inside its paragraphs only from 8 such lines on. In a shorter one, a line that stands one line break from its tag stays on the narrator (#6888, #6898).
 - A long sentence that the chapter repeats after a tag can be placed on its first copy. If it starts a new paragraph, it can still go to the tag's speaker, as before #6888.
 - A line and its “he said” printed as two paragraphs: the line stays on the narrator (#6898).
-- By the code, rule 13's gap also exists in Spanish and French ([#6804](https://github.com/dudarenok-maker/Castwright/issues/6804)).
+- Rule 13's gap also existed in Spanish and French ([#6804](https://github.com/dudarenok-maker/Castwright/issues/6804)); #6873 fixed it there.
 
 ## Test plan
 
@@ -251,4 +251,4 @@ Shipped 2026-12-31. Merge commits:
 
 **What differs from the plan:** the plan began with the parser. The server's cut of full replies and the fixes around a tag in the next or previous paragraph were added to it afterwards.
 
-**Follow-ups left:** the cases under "Known limits". The Spanish and French gap named there (#6804) was fixed by #6873 (`827c04737`). Russian stays on the long format on Gemini (not measured, private passages), on an OpenAI-compatible endpoint (not measured; [#7159](https://github.com/dudarenok-maker/Castwright/issues/7159) (srv-106)) and in chapters with line breaks inside their paragraphs ([#7158](https://github.com/dudarenok-maker/Castwright/issues/7158)). All the places where the long format is still used: [plan 298, "Ship notes"](298-stage2-compact-output.md#ship-notes).
+**Follow-ups left:** the cases under "Known limits". Russian stays on the long format on Gemini (not measured, private passages), on an OpenAI-compatible endpoint (not measured; [#7159](https://github.com/dudarenok-maker/Castwright/issues/7159) (srv-106)) and in chapters with line breaks inside their paragraphs ([#7158](https://github.com/dudarenok-maker/Castwright/issues/7158)). All the places where the long format is still used: [plan 298, "Ship notes"](298-stage2-compact-output.md#ship-notes).
