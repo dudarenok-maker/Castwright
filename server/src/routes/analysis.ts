@@ -203,6 +203,7 @@ import {
   type PersistOutcomeError,
   type PriorCastSnapshot,
 } from '../workspace/analysis-cast-io.js';
+import { hasCastRows } from '../workspace/voices-waiting.js';
 import { reconcileRejectEdges } from '../store/reject-edge-reconcile.js';
 import { clearNotLinkedEdgesForDroppedRejections } from '../store/not-linked-edges.js';
 import { updateStateAtDir } from '../workspace/book-state-update.js';
@@ -10154,6 +10155,8 @@ async function runMainAnalyzerJobBody(
                  #3966 review pass 2), so no chapter's take here was replayed
                  from a cache keyed to an older chapter list. */
               if (editsLanded) delete next.sentencesPredateChapters;
+              /* #7007 -- the voices that waited are in cast.json now. */
+              if (editsLanded && next.voicesWaiting && (await hasCastRows(writeDir))) delete next.voicesWaiting;
               return next;
             }, {
               /* Re-verified inside the book lock (a rename holds it) but BEFORE
@@ -12456,6 +12459,8 @@ async function runSubsetAnalyzerJobBody(
                 } } : {}),
                 updatedAt: new Date().toISOString(),
               };
+              /* #7007 -- as in the main job. */
+              if (editsLanded && next.voicesWaiting && (await hasCastRows(writeDir))) delete next.voicesWaiting;
               return next;
             }, {
               /* Re-verified inside the book lock (a rename holds it) but BEFORE

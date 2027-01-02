@@ -138,7 +138,6 @@ import {
 import { chaptersActions, STALL_THRESHOLD_MS } from '../store/chapters-slice';
 import { startGenerationFlow } from '../store/start-generation-flow';
 import { castActions, selectCharacterNamesById } from '../store/cast-slice';
-import { manuscriptActions } from '../store/manuscript-slice';
 import { analysisActions, isStaleIncludeSnapshot, selectMainAnalysisLive } from '../store/analysis-slice';
 import { selectIsOpenBook } from '../store/open-book';
 import { selectLoadedBook } from '../store/loaded-book-slice';
@@ -734,8 +733,8 @@ export function GenerationView({
 
     /* Un-exclude direction — POST exclude=false, then ALWAYS run subset
        analysis (Phase 0a + Phase 1) so the chapter's sentences land in
-       manuscript.sentences, new characters land in cast, and the row's
-       characters map populates. Without that triple-merge a chapter
+       the saved book, new characters land in cast, and the row's
+       characters map populates. Without that a chapter
        that was excluded at import has nothing for generation to
        synthesise. The subset route is cheap-ish on Gemini and worth the
        round-trip even for a previously-analysed chapter so the user
@@ -906,14 +905,13 @@ export function GenerationView({
         },
       });
 
-      /* Triple-slice merge — this is the load-bearing fix. Pre-fix only
-         chaptersActions.mergeSubsetAnalysis was dispatched, so the new
-         chapter's sentences never reached manuscript.sentences and
-         audio generation had nothing to synthesise. */
+      /* #7125 — the chapter's lines are not taken from the result: merged by number
+         into the page's old ones they doubled the end of a longer take. The book
+         stays read-only until the cast gate has read its saved lines and cast again
+         (rehydrateCastAfterAnalysis). */
       if (isOpenBook()) {
         dispatch(castActions.mergeCharacters(res.characters ?? [], { fromAnalysis: true, bookId }));
         dispatch(chaptersActions.mergeSubsetAnalysis({ response: res, chapterIds: [chapterId] }));
-        dispatch(manuscriptActions.hydrateFromAnalysis(res));
         /* #3435 — the chapter's analysis finished, unless the run flagged it. */
         if (targetFailed) dispatch(chaptersActions.setAnalysisGap({ chapterId, message: targetFailedMessage }));
         else dispatch(chaptersActions.clearAnalysisGap(chapterId));
@@ -1260,10 +1258,10 @@ export function GenerationView({
           }
         },
       });
+      /* #7125 — as in the include flow above: the saved lines are read again. */
       if (isOpenBook()) {
         dispatch(castActions.mergeCharacters(res.characters ?? [], { fromAnalysis: true, bookId }));
         dispatch(chaptersActions.mergeSubsetAnalysis({ response: res, chapterIds: [chapterId] }));
-        dispatch(manuscriptActions.hydrateFromAnalysis(res));
         /* #3435 — the chapter's analysis finished, unless the run flagged it. */
         if (targetFailed) dispatch(chaptersActions.setAnalysisGap({ chapterId, message: targetFailedMessage }));
         else dispatch(chaptersActions.clearAnalysisGap(chapterId));

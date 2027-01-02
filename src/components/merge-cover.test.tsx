@@ -4,13 +4,14 @@ import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { createMemoryRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
+import { countHistoryEntries } from '../lib/history-index';
 import { uiActions, uiSlice } from '../store/ui-slice';
 import { MergeCover } from './merge-cover';
 
-function mount() {
+function mount(initialEntries = ['/a', '/b']) {
   const store = configureStore({ reducer: { ui: uiSlice.reducer } });
   const router = createMemoryRouter([{ path: '*', element: <MergeCover /> }], {
-    initialEntries: ['/a', '/b'],
+    initialEntries,
     initialIndex: 1,
   });
   render(
@@ -56,5 +57,27 @@ describe('MergeCover (#6866)', () => {
     t.merging(null);
     await act(() => t.router.navigate(-1) as Promise<void>);
     expect(t.router.state.location.pathname).toBe('/a');
+  });
+
+  it('holds a Back to the same path with another query', async () => {
+    const t = mount(['/a', '/a?profile=x']);
+    t.merging('b');
+    await act(() => t.router.navigate(-1) as Promise<void>);
+    expect(t.router.state.location.search).toBe('?profile=x');
+  });
+
+  it('stops keeping moves of zero from the router when the cover goes', () => {
+    countHistoryEntries();
+    const heard = vi.fn();
+    window.addEventListener('popstate', heard);
+    const move = () => window.dispatchEvent(new PopStateEvent('popstate'));
+    const t = mount();
+    t.merging('b');
+    move();
+    expect(heard).not.toHaveBeenCalled();
+    t.merging(null);
+    move();
+    expect(heard).toHaveBeenCalledTimes(1);
+    window.removeEventListener('popstate', heard);
   });
 });

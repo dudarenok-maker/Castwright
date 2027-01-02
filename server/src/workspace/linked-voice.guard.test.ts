@@ -348,6 +348,10 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     writes: 1,
     why: 'writes "Not the same character" marks; no voice value changes.',
   },
+  'store/merge-analysis-cast.ts': {
+    writes: 3,
+    why: 'copies to compare two rows of one name, never written. A join copies SERIES_VOICE_FIELDS, the mark with the voice.',
+  },
   'store/plan-overlay.ts': {
     writes: 6,
     why: 'analysis rows: the link of a joined row comes from its prior row, voice fields stay with merge-analysis-cast.ts.',

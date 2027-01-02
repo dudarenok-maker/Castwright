@@ -48,6 +48,7 @@ import {
   RetryableForkError,
   stateLanguage,
 } from './voice-uuid-fork.js';
+import { WaitingVoicesHiddenError } from './voices-waiting.js';
 
 /** The fields the group decision reads. */
 export type GroupRow = Pick<CharacterOutput, 'id' | 'name' | 'aliases'> & {
@@ -311,7 +312,8 @@ async function readableBooks(): Promise<
         return cast?.characters?.length ? cast.characters : null;
       } catch (e) {
         skip(dir, e);
-        return [];
+        /* #7007 -- a hidden waiting file gets the second look too. */
+        return e instanceof WaitingVoicesHiddenError ? null : [];
       }
     }),
   );

@@ -44,6 +44,10 @@ export function rpdWarningFor(chapterCount: number, model: string | undefined): 
 
 export interface ReviewOp {
   id: number;
+  /** The chapter the suggestion was made for: line numbers restart in every
+      chapter, so `id` alone names no line. Absent only where the caller works
+      on one chapter at a time. */
+  chapterId?: number;
   op:
     | 'strip_tag'
     | 'split'
@@ -148,17 +152,32 @@ export function resolveAnchorOffset(text: string, anchor: string): number | null
   return origAt[first + nAnchor.length] ?? null;
 }
 
+/* A line is its chapter and its number (#7120). A suggestion without a chapter
+   belongs to the list's only chapter; over several chapters it matches nothing. */
+function lineIndex<T extends { id: number; chapterId: number }>(live: T[]) {
+  const only = live.every((s) => s.chapterId === live[0]?.chapterId) ? live[0]?.chapterId : undefined;
+  const lines = new Map(live.map((s) => [`${s.chapterId}:${s.id}`, s]));
+  const keyOf = (op: { id: number; chapterId?: number }, id = op.id) => `${op.chapterId ?? only}:${id}`;
+  return { lines, keyOf };
+}
+
+/* Refusals that mean another suggestion in the same Apply splits or joins the line, so the
+   line this one was made for is gone after it (#7122). */
+const CONSUMED = 'id consumed by a structural op';
+const SECOND_STRUCTURAL = 'second structural op on the same id';
+export const SUPERSEDED_REASONS: ReadonlySet<string> = new Set([CONSUMED, SECOND_STRUCTURAL]);
+
 export function planApply(
   ops: ReviewOp[],
   live: Array<{ id: number; chapterId: number; text: string; characterId: string; instruct?: string; vocalization?: boolean }>,
   roster: Set<string> = new Set(),
 ): { appliable: ReviewOp[]; unappliable: Array<{ op: ReviewOp; reason: string }> } {
-  const byId = new Map(live.map((s) => [s.id, s]));
+  const { lines, keyOf } = lineIndex(live);
   const appliable: ReviewOp[] = [];
   const unappliable: Array<{ op: ReviewOp; reason: string }> = [];
   const STRUCTURAL = new Set(['split', 'extract_dialogue', 'merge']);
-  const consumed = new Set<number>();
-  const structTargets = new Set<number>();
+  const consumed = new Set<string>();
+  const structTargets = new Set<string>();
 
   for (const op of ops.filter((o) => STRUCTURAL.has(o.op))) {
     if (op.op === 'merge') {
@@ -167,8 +186,8 @@ export function planApply(
       // "malformed op must be unappliable, never crash" contract as the arity
       // guard a few lines down.
       const ids = [...(Array.isArray(op.mergeIds) ? op.mergeIds : [])].sort((a, b) => a - b);
-      if (ids.some((id) => structTargets.has(id))) { unappliable.push({ op, reason: 'second structural op on the same id' }); continue; }
-      const members = ids.map((id) => byId.get(id));
+      if (ids.some((id) => structTargets.has(keyOf(op, id)))) { unappliable.push({ op, reason: SECOND_STRUCTURAL }); continue; }
+      const members = ids.map((id) => lines.get(keyOf(op, id)));
       // A `merge` the analyzer emitted with missing/empty/single mergeIds must
       // be rejected here: `[].some(m => !m)` is vacuously false, so an empty
       // `members` slipped this guard and `members[0]!.chapterId` below threw
@@ -179,21 +198,23 @@ export function planApply(
       const ch = members[0]!.chapterId;
       const sameChar = members.every((m) => m!.characterId === members[0]!.characterId);
       const sameChapter = members.every((m) => m!.chapterId === ch);
-      const adjacent = ids.every((id, k) => k === 0 || id === ids[k - 1] + 1);
+      // By place, not by id: a later piece of a split line has the book's highest id (#7092).
+      const places = live.filter((s) => s.chapterId === ch).flatMap((s, i) => (members.includes(s) ? [i] : []));
+      const adjacent = places.length === ids.length && places.at(-1)! - places[0] === ids.length - 1;
       if (!sameChar || !adjacent || !sameChapter) { unappliable.push({ op, reason: 'merge members not adjacent / same character / same chapter' }); continue; }
-      ids.forEach((id) => { consumed.add(id); structTargets.add(id); });
+      ids.forEach((id) => { consumed.add(keyOf(op, id)); structTargets.add(keyOf(op, id)); });
       appliable.push(op);
     } else {
-      if (structTargets.has(op.id)) { unappliable.push({ op, reason: 'second structural op on the same id' }); continue; }
-      const s = byId.get(op.id);
+      if (structTargets.has(keyOf(op))) { unappliable.push({ op, reason: SECOND_STRUCTURAL }); continue; }
+      const s = lines.get(keyOf(op));
       if (!s) { unappliable.push({ op, reason: 'target id missing' }); continue; }
       if (resolveAnchorOffset(s.text, op.anchor ?? '') === null) { unappliable.push({ op, reason: 'anchor not found or not unique' }); continue; }
       if (op.op === 'extract_dialogue' && resolveAnchorOffset(s.text, op.anchorEnd ?? '') === null) { unappliable.push({ op, reason: 'extract anchorEnd not found or not unique' }); continue; }
-      consumed.add(op.id); structTargets.add(op.id); appliable.push(op);
+      consumed.add(keyOf(op)); structTargets.add(keyOf(op)); appliable.push(op);
     }
   }
 
-  const textTargets = new Set<number>(); // strip_tag / validate_instruct-vocalization collisions
+  const textTargets = new Set<string>(); // strip_tag / validate_instruct-vocalization collisions
 
   // strip_tag first so it deterministically wins a same-id text collision.
   const nonStructural = ops.filter((o) => !STRUCTURAL.has(o.op));
@@ -203,12 +224,12 @@ export function planApply(
   ];
 
   for (const op of ordered) {
-    if (consumed.has(op.id)) { unappliable.push({ op, reason: 'id consumed by a structural op' }); continue; }
-    const s = byId.get(op.id);
+    if (consumed.has(keyOf(op))) { unappliable.push({ op, reason: CONSUMED }); continue; }
+    const s = lines.get(keyOf(op));
     if (!s) { unappliable.push({ op, reason: 'target id missing' }); continue; }
 
     if (op.op === 'strip_tag') {
-      textTargets.add(op.id);
+      textTargets.add(keyOf(op));
       appliable.push(op);
       continue;
     }
@@ -235,12 +256,12 @@ export function planApply(
       let vocalDropReason: string | null = null;
       if (norm.newVocalizationText !== undefined) {
         if (!s.vocalization) vocalDropReason = 'sentence is not a vocalization';
-        else if (textTargets.has(op.id)) vocalDropReason = 'text already claimed by strip_tag'; // strip_tag wins
+        else if (textTargets.has(keyOf(op))) vocalDropReason = 'text already claimed by strip_tag'; // strip_tag wins
         if (vocalDropReason) {
           delete norm.newVocalizationText;
           delete norm.vocalization;
         } else {
-          textTargets.add(op.id);
+          textTargets.add(keyOf(op));
         }
       }
       const hasInstruct = norm.newInstruct !== undefined;
@@ -275,9 +296,9 @@ export function dispatchAcceptedOps(
   live: Array<{ id: number; chapterId: number; text: string; characterId: string; instruct?: string; vocalization?: boolean }>,
   { onBoundaryMove }: { onBoundaryMove: (chapterId: number) => void },
 ): void {
-  const byId = new Map(live.map((s) => [s.id, s]));
+  const { lines, keyOf } = lineIndex(live);
   for (const op of accepted) {
-    const target = byId.get(op.op === 'merge' ? (op.mergeIds?.[0] ?? op.id) : op.id);
+    const target = lines.get(keyOf(op, op.op === 'merge' ? (op.mergeIds?.[0] ?? op.id) : op.id));
     if (!target) continue;
     const chapterId = target.chapterId;
     let changedTextOrStructure = true; // strip_tag/split/extract/merge/fix_emotion all stale on every engine

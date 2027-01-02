@@ -2450,10 +2450,9 @@ describe('GenerationView — bulk Regenerate all drifted (plan 35 follow-up)', (
 });
 
 describe('GenerationView — Include in book (subset re-analysis)', () => {
-  /* Pre-fix the un-exclude path dispatched ONLY chaptersActions.mergeSubsetAnalysis,
-     so the chapter's sentences never reached manuscript.sentences and audio
-     generation had nothing to synthesise. The handler now triple-merges
-     (cast + chapters + manuscript) on success, runs subset analysis
+  /* The handler merges the result's cast and chapter rows on success; the
+     chapter's lines come with the cast gate's read of the saved book (#7125,
+     generation.one-chapter-result.test.tsx). It runs subset analysis
      unconditionally (no stale-cache heuristic), surfaces inline progress
      with phase + percentage, supports Cancel via AbortController, and
      gates local-analyzer-mid-generation behind the existing
@@ -4007,7 +4006,7 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
     });
   });
 
-  it('on success, merges sentences into the manuscript slice, characters into cast, and clears the row excluded flag', async () => {
+  it('on success, merges characters into cast, leaves the lines to the read of the saved book, and clears the row excluded flag', async () => {
     const store = makeIncludeStore();
     setChapterExcludedSpy.mockResolvedValue({
       id: 3,
@@ -4016,6 +4015,7 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
       excluded: false,
     });
     runAnalysisForChaptersSpy.mockResolvedValue(subsetResponse);
+    const linesBefore = store.getState().manuscript.sentences;
 
     renderInclude(store);
     const btn = await screen.findByRole('button', { name: /\+ Include in book/i });
@@ -4026,10 +4026,8 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
     await screen.findByText('14 words · 3 lines · 2 speakers'); // chapter 1 still renders normally
     const state = store.getState();
     expect(state.chapters.chapters.find((c) => c.id === 3)?.excluded).toBeUndefined();
-    /* Manuscript merge — pre-fix this stayed as the original 4 sentences. */
-    const ch3Sentences = state.manuscript.sentences.filter((s) => s.chapterId === 3);
-    expect(ch3Sentences).toHaveLength(2);
-    expect(ch3Sentences.map((s) => s.characterId).sort()).toEqual(['narrator', 'wren']);
+    /* #7125 — the result's lines are not merged by number into the page's. */
+    expect(state.manuscript.sentences).toBe(linesBefore);
     /* Cast merge — wren is a newly-detected character. */
     expect(state.cast.characters.some((c) => c.id === 'wren')).toBe(true);
     /* Chapter characters map populated for ch3 — the row will render
@@ -5145,7 +5143,7 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
       expect(s.analysis.activeStream).toBeNull();
     });
 
-    it('control: a result on the same book applies everything', async () => {
+    it('control: a result on the same book applies its cast and its rows', async () => {
       const store = makeIncludeStore();
       store.dispatch(uiSlice.actions.openBook({ id: 'b1', status: 'generating' }));
       store.dispatch(chaptersSlice.actions.setAnalysisGap({ chapterId: 1, message: 'It failed before.' }));
@@ -5156,7 +5154,7 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
       await flush();
       const s = store.getState();
       expect(s.cast.characters.map((c) => c.id)).toContain('wren');
-      expect(s.manuscript.sentences.some((x) => x.id === 51)).toBe(true);
+      expect(s.manuscript.sentences.some((x) => x.id === 51)).toBe(false);
       expect(s.chapters.analysisGapById?.[1]).toBeUndefined();
       expect(s.analysis.activeStream).toBeNull();
     });
@@ -5176,7 +5174,7 @@ describe('GenerationView — Include in book (subset re-analysis)', () => {
       const s = store.getState();
       expect(s.manuscript.manuscriptId).toBe('m1');
       expect(s.cast.characters.map((c) => c.id)).toContain('wren');
-      expect(s.manuscript.sentences.some((x) => x.id === 51)).toBe(true);
+      expect(s.manuscript.sentences.some((x) => x.id === 51)).toBe(false);
       expect(s.chapters.analysisGapById?.[1]).toBeUndefined();
     });
 

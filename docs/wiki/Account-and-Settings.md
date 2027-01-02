@@ -42,7 +42,9 @@ the same side-nav accordion pattern as
   (1–365 snapshots), plus a **Restore from backup** picker: choose a book,
   see its snapshots, take one on demand with **Back up now**, or roll back
   to an earlier snapshot (confirm-gated, since it overwrites the current
-  state).
+  state). A book whose main file is damaged is listed as **(damaged)** and can
+  be restored the same way, or with **Restore a snapshot** on the book in your
+  library.
 - **Workspace** — an override for where this machine keeps your library on
   disk (leave empty to use `WORKSPACE_DIR` from `server/.env`); changing it
   needs a server restart, flagged inline the instant the field diverges

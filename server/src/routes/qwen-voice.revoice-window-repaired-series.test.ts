@@ -50,6 +50,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import request from 'supertest';
 
+/* Many rounds of real work in one test: a stalled CI machine outlasts the 15 s default (#7101). */
+vi.setConfig({ testTimeout: 60_000 });
+
 setupRevoiceApp();
 
 describe('a repaired book and the next re-voice (#6712)', () => {

@@ -53,6 +53,7 @@ import {
 } from './series-reuse-link.js';
 import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } from './paths.js';
 import { savedVoicesDamaged, setAsideDamagedSavedVoices } from './saved-voices.js';
+import { waitingVoicesNoted } from './voice-uuid-fork.js';
 import { dropStaleVariants } from './variant-base-rev.js';
 import {
   followableHistory,
@@ -157,7 +158,8 @@ async function keepDamagedVoicesAside(bookDir: string, written: Rows): Promise<v
     an unreadable, unparseable or wrong-shape cast.json throws
     `PriorCastUnreadableError` (reason `unreadable` | `corrupt`), and so does a
     carryover that cannot be read (#6862, `unreadable`) or is damaged (#6868, `corrupt`,
-    unless the user chose to go on without it): "none" would write a cast without the
+    unless the user chose to go on without it). A carryover that is absent while `state.json` notes
+    voices waiting counts as damaged (#7007): "none" would write a cast without the
     voices that wait in it. Each absent file costs one recheck wait
     (50 ms) under the lock; a cast.json with rows costs none. A file this run has
     already seen rows in is never absent (`refuseHidden`).
@@ -183,6 +185,11 @@ export async function readPriorCastLockFree(bookDir: string): Promise<PriorCastS
   if (carry.status === UNREADABLE) throw new PriorCastUnreadableError('unreadable', { savedVoices: true });
   if (carry.status === ABSENT) {
     refuseHidden('carryover');
+    /* #7007 -- noted as waiting, and not there. `corrupt` so the user is offered "Analyse
+       without the saved voices", the way out for a file that is really gone. */
+    if (!mayRunWithoutSavedVoices() && (await waitingVoicesNoted(bookDir))) {
+      throw new PriorCastUnreadableError('corrupt', { savedVoices: true });
+    }
   } else if (savedVoicesDamaged(carry.value)) {
     if (!mayRunWithoutSavedVoices()) throw new PriorCastUnreadableError('corrupt', { savedVoices: true });
     return { rows: [], source: 'none' };

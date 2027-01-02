@@ -165,9 +165,9 @@ function isCloneRefusal(f: { error: string; reason?: string }): boolean {
 function unreadableBooksNotice(titles: string[]): string | null {
   if (titles.length === 0) return null;
   if (titles.length === 1) {
-    return `Castwright can't read "${titles[0]}", so its characters aren't listed and its voices won't change. Close other programs that may be using its files, then open this window again. If it still can't be read, re-parse that book. If that doesn't work, import a full backup (.zip) of it, or its manuscript, and delete the damaged book. Then re-voice the series once more.`;
+    return `Castwright can't read "${titles[0]}", so its characters aren't listed and its voices won't change. Close other programs that may be using its files, then open this window again. If it still can't be read and the library shows it as damaged, restore a snapshot of it there; otherwise re-parse that book. If that doesn't work, import a full backup (.zip) of it, or its manuscript, and delete the damaged book. Then re-voice the series once more.`;
   }
-  return `Castwright can't read these books, so their characters aren't listed and their voices won't change: ${titles.join(', ')}. Close other programs that may be using their files, then open this window again. If they still can't be read, re-parse them. If that doesn't work, import a full backup (.zip) of each, or its manuscript, and delete the damaged books. Then re-voice the series once more.`;
+  return `Castwright can't read these books, so their characters aren't listed and their voices won't change: ${titles.join(', ')}. Close other programs that may be using their files, then open this window again. If they still can't be read, restore a snapshot of each one the library shows as damaged, and re-parse the others. If that doesn't work, import a full backup (.zip) of each, or its manuscript, and delete the damaged books. Then re-voice the series once more.`;
 }
 
 const SERIES_CAST_FAILED_NOTICE =

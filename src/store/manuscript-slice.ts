@@ -559,7 +559,12 @@ export const manuscriptSlice = createSlice({
       const text = original.text;
       const sorted = [...a.payload.offsets].sort((x, y) => x - y);
       const bounds = [0, ...sorted, text.length];
-      const maxId = s.sentences.reduce((m, x) => Math.max(m, x.id), 0);
+      /* Above the joined-away numbers too: the analysis cache can still hold one, and a reload
+         drops a line whose number the cache lacks unless it is above them all (#7044). */
+      const maxId = s.mergedAwayKeys.reduce(
+        (m, k) => Math.max(m, Number(k.split(':')[1]) || 0),
+        s.sentences.reduce((m, x) => Math.max(m, x.id), 0),
+      );
       const pieces: typeof s.sentences = [];
       let newIdCounter = maxId;
       for (let i = 0; i < bounds.length - 1; i++) {
@@ -598,9 +603,9 @@ export const manuscriptSlice = createSlice({
        pure (no I/O); the route's response already reflects the new
        on-disk reality, so the slice just mirrors it.
 
-       Re-sorted into (chapterId, id) order so the manuscript view
-       renders in narrative sequence — the remap entries may arrive
-       in any order. */
+       The remap lists the sentences in the order the server stored
+       them, so the list is built in that order: sorting by id would
+       move the later pieces of a split line (#7092). */
     applyChapterRestructure: (
       s,
       a: PayloadAction<{
@@ -616,14 +621,15 @@ export const manuscriptSlice = createSlice({
       const remapByOld = new Map(
         a.payload.sentenceRemap.map((r) => [key(r.oldChapterId, r.oldSentenceId), r]),
       );
-      const next: Sentence[] = [];
+      const byOld = new Map<string, Sentence[]>();
       for (const sent of s.sentences) {
-        const mapped = remapByOld.get(key(sent.chapterId, sent.id));
-        if (!mapped) continue; // orphan — dropped
-        next.push({ ...sent, chapterId: mapped.newChapterId, id: mapped.newSentenceId });
+        const k = key(sent.chapterId, sent.id);
+        byOld.set(k, [...(byOld.get(k) ?? []), sent]);
       }
-      next.sort((x, y) => x.chapterId - y.chapterId || x.id - y.id);
-      s.sentences = next;
+      s.sentences = a.payload.sentenceRemap.flatMap((r) => {
+        const sent = byOld.get(key(r.oldChapterId, r.oldSentenceId))?.shift();
+        return sent ? [{ ...sent, chapterId: r.newChapterId, id: r.newSentenceId }] : [];
+      });
       /* #3400 — the tombstones follow their chapters under the same rule the
          server applied to manuscript-edits.json (the save after this is the
          last write); a chapter the op renumbered loses them. */
@@ -644,8 +650,8 @@ export const manuscriptSlice = createSlice({
     },
 
     /* fs-58 — User edit: merge adjacent sentences into the lowest id.
-       sentenceIds are sorted ascending; the lowest becomes the survivor
-       (its text = all members joined by a space). Dropped ids are recorded
+       The lowest id becomes the survivor (its text = all members joined
+       by a space, in the order they stand, #7092). Dropped ids are recorded
        in mergedAwayKeys so a subsequent re-analysis cannot resurrect them.
        No-op if any named id is missing or only one id is given. */
     mergeSentences: (s, a: PayloadAction<{ chapterId: number; sentenceIds: number[] }>) => {
@@ -654,7 +660,10 @@ export const manuscriptSlice = createSlice({
       const members = ids.map((id) => s.sentences.find((x) => x.chapterId === a.payload.chapterId && x.id === id));
       if (members.some((m) => !m)) return;
       const live = members as NonNullable<(typeof members)[number]>[];
-      live[0].text = live.map((m) => m.text).join(' ');
+      live[0].text = s.sentences
+        .filter((x) => x.chapterId === a.payload.chapterId && ids.includes(x.id))
+        .map((m) => m.text)
+        .join(' ');
       /* fs-57 follow-up (#1100): the survivor's joined text is NEW — drop its
          instruct/vocalization (a `vocalization:true` flag on a now-much-longer
          merged sentence is wrong; an `instruct` written for the old short text

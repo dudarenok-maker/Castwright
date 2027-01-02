@@ -2206,8 +2206,8 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
         `"${TITLE}" could not be read just now, so this voice was not deleted. Try again in a moment. ` +
         'If the library keeps showing it as "Not set up", delete it there. To keep its text, add its manuscript as a new book first; finished audio is not kept.';
       const DAMAGED_DETAILS =
-        `The details of "${TITLE}" are damaged, so this voice was not deleted. Import a full backup (.zip) of that book, ` +
-        'or its manuscript, then delete the damaged book in the library and try again.';
+        `The details of "${TITLE}" are damaged, so this voice was not deleted. Restore a snapshot of that book in the library. ` +
+        'If it has none, import a full backup (.zip) of it, or its manuscript, then delete the damaged book. Then try again.';
       const uses = (uuid: string) => [onLibraryVoice('wren', 'Wren', uuid)];
       const bookWith = (characters: object[]) =>
         writeBookOnDisk(dir, 'Della Renwick', 'The Hollow Tide', TITLE, 'book-three', characters);
@@ -2635,7 +2635,7 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
       await refused(
         await request(app).delete('/api/voice-library/bad-state'),
         'bad-state',
-        `The details of "${TITLE}" are damaged, so this voice was not deleted. Import a full backup (.zip) of that book, or its manuscript, then delete the damaged book in the library and try again.`,
+        `The details of "${TITLE}" are damaged, so this voice was not deleted. Restore a snapshot of that book in the library. If it has none, import a full backup (.zip) of it, or its manuscript, then delete the damaged book. Then try again.`,
       );
     });
   });
@@ -8517,7 +8517,7 @@ describe('POST /api/voice-library/:voiceUuid/assign — all books in the series 
       expect(res.status).toBe(409);
       expect(res.body.error).toContain('Della Renwick/Old Folder/Bad Book');
       expect(res.body.error).toContain(
-        'Import a full backup (.zip) of that book, or its manuscript, then delete the damaged book in the library and try again.',
+        'Restore a snapshot of that book in the library. If it has none, import a full backup (.zip) of it, or its manuscript, then delete the damaged book. Then try again.',
       );
       expect([picked, moved].map(rawCast)).toEqual(before);
     });

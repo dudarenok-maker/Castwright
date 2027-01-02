@@ -15,9 +15,9 @@ import { notLinkedToId } from './not-linked-to-scope.js';
 import { pairKey } from './cast-merge-suggestions.js';
 import {
   declinesLinkOf,
-  giveSeriesVoice,
+  SERIES_VOICE_FIELDS,
+  refusesLink,
   hasPickedVoice,
-  sameSeriesEntry,
   takesKnownGender,
   unionKeepingUserMarks,
   withCharacterId,
@@ -105,7 +105,12 @@ export function voicedSurvivorsDropped(
     reuse link). Used so the same-name collapse never drops a designed voice in
     favour of a reuse-linked sibling (2026-07-14 Coalfall voice-strip class). */
 function hasBespokeVoice(c: CastRecord): boolean {
-  return Boolean(c.overrideTtsVoices || c.overrideTtsVoice || c.voiceUuid);
+  return hasPickedVoice({ ...c, voiceId: undefined });
+}
+
+/** How much of a voice: a designed voice, then only a link or a voiceId, then nothing. */
+function voiceStrength(c: CastRecord): number {
+  return hasBespokeVoice(c) ? 2 : c.matchedFrom || hasPickedVoice(c) ? 1 : 0;
 }
 
 /** Voice strength for same-name collapse. locked > tuned > any bespoke voice
@@ -189,30 +194,74 @@ function groupHasDismissal(group: ReadonlyArray<CastRecord>, dismissed: Readonly
   return false;
 }
 
-/** #6889 - the group split by the earlier book's entry its rows are linked to. One part, the whole
-    group, unless two rows are linked to different entries (as in the dedup, #6853); the rows with no
-    link are then a part of their own. */
-function partsByLink<T extends CastRecord>(group: ReadonlyArray<T>): T[][] {
-  const linkOf = (c: T): unknown => withCharacterId(c.matchedFrom, c.id) ?? null;
+/** #7033 - what the row holds of a voice, by field and by engine. Without the fields that are empty,
+    and without the own id of a row that has no link, which is no voice (`hasPickedVoice`). */
+function voiceOf(c: CastRecord): Record<string, unknown> {
+  const link = withCharacterId(c.matchedFrom, c.id) as { bookId?: unknown; characterId?: unknown } | null | undefined;
+  const old = c.overrideTtsVoice as { engine: string; name: string } | null | undefined;
+  const fields = {
+    link: typeof link?.bookId === 'string' ? [link.bookId, link.characterId] : link,
+    voiceId: c.voiceId === c.id && !link ? undefined : c.voiceId,
+    voiceUuid: c.voiceUuid,
+    ...(old ? { [old.engine]: { name: old.name } } : {}),
+    ...(c.overrideTtsVoices as object | null | undefined),
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, v]) => v));
+}
+
+/** #7033 - how many of those the voice has. Among rows whose voices do not differ, the one with the
+    most holds all that the others hold. It says whose fields to copy. */
+const voiceSize = (c: CastRecord): number => Object.keys(voiceOf(c)).length;
+
+/** #7033 - two rows with different voices, engines or personas, or `a` refuses the series voice of `b`
+    (the caller asks in both orders). No difference: a voice that is part of the other's (no voice is
+    part of any), or an engine or a persona that only one of them holds. An engine does differ from a
+    voice that is for other engines only, unless that voice came with a link: then the user's engine
+    stays beside it (#6889). */
+function voicesDiffer(a: CastRecord, b: CastRecord): boolean {
+  const [x, y] = [voiceOf(a), voiceOf(b)];
+  const partOf = (p: Record<string, unknown>, q: Record<string, unknown>): boolean =>
+    Object.keys(p).every((k) => isDeepStrictEqual(p[k], q[k]));
+  const refuses = b.matchedFrom != null && refusesLink(a, b);
+  const engines = (c: CastRecord, voice: object): unknown[] => {
+    if (c.ttsEngine) return [c.ttsEngine];
+    return c.matchedFrom ? [] : Object.keys(voice).filter((k) => k !== 'voiceId' && k !== 'voiceUuid');
+  };
+  const [e, f] = [engines(a, x), engines(b, y)];
+  return (
+    (!partOf(x, y) && !partOf(y, x)) ||
+    refuses ||
+    (e.length > 0 && f.length > 0 && !e.some((k) => f.includes(k))) ||
+    Boolean(a.voiceStyle && b.voiceStyle && a.voiceStyle !== b.voiceStyle)
+  );
+}
+
+/** #7033 - the rows that may be joined. One part, the whole group, unless the voices of two rows
+    differ; then only rows that hold exactly the same are together. */
+function partsByVoice<T extends CastRecord>(group: ReadonlyArray<T>): T[][] {
+  if (!group.some((a) => group.some((b) => voicesDiffer(a, b)))) return [[...group]];
+  const held = (c: T): unknown => [voiceOf(c), c.ttsEngine || null, c.voiceStyle || null];
   const parts: T[][] = [];
   for (const c of group) {
-    const part = parts.find((p) => sameSeriesEntry(linkOf(p[0]), linkOf(c)));
+    const part = parts.find((p) => isDeepStrictEqual(held(p[0]), held(c)));
     if (part) part.push(c);
     else parts.push([c]);
   }
-  return parts.filter((p) => linkOf(p[0]) !== null).length > 1 ? parts : [[...group]];
+  return parts;
 }
 
 /** Collapse same-normalised-name rows in a prior cast to one survivor each so
-    the carryover merge cannot re-add a voiced duplicate. Bespoke voice beats a
-    reuse link; narrator rows, notLinkedTo-separated pairs and groups holding both
-    a male and a female row are never collapsed; the dropped rows' names/aliases fold onto the survivor (never the
-    survivor's own name). Rows linked to different earlier entries stay apart and come back as
-    `questions` (#6889), unless the pair is answered. The survivor takes a dropped row's series link
-    and voice when it has none (`giveSeriesVoice`), and a known gender over `neutral` when none of
-    them has audio. Returns a new array (original order, survivor at the
-    first member's slot) + a dropped-row log for the change-log + the id
-    retirements this collapse performed (each dropped row's id, superseded by
+    the carryover merge cannot re-add a voiced duplicate. Narrator rows,
+    notLinkedTo-separated pairs and groups holding both a male and a female row are never
+    collapsed; the dropped rows' names/aliases fold onto the survivor (never the
+    survivor's own name). Rows whose voices, engines or personas differ stay apart and come back as
+    `questions` (#7033), unless the pair is answered; rows linked to different earlier entries are
+    such rows (#6889), and so is one that refuses the series voice of the other. A voice only one row
+    holds is kept: the survivor takes it when it came with a link, else that row survives. An engine
+    or a persona only one row holds, and what one voice lacks of the other, go to the survivor.
+    The survivor takes a known gender over `neutral` when none of them has audio. Returns a new
+    array (original order, survivor at the first member's slot) + a dropped-row log for the
+    change-log + the id retirements this collapse performed (each dropped row's id, superseded by
     the survivor's id). Input is not mutated. */
 export function dedupePriorCastByName<T extends CastRecord>(
   priorCast: ReadonlyArray<T>,
@@ -264,12 +313,10 @@ export function dedupePriorCastByName<T extends CastRecord>(
     const byVoice = priorVoiceRank(a) - priorVoiceRank(b);
     return byVoice > 0 || (byVoice === 0 && linesOf(a) > linesOf(b));
   };
-  /* A designed voice, then only a link or a voiceId, then nothing. */
-  const voiceOf = (c: CastRecord): number => (hasBespokeVoice(c) ? 2 : c.matchedFrom || c.voiceId ? 1 : 0);
   const collapsible: T[][] = [];
   for (const named of groups.values()) {
     if (named.length < 2 || groupHoldsBothGenders(named)) continue;
-    const parts = partsByLink(named);
+    const parts = partsByVoice(named);
     for (const [i, part] of parts.entries()) {
       for (const [x, y] of part.flatMap((c) => parts.slice(i + 1).flat().map((o) => [c, o] as const))) {
         const pair = [x, y];
@@ -281,7 +328,7 @@ export function dedupePriorCastByName<T extends CastRecord>(
           continue;
         /* An accepted merge keeps the target's voice, so the one with less of a voice is the source,
            also when a profile save made it `tuned`. */
-        const later = voiceOf(x) === voiceOf(y) ? outranks(y, x) : voiceOf(y) > voiceOf(x);
+        const later = voiceStrength(x) === voiceStrength(y) ? outranks(y, x) : voiceStrength(y) > voiceStrength(x);
         const [source, target] = later ? [x, y] : [y, x];
         questions.push({
           sourceId: source.id,
@@ -302,8 +349,12 @@ export function dedupePriorCastByName<T extends CastRecord>(
   }
 
   for (const group of collapsible) {
-    let best = group[0];
-    for (const row of group.slice(1)) {
+    /* #7033 - the row that holds most of the voice. The one that stays takes from it what it lacks.
+       Only a voice that did not come with a link stays on a row that has it. */
+    const [full] = [...group].sort((x, y) => voiceSize(y) - voiceSize(x));
+    const stays = group.filter((c) => full.matchedFrom != null || voiceStrength(c) === voiceStrength(full));
+    let best = stays[0];
+    for (const row of stays.slice(1)) {
       if (outranks(row, best)) best = row;
     }
 
@@ -343,13 +394,20 @@ export function dedupePriorCastByName<T extends CastRecord>(
       });
       if (row.id !== best.id) retirements.push({ from: row.id, to: best.id });
     }
-    /* #6889 - checked on the row as it was: the unions below also hold the marks of the row that
-       gives the voice, which are not a refusal of it. */
     const survivor: CastRecord = { ...best };
-    const linked = group
-      .filter((c) => typeof (c.matchedFrom as { bookId?: unknown } | null | undefined)?.bookId === 'string')
-      .sort((x, y) => priorVoiceRank(y) - priorVoiceRank(x));
-    if (linked.length) giveSeriesVoice(survivor, linked[0], group.filter((c) => !linked.includes(c)));
+    if (voiceSize(best) < voiceSize(full)) {
+      for (const k of SERIES_VOICE_FIELDS) if (full[k] != null) survivor[k] = full[k];
+      /* Not an own id that is no voice: of the dropped row, or beside the link it takes. */
+      survivor.voiceId = voiceOf(full).voiceId;
+      /* "Left the voice of `best`" is untrue once joined. Beside a link the id is an earlier character's. */
+      if (!full.matchedFrom && full.ownVoiceId === best.id) survivor.ownVoiceId = best.ownVoiceId;
+      if (voiceSize(best) > 0 || ['locked', 'tuned'].includes(String(best.voiceState))) survivor.voiceState = best.voiceState;
+    }
+    /* The rows that hold an engine, or a persona, hold the same one. */
+    for (const k of ['ttsEngine', 'voiceStyle']) survivor[k] ||= group.find((c) => c[k])?.[k];
+    if ((survivor.ttsEngine || 'qwen') === 'qwen') survivor.ttsModelKey ||= group.find((c) => c.ttsModelKey)?.ttsModelKey;
+    /* A row cannot share its own voice (`onSharedVoice`). */
+    if (survivor.sharedVoiceId === best.id) delete survivor.sharedVoiceId;
     const known = group.find((c) => c.gender === 'male' || c.gender === 'female')?.gender;
     const takes = takesKnownGender(best, known, group.map((c) => c.id), opts.hasAudio ?? (() => true));
     if (takes && !opts.userGender?.(best)) survivor.gender = known;
@@ -364,34 +422,18 @@ export function dedupePriorCastByName<T extends CastRecord>(
   return { cast, dropped, retirements, questions };
 }
 
-/** #6889 - would the clean-up above join these two rows and lose a voice, an engine or a persona
-    that only the dropped one holds? On a row nobody edited (`untouched`) those fields are the
-    analyzer's own, unless they came with a series link; an engine or a persona from there may give
-    way to the user's. Also true for rows linked to different earlier entries, which it asks about.
-    The clean-up prefers the row with more lines. That is the one with lines now, but next to an
-    untouched row the clean-up waits, and by then it may be either. */
+/** #6889 - would joining these two rows lose a voice, an engine or a persona? The clean-up above then
+    asks instead (#7033). On a row nobody edited (`untouched`) those are the analyzer's own, unless
+    they came with a series link; an engine or a persona from there may give way to the user's. */
 export function joinLosesVoice(
   rows: ReadonlyArray<CastRecord>,
   currentBookId: string | undefined,
   untouched: (id: string) => boolean,
 ): boolean {
-  const withLines = rows.filter((r) => Number(r.lines) > 0);
-  const link = (c: CastRecord): unknown => withCharacterId(c.matchedFrom, c.id);
-  return (withLines.length === 1 && !rows.some((r) => untouched(r.id)) ? withLines : rows).some((lead) => {
-    const { cast, retirements, questions } = dedupePriorCastByName(
-      rows.map((r) => ({ ...r, lines: r === lead ? 1 : 0 })),
-      currentBookId,
-    );
-    if (!retirements.length) return questions.length > 0;
-    const gone = rows.find((r) => r.id === retirements[0].from) as CastRecord;
-    const kept: CastRecord = cast[0];
-    const own = !untouched(gone.id);
-    if (!own && !gone.matchedFrom) return false;
-    if (gone.matchedFrom && !sameSeriesEntry(link(gone), link(kept))) return true;
-    const lost = (k: string): boolean => !isDeepStrictEqual(gone[k], kept[k]);
-    return (
-      ['voiceId', 'voiceUuid', 'overrideTtsVoices', 'overrideTtsVoice'].some((k) => hasPickedVoice({ [k]: gone[k] }) && lost(k)) ||
-      (own && ['ttsEngine', 'voiceStyle'].some((k) => !!gone[k] && lost(k)))
-    );
+  const chosen = rows.map((r) => {
+    if (!untouched(r.id)) return r;
+    const from = r.matchedFrom ? r : { id: r.id, name: r.name, gender: r.gender };
+    return { ...from, ttsEngine: undefined, voiceStyle: undefined };
   });
+  return dedupePriorCastByName(chosen, currentBookId).questions.length > 0;
 }

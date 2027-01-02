@@ -123,7 +123,7 @@ The **analysis `changeLog.json` append is unlocked** (`analysis.ts` ~`:528`) and
   - `state`, not `stateView` (~`:788-794`).
 
   `BookStateResponse` is hand-modelled (`src/lib/types.ts` ~`:441`, `openapi.yaml` ~`:9367`), so add `sliceRevisions` there as well as in the schema.
-- **`PUT` body adds an optional `baseRevision: SliceRevision`.** If it is absent, the write is unconditional: today's behaviour, which also serves an old tab and a write with no known base.
+- **`PUT` body adds an optional `baseRevision: SliceRevision`.** If it is absent, the write is unconditional: today's behaviour, which also serves an old tab and a write with no known base. One exception (#7044, plan 316): a `manuscript` write that first finishes a stopped chapter change which renumbers sentences is refused with `stale_revision` unless its base names `sentences`.
 - **No-op rule.** The value compared for each field is the server's **post-merge, post-transform** value:
   - `state`: the `buildNext(fresh)` output;
   - `cast`: the output of `preserveDesignedVoices → denormaliseCastReusedVoices → stripDerivedCharacterFields`, i.e. exactly what would be written;
@@ -241,7 +241,7 @@ The issue asks that each pass-5 shape has a test that is red without the precond
 
 ## Invariants to preserve
 
-1. A `PUT /state` with `baseRevision` writes nothing and answers 409 `stale_revision` if any carried field is stale (D1/D5). Without a base, today's behaviour applies.
+1. A `PUT /state` with `baseRevision` writes nothing and answers 409 `stale_revision` if any carried field is stale (D1/D5). Without a base, today's behaviour applies, except for a `manuscript` write that first finishes a stopped chapter change which renumbers sentences (#7044, plan 316): without a base that names `sentences` it is refused too.
 2. Staleness compares the server's post-merge, post-transform value. A no-op field is never stale.
 3. The check reads the same fresh content the write derives from, inside the slice's innermost span. The moving branch refuses before `renameWithRetry`.
 4. Tokens are made only by `slice-revision.ts`, salted with `manuscriptId` and `editEpoch`. Only import (both paths), re-parse, replace, Start fresh and backup restore write `editEpoch`; each mints or rotates it (`mintEditEpoch`), and none carries a stored one back.

@@ -393,6 +393,28 @@ describe('materialisePriorAtRunStart', () => {
     });
   });
 
+  describe('#7033: two rows of one name with different voices', () => {
+    const start = () => materialisePriorAtRunStart({ bookDir, bookId: BOOK_ID, ...base });
+    const voiced = () => ['ann-1', 'ann-2'].map((id) => row(id, 'Ann Lee', { voiceUuid: `u-${id}`, lines: 3 }));
+    const pairs = async () => (await loadStoredSuggestions(bookDir)).map((s) => [s.a, s.b]);
+
+    it('both keep everything, and the book gets one question, however often it runs', async () => {
+      writeCast(voiced());
+      for (let i = 0; i < 3; i++) {
+        expect((await start()).healRetirements).toEqual([]);
+        expect(readCast()).toEqual(voiced());
+        expect(await pairs()).toEqual([['ann-1', 'ann-2']]);
+      }
+    });
+
+    it('two with one voice and a third: one question, not one for the row that was joined', async () => {
+      writeCast([...voiced(), { ...voiced()[0], id: 'ann-3', lines: 1 }]);
+      await start();
+      expect(ids(readCast())).toEqual(['ann-1', 'ann-2']);
+      expect(await pairs()).toEqual([['ann-1', 'ann-2']]);
+    });
+  });
+
   it('writes nothing when there is nothing to change', async () => {
     writeCast([row('alice', 'Alice')]);
     const before = readFileSync(castJsonPath(bookDir), 'utf8');

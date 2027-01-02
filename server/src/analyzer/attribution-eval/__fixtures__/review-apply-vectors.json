@@ -1,5 +1,57 @@
 [
   {
+    "name": "a suggestion is checked against the line of its own chapter, not the same number elsewhere (#7120)",
+    "ops": [
+      { "chapterId": 1, "id": 1, "op": "split", "anchor": "He waited.", "rationale": "own chapter has the words" },
+      { "chapterId": 2, "id": 2, "op": "strip_tag", "newText": "x", "rationale": "only chapter 3 has a line 2" }
+    ],
+    "live": [
+      { "id": 1, "chapterId": 1, "text": "He waited. Then left.", "characterId": "narrator" },
+      { "id": 1, "chapterId": 2, "text": "Rain fell.", "characterId": "narrator" },
+      { "id": 2, "chapterId": 3, "text": "Dust.", "characterId": "narrator" }
+    ],
+    "roster": [],
+    "expected": {
+      "appliableOpIndexes": [0],
+      "unappliable": [{ "opIndex": 1, "reason": "target id missing" }]
+    }
+  },
+  {
+    "name": "the same numbers in two chapters do not block each other (#7120)",
+    "ops": [
+      { "chapterId": 1, "id": 1, "op": "merge", "mergeIds": [1, 2], "rationale": "over-split" },
+      { "chapterId": 2, "id": 1, "op": "merge", "mergeIds": [1, 2], "rationale": "over-split" },
+      { "chapterId": 1, "id": 3, "op": "split", "anchor": "One.", "rationale": "x" },
+      { "chapterId": 2, "id": 3, "op": "fix_emotion", "emotion": "sad", "rationale": "x" }
+    ],
+    "live": [
+      { "id": 1, "chapterId": 1, "text": "a", "characterId": "narrator" },
+      { "id": 2, "chapterId": 1, "text": "b", "characterId": "narrator" },
+      { "id": 3, "chapterId": 1, "text": "One. Two.", "characterId": "narrator" },
+      { "id": 1, "chapterId": 2, "text": "a", "characterId": "narrator" },
+      { "id": 2, "chapterId": 2, "text": "b", "characterId": "narrator" },
+      { "id": 3, "chapterId": 2, "text": "One. Two.", "characterId": "narrator" }
+    ],
+    "roster": [],
+    "expected": {
+      "appliableOpIndexes": [0, 1, 2, 3],
+      "unappliable": []
+    }
+  },
+  {
+    "name": "a suggestion with no chapter matches nothing in a list of several chapters (#7120)",
+    "ops": [{ "id": 1, "op": "strip_tag", "newText": "x", "rationale": "no chapter" }],
+    "live": [
+      { "id": 1, "chapterId": 1, "text": "[x] a", "characterId": "narrator" },
+      { "id": 1, "chapterId": 2, "text": "[x] a", "characterId": "narrator" }
+    ],
+    "roster": [],
+    "expected": {
+      "appliableOpIndexes": [],
+      "unappliable": [{ "opIndex": 0, "reason": "target id missing" }]
+    }
+  },
+  {
     "name": "reattribute on-roster is accepted",
     "ops": [
       { "id": 1, "op": "reattribute", "characterId": "ferra", "rationale": "on-roster reattribute" }
@@ -89,6 +141,25 @@
     "expected": {
       "appliableOpIndexes": [0],
       "unappliable": []
+    }
+  },
+  {
+    "name": "adjacency is by place: a later piece of a split line has the highest id (#7092)",
+    "ops": [
+      { "id": 2, "op": "merge", "mergeIds": [2, 3], "rationale": "a piece stands between" },
+      { "id": 2, "op": "merge", "mergeIds": [2, 11], "rationale": "over-split" }
+    ],
+    "live": [
+      { "id": 2, "chapterId": 1, "text": "He waited,", "characterId": "narrator" },
+      { "id": 11, "chapterId": 1, "text": "then left.", "characterId": "narrator" },
+      { "id": 3, "chapterId": 1, "text": "Rain fell.", "characterId": "narrator" }
+    ],
+    "roster": [],
+    "expected": {
+      "appliableOpIndexes": [1],
+      "unappliable": [
+        { "opIndex": 0, "reason": "merge members not adjacent / same character / same chapter" }
+      ]
     }
   },
   {
