@@ -5257,14 +5257,14 @@ export async function mockMergeCharacters({
      mocked environment can wire the call without crashing. Real merging is
      only meaningful against the workspace backend. */
   await wait(60);
-  /* #6866 — an e2e spec holds the request open with `window.__mockMergeHold`, mirroring the
-     `window.__mockQaReportOverride` idiom. */
-  if (typeof window !== 'undefined')
-    await (window as unknown as { __mockMergeHold?: Promise<void> }).__mockMergeHold;
   const lastVoice = confirmLastVoice
     ? undefined
     : mockLastVoice([{ bookId, characterId: sourceId }]);
   if (lastVoice) return { lastVoice };
+  /* After the question, as on the server, which asks before it writes. #6866 — an e2e spec holds the request open with `window.__mockMergeHold`, mirroring the
+     `window.__mockQaReportOverride` idiom. */
+  if (typeof window !== 'undefined')
+    await (window as unknown as { __mockMergeHold?: Promise<void> }).__mockMergeHold;
   void targetId;
   return { characters: [] };
 }

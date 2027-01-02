@@ -160,7 +160,8 @@ interface Props {
       gains `source.name` in its aliases list; all sentences source said are
       reattributed to target. Returns a promise so the UI can show progress
       / surface errors. Drawer closes on resolve. */
-  onMerge?: (sourceId: string, targetId: string) => Promise<void>;
+  /* `false`: the user said no to the last-voice question, so the picker stays as it is. */
+  onMerge?: (sourceId: string, targetId: string) => Promise<boolean | void>;
   /** Manual continuity link — declares "this character (source) is the
       same person as that one (target) from a prior book in the same
       series." Server appends source.name to target's aliases on disk and
@@ -170,7 +171,7 @@ interface Props {
     sourceId: string,
     targetBookId: string,
     targetCharacterId: string,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   /** Split an alias chip back into its own standalone cast member. The
       auto-fold step (server/src/analyzer/fold-minor-cast.ts) and the
       manual merge route are append-only; this is the only reverse path.
@@ -863,7 +864,7 @@ export function ProfileDrawer({
     setMergeBusy(true);
     setMergeError(null);
     try {
-      await onMerge(character.id, targetId);
+      if ((await onMerge(character.id, targetId)) === false) return;
       setShowMergePicker(false);
       setMergeTargetId('');
     } catch (e) {
@@ -976,7 +977,7 @@ export function ProfileDrawer({
     setMergeBusy(true);
     setMergeError(null);
     try {
-      await onLinkPrior(character.id, targetBookId, targetCharacterId);
+      if ((await onLinkPrior(character.id, targetBookId, targetCharacterId)) === false) return;
       setShowMergePicker(false);
       setMergeTargetId('');
     } catch (e) {

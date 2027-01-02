@@ -14,7 +14,7 @@ const KEY_EVENTS = ['keydown', 'keypress', 'keyup'] as const;
 
 /* The control may stay disabled until its owner is done with the failure, so wait for that.
    Focus that the user or the page has moved meanwhile stays where it is. */
-function giveFocusBack(to: HTMLElement) {
+export function giveFocusBack(to: HTMLElement) {
   const signs = ['pointerdown', 'keydown', 'focusin'] as const;
   const observer = new MutationObserver(() => restore());
   const stop = () => {
