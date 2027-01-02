@@ -1348,7 +1348,15 @@ describe.each(Object.entries(PICKS))('%s by voice id', (_pick, override) => {
 
     await byId(BOB, override);
 
-    expect(readRow(WREN, 'wren')).toEqual(before);
+    /* Step 25: an Auto clears his voice, so what she was lent of it goes with it (row 26). A pick
+       does not move her yet. */
+    const expected = structuredClone(before);
+    if (!override) {
+      delete expected.voiceUuid;
+      delete expected.overrideTtsVoices.qwen;
+      expected.linkedVoice = { from: before.linkedVoice.from };
+    }
+    expect(readRow(WREN, 'wren')).toEqual(expected);
     expect(await plays(WREN, 'wren')).toBe('af_heart');
   });
 

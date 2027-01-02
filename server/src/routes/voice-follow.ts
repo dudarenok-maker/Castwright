@@ -87,7 +87,7 @@ interface Merged {
 /* The row she is linked to, and the cast it is in, from the file it is in now, through a renamed
    id. An id that only a catch-all row took over names nobody. `merged` answers for a merge whose
    history could not be written. */
-async function linkedCast(
+export async function linkedCast(
   row: Row,
   merged?: Merged,
 ): Promise<{ rows: Row[]; linked: Row } | undefined> {
@@ -569,7 +569,6 @@ function moveOne(
       /* A designed voice has one language in its file (#7011): another one does not reach her. */
       const slot = after.slots.qwen;
       if (
-        !p.cleared &&
         differentLanguage(stateLanguage(state), p.language) &&
         hasAnyVoice(follower.shown) &&
         slot?.name &&

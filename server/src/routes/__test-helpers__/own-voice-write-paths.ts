@@ -380,6 +380,7 @@ function setupOwnVoiceApp() {
     const { singleDesignRouter } = await import('../single-design.js');
     const { qwenVoiceRouter } = await import('../qwen-voice.js');
     const { voicesRouter } = await import('../voices.js');
+    const { voicesAutoRouter } = await import('../voices-auto.js');
     const { voiceOverrideLinkedRouter } = await import('../voice-override-linked.js');
     const { castCopyVoiceRouter } = await import('../cast-copy-voice.js');
     const { castDeclineVoiceLinkRouter } = await import('../cast-decline-voice-link.js');
@@ -415,7 +416,7 @@ function setupOwnVoiceApp() {
       castMergeSuggestionsRouter,
     ])
       app.use('/api/books', router);
-    app.use('/api/voices', voicesRouter);
+    app.use('/api/voices', voicesAutoRouter, voicesRouter);
     app.use('/api/voice-library', voiceLibraryRouter);
   });
 

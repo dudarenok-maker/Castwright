@@ -80,7 +80,7 @@ import {
 import { getResolvedSidecarUrl } from '../workspace/user-settings.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { BookStateJson } from '../workspace/scan.js';
-import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
+import { borrowsVoiceLink, voiceLinkId, hasSlot, withOwnVoice, withoutSpentOwnMark, type BorrowableRow } from '../workspace/borrowed-voice-link.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { carryLent, type LinkedVoice } from '../workspace/linked-voice.js';
 import {
@@ -112,6 +112,21 @@ import {
 const QWEN_SAMPLE_MODEL_KEYS = ['qwen3-tts-0.6b', 'qwen3-tts-1.7b'] as const;
 
 export const voicesRouter = Router();
+
+type RowRef = { bookDir: string; characterId: string };
+type Followed = { moved: unknown[]; kept: unknown[]; failed: unknown[] };
+
+/** Plan 317, what an Auto does beyond clearing rows. Handed in by `voices-auto.ts` on
+    `res.locals`: the follow step imports qwen-voice.ts, which imports this file. */
+export interface AutoSteps {
+  /** The rows above her in her link chain, as `rowKey`; none when she has no link. */
+  lenders(row: RowRef): Promise<Set<string>>;
+  rowKey(row: RowRef): string;
+  /** A linked row takes the present voice of the character she is linked to, all lent. */
+  relink(row: RowRef): Promise<boolean>;
+  /** Before the write, with no book-op and no cast lock held: finds the followers. */
+  before(rows: RowRef[]): Promise<{ bookIds: string[]; after(): Promise<Followed> }>;
+}
 
 export { normaliseCastCharacter };
 
@@ -1008,22 +1023,67 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     }
     /* The checks, the write and the answer for one scope (the series, the whole
        workspace, or one book). */
-    const apply = async (
+    const steps = parsed === null ? (res.locals.autoSteps as AutoSteps | undefined) : undefined;
+    /* Where the write starts, the rows it passes over, and for an Auto the rows it reaches. */
+    const reach = async (
       filter: { author: string; series: string } | undefined,
       onlyBook: OnlyBook | undefined,
-    ): Promise<{ status: number; body?: unknown }> => {
+    ) => {
       /* #4948 -- the write starts at the open book's row, whatever the scope. */
       const originDir = onlyBookPath(onlyBook) ?? (bookId ? (await peekBook(bookId))?.bookDir : undefined);
       const origin = originDir ? await overrideOrigin(originDir, voiceId, scope === 'book' ? voiceId : body.characterId, body.voiceBefore) : undefined;
       /* Plan 317 -- a pick of a ready-made voice or an Auto, by voice id, leaves a character
          with a kept voice alone. A Qwen name is the Save of a design, not a pick. */
-      const passOver =
+      const strangers =
         typeof onlyBook !== 'object' && (parsed === null || parsed.engine !== 'qwen')
           ? await strangersTo(origin, { design: false })
           : undefined;
+      if (!steps) return { origin, checked: strangers, passOver: strangers, rows: [], start: undefined };
+      /* Plan 317 -- a linked row is written only when the Auto starts at her, and then she takes
+         the linked voice again; the rows she takes it from are left alone. */
+      const lenders = origin ? await steps.lenders(origin) : new Set<string>();
+      const isOrigin = (c: CastCharacter, dir: string): boolean =>
+        !!origin && c.id === origin.characterId && resolve(dir) === resolve(origin.bookDir);
+      /* A link to a character that is gone counts as none: the row is cleared. */
+      const isStart = (c: CastCharacter, dir: string): boolean => lenders.size > 0 && isOrigin(c, dir);
+      const checked: ApartTest = (c, dir) => {
+        const link = c as CastCharacter & { matchedFrom?: { bookId?: string }; declinedVoiceFrom?: string[] };
+        const { id } = link;
+        const from = link.matchedFrom?.bookId;
+        const linked = !!from && !link.declinedVoiceFrom?.includes(from);
+        return (
+          !!strangers?.(c, dir) ||
+          (linked && !isOrigin(link, dir)) ||
+          lenders.has(steps.rowKey({ bookDir: dir, characterId: id }))
+        );
+      };
+      const apart = await apartFromOrigin(origin, !filter && !!onlyBook);
+      const rows: RowRef[] = [];
+      let start: RowRef | undefined;
+      await forEachMatchingCastCharacter(
+        voiceId,
+        filter,
+        (c, dir) => {
+          if (apart(c, dir) || checked(c, dir)) return c;
+          const ref = { bookDir: dir, characterId: c.id };
+          rows.push(ref);
+          if (isStart(c, dir)) start = ref;
+          return c;
+        },
+        onlyBook,
+      );
+      const passOver: ApartTest = (c, dir) => checked(c, dir) || isStart(c as CastCharacter, dir);
+      return { origin, checked, passOver, rows, start };
+    };
+    /* The checks, the write and the answer for one scope. */
+    const apply = async (
+      filter: { author: string; series: string } | undefined,
+      onlyBook: OnlyBook | undefined,
+    ): Promise<{ status: number; body?: unknown }> => {
+      const { origin, checked, passOver, start } = await reach(filter, onlyBook);
       if (
         parsed === null &&
-        (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin, passOver))
+        (await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin, checked))
       ) {
         return {
           status: 409,
@@ -1055,7 +1115,9 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       /* #6891 -- a drawer opened before a My voice was deleted still sends its name. */
       const uuid = parsed?.engine === 'qwen' ? /^qwen-(.+)$/.exec(parsed.name)?.[1] : undefined;
       const nameGone = !!uuid && (await voiceIsGone(uuid));
-      const { updated, skipped, leftOrigin, voiceDeleted } = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin, passOver, nameGone);
+      const written = await applyOverrideToCastFiles(voiceId, parsed, filter, onlyBook, undefined, origin, passOver, nameGone);
+      const { skipped, leftOrigin, voiceDeleted } = written;
+      const updated = written.updated + (start && !skipped.length && (await steps!.relink(start)) ? 1 : 0);
       if (voiceDeleted) {
         return { status: 404, body: { error: 'That voice was deleted, so it was not saved.', code: 'voice_deleted' } };
       }
@@ -1096,8 +1158,42 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       const castVoices = book ? await castVoicesAfterWrite(book.bookDir) : undefined;
       return castVoices ? { status: 200, body: { ...(out.body as object | undefined), castVoices } } : out;
     };
-    const respond = (out: { status: number; body?: unknown }) =>
-      out.body === undefined ? res.status(out.status).end() : res.status(out.status).json(out.body);
+    /* An Auto's followers are looked up before its write, outside every book-op, and move after. */
+    let plan: Awaited<ReturnType<AutoSteps['before']>> | undefined;
+    if (steps) {
+      const onlyBook: OnlyBook | undefined =
+        scope === 'workspace'
+          ? undefined
+          : await peekBook(bookId!).then((b) =>
+              !b
+                ? undefined
+                : scope === 'book'
+                  ? { rowOf: b.bookDir }
+                  : b.state.castConfirmed === true && b.state.isStandalone !== true
+                    ? undefined
+                    : b.bookDir,
+            );
+      if (scope !== 'book' || onlyBook) {
+        const filter = onlyBook ? undefined : seriesFilter;
+        /* #3713 -- asked before the follower lookup writes anything; asked again below. */
+        if (!onlyBook && (await refuseGatedSeriesFanOut(seriesFilter, req, res))) return;
+        const { origin, checked, rows } = await reach(filter, onlyBook);
+        /* A clone refuses the whole write, so nothing is prepared for it. */
+        if (!(await hasClonedSlotAmongMatches(voiceId, filter, undefined, onlyBook, undefined, origin, checked))) {
+          plan = await steps.before(rows);
+          if (plan.bookIds.length && (await refuseUnreadRepairedBooks(plan.bookIds, req, res))) return;
+        }
+      }
+    }
+    const respond = async (out: { status: number; body?: unknown }) => {
+      if (plan && out.status < 300) {
+        const followers = await plan.after();
+        if (out.body !== undefined || followers.moved.length + followers.kept.length + followers.failed.length) {
+          out = { status: 200, body: { ...(out.body as object | undefined), followers } };
+        }
+      }
+      return out.body === undefined ? res.status(out.status).end() : res.status(out.status).json(out.body);
+    };
     if (scope === 'book') {
       const out = await withBookOp(bookId!, (b) => apply(undefined, { rowOf: b.bookDir }));
       return out === BOOK_GONE ? res.status(404).json({ error: `Book "${bookId}" not found.` }) : respond(await withCastVoices(out));
@@ -1690,7 +1786,8 @@ export async function applyOverrideToCastFiles(
         (original as BorrowableRow & { linkedVoice?: LinkedVoice }).linkedVoice?.slots?.qwen?.name;
       const written =
         override?.engine === 'qwen' && had === override.name ? carryLent(original, replacement) : replacement;
-      return typeof onlyBook === 'object' ? withOwnVoice(written) : written;
+      const left = typeof onlyBook === 'object' ? withOwnVoice(written) : written;
+      return override === null ? withoutSpentOwnMark(left) : left;
     },
     onlyBook,
   );

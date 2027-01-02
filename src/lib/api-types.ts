@@ -2326,6 +2326,12 @@ export interface paths {
          *     and had a Qwen voice, so is a row that plays another Qwen voice, the
          *     character she is linked to included.
          *
+         *     An Auto (`override: null`) on a linked character gives her the
+         *     present voice of the character she is linked to, all lent, instead
+         *     of clearing her (#6391). By voice id, a linked row is written only
+         *     when the request starts at her. Her followers then move as after any
+         *     change, and the answer names them in `followers`.
+         *
          *     When a repaired book (#3713) is in scope (the series for `scope:
          *     'series'`, any gated book for the workspace-wide walk), whether or
          *     not a voice match would write it, and the request lacks the current
@@ -13402,6 +13408,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         castVoices?: components["schemas"]["CastVoice"][];
+                        followers?: components["schemas"]["VoiceFollowers"];
                         updated?: number;
                         skipped?: {
                             /** @description Book folder that was skipped. Non-loopback requests receive the home directory collapsed to `~`; a path not under the home directory is unchanged. */

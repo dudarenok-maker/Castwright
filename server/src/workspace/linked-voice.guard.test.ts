@@ -324,6 +324,10 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     writes: 1,
     why: 'the input of the persona generator; it saves through cast-design.ts.',
   },
+  'routes/voices-auto.ts': {
+    writes: 6,
+    why: 'an Auto on a linked row gives up her own slots, uuid and engine, then takes the linked voice through takeFromLink and sets byHand on a first mark; a follower who keeps her voice for good leaves the mark through ownValue.',
+  },
   'routes/voice-follow.ts': {
     writes: 20,
     why: 'what a follower plays is stored on her before the character she follows moves: lent through markFilled, her own under a `{ from }` mark on a locked row; a first mark sets byHand. After that write a follower takes the new voice through takeFromLink; the rest is the voice put in front of it (her own lent values where X has none and the user cleared nothing), the comparison of what is stored, and byHand on a first mark. One more before that write: a uuid with no slot that is the linked row\'s goes into her mark. And at a confirm, the mark `oldLent` gives an unmarked row is put on it for takeFromLink.',
@@ -401,8 +405,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'not a cast row: the list of analyzer endpoints.',
   },
   'workspace/borrowed-voice-link.ts': {
-    writes: 4,
-    why: 'withoutVoiceLink deletes linkedVoice with matchedFrom; withoutQwenSlot drops a slot of a render copy or of a row whose caller marks it.',
+    writes: 5,
+    why: 'withoutVoiceLink deletes linkedVoice with matchedFrom; withoutQwenSlot drops a slot of a render copy or of a row whose caller marks it. withoutSpentOwnMark drops the uuid of a row with no link and no slot left.',
   },
   'workspace/chapter-take.ts': {
     writes: 2,

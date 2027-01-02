@@ -61,21 +61,21 @@ export const EXPECTED: Record<string, string> = {
   "preset pick | unlinked shared no-slot holder-here":
     "200 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=- qwen=- kokoro=af_heart",
   "Auto | linked own":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=- kokoro=-",
+    "200 | id=old shared=- own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero kokoro=-",
   "Auto | linked own holder-here":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=- kokoro=-",
+    "200 | id=old shared=- own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero kokoro=-",
   "Auto | linked own no-slot":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
+    "200 | id=old shared=- own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero kokoro=-",
   "Auto | linked own no-slot holder-here":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
+    "200 | id=old shared=- own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero kokoro=-",
   "Auto | linked shared":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=- kokoro=-",
+    "200 | id=old shared=- own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero kokoro=-",
   "Auto | linked shared holder-here":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=wren qwen=- kokoro=-",
+    "200 | id=old shared=- own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero kokoro=-",
   "Auto | linked shared no-slot":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
+    "200 | id=old shared=- own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero kokoro=-",
   "Auto | linked shared no-slot holder-here":
-    "200 | id=wren shared=- own=wren from=Book Zero factors=y state=reused uuid=- qwen=- kokoro=-",
+    "200 | id=old shared=- own=- from=Book Zero factors=y state=reused uuid=zero qwen=zero kokoro=-",
   "Auto | unlinked own":
     "200 | id=wren shared=- own=wren from=- factors=- state=tuned uuid=wren qwen=- kokoro=-",
   "Auto | unlinked own holder-here":

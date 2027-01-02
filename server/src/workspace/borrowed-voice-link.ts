@@ -81,6 +81,22 @@ export function withOwnVoice<T extends BorrowableRow>(row: T): T {
   return next;
 }
 
+/** The own-voice mark goes with the last voice: on a row with no link whose mark names her own id,
+    once no slot is left. Otherwise the next pick for the series puts a voice on her, which then
+    counts as chosen by her. Her uuid goes with it, or the next design's Save would pass her over as
+    a row on another voice. A mark on another id stays (a row that left a share, #6283). */
+export function withoutSpentOwnMark<T extends BorrowableRow>(row: T): T {
+  if (row.matchedFrom || row.ownVoiceId !== row.id || (row.voiceId ?? row.id) !== row.id) return row;
+  const slots: Array<{ name?: string; libraryUuid?: string } | undefined> = Object.values(
+    row.overrideTtsVoices ?? {},
+  );
+  if (slots.some((s) => s?.name || s?.libraryUuid) || row.overrideTtsVoice?.name) return row;
+  const next = { ...row };
+  delete next.ownVoiceId;
+  delete next.voiceUuid;
+  return next;
+}
+
 /** The id this row's voice is written under: its own when its link is only borrowed. */
 export function voiceLinkId(row: BorrowableRow, rows: BorrowableRow[]): string {
   return borrowsVoiceLink(row, rows) ? row.id : (row.voiceId ?? row.id);
