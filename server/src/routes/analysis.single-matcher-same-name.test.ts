@@ -1255,6 +1255,11 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         { id: 'woman-old', name: 'Pell Arden', gender: 'female' },
       ];
       expect((await putCast(mkApp(), b.bookId, [...readCast(b.bookDir), ...extra])).status).toBe(200);
+      /* #6933: a confirmed cast with no sentences file is refused a merge. */
+      writeFileSync(
+        join(b.bookDir, '.audiobook', 'manuscript-edits.json'),
+        JSON.stringify({ sentences: [{ id: 1, chapterId: 1, characterId: 'narrator', text: 'The hall was quiet.' }] }),
+      );
       for (const [sourceId, targetId] of [['man-old', 'pell-m'], ['woman-old', 'pell-f']]) {
         const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge`).send({ sourceId, targetId });
         expect(res.status).toBe(200);

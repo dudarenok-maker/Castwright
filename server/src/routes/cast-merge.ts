@@ -33,6 +33,8 @@ import {
   finishPendingRestructure,
   PendingRestructureJournalError,
 } from '../workspace/restructure-edits-journal.js';
+import { hasSentencesToLose, readEditsPatiently, SentencesHiddenError } from '../workspace/edits-read.js';
+import { onRecheck } from '../workspace/rename-optional.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
@@ -153,7 +155,8 @@ export interface CastMergeArgs {
     cast-merges journal. Returns the updated character list.
 
     Throws with a shape `{ status: number; error: string }` on semantic
-    errors (404 / 409) so the caller can propagate the right HTTP status. */
+    errors (404 / 409) so the caller can propagate the right HTTP status, and
+    `SentencesHiddenError` (#6933) before the first write. */
 export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeResult> {
   const { bookId, bookDir, state, sourceId, targetId } = args;
 
@@ -162,6 +165,8 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
      is derived from it. The inner `writeJsonAtomic(manuscriptEditsJsonPath(...))`
      is a DIFFERENT file — the cast lock doesn't cover it; its read -> write
      takes the per-book lock beneath this one (cast -> book, #3400). */
+  /* #6933 -- wait for a hidden sentences file here, before the cast lock. */
+  await readEditsPatiently(bookDir, state);
   return withCastLock(bookDir, async () => {
     const cast = await readJson<CastFile>(castJsonPath(bookDir));
     if (!cast?.characters?.length) {
@@ -273,7 +278,10 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
          source → target. Sentence ids are unique only within a chapter, so we
          keep the chapterId alongside each id. */
       const rewritten: Array<{ chapterId: number; sentenceId: number }> = [];
-      const edits = await readJson<EditsFile>(manuscriptEditsJsonPath(bookDir));
+      /* #6933 -- a file still hidden must not pass for a book with no lines to move: the
+         cast.json write below would strand them on the character that is gone. */
+      const edits = await onRecheck(() => readJson<EditsFile>(manuscriptEditsJsonPath(bookDir)));
+      if (!edits && (await hasSentencesToLose(bookDir, state))) throw new SentencesHiddenError();
       const before = sliceRevision('manuscript', edits as Record<string, unknown> | null, salt);
       let revision = before;
       if (edits?.sentences?.length) {
@@ -595,6 +603,9 @@ castMergeRouter.post('/:bookId/cast/merge', async (req: Request, res: Response) 
     if ('code' in result) return res.status(409).json(result);
     return res.json(result);
   } catch (err) {
+    if (err instanceof SentencesHiddenError) {
+      return res.status(409).json({ error: err.message, code: 'sentences_unreadable' });
+    }
     const e = err as { status?: number; error?: string };
     if (e.status && e.error) {
       return res.status(e.status).json({ error: e.error });

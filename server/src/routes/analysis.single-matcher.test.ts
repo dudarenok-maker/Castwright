@@ -39,6 +39,7 @@ import {
   mkApp,
   mkBook,
   mkJob,
+  writeEmptyEditsIfAbsent,
   phase0,
   phase1,
   phase1Script,
@@ -403,11 +404,13 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
     else setPhase1Hook(hook);
     return { result: async () => p };
   };
-  const mergeRoute = (b: HarnessBook, sourceId: string, targetId: string) =>
-    request(app)
+  const mergeRoute = (b: HarnessBook, sourceId: string, targetId: string) => {
+    writeEmptyEditsIfAbsent(b.bookDir);
+    return request(app)
       .post(`/api/books/${b.bookId}/cast/merge`)
       .set('Content-Type', 'application/json')
       .send({ sourceId, targetId });
+  };
   const dismissRoute = (b: HarnessBook, sourceId: string, targetId: string) =>
     request(app)
       .post(`/api/books/${b.bookId}/cast/merge-suggestions/dismiss`)

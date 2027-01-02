@@ -11611,8 +11611,11 @@ export interface operations {
              *     analysis finishes; or `{ error, code: restructure_pending }` (#7048)
              *     when a stopped chapter change cannot be finished (a file it needs is
              *     held or hidden, or another job is registered for the book). The merge
-             *     wrote nothing and the suggestion stays. `error` is a fixed, path-free
-             *     sentence to show as is.
+             *     wrote nothing and the suggestion stays; or
+             *     `{ error, code: sentences_unreadable }` (#6933) when the book has
+             *     sentences but their file cannot be found: nothing was merged and the
+             *     suggestion stays. `POST /cast/merge` answers it the same way. `error`
+             *     is a fixed, path-free sentence to show as is.
              */
             409: {
                 headers: {
@@ -11622,7 +11625,7 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "book_busy" | "restructure_pending";
+                        code?: "book_busy" | "restructure_pending" | "sentences_unreadable";
                         sentencesRenumbered?: boolean;
                     };
                 };

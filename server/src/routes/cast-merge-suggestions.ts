@@ -33,6 +33,7 @@ import {
 } from '../workspace/file-lock.js';
 import { performCastMerge, didCastMergeApply, finishChangeBeforeMerge } from './cast-merge.js';
 import { castIdentityBusyRefusal } from './book-state.js';
+import { SentencesHiddenError } from '../workspace/edits-read.js';
 import { bookInUseHandler } from './book-in-use.js';
 
 export const castMergeSuggestionsRouter = Router();
@@ -190,6 +191,9 @@ castMergeSuggestionsRouter.post(
                 dismissErr,
               );
             }
+          }
+          if (err instanceof SentencesHiddenError) {
+            return res.status(409).json({ error: err.message, code: 'sentences_unreadable' });
           }
           const e = err as { status?: number; error?: string };
           if (e.status && e.error) {
