@@ -1219,7 +1219,46 @@ export async function mockImportManuscript({ text, file, fileName }: UploadArgs)
    returned null → Layout's hydrate effect short-circuited → chapters slice
    stayed empty → Listen view rendered a disabled "Play from the start"
    button against an empty playlist. */
-const MOCK_BOOK_STATES = new Map<string, BookStateResponse>();
+const MOCK_BOOK_STATES = new (class extends Map<string, BookStateResponse> {
+  override set(bookId: string, state: BookStateResponse): this {
+    if (MOCK_KEPT_CASTS.has(bookId)) mockStoreKeptCast(bookId, state.cast);
+    return super.set(bookId, state);
+  }
+})();
+
+/* #6391 — the mock has no disk, so a reload loses every cast change. A hand link has to survive
+   one, so from a link on the two books' casts are mirrored in sessionStorage (this tab only). */
+const MOCK_KEPT_CASTS_KEY = 'mock-kept-casts';
+const MOCK_KEPT_CASTS = new Set<string>();
+
+function mockReadKeptCasts(): Record<string, BookStateResponse['cast']> {
+  try {
+    return JSON.parse(globalThis.sessionStorage?.getItem(MOCK_KEPT_CASTS_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+function mockStoreKeptCast(bookId: string, cast: BookStateResponse['cast']): void {
+  try {
+    globalThis.sessionStorage?.setItem(
+      MOCK_KEPT_CASTS_KEY,
+      JSON.stringify({ ...mockReadKeptCasts(), [bookId]: cast }),
+    );
+  } catch {
+    /* No storage: the mock forgets the link on a reload. */
+  }
+}
+
+/* Only a seeded book comes back after a reload. */
+function mockRestoreKeptCasts(): void {
+  for (const [bookId, cast] of Object.entries(mockReadKeptCasts())) {
+    const book = MOCK_BOOK_STATES.get(bookId);
+    if (!book) continue;
+    MOCK_KEPT_CASTS.add(bookId);
+    MOCK_BOOK_STATES.set(bookId, { ...book, cast });
+  }
+}
 
 /* Solway Bay — the 'complete' fixture book at src/data/books.ts.
    18 chapters, all rendered. Durations sum to roughly 11h 24m to match the
@@ -1489,6 +1528,7 @@ function seedDefaultMockBookStates(): void {
   });
 }
 seedDefaultMockBookStates();
+mockRestoreKeptCasts();
 
 /* ── Seeded sample overlay (Task 13) ───────────────────────────────────────
    mockLoadSample seeds the Coalfall Commission into these variables so the
@@ -1751,6 +1791,8 @@ export async function mockPutBookState(
  *  a stale mockSampleLibraryEntry would re-add the sample book's entry
  *  to the library response even after a full book-states reset. */
 export function _resetMockBookStates(): void {
+  MOCK_KEPT_CASTS.clear();
+  globalThis.sessionStorage?.removeItem(MOCK_KEPT_CASTS_KEY);
   MOCK_BOOK_STATES.clear();
   MOCK_EDIT_EPOCHS.clear();
   MOCK_SEPARATED_UUIDS.clear();
@@ -6383,9 +6425,6 @@ export async function mockLinkPriorCharacter(
   );
   const book = MOCK_BOOK_STATES.get(args.bookId);
   const source = book?.cast?.characters.find((c) => c.id === args.sourceCharacterId);
-  const target = MOCK_BOOK_STATES.get(args.targetBookId)?.cast?.characters.find(
-    (c) => c.id === args.targetCharacterId,
-  );
   const locked = source?.voiceState === 'locked';
   /* #6391 -- a link that takes a last voice asks first. A locked row keeps its voice. */
   if (source && !locked && !args.confirmLastVoice) {
@@ -6394,6 +6433,20 @@ export async function mockLinkPriorCharacter(
     ]);
     if (lastVoice) return { lastVoice };
   }
+  /* Solway Bay is seeded with no cast: a link to one of its voiced characters brings that row. */
+  const lender = MOCK_BOOK_STATES.get(args.targetBookId);
+  const rosterVoice = MOCK_ROSTER_VOICES[args.targetCharacterId];
+  if (prior && rosterVoice && lender && !lender.cast) {
+    const row: Character = {
+      id: prior.id,
+      name: prior.name,
+      role: 'Captain',
+      color: 'halloran',
+      voiceId: prior.voiceId,
+      ...rosterVoice,
+    };
+    MOCK_BOOK_STATES.set(args.targetBookId, { ...lender, cast: { characters: [row] } });
+  }
   const matchedFrom = {
     bookId: args.targetBookId,
     characterId: args.targetCharacterId,
@@ -6401,6 +6454,9 @@ export async function mockLinkPriorCharacter(
     confidence: 1,
     ...(locked ? {} : { byHand: true }),
   };
+  const target = MOCK_BOOK_STATES.get(args.targetBookId)?.cast?.characters.find(
+    (c) => c.id === args.targetCharacterId,
+  );
   const voiceId = locked ? source?.voiceId : (target?.voiceId ?? prior?.voiceId);
   if (!book?.cast || !source) return { matchedFrom, voiceId };
   const linked: Character = locked
@@ -6420,9 +6476,20 @@ export async function mockLinkPriorCharacter(
           : {}),
       };
   const characters = book.cast.characters.map((c) => (c === source ? linked : c));
+  MOCK_KEPT_CASTS.add(args.bookId);
   MOCK_BOOK_STATES.set(args.bookId, { ...book, cast: { ...book.cast, characters } });
+  const lent = MOCK_BOOK_STATES.get(args.targetBookId);
+  if (lent?.cast) {
+    MOCK_KEPT_CASTS.add(args.targetBookId);
+    MOCK_BOOK_STATES.set(args.targetBookId, lent);
+  }
   return { matchedFrom, voiceId, castVoices: characters };
 }
+
+/* The ready-made voice a roster character plays, for the ones that have one. */
+const MOCK_ROSTER_VOICES: Record<string, Pick<Character, 'ttsEngine' | 'overrideTtsVoices'>> = {
+  'old-halloran': { ttsEngine: 'coqui', overrideTtsVoices: { coqui: { name: 'Damien Black' } } },
+};
 
 /* Canned prior-series roster for The Northern Star. Two characters from
    the (mocked) first book "Solway Bay" that don't appear in the current

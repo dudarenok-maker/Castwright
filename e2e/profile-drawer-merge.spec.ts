@@ -89,6 +89,10 @@ test.describe('profile drawer in-book merge via searchable picker', () => {
     /* Step 13: click "Merge" — submit goes through onMerge in mock
        mode and the drawer closes on success. */
     await page.getByRole('button', { name: /^Merge$/i }).click();
+    /* #6391 — Eliza is the only one on her designed voice, so the merge asks first. */
+    const lastVoice = page.getByRole('dialog', { name: /Merge these characters/i });
+    await expect(lastVoice).toContainText('No other character uses this voice');
+    await lastVoice.getByRole('button', { name: /^Merge$/ }).click();
     await expect(page).not.toHaveURL(/profile=eliza/, { timeout: 5_000 });
 
     /* Step 14: Eliza no longer appears as a top-level cast card on the
