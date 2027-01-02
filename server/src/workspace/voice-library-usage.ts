@@ -31,7 +31,12 @@ import { readHeldCast, wasAnalysed } from './voice-uuid-fork.js';
 import { waitingVoicesHidden, WaitingVoicesHiddenError } from './voices-waiting.js';
 import { findManuscriptFile } from './scan.js';
 import { castLeftProof } from './had-cast.js';
-import { hasSlot, withoutDeadSlots, withoutQwenSlot } from './borrowed-voice-link.js';
+import {
+  hasSlot,
+  withoutDeadSlots,
+  withoutQwenSlot,
+  withoutSpentOwnMark,
+} from './borrowed-voice-link.js';
 import { ABSENT_RECHECK_MS, onRecheck } from './rename-optional.js';
 import { markDuplicateBookIds, newWalkTrack, refuseIfMoveHidAnyBook, type WalkTrack } from './move-relist.js';
 import type { BookStateJson } from './scan.js';
@@ -386,7 +391,8 @@ export async function clearLibraryVoiceReferences(voiceUuid: string): Promise<vo
         const next = withoutLibraryVoice(c, voiceUuid);
         if (!next) return c;
         dirty = true;
-        return next;
+        /* The own-voice mark goes with the last voice (plan 317). */
+        return withoutSpentOwnMark(next);
       });
 
       if (!dirty) return;

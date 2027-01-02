@@ -21,6 +21,7 @@ import {
   fetchMock,
   okAudio,
   lockFault,
+  writeEntry,
   type Row,
 } from './__test-helpers__/own-voice-write-paths.js';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -88,7 +89,9 @@ async function plays(title: string, id = 'wren'): Promise<string> {
   const engine = s.ttsEngine ?? 'qwen';
   const held = s.overrideTtsVoices?.[engine];
   if (!held?.name) return 'none';
-  return engine === 'qwen' ? readPt(qwenStorageKey(s as never, s.id)) : held.name;
+  if (engine !== 'qwen') return held.name;
+  /* A My voice is read from its entry's own file. */
+  return readPt(held.libraryUuid ? `qwen-${held.libraryUuid}` : qwenStorageKey(s as never, s.id));
 }
 
 const castBytes = (title: string) => JSON.stringify(readRows(title));
@@ -1633,5 +1636,365 @@ describe('the question for a pick', () => {
 
     expect(res.status).toBe(400);
     expect(casts()).toEqual(before);
+  });
+});
+
+/* ---- Step 32: giving a My voice, and removing it. Bob is in One, X (Wren) in Two, Y in Three and
+   Y2 in Four. "LIB-VOICE" is the designed My voice, "CLONE-VOICE" the cloned one. ---- */
+
+const myVoices = async () => {
+  writePt('qwen-lib-1', 'LIB-VOICE');
+  writePt('qwen-lib-2', 'CLONE-VOICE');
+  await libraryEntry();
+  await writeEntry({
+    voiceUuid: 'lib-2',
+    name: 'Gran',
+    provenance: 'cloned',
+    consent: {
+      personName: 'Gran',
+      relationship: 'family-with-permission',
+      permittedUse: 'personal',
+      attestedAt: '2026-01-01T00:00:00.000Z',
+      attestedBy: 'me',
+    },
+    tags: [],
+    pinned: false,
+    engines: { qwen: { status: 'ready' }, coqui: { status: 'ready' } },
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  });
+};
+
+const assign = async (title: string, voiceUuid: 'lib-1' | 'lib-2', id = 'wren') => {
+  const res = await request(app)
+    .post(`/api/voice-library/${voiceUuid}/assign`)
+    .send({ bookId: bookId(title), characterId: id });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res;
+};
+
+const remove = async (title: string, voiceUuid: 'lib-1' | 'lib-2' = 'lib-1', id = 'wren') => {
+  const res = await request(app)
+    .delete(`/api/voice-library/${voiceUuid}/assign`)
+    .query({ bookId: bookId(title), characterId: id });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res;
+};
+
+const bookIds = (rows: Row[]) => rows.map((f) => f.bookId);
+
+const KOKORO_AND_LENT = () =>
+  lent('wren', TWO, 'wren', 't-uuid', {
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: { qwen: slot('t-uuid'), kokoro: { name: 'af_mine' } },
+  });
+
+/* The rows of the state table that a change of X leaves alone, X being on the designed T. */
+const LEFT_BE: Record<string, { y: () => Row; sound: string }> = {
+  'locked on K': {
+    y: () => lent('wren', TWO, 'wren', 't-uuid', { voiceState: 'locked' }),
+    sound: 'T-VOICE',
+  },
+  'a designed voice of her own': {
+    y: () => designed('wren', 'z-uuid', { name: 'Wren', ...linkTo(TWO), ...markOf(TWO, 'wren') }),
+    sound: 'Z-VOICE',
+  },
+  "declined X's book": {
+    y: () => designed('wren', 't-uuid', { name: 'Wren', declinedVoiceFrom: [bookId(TWO)] }),
+    sound: 'T-VOICE',
+  },
+};
+
+describe('assigning a My voice: the followers', () => {
+  beforeEach(myVoices);
+
+  it.each(Object.keys(Y))('rows 23 to 25 and 30: Y %s, and Y2, play it', async (shape) => {
+    chain(false, Y[shape](), row('wren', { name: 'Wren', ...linkTo(THREE) }));
+
+    const res = await assign(TWO, 'lib-1');
+
+    for (const title of [TWO, THREE, FOUR]) expect(await plays(title)).toBe('LIB-VOICE');
+    expect(bookIds(res.body.followers.moved)).toEqual([bookId(THREE), bookId(FOUR)]);
+  });
+
+  it('row 26: her own Kokoro voice stays, and her Qwen voice becomes the My voice', async () => {
+    chain(false, KOKORO_AND_LENT());
+
+    await assign(TWO, 'lib-1');
+
+    expect(await plays(THREE)).toBe('af_mine');
+    expect(readRow(THREE, 'wren').overrideTtsVoices.qwen.libraryUuid).toBe('lib-1');
+  });
+
+  it.each(Object.keys(LEFT_BE))('row 27: Y %s is unchanged', async (state) => {
+    const { y, sound } = LEFT_BE[state];
+    chain(false, y());
+
+    await assign(TWO, 'lib-1');
+
+    expect(await plays(THREE)).toBe(sound);
+  });
+
+  it.each(Object.keys(Y))(
+    'row 28: Y %s, her book not confirmed, takes it at the confirm',
+    async (shape) => {
+      chain(false, Y[shape]());
+      unconfirmed(THREE);
+
+      await assign(TWO, 'lib-1');
+      expect(await plays(THREE)).toBe('T-VOICE');
+      await confirm(THREE);
+
+      expect(await plays(THREE)).toBe('LIB-VOICE');
+    },
+  );
+
+  it.each(Object.keys(Y))(
+    "row 29: Y %s, X's book not confirmed, takes it when X's book is confirmed",
+    async (shape) => {
+      chain(false, Y[shape]());
+      unconfirmed(TWO);
+
+      await assign(TWO, 'lib-1');
+      expect(await plays(THREE)).toBe('T-VOICE');
+      await confirm(TWO);
+
+      expect(await plays(THREE)).toBe('LIB-VOICE');
+    },
+  );
+
+  it('the answer to a question that names no series moves them too', async () => {
+    chain(false, Y.lent());
+    stateOf(THREE, { series: 'Elsewhere' });
+
+    const res = await request(app)
+      .post('/api/voice-library/lib-1/assign')
+      .send({ bookId: bookId(TWO), characterId: 'wren', confirm: { replace: true } });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await plays(THREE)).toBe('LIB-VOICE');
+    expect(bookIds(res.body.followers.moved)).toEqual([bookId(THREE)]);
+  });
+
+  it('a question writes nothing on a follower', async () => {
+    chain(false, Y.unmarked());
+    const before = castBytes(THREE);
+
+    const res = await request(app)
+      .post('/api/voice-library/lib-1/assign')
+      .send({ bookId: bookId(TWO), characterId: 'wren', confirm: {} });
+
+    expect(res.status).toBe(409);
+    expect(castBytes(THREE)).toBe(before);
+  });
+});
+
+describe('X gets a clone: a clone is never passed on', () => {
+  beforeEach(myVoices);
+
+  it.each(Object.keys(Y))('rows 23 to 25 and 30: Y %s, and Y2, keep K', async (shape) => {
+    chain(false, Y[shape](), row('wren', { name: 'Wren', ...linkTo(THREE) }));
+
+    await assign(TWO, 'lib-2');
+
+    expect(await plays(TWO)).toBe('CLONE-VOICE');
+    expect(await plays(THREE)).toBe('T-VOICE');
+    expect(await plays(FOUR)).toBe('T-VOICE');
+    expect(readRow(THREE, 'wren').overrideTtsVoices.qwen.name).toBe('qwen-t-uuid');
+  });
+
+  it('row 26: her Kokoro voice stays, and K behind it', async () => {
+    chain(false, KOKORO_AND_LENT());
+
+    await assign(TWO, 'lib-2');
+
+    expect(await plays(THREE)).toBe('af_mine');
+    expect(readRow(THREE, 'wren').overrideTtsVoices.qwen).toEqual(slot('t-uuid'));
+  });
+
+  it.each([
+    ['row 28: her book', THREE],
+    ["row 29: X's book", TWO],
+  ])('%s not confirmed: K before and after the confirm', async (_row, title) => {
+    chain(false, Y['nothing stored']());
+    unconfirmed(title);
+
+    await assign(TWO, 'lib-2');
+    expect(await plays(THREE)).toBe('T-VOICE');
+    await confirm(title);
+
+    expect(await plays(THREE)).toBe('T-VOICE');
+  });
+
+  it('a remove of the clone: followers have the voice they had', async () => {
+    chain(true, Y.lent(), row('wren', { name: 'Wren', ...linkTo(THREE) }));
+    await assign(TWO, 'lib-2');
+
+    await remove(TWO, 'lib-2');
+
+    expect(await plays(TWO)).toBe('B-VOICE');
+    expect(await plays(THREE)).toBe('T-VOICE');
+    expect(await plays(FOUR)).toBe('T-VOICE');
+  });
+
+  it('a follower who had nothing stored under the clone gets what X has now', async () => {
+    chain(true, row('wren', { name: 'Wren', ...linkTo(TWO) }));
+    writeBook(TWO, 2, [
+      row('wren', {
+        name: 'Wren',
+        ...linkTo(ONE, 'bob'),
+        ttsEngine: 'qwen',
+        overrideTtsVoices: {
+          qwen: { name: 'qwen-lib-2', libraryUuid: 'lib-2', provenance: 'cloned' },
+        },
+      }),
+    ]);
+
+    await remove(TWO, 'lib-2');
+
+    expect(await plays(THREE)).toBe('B-VOICE');
+  });
+});
+
+/* X on the designed My voice, so that K is the My voice. */
+const onLib = (xLinked: boolean, y: Row, y2?: Row) => {
+  chain(xLinked, y, y2);
+  writeBook(TWO, 2, [
+    row('wren', {
+      name: 'Wren',
+      ...libSlot,
+      ...(xLinked ? { ...linkTo(ONE, 'bob'), ...markOf(ONE, 'bob') } : {}),
+    }),
+  ]);
+};
+const lentLib = (extra: Row = {}) =>
+  row('wren', {
+    name: 'Wren',
+    ...libSlot,
+    ...linkTo(TWO),
+    linkedVoice: {
+      from: { bookId: bookId(TWO), characterId: 'wren' },
+      ttsEngine: 'qwen',
+      slots: { qwen: { name: 'qwen-lib-1', libraryUuid: 'lib-1' } },
+    },
+    ...extra,
+  });
+const Y_LIB: Record<string, () => Row> = {
+  lent: () => lentLib(),
+  unmarked: () => row('wren', { name: 'Wren', ...libSlot, ...linkTo(TWO) }),
+  'nothing stored': () => row('wren', { name: 'Wren', ...linkTo(TWO) }),
+};
+
+describe.each([
+  ['X falls back to Bob', true, 'B-VOICE'],
+  ['X is left with none', false, 'none'],
+])('removing a My voice: %s', (_name, xLinked, xAfter) => {
+  beforeEach(myVoices);
+
+  it.each(Object.keys(Y_LIB))('rows 23 to 25 and 30: Y %s, and Y2 behind her', async (shape) => {
+    onLib(xLinked, Y_LIB[shape](), row('wren', { name: 'Wren', ...linkTo(THREE) }));
+
+    const res = await remove(TWO);
+
+    expect(await plays(TWO)).toBe(xAfter);
+    expect(await plays(THREE)).toBe(xAfter);
+    expect(await plays(FOUR)).toBe(xAfter);
+    if (xLinked) {
+      expect(readRow(TWO, 'wren').linkedVoice.slots.qwen).toEqual(slot('b-uuid'));
+      expect(bookIds(res.body.followers.moved)).toEqual([bookId(THREE), bookId(FOUR)]);
+    }
+  });
+
+  it.each([
+    ['locked', () => lentLib({ voiceState: 'locked' }), 'LIB-VOICE'],
+    ['on a designed voice of her own', LEFT_BE['a designed voice of her own'].y, 'Z-VOICE'],
+    [
+      'with her own Kokoro voice',
+      () =>
+        lentLib({
+          ttsEngine: 'kokoro',
+          overrideTtsVoices: {
+            ...libSlot.overrideTtsVoices,
+            kokoro: { name: 'af_mine' },
+          },
+        }),
+      'af_mine',
+    ],
+  ])('rows 26 and 27: Y %s', async (_state, y, sound) => {
+    onLib(xLinked, y());
+
+    await remove(TWO);
+
+    expect(await plays(THREE)).toBe(sound);
+  });
+
+  it.each([
+    ['row 28: her book', THREE],
+    ["row 29: X's book", TWO],
+  ])('%s not confirmed: K before and after the confirm', async (_row, title) => {
+    for (const shape of Object.keys(Y_LIB)) {
+      onLib(xLinked, Y_LIB[shape]());
+      unconfirmed(title);
+
+      await remove(TWO);
+      expect(await plays(THREE), shape).toBe('LIB-VOICE');
+      await confirm(title);
+
+      expect(await plays(THREE), shape).toBe('LIB-VOICE');
+    }
+  });
+});
+
+describe('a My voice taken off the last character who kept it: back in the series', () => {
+  const library = (extra: Row = {}) => {
+    writeBook(ONE, 1, [designed('wren', 'a-uuid', { name: 'Wren' })]);
+    writeBook(TWO, 2, [
+      row('wren', {
+        name: 'Wren',
+        voiceId: 'wren',
+        ownVoiceId: 'wren',
+        ...libSlot,
+        ...extra,
+      }),
+    ]);
+  };
+  const deleteMyVoice = async () => {
+    const asked = await request(app).delete('/api/voice-library/lib-1');
+    expect(asked.status, JSON.stringify(asked.body)).toBe(409);
+    const res = await request(app)
+      .delete('/api/voice-library/lib-1')
+      .query({ confirm: '1', usageDigest: asked.body.usageDigest });
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+  };
+
+  beforeEach(myVoices);
+
+  describe.each([
+    ['removed from her', () => remove(TWO)],
+    ['deleted', deleteMyVoice],
+  ])('the My voice %s', (_how, take) => {
+    it('the mark goes, and two picks in a row reach her', async () => {
+      library();
+
+      await take();
+
+      await kokoroOnOther('bm_george');
+      expect(await plays(TWO)).toBe('bm_george');
+      await kokoroOnOther('am_adam');
+      expect(await plays(TWO)).toBe('am_adam');
+      expect(readRow(TWO, 'wren').ownVoiceId).toBeUndefined();
+    });
+
+    it('with a Kokoro voice left on the row the mark stays, and they do not', async () => {
+      library({
+        overrideTtsVoices: { ...libSlot.overrideTtsVoices, kokoro: { name: 'af_mine' } },
+      });
+
+      await take();
+
+      expect(readRow(TWO, 'wren').ownVoiceId).toBe('wren');
+      await kokoroOnOther('bm_george');
+      expect(readRow(TWO, 'wren').overrideTtsVoices.kokoro.name).toBe('af_mine');
+    });
   });
 });

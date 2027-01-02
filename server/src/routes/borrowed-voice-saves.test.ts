@@ -729,7 +729,8 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
       `/api/voice-library/lib/assign?bookId=${idOf(S, 'Later')}&characterId=eliza`,
     );
     expect(res.status).toBe(200);
-    expect(saved(S).overrideTtsVoices).toEqual({});
+    /* A remove on a linked row takes her back to the linked voice at once (plan 317). */
+    expect(saved(S).overrideTtsVoices).toEqual(KOKORO.overrideTtsVoices);
     let rows = await openBook(S, 'Later');
     for (const n of [1, 2, 3]) {
       rows = await rename(S, rows, n);

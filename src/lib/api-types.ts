@@ -2565,7 +2565,9 @@ export interface paths {
          * @description The inverse of the assign above: drops every `overrideTtsVoices` slot on
          *     that ONE character in that ONE book whose `libraryUuid` is this voice,
          *     returning the character to "no voice assigned" (the engine's ordinary
-         *     catalogue/attribute inference takes over).
+         *     catalogue/attribute inference takes over). A linked character takes the
+         *     present voice of the character she follows instead, and her own followers
+         *     move with her. The followers of a removed clone keep what they have.
          *
          *     Never refuses — unassigning destroys no artifact, so it works even for a
          *     revoked or already-deleted library entry, which is precisely when a
@@ -14150,7 +14152,7 @@ export interface operations {
                             /** @enum {string} */
                             outcome: "assigned" | "unchanged" | "follows" | "left_alone";
                         }[];
-                        /** @description With `confirm.series` `book` only, when linked characters follow the picked one: they kept their voice (`kept`). */
+                        /** @description When linked characters follow the picked one. With `confirm.series` `book` they kept their voice (`kept`). With no series answer they take the voice (`moved`), except where it is a clone, which is never passed on. Not with `all`. */
                         followers?: components["schemas"]["VoiceFollowers"];
                         /**
                          * @description The engine slots this assign actually PERSISTED (fs-38 Wave 3c).
@@ -14312,6 +14314,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         cleared: ("qwen" | "coqui")[];
+                        /** @description When linked characters were moved or kept with the removal. */
+                        followers?: components["schemas"]["VoiceFollowers"];
+                        /** @description The voices of the book's rows after the removal. Only when a slot was cleared on a linked character; absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                     };
                 };
             };

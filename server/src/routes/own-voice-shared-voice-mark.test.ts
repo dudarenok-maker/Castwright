@@ -12,6 +12,7 @@ import {
   bookDir,
   bookId,
   readRow,
+  readRows,
   readPt,
   writeBook,
   writePt,
@@ -212,9 +213,12 @@ const toOwnWithoutSlot: Record<string, () => Promise<unknown>> = {
     await request(app)
       .post('/api/voice-library/lib-1/assign')
       .send({ bookId: bookId('Book Two'), characterId: 'wren-sparrow' });
-    await request(app)
-      .delete('/api/voice-library/lib-1/assign')
-      .query({ bookId: bookId('Book Two'), characterId: 'wren-sparrow' });
+    /* A remove now takes a linked row back to the linked voice (plan 317). A library from before
+       holds what it wrote then, the row without the slot, so that is written by hand. */
+    const file = join(bookDir('Book Two'), '.audiobook', 'cast.json');
+    const characters = readRows('Book Two');
+    delete characters.find((c) => c.id === 'wren-sparrow')!.overrideTtsVoices.qwen;
+    writeFileSync(file, JSON.stringify({ characters }));
   },
   'rebaseline onto a preset then the alias removed': async () => {
     await post('Book One', 'wren/voice-override-linked', {

@@ -43,6 +43,7 @@ import {
   entry,
   setupRevoiceApp,
   series,
+  assignToOneAlone,
   BOB,
   withBob,
   kinds,
@@ -390,7 +391,7 @@ describe('a follower the window moved along with a character on a My voice (#659
   it('a My voice assigned with no window design, beside a broken book: her file is not written', async () => {
     series(on('u1'));
     await entry('lib-1', 'designed');
-    await assign('lib-1');
+    await assignToOneAlone('lib-1');
     ways['a broken state.json'](THREE);
     const before = voiceFiles();
     await drawer();

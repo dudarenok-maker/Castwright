@@ -528,10 +528,10 @@ function QuestionBody({
 }) {
   const { needs, seriesBooks, picked } = question;
   const cloned = entry.provenance === 'cloned';
-  /* A later book that borrows a designed voice follows it, so "only this book"
-     does not make the character differ from it. */
+  /* A later book that borrows the voice keeps it under "only this book" (plan 317), so the
+     character then differs from it too. */
   const differing = seriesBooks
-    .filter((b) => (b.state === 'differs' && !b.borrows) || (cloned && b.borrows))
+    .filter((b) => b.state === 'differs' || b.borrows)
     .map((b) => b.title);
   const rewrittenByAll = (b: SeriesBook) => b.state === 'differs' || b.state === 'same';
   const borrowers = seriesBooks
@@ -540,7 +540,7 @@ function QuestionBody({
   const changes = seriesBooks.filter(
     (b) => b.state === 'differs' && (b.replaces || b.switchEngine),
   );
-  /* A book that borrows the voice follows it, so it is not left as it is. */
+  /* A book that borrows the voice has its own sentence below, so it is not listed here. */
   const leftAlone = seriesBooks.filter((b) => LEFT_ALONE[b.state] && !b.borrows);
 
   const replacedIn = (b: SeriesBook) => {
@@ -633,8 +633,12 @@ function QuestionBody({
           {listOf(borrowers)} {borrowers.length > 1 ? 'borrow' : 'borrows'} this character&rsquo;s
           voice.{' '}
           {cloned
-            ? 'After a cloned voice, the characters there will need a voice of their own.'
-            : 'The characters there will follow the new voice.'}
+            ? 'The characters there keep the voice they have. A cloned voice is never passed on.'
+            : effective === 'book'
+              ? `Characters linked to ${row.name} in other books keep the voice they have.`
+              : effective === 'all'
+                ? 'The characters there will follow the new voice.'
+                : null}
         </p>
       )}
       <p className="text-[12px] text-ink/60">{CHAPTERS_NOTE}</p>

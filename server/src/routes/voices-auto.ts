@@ -78,8 +78,12 @@ function givenUp(row: Row): Row {
   return next;
 }
 
-/* The caller may hold her book-op; only the cast lock is taken here. */
-function relink({ bookDir, characterId }: RowRef): Promise<boolean> {
+/* Auto's write on a linked row. `giveUp`: what of her own voice goes first; a removed My voice has
+   taken it off already. The caller may hold her book-op; only the cast lock is taken here. */
+export function relink(
+  { bookDir, characterId }: RowRef,
+  giveUp: (row: Row) => Row = givenUp,
+): Promise<boolean> {
   return withCastLock(bookDir, async () => {
     const cast = await readJson<{ characters: Row[] }>(castJsonPath(bookDir));
     const at = cast?.characters.findIndex((c) => c.id === characterId) ?? -1;
@@ -91,7 +95,7 @@ function relink({ bookDir, characterId }: RowRef): Promise<boolean> {
     if (!src || !state) return false;
     const bookId = row.matchedFrom!.bookId!;
     const prepared = await prepareLink({
-      rows: cast.characters.map((c, i) => (i === at ? givenUp(row) : c)),
+      rows: cast.characters.map((c, i) => (i === at ? giveUp(row) : c)),
       characterId,
       language: bookStateLanguage(state),
       linked: src.linked,
@@ -208,7 +212,8 @@ function afterWrite(planned: Planned[], run: (plan: Planned) => Promise<FollowAn
 const bookIdOf = async (bookDir: string): Promise<string | undefined> =>
   (await readStateJsonWithRecovery(stateJsonPath(bookDir)))?.bookId;
 
-async function before(rows: RowRef[]) {
+/** Before an Auto (a removed My voice is one): the followers of `rows`, to move after the write. */
+export async function before(rows: RowRef[]) {
   const planned: Planned[] = [];
   for (const ref of rows) {
     const bookId = await bookIdOf(ref.bookDir);

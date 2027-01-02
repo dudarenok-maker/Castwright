@@ -309,8 +309,8 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'arguments of the series save after a design (voices.ts writes). Steps 25-30 change the save.',
   },
   'routes/voice-library.ts': {
-    writes: 20,
-    why: 'My voices: assign, "Only this book", remove and rebaseline write the chosen voice without linkedVoice, so it reads as her own; the others are requests and answers. Steps 32/33 bring the mark here.',
+    writes: 22,
+    why: 'My voices: assign, "Only this book", remove and rebaseline write the chosen voice without linkedVoice, so it reads as her own; the others are requests and answers. A remove on a linked row also drops the uuid and engine choice of the removed voice, before Auto takes the linked ones (voices-auto.ts). Step 33 brings the mark to "All books".',
   },
   'routes/voice-match.ts': {
     writes: 1,

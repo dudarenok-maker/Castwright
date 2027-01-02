@@ -87,6 +87,7 @@ import {
   asRejoining,
   borrowsVoiceLink,
   withOwnVoice,
+  withoutSpentOwnMark,
   withoutDeadSlots,
   withoutVoiceLink,
   type BorrowableRow,
@@ -112,7 +113,17 @@ import {
   writtenBooks,
 } from './assign-series-all.js';
 import { forgetSeparatedVoice, recordSeparatedVoice } from '../workspace/separated-voices.js';
-import { FollowerNotKeptError, keepFollowers, type Named } from './voice-follow.js';
+import {
+  dropPreviews,
+  findFollowers,
+  FollowerNotKeptError,
+  followChange,
+  followedRows,
+  keepFollowers,
+  type Followers,
+  type Named,
+} from './voice-follow.js';
+import { before as beforeAuto, relink } from './voices-auto.js';
 import { ownValue } from '../workspace/linked-voice.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { requestFailureMessageFs } from '../workspace/file-lock.js';
@@ -1802,6 +1813,18 @@ class KeepFirst {
   ) {}
 }
 
+/* The assign is ready to write one row that others follow, and they are looked up first. */
+class FollowFirst {}
+
+/* The assign is written. What is left runs with no book-op and no cast lock held. */
+class AssignWritten {
+  constructor(
+    readonly body: Record<string, unknown>,
+    /** The row before the write, when her staged previews are to be dropped. */
+    readonly before: CastCharacter | undefined,
+  ) {}
+}
+
 voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response) => {
   try {
     const { voiceUuid } = req.params;
@@ -1938,6 +1961,9 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
       /* "Only this book": the linked characters keep their voice (plan 317). `keepFollowers` takes a
          book-op, so the first pass stops before X's write, and the second one writes. */
       let keptFirst: { followers: Named[]; declineBooks: string[] } | undefined;
+      /* An assign that asks nothing about a series: her followers move along (plan 317), so they are
+         looked up before the write, in the same way. */
+      let followers: Followers | undefined;
       const write = () => withBookOps([bookId, ...(planned?.books.map((b) => b.bookId) ?? [])], async (locked) => {
       const located = locked.find((b) => b.bookId === bookId)!;
       if (confirm) {
@@ -2325,6 +2351,10 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
             series?.seriesBooks.filter((b) => b.borrows).map((b) => b.bookId) ?? [],
           );
         }
+        if (!confirm?.series && !followers) {
+          const theirs = await followedRows(bookId, characters, located.bookDir);
+          if (theirs.has(characterId)) return new FollowFirst();
+        }
         let row: AssignRow = base;
         if (separatedUuid) {
           let marked = withDeclineMark(base as MarkedCharacter, undefined, base.voiceUuid);
@@ -2466,17 +2496,20 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
         const warning = clonedAdvisory ?? languageWarning;
         /* #6259 — a voice of the row's own cuts off what a link lent it, its engine included. */
         const castVoices = await castVoicesAfterWrite(located.bookDir);
-        return res.status(200).json({
-          updated: 1,
-          written,
-          ...(warning ? { warning } : {}),
-          ...(confirm ? { character: nextCharacters[charIndex] } : {}),
-          ...(books ? { books } : {}),
-          ...(keptFirst?.followers.length
-            ? { followers: { moved: [], kept: keptFirst.followers, failed: [] } }
-            : {}),
-          castVoices,
-        });
+        return new AssignWritten(
+          {
+            updated: 1,
+            written,
+            ...(warning ? { warning } : {}),
+            ...(confirm ? { character: nextCharacters[charIndex] } : {}),
+            ...(books ? { books } : {}),
+            ...(keptFirst?.followers.length
+              ? { followers: { moved: [], kept: keptFirst.followers, failed: [] } }
+              : {}),
+            castVoices,
+          },
+          all ? undefined : character,
+        );
       });
       });
       let assignOutcome = await write();
@@ -2496,6 +2529,19 @@ voiceLibraryRouter.post('/:voiceUuid/assign', async (req: Request, res: Response
           });
         }
         assignOutcome = await write();
+      }
+      if (assignOutcome instanceof FollowFirst) {
+        followers = await findFollowers({ bookId, characterId });
+        const theirBooks = followers.followers.map((f) => f.bookId);
+        if (await refuseUnreadRepairedBooks(theirBooks, req, res)) return;
+        assignOutcome = await write();
+      }
+      if (assignOutcome instanceof AssignWritten) {
+        const { body: answer, before } = assignOutcome;
+        if (before) await dropPreviews([before], [{ bookId, characterId }]);
+        const moved = followers && (await followChange({ bookId, characterId, followers }));
+        const named = moved && moved.moved.length + moved.kept.length + moved.failed.length > 0;
+        return res.status(200).json({ ...answer, ...(named ? { followers: moved } : {}) });
       }
       if (assignOutcome === BOOK_GONE) {
         /* "All books" holds several: name the one that went, when it is not the picked one. */
@@ -2599,6 +2645,29 @@ voiceLibraryRouter.delete('/:voiceUuid/assign', async (req: Request, res: Respon
       return res.status(400).json({ error: '`bookId` and `characterId` are required.' });
     }
 
+    /* Plan 317 -- a remove is Auto for this voice, so her followers are looked up before the write,
+       with no book-op held. A clone was never passed on: her followers keep what they have, and one
+       with nothing stored plays what she has from now on. A failed look-up refuses nothing. */
+    let plan: Awaited<ReturnType<typeof beforeAuto>> | undefined;
+    const peeked = await peekBook(bookId);
+    if (peeked) {
+      try {
+        const rows = (await readJson<CastJson>(castJsonPath(peeked.bookDir)))?.characters ?? [];
+        const held = Object.values(rows.find((c) => c.id === characterId)?.overrideTtsVoices ?? {})
+          .filter((slot) => slot?.libraryUuid === voiceUuid);
+        if (
+          held.length > 0 &&
+          !held.some((slot) => slot.provenance === 'cloned') &&
+          (await followedRows(bookId, rows, peeked.bookDir)).has(characterId)
+        ) {
+          plan = await beforeAuto([{ bookDir: peeked.bookDir, characterId }]);
+        }
+      } catch (e) {
+        console.warn('[voice-library] the followers of a removed voice could not be looked up', e);
+      }
+      if (plan && (await refuseUnreadRepairedBooks(plan.bookIds, req, res))) return;
+    }
+
     /* #3711 -- book-op outermost (this route takes no library-voice lock), so a
        rename queued behind the unassign lands after the cast.json write. */
     const unassignOutcome = await withBookOp(bookId, async (located) => {
@@ -2607,17 +2676,14 @@ voiceLibraryRouter.delete('/:voiceUuid/assign', async (req: Request, res: Respon
        here — this route's own header comment already explains why: no
        consent/readiness/provenance gate, no `readEntry` at all, so there is
        no library-voice-scoped state to guard, only the cast.json RMW. */
-    return withCastLock(located.bookDir, async () => {
+    const removed = await withCastLock(located.bookDir, async () => {
       const cast = await readJson<CastJson>(castJsonPath(located.bookDir));
       const characters = cast?.characters ?? [];
       const charIndex = characters.findIndex((c) => c.id === characterId);
-      if (charIndex === -1) {
-        return res
-          .status(404)
-          .json({ error: `No character "${characterId}" in book "${bookId}".` });
-      }
+      if (charIndex === -1) return undefined;
 
       const character = characters[charIndex];
+      const linked = !!(character as { matchedFrom?: { bookId?: string } }).matchedFrom?.bookId;
       const nextSlots = { ...character.overrideTtsVoices };
       const cleared: CloneEngine[] = [];
       for (const engine of CLONE_ENGINE_LIST) {
@@ -2630,19 +2696,50 @@ voiceLibraryRouter.delete('/:voiceUuid/assign', async (req: Request, res: Respon
       if (cleared.length > 0) {
         const nextCharacters = [...characters];
         nextCharacters[charIndex] = { ...character, overrideTtsVoices: nextSlots };
-        /* #6283 — the voice was taken off this row alone. */
-        nextCharacters[charIndex] = withOwnVoice(nextCharacters[charIndex]);
+        /* #6283 — the voice was taken off this row alone. The own-voice mark goes with the last
+           voice (plan 317). */
+        const next = withoutSpentOwnMark(withOwnVoice(nextCharacters[charIndex]));
+        /* A linked row takes the other's voice next: the engine choice and the uuid that were this
+           voice's do not stay in its way. */
+        if (linked && cleared.includes('qwen')) delete next.voiceUuid;
+        if (linked && cleared.some((engine) => engine === next.ttsEngine)) delete next.ttsEngine;
+        nextCharacters[charIndex] = next;
         await writeJsonAtomic(castJsonPath(located.bookDir), {
           ...cast,
           characters: nextCharacters,
         });
       }
 
-      return res.status(200).json({ cleared });
+      return { cleared, relinks: linked && cleared.length > 0, before: character };
     });
+    if (removed?.relinks) {
+      try {
+        await relink({ bookDir: located.bookDir, characterId }, (row) => row);
+      } catch (e) {
+        /* The voice is off her, which is what was asked for. */
+        console.warn('[voice-library] a linked character could not take the other voice', e);
+      }
+    }
+    return { removed, bookDir: located.bookDir };
     });
     if (unassignOutcome === BOOK_GONE) return res.status(404).json({ error: `No book "${bookId}".` });
-    return unassignOutcome;
+    const { removed, bookDir } = unassignOutcome;
+    if (!removed) {
+      return res.status(404).json({ error: `No character "${characterId}" in book "${bookId}".` });
+    }
+    const { cleared } = removed;
+    if (cleared.length === 0) return res.status(200).json({ cleared });
+    /* `after` drops her staged previews too. */
+    const followers = plan && (await plan.after());
+    if (!plan) await dropPreviews([removed.before], [{ bookId, characterId }]);
+    const named =
+      followers && followers.moved.length + followers.kept.length + followers.failed.length > 0;
+    return res.status(200).json({
+      cleared,
+      ...(named ? { followers } : {}),
+      /* The page takes the slot off by itself; only a linked row also has another voice now. */
+      ...(removed.relinks ? { castVoices: await castVoicesAfterWrite(bookDir) } : {}),
+    });
   } catch (e) {
     console.error('[voice-library] unassign failed', e);
     /* #2260 FINAL ROUND (B2) — the third of this file's three lock-taking

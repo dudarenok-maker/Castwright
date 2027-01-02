@@ -450,17 +450,42 @@ describe('the question', () => {
     expect(sentConfirm(1)).toEqual({ series: 'all', replace: true, switchEngine: true });
   });
 
+  const KEEPS = 'keep the voice they have';
+  const FOLLOWS = 'The characters there will follow the new voice.';
+  const NEVER = 'The characters there keep the voice they have. A cloned voice is never passed on.';
   it.each([
-    [designed, 'will follow the new voice'],
-    [cloned, 'will need a voice of their own'],
-  ])('warns about later books that borrow the voice (%#)', async (entry, words) => {
+    ['designed', 'All books in the series', designed, FOLLOWS],
+    ['designed', 'Only this book', designed, `Characters linked to Bob in other books ${KEEPS}.`],
+    ['cloned', 'All books in the series', cloned, NEVER],
+    ['cloned', 'Only this book', cloned, NEVER],
+  ])('a %s voice, %s: says what linked characters do', async (_kind, choice, entry, words) => {
+    assignLibraryVoice.mockRejectedValueOnce(
+      ask(['series'], [other('b2', 'Two', { state: 'not_confirmed', borrows: true })]),
+    );
+    open(entry);
+    await toQuestion();
+    fireEvent.click(screen.getByRole('radio', { name: new RegExp(choice) }));
+    const borrowers = screen.getByTestId('assign-borrowers');
+    expect(borrowers).toHaveTextContent('Two');
+    expect(borrowers).toHaveTextContent(words);
+  });
+
+  it('promises nothing about a designed voice before a choice is made', async () => {
     assignLibraryVoice.mockRejectedValueOnce(
       ask(['series'], [other('b2', 'Two', { state: 'same', borrows: true })]),
     );
-    open(entry);
+    open();
     const question = await toQuestion();
-    expect(screen.getByTestId('assign-borrowers')).toHaveTextContent('Two');
-    expect(question).toHaveTextContent(words);
+    expect(question).not.toHaveTextContent('will follow the new voice');
+    expect(question).not.toHaveTextContent(KEEPS);
+  });
+
+  it('with no borrower says nothing about linked characters', async () => {
+    assignLibraryVoice.mockRejectedValueOnce(ask(['series'], [other('b2', 'Two')]));
+    open();
+    await toQuestion();
+    fireEvent.click(screen.getByRole('radio', { name: /Only this book/ }));
+    expect(screen.queryByTestId('assign-borrowers')).toBeNull();
   });
 
   it('says that generated chapters keep the old voice', async () => {

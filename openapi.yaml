@@ -4495,7 +4495,7 @@ paths:
                         outcome: { type: string, enum: [assigned, unchanged, follows, left_alone] }
                   followers:
                     allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
-                    description: "With `confirm.series` `book` only, when linked characters follow the picked one: they kept their voice (`kept`)."
+                    description: "When linked characters follow the picked one. With `confirm.series` `book` they kept their voice (`kept`). With no series answer they take the voice (`moved`), except where it is a clone, which is never passed on. Not with `all`."
                   written:
                     type: array
                     items: { type: string, enum: [qwen, coqui] }
@@ -4632,7 +4632,9 @@ paths:
         The inverse of the assign above: drops every `overrideTtsVoices` slot on
         that ONE character in that ONE book whose `libraryUuid` is this voice,
         returning the character to "no voice assigned" (the engine's ordinary
-        catalogue/attribute inference takes over).
+        catalogue/attribute inference takes over). A linked character takes the
+        present voice of the character she follows instead, and her own followers
+        move with her. The followers of a removed clone keep what they have.
 
         Never refuses — unassigning destroys no artifact, so it works even for a
         revoked or already-deleted library entry, which is precisely when a
@@ -4658,6 +4660,13 @@ paths:
                   cleared:
                     type: array
                     items: { type: string, enum: [qwen, coqui] }
+                  followers:
+                    allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+                    description: "When linked characters were moved or kept with the removal."
+                  castVoices:
+                    type: array
+                    items: { $ref: '#/components/schemas/CastVoice' }
+                    description: "The voices of the book's rows after the removal. Only when a slot was cleared on a linked character; absent when they could not be read back."
         '400':
           description: bookId or characterId missing
         '404':

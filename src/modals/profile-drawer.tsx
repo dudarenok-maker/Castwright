@@ -640,7 +640,8 @@ export function ProfileDrawer({
     setLibraryActionNotice(null);
     setLibraryActionBusy('unassign');
     try {
-      const { cleared } = await dispatch(
+      const before = store.getState().cast.characters;
+      const { cleared, castVoices } = await dispatch(
         unassignVoice({ voiceUuid, bookId, characterId: character.id }),
       ).unwrap();
       if (cleared.includes('qwen')) noteVoiceChange(beforeKey, openedVoice, null);
@@ -649,15 +650,19 @@ export function ProfileDrawer({
       if (cleared.length > 0) {
         dispatch(castActions.markOwnVoice({ characterId: character.id }));
       }
-      for (const engine of cleared) {
-        dispatch(
-          castActions.clearOverrideVoiceSlot({
-            characterId: character.id,
-            engine,
-            libraryUuid: voiceUuid,
-          }),
-        );
-      }
+      const mirror = () => {
+        for (const engine of cleared) {
+          dispatch(
+            castActions.clearOverrideVoiceSlot({
+              characterId: character.id,
+              engine,
+              libraryUuid: voiceUuid,
+            }),
+          );
+        }
+      };
+      /* A linked character has the other's voice now (plan 317): the answer carries it. */
+      dispatch(takeCastVoices(before, castVoices, mirror));
       /* Same Qwen-only derived state `assignMyVoice` seeds on assign — drop it
          when the qwen slot is the one that just went, or the drawer keeps
          offering Play/redesign against a voice this character no longer has.
