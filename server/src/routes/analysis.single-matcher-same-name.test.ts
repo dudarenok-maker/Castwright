@@ -1582,6 +1582,40 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         }
       });
 
+      /* Two women turned away by the same man, who share one new entry: each has questions of her own. */
+      describe.each([['the full name first', 0], ['the short name first', 1]])('a woman "Pell Arden" and a woman "Pell", %s', (_label, second) => {
+        const women = (i: number) => {
+          const ids = [`w${i}-1`, `w${i}-2`];
+          return [found(ids[second], 'female'), pell(ids[1 - second], 'female')];
+        };
+        const fourMore = async (b: HarnessBook, man: string) => {
+          for (let i = 1; i <= 4; i++) {
+            await analyse(b, ...women(i));
+            expect(entries(b).map((e) => e[0])).toEqual(['king', 'moor', man, 'w1-1']);
+            expect(entries(b)[3][3]).toBe(9);
+            expect(questions(b).sort()).toEqual(
+              [[man, 'king'], [man, 'moor'], ['w1-1', 'king'], ['w1-1', man], ['w1-1', 'moor']].sort(),
+            );
+          }
+        };
+        const disk = () => cast({ ...entry('king', 'female', 'v1'), name: 'Pell King' }, { ...entry('moor', 'male', 'v2'), name: 'Pell Moor' });
+
+        it('a man was found under both names: one entry with every question, and then no more', async () => {
+          const b = disk();
+          await analyse(b, found('a1', 'male'), pell('a2', 'male'));
+          expect(questions(b)).toHaveLength(2);
+          await fourMore(b, 'a1');
+        });
+
+        it('the user renamed the man from "Pell" to "Pell Arden": the same', async () => {
+          const b = disk();
+          await analyse(b, pell('a1', 'male'));
+          const renamed = readCast(b.bookDir).map((c) => (c.id === 'a1' ? { ...c, name: 'Pell Arden' } : c));
+          expect((await putCast(mkApp(), b.bookId, renamed)).status).toBe(200);
+          await fourMore(b, 'a1');
+        });
+      });
+
       it('without a question one entry stays one, whatever gender each analysis finds', async () => {
         const b = cast({ ...entry('pell', 'male', 'v1'), name: 'Pell' });
         for (const [i, gender] of ['female', 'male', 'neutral', 'female', 'female', 'male'].entries()) {

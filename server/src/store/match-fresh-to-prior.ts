@@ -34,6 +34,8 @@ import type {
   StoredSuggestion,
 } from './reanalysis-types.js';
 
+type NewDecision = Extract<MatchDecision, { kind: 'new' }>;
+
 /** Numeric-aware id order (R24): `wren-9` sorts before `wren-10`. */
 const byId = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
 
@@ -168,16 +170,17 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
   /* #6893 - rows whose gender picks one of their candidates, settled after all others. */
   const picks: Array<{ raw: string; gender?: string; pick: PriorRow; cands: PriorRow[] }> = [];
   /* #7110, #7141 - a row that turned others away for their gender -> the new row they share. */
-  const turnedAway = new Map<string, MatchDecision>();
+  const turnedAway = new Map<string, NewDecision>();
   const assigned = new Set<string>();
 
   const joinTo = (raw: string, priorId: string, tier: JoinTier): void => {
     out[raw] = { kind: 'join', rawId: raw, priorId, tier };
   };
-  const newRow = (raw: string, candidates: ReadonlyArray<PriorRow>): void => {
-    let id = raw;
-    let minted = false;
-    if (degraded || keepBlocked(raw, assigned)) {
+  /* `met`: the new row this one shares. Its id only: the questions and declines are this row's own,
+     and every reader joins those of the rows that share an id. */
+  const newRow = (raw: string, candidates: ReadonlyArray<PriorRow>, met?: NewDecision): void => {
+    let { id, minted } = met ?? { id: raw, minted: false };
+    if (!met && (degraded || keepBlocked(raw, assigned))) {
       const takenForMint = new Set(taken);
       for (const a of assigned) takenForMint.add(a);
       id = mintId(raw, takenForMint, degraded ? { kind: 'run', runToken } : { kind: 'lowest' });
@@ -213,10 +216,8 @@ function decide(input: MatchInput, plan: MatchPlan, rows: ReadonlyArray<FreshRow
     /* #7110 - rows that would have met on the other gender's open row meet on one new row.
        With one each, none would ask about the others, and every analysis would add more. */
     const other = refused ?? openQuestionRow(cands, openSuggestions, undefined);
-    const met = other && turnedAway.get(other.id);
-    if (met) out[raw] = { ...met, rawId: raw };
-    else newRow(raw, cands);
-    if (other) turnedAway.set(other.id, out[raw]);
+    newRow(raw, cands, other ? turnedAway.get(other.id) : undefined);
+    if (other) turnedAway.set(other.id, out[raw] as NewDecision);
   };
 
   const keepAsNew = (raw: string): void => {

@@ -651,7 +651,8 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
   - The refused row then sees that candidate and every T3 candidate. It joins an open-question row of
     its own gender under the #7110 rules (here a question against every one of them, because the names
     differ), never a `neutral` one. Otherwise it is `new`, with suggestions to all of them. Rows of
-    one run that the same candidate refused share one `new` id, as under #7110.
+    one run that the same candidate refused share one `new` id, as under #7110. Each row keeps its
+    own suggestions and inherited declines, which depend on its name, and the entry gets them all.
   - Not covered: a single T3 candidate, a live id and a history entry join whatever the gender.
   - Counts and limits are in plan 221.
 - **Field ownership.**

@@ -371,9 +371,17 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > not split when the analyzer changes its gender. Known limits:
 > - It usually costs one more entry, which later analyses use. Counted over nine analyses, the last
 >   eight with the same characters, all 157,464 sequences with one or two entries on disk, one or two
->   characters per analysis and the names of the example: 149,162 casts have as many entries as before,
->   7,924 one more, 378 two more. No cast grows in each of the last three analyses only now.
-> - After "not the same person" answers a cast can grow with every analysis where it did not before:
+>   characters per analysis and the names of the example: 145,282 casts have as many entries as before,
+>   11,700 one more, 482 two more. None of them grows in each of the last three analyses.
+> - When an analysis finds two or more characters of one name and gender, a few casts can now add
+>   entries in every analysis where they did not before, until the user merges some. Two examples
+>   with three characters per analysis, and the number of entries after each:
+>   - a woman and a man "Pell Arden" on disk; then a man "Pell Marsh" and a man "Pell"; then a woman
+>     and a man "Pell Marsh"; then two women and a man "Pell" each time: 3, 3, 4, 4, 4 before, 3, 4, 7,
+>     9, 11 now;
+>   - a woman and a man "Pell" on disk; then a woman "Pell Arden"; then a man "Pell Arden" and two men
+>     "Pell"; then two women and a man "Pell" each time: 3, 4, 5, 5, 5, 5 before, 3, 4, 6, 8, 10, 12 now.
+> - "Not the same person" answers can start the same growth:
 >   a man "Pell" and a woman "Pell" told apart, then two women "Pell" under new ids each time, 4, 6, 8,
 >   10 entries (before: 3, because both women went to the man's entry). A man and a woman on disk
 >   without a question already grew like that. With one woman nothing is added.
@@ -381,7 +389,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   character the other gender, it gets one more entry.
 > - Two characters with different names can share the open entry without a question: a woman "Pell
 >   Marsh" turned away from a man "Pell Marsh" goes to the open woman "Pell", also when that analysis
->   finds a woman "Pell" too.
+>   finds a woman "Pell" too. Two that the same entry turns away in one analysis also share their new
+>   entry; it then has the questions of both.
 > - Only exact names: a woman "Pell" still joins a man "Pell Arden" when he is the only entry her name
 >   fits, also while he has a question.
 >

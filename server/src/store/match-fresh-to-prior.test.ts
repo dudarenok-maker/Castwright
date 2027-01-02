@@ -1023,6 +1023,30 @@ describe('#7141: a known gender counts at the only entry with exactly that name,
     }
   });
 
+  it.each([['x1', 'x2'], ['x2', 'x1']])('two rows with different names it turns away share one new entry, and each keeps its own questions and answers (%s, %s)', (full, short) => {
+    const rows = [
+      e('q', 'male', 'Pell Arden', { notLinkedTo: [{ bookId: 'b2', characterId: 'q2' }] }),
+      e('king', 'female', 'Pell King', { notLinkedTo: [{ bookId: 'b2', characterId: 'k2' }] }),
+      e('moor', 'male', 'Pell Moor'),
+    ];
+    const fresh = [g(full, 'female', 'Pell Arden'), g(short, 'female')];
+    const openSuggestions = asks('q', 'king', 'moor');
+    const pl = plan(fresh, rows, { openSuggestions });
+    expect(brief(pl)).toEqual({ [full]: { x1: ['q'] }, [short]: { x1: ['king', 'moor', 'q'] } });
+    expect(fresh_(pl.decisions[full]).inheritedDeclines).toEqual([{ bookId: 'b2', characterId: 'q2' }]);
+    expect(fresh_(pl.decisions[short]).inheritedDeclines).toHaveLength(2);
+    /* "Pell King" was told apart from the short name's id. */
+    const told = hist({ notSamePerson: [{ a: 'king', b: short, at: 't' }] });
+    expect(brief(plan(fresh, rows, { openSuggestions: asks('q', 'king', 'moor'), history: told }))).toEqual({
+      [full]: { x1: ['q'] },
+      [short]: { x1: ['moor', 'q'] },
+    });
+    /* Both ids are taken: one minted id for the two. */
+    const minted = plan(fresh, rows, { openSuggestions, history: hist({ displaced: { x1: 'z', x2: 'z' } }) });
+    expect(brief(minted)).toEqual({ [full]: { 'x1-n1': ['q'] }, [short]: { 'x1-n1': ['king', 'moor', 'q'] } });
+    expect([full, short].map((id) => fresh_(minted.decisions[id])).map((d) => [d.rawId, d.minted])).toEqual([[full, true], [short, true]]);
+  });
+
   it('the next analysis finds that new entry again, one or two rows of its gender', () => {
     const rows = [e('q', 'male'), ARDEN, MARSH, e('w', 'female')];
     const openSuggestions = [...asks('q', 'arden', 'marsh'), ...asks('w', 'arden', 'marsh', 'q')];
