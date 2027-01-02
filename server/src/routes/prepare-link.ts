@@ -210,10 +210,11 @@ export async function prepareLink(input: PrepareLinkInput): Promise<Prepared> {
   /* 3. No slot that names a voice it only borrowed and whose file is gone. */
   row = (await withoutDeadSlots(rows.map((c, i) => (i === at ? row : c))))[at];
   const newLink = { bookId: target.bookId, characterId: target.characterId };
-  if (input.declined) {
-    row = lendDeclined(row, newLink);
-  } else if (byHand && !row.matchedFrom && row.voiceUuid) {
-    /* Decision 19: an untouched "Don't reuse" copy is lent. A linked copy of a clone is not. */
+  const unlinked = !row.matchedFrom;
+  if (input.declined) row = lendDeclined(row, newLink);
+  if (byHand && unlinked && row.voiceUuid) {
+    /* Decision 19: an untouched "Don't reuse" copy is lent, also on the way back to the book she
+       declined: so is a ready-made voice the record names. A linked copy of a clone is not. */
     const copy = await readUntouchedCopy(row.voiceUuid);
     if (copy) row = lendCopy(row, newLink, linkedCopy ? { ...copy, designed: false } : copy);
   }

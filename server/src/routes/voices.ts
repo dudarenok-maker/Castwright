@@ -86,6 +86,7 @@ import { isSeparatedVoice } from '../workspace/separated-voices.js';
 import { carryLent, type LinkedVoice } from '../workspace/linked-voice.js';
 import {
   apartFromOrigin,
+  lendersOfOldVoice,
   notWrittenWith,
   otherLanguageThan,
   type SaveReach,
@@ -833,6 +834,7 @@ export async function rowsWrittenBySave(
 ): Promise<RowRef[]> {
   const apart = await apartFromOrigin(origin);
   const passedOver = await passedOverBySave(name, origin);
+  const lenders = await lendersOfOldVoice(origin);
   const rows: RowRef[] = [];
   await forEachMatchingCastCharacter(
     voiceId,
@@ -842,6 +844,8 @@ export async function rowsWrittenBySave(
       return c;
     },
     origin.bookDir,
+    undefined,
+    lenders,
   );
   return rows;
 }
@@ -1100,6 +1104,8 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
       /* The rows of the scope the write does not pass over. */
       const reached = async (checked: ApartTest): Promise<RowRef[]> => {
         const apart = await apartFromOrigin(origin, !filter && !!onlyBook);
+        const lenders =
+          parsed?.engine === 'qwen' && typeof onlyBook !== 'object' ? await lendersOfOldVoice(origin) : undefined;
         const rows: RowRef[] = [];
         await forEachMatchingCastCharacter(
           voiceId,
@@ -1109,6 +1115,8 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
             return c;
           },
           onlyBook,
+          undefined,
+          lenders,
         );
         return rows;
       };
@@ -1432,6 +1440,8 @@ export async function forEachMatchingCastCharacter(
      has landed (never for a book whose write failed), so a caller can tell the
      books it changed on disk from the ones its `mutate` only ran on. */
   onWritten?: (bookDir: string) => void,
+  /* Plan 317 -- rows the write reaches besides those of `voiceId` (`lendersOfOldVoice`). */
+  also?: ApartTest,
 ): Promise<number> {
   /* #1981 — this function is a fan-out writer: one call can touch every book
      in a series (or the whole workspace), so it's the worst place for a lost
@@ -1457,7 +1467,7 @@ export async function forEachMatchingCastCharacter(
       const before = [...cast.characters];
       for (let i = 0; i < cast.characters.length; i++) {
         const original = cast.characters[i];
-        if (!addressed(original, before)) continue;
+        if (!addressed(original, before) && !also?.(original, onlyBookDir)) continue;
         const next = mutate(original, onlyBookDir, borrowsVoiceLink(original, before));
         cast.characters[i] = next;
         /* #6609 -- a book none of whose rows changed is not rewritten. */
@@ -1522,7 +1532,7 @@ export async function forEachMatchingCastCharacter(
             const before = [...cast.characters];
             for (let i = 0; i < cast.characters.length; i++) {
               const original = cast.characters[i];
-              if (!addressed(original, before)) continue;
+              if (!addressed(original, before) && !also?.(original, dir)) continue;
               const next = mutate(original, dir, borrowsVoiceLink(original, before));
               cast.characters[i] = next;
               dirty ||= !isDeepStrictEqual(next, original);
@@ -1696,6 +1706,8 @@ export async function applyOverrideToCastFiles(
   const { leftOut, keepsEngine } = await leftAloneBySave(override?.engine, origin);
   const otherLanguage: ApartTest =
     designedUuid && !libraryName && origin ? await otherLanguageThan(origin.bookDir) : () => false;
+  const lenders =
+    override?.engine === 'qwen' && typeof onlyBook !== 'object' ? await lendersOfOldVoice(origin) : undefined;
   const updated = await forEachMatchingCastCharacter(
     voiceId,
     seriesFilter,
@@ -1720,8 +1732,8 @@ export async function applyOverrideToCastFiles(
         return original;
       }
       /* #6243 — a borrowing row takes a designed voice only under a name it renders from or
-         already has. */
-      if (borrowed && override?.engine === 'qwen' && !savedBare) {
+         already has, or with the row she lent hers to (plan 317). */
+      if (borrowed && override?.engine === 'qwen' && !savedBare && !lenders?.(original, dir)) {
         const ownNames = [qwenStorageKey(original, original.id), normaliseCastCharacter(original).overrideTtsVoices?.qwen?.name];
         if (!ownNames.includes(override.name)) return passedOver();
       }
@@ -1879,6 +1891,8 @@ export async function applyOverrideToCastFiles(
       return mark ? mark(original, left, dir) : left;
     },
     onlyBook,
+    undefined,
+    lenders,
   );
   /* Override changes don't affect the base-voice catalog itself, but call
      this anyway so a future invocation refreshes /speakers cleanly if the
