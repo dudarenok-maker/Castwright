@@ -42,6 +42,7 @@ import { voicesAreWaiting } from '../workspace/voices-waiting.js';
 import { ABSENT, UNREADABLE, readJsonWithStatus } from '../workspace/cast-fingerprint.js';
 import { setAsideDamagedSavedVoices } from '../workspace/saved-voices.js';
 import { onRecheck } from '../workspace/rename-optional.js';
+import { readEditsPatiently } from '../workspace/edits-read.js';
 import {
   CAST_REVISION_FIELDS,
   CHANGELOG_REVISION_FIELDS,
@@ -532,7 +533,17 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
       ({ bookDir, state } = settled.value);
     }
     const cast = await readJson<{ characters: unknown[] }>(castJsonPath(bookDir));
-    let edits = await readJson<{ sentences?: unknown[]; mergedAwayKeys?: string[] }>(manuscriptEditsJsonPath(bookDir));
+    /* #6933 -- waited for when hidden: a miss would serve the cache's older lines, and the page's
+       next save would write those over the file. A held or damaged file goes to readJson, which
+       throws for it. */
+    type Edits = { sentences?: unknown[]; mergedAwayKeys?: string[] };
+    const editsRead = await readEditsPatiently(bookDir, state);
+    let edits =
+      editsRead.kind === 'ok'
+        ? (editsRead.value as Edits | null)
+        : editsRead.kind === 'absent'
+          ? null
+          : await readJson<Edits>(manuscriptEditsJsonPath(bookDir));
     /* Plan 286 — read through the store: normalised (legacy drift dropped,
        stale legacy pending dropped), with fileId/rev for the client cache. An
        unreadable file must not lock the user out of the book: serve null plus a
