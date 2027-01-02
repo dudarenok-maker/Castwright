@@ -340,6 +340,9 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   shared the other gender's.
 > - When that new entry stands beside the only old entry of its gender, the old one is no longer the
 >   only one (#6893), so that character then goes to the new entry until the user merges the two.
+> - The one-name rule looks at the entries, not at the name found. With two men "Pell" and an open man and woman
+>   "Pell" from one analysis, a man "Pell Arden" and a man "Pell Marsh" found together both go to the open man,
+>   without a question. Before #7110 that happened only when the open entry asked about everyone.
 > - Only the open-question entry is checked. An entry that is the only one with exactly the name still takes a character of
 >   either gender, also when it has an open question: a new "Pell" beside "Pell Arden" and "Pell Marsh".
 >   Since #7110 this also happens when a woman "Pell" is turned away from a man "Pell Arden" and gets
