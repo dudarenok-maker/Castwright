@@ -214,7 +214,7 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
   },
   'routes/assign-series-all.ts': {
     writes: 6,
-    why: '"All books": one voice for a whole group, chosen by the user. Step 32/33 brings the mark here.',
+    why: '"All books": one voice for a whole group, chosen by the user, and the slot moved to a copy. The mark of a linked row comes from the marker of voices-auto.ts (markWritten).',
   },
   'routes/book-state.ts': {
     writes: 12,
@@ -310,7 +310,7 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
   },
   'routes/voice-library.ts': {
     writes: 22,
-    why: 'My voices: assign, "Only this book", remove and rebaseline write the chosen voice without linkedVoice, so it reads as her own; the others are requests and answers. A remove on a linked row also drops the uuid and engine choice of the removed voice, before Auto takes the linked ones (voices-auto.ts). Step 33 brings the mark to "All books".',
+    why: 'My voices: assign, "Only this book", remove and rebaseline write the chosen voice without linkedVoice, so it reads as her own; the others are requests and answers. A remove on a linked row also drops the uuid and engine choice of the removed voice, before Auto takes the linked ones (voices-auto.ts). "All books" marks its linked rows through the marker of voices-auto.ts.',
   },
   'routes/voice-match.ts': {
     writes: 1,
@@ -318,7 +318,7 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
   },
   'routes/voice-override-linked.ts': {
     writes: 15,
-    why: 'the series write and rebaseline: they write the chosen voice without the mark, so it reads as her own. Steps 32/33 bring the mark here.',
+    why: 'the series write and rebaseline: they write the chosen voice, and the mark of a linked row comes from the marker of voices-auto.ts (markWritten).',
   },
   'routes/voice-style.ts': {
     writes: 1,

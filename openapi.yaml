@@ -3953,7 +3953,10 @@ paths:
         (plan 122). Writes the override to every member book of the
         character's group. 207 when any book failed, or a book that is or may
         be in the series cannot be read; the other books' writes stand. A book with a consented cloned voice on a targeted row is
-        refused whole and reported with `reason: clone_protected`.
+        refused whole and reported with `reason: clone_protected`. A linked
+        character in the group is written too, also with a voice of her own.
+        Linked characters outside the group then follow, and are named in
+        `followers`.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
         - { in: path, name: characterId, required: true, schema: { type: string } }
@@ -4495,7 +4498,7 @@ paths:
                         outcome: { type: string, enum: [assigned, unchanged, follows, left_alone] }
                   followers:
                     allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
-                    description: "When linked characters follow the picked one. With `confirm.series` `book` they kept their voice (`kept`). With no series answer they take the voice (`moved`), except where it is a clone, which is never passed on. Not with `all`."
+                    description: "When linked characters follow the picked one. With `confirm.series` `book` they kept their voice (`kept`). With no series answer they take the voice (`moved`), except where it is a clone, which is never passed on. With `all`, the characters in books the write does not reach follow, and are named here; a written one is not."
                   written:
                     type: array
                     items: { type: string, enum: [qwen, coqui] }
@@ -9972,6 +9975,9 @@ components:
       required: [canonicalVoiceId, updated, failed]
       properties:
         canonicalVoiceId: { type: string }
+        followers:
+          allOf: [{ $ref: '#/components/schemas/VoiceFollowers' }]
+          description: Linked characters the write did not reach itself. Absent when there are none.
         unreadableBooks:
           type: array
           items: { type: string }

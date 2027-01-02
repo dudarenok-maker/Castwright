@@ -314,6 +314,8 @@ export async function findFollowers(p: {
   bookId: string;
   characterId: string;
   keep?: true;
+  /** Of the followers' books, those this change does not reach: nothing is read or written there. */
+  leave?: (dirs: string[]) => Promise<ReadonlySet<string>>;
 }): Promise<Followers> {
   const book = await findBookByBookId(p.bookId);
   if (!book) throw new CharacterGoneError();
@@ -353,8 +355,10 @@ export async function findFollowers(p: {
     keep: p.keep,
   };
 
+  const left = p.leave && (await p.leave(chain.map((c) => resolve(c.dir))));
   const out: Followers = { scan, followers: [], failed: [] };
   for (const { dir, bookId, characterId } of chain) {
+    if (left?.has(resolve(dir))) continue;
     const name = books.find((b) => b.dir === dir)?.rows.find((c) => c.id === characterId)?.name;
     const named: Named = { bookId, title: '', characterId, name: name ?? characterId };
     try {

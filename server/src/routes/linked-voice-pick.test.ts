@@ -22,6 +22,7 @@ import {
   okAudio,
   lockFault,
   writeEntry,
+  renameFault,
   type Row,
 } from './__test-helpers__/own-voice-write-paths.js';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -1996,5 +1997,245 @@ describe('a My voice taken off the last character who kept it: back in the serie
       await kokoroOnOther('bm_george');
       expect(readRow(TWO, 'wren').overrideTtsVoices.kokoro.name).toBe('af_mine');
     });
+  });
+});
+
+/* ---- Step 33: "All books" and the series rebaseline. Who is in the list is written, and a written
+   linked row is lent when the character she is linked to was written too (plan 317, "Series
+   writes"). Who is not in the list follows. A book in the series "Elsewhere" is not in a list. ---- */
+
+const ZERO = 'Book Zero';
+
+const elsewhere = (...titles: string[]) =>
+  titles.forEach((title) => stateOf(title, { series: 'Elsewhere' }));
+
+/** The question, then "All books". */
+const assignAll = async (title: string, voiceUuid: 'lib-1' | 'lib-2' = 'lib-1', id = 'wren') => {
+  const ask = (confirm: Row) =>
+    request(app)
+      .post(`/api/voice-library/${voiceUuid}/assign`)
+      .send({ bookId: bookId(title), characterId: id, confirm });
+  const asked = await ask({});
+  expect(asked.status, JSON.stringify(asked.body)).toBe(409);
+  return ask({
+    series: 'all',
+    replace: true,
+    switchEngine: true,
+    seriesDigest: asked.body.seriesDigest,
+  });
+};
+
+const rebaseline = async (title: string, override: Row | null, id = 'wren') => {
+  const res = await post(title, `${id}/voice-override-linked`, { override });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  return res;
+};
+
+const LIB_MARK = { name: 'qwen-lib-1', libraryUuid: 'lib-1' };
+const HEART = { engine: 'kokoro', name: 'af_heart' };
+
+const SERIES_WRITES: [
+  string,
+  (title: string) => Promise<request.Response>,
+  string,
+  'qwen' | 'kokoro',
+  Row,
+][] = [
+  ['"All books"', (title) => assignAll(title), 'LIB-VOICE', 'qwen', LIB_MARK],
+  ['the rebaseline', (title) => rebaseline(title, HEART), HEART.name, 'kokoro', { name: HEART.name }],
+];
+
+describe.each(SERIES_WRITES)('%s: the list and the followers', (_name, write, sound, engine, mark) => {
+  beforeEach(myVoices);
+
+  it.each(Object.keys(Y))('rows 23 to 25 and 30: Y %s, and Y2, in the list: lent', async (shape) => {
+    chain(false, Y[shape](), row('wren', { name: 'Wren', ...linkTo(THREE) }));
+
+    const res = await write(TWO);
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    for (const title of [TWO, THREE, FOUR]) expect(await plays(title)).toBe(sound);
+    for (const title of [THREE, FOUR]) {
+      expect(readRow(title, 'wren').linkedVoice.slots[engine]).toEqual(mark);
+      /* A link that gets its first mark counts as made by hand. */
+      if (shape !== 'lent') expect(readRow(title, 'wren').matchedFrom.byHand).toBe(true);
+    }
+    expect(readRow(TWO, 'wren').linkedVoice).toBeUndefined();
+    expect(res.body.followers).toBeUndefined();
+  });
+
+  it.each(Object.keys(Y))('rows 23 to 25 and 30: Y %s, and Y2, not in it: follow', async (shape) => {
+    chain(false, Y[shape](), row('wren', { name: 'Wren', ...linkTo(THREE) }));
+    elsewhere(THREE, FOUR);
+
+    const res = await write(TWO);
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    for (const title of [TWO, THREE, FOUR]) expect(await plays(title)).toBe(sound);
+    expect(bookIds(res.body.followers.moved)).toEqual([bookId(THREE), bookId(FOUR)]);
+  });
+
+  it('a row in the list with a voice of her own is written, and lent with her lender', async () => {
+    chain(false, LEFT_BE['a designed voice of her own'].y());
+
+    await write(TWO);
+
+    expect(await plays(THREE)).toBe(sound);
+    expect(readRow(THREE, 'wren').linkedVoice.slots[engine]).toEqual(mark);
+  });
+
+  it.each(Object.keys(LEFT_BE))('row 27: Y %s, not in the list, is unchanged', async (state) => {
+    const { y, sound: kept } = LEFT_BE[state];
+    chain(false, y());
+    elsewhere(THREE);
+
+    await write(TWO);
+
+    expect(await plays(THREE)).toBe(kept);
+  });
+
+  it.each([
+    ['row 28: her book', THREE],
+    ["row 29: X's book", TWO],
+  ])('%s not confirmed: K before the confirm, the new voice after', async (_row, title) => {
+    chain(false, Y.lent());
+    /* An unconfirmed book is in no list; in the other case Y is kept out of it by her series. */
+    if (title !== THREE) elsewhere(THREE);
+    unconfirmed(title);
+
+    await write(TWO);
+    expect(await plays(THREE)).toBe('T-VOICE');
+    await confirm(title);
+
+    expect(await plays(THREE)).toBe(sound);
+  });
+
+  const doraSound = engine === 'kokoro' ? 'am_adam' : 'Z-VOICE';
+
+  /* Carl in Book Zero, Bob linked to him, Wren (X, picked) linked to Bob, every value lent. */
+  const threeUp = () => {
+    writeBook(ZERO, 0, [designed('carl', 'b-uuid', { name: 'Carl' })]);
+    writeBook(ONE, 1, [lent('bob', ZERO, 'carl', 'b-uuid', { name: 'Bob' })]);
+    writeBook(TWO, 2, [lent('wren', ONE, 'bob', 'b-uuid')]);
+    /* Dora has a voice of her own on the engine the write used, so that taking it is heard. */
+    const dora = engine === 'kokoro' ? { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'am_adam' } } } : {};
+    writeBook(FOUR, 4, [designed('dora', 'z-uuid', { name: 'Dora', ...dora })]);
+  };
+  const relinkBob = async () => {
+    const res = await post(ONE, 'link-prior', {
+      sourceCharacterId: 'bob',
+      targetBookId: bookId(FOUR),
+      targetCharacterId: 'dora',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+
+  it('from a linked row, her lender in the list: she is lent and moves with his relink', async () => {
+    threeUp();
+
+    const res = await write(TWO);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readRow(TWO, 'wren').linkedVoice.slots[engine]).toEqual(mark);
+
+    await relinkBob();
+
+    expect(await plays(ONE, 'bob')).toBe(doraSound);
+    expect(await plays(TWO)).toBe(doraSound);
+  });
+
+  it('from a linked row, her lender not in the list: it is her own, and she keeps it', async () => {
+    threeUp();
+    elsewhere(ZERO, ONE, FOUR); // a link stays inside one series
+
+    const res = await write(TWO);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readRow(TWO, 'wren').linkedVoice.slots?.[engine]).toBeUndefined();
+
+    await relinkBob();
+
+    expect(await plays(ONE, 'bob')).toBe(doraSound);
+    expect(await plays(TWO)).toBe(sound);
+  });
+});
+
+describe('"All books": a clone, and a write that fails', () => {
+  beforeEach(myVoices);
+
+  it('with a clone nothing is lent: every written row has it as her own', async () => {
+    chain(false, Y.lent(), row('wren', { name: 'Wren', ...linkTo(THREE) }));
+
+    const res = await assignAll(TWO, 'lib-2');
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    for (const title of [THREE, FOUR]) {
+      expect(await plays(title)).toBe('CLONE-VOICE');
+      expect(readRow(title, 'wren').linkedVoice.slots?.qwen).toBeUndefined();
+      expect(readRow(title, 'wren').linkedVoice.voiceUuid).toBeUndefined();
+    }
+  });
+
+  it('one cast cannot be written: every cast is as before, and no follower moved', async () => {
+    chain(false, Y.lent(), lent('wren', TWO, 'wren', 't-uuid'));
+    elsewhere(FOUR);
+    const before = [TWO, THREE, FOUR].map(castBytes);
+
+    renameFault.dest = join(bookDir(THREE), '.audiobook', 'cast.json');
+    let res: request.Response;
+    try {
+      res = await assignAll(TWO);
+    } finally {
+      renameFault.dest = '';
+    }
+
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect([TWO, THREE, FOUR].map(castBytes)).toEqual(before);
+    expect(await plays(FOUR)).toBe('T-VOICE');
+  });
+});
+
+describe('the rebaseline: a clear, and a same-id row on a preset', () => {
+  it.each(Object.keys(Y))('a clear reaches Y %s, who is not in the list', async (shape) => {
+    chain(false, Y[shape]());
+    elsewhere(THREE);
+
+    const res = await rebaseline(TWO, null);
+
+    expect(await plays(THREE)).toBe('none');
+    expect(bookIds(res.body.followers.moved)).toEqual([bookId(THREE)]);
+  });
+
+  it('writes name and uuid on a row with no uuid, so she plays the series voice', async () => {
+    chain(
+      false,
+      row('wren', {
+        name: 'Wren',
+        ttsEngine: 'kokoro',
+        overrideTtsVoices: { kokoro: { name: 'af_mine' } },
+      }),
+    );
+
+    await rebaseline(TWO, { engine: 'qwen', name: 'qwen-t-uuid' });
+
+    expect(await plays(THREE)).toBe('T-VOICE');
+    expect(readRow(THREE, 'wren').voiceUuid).toBe('t-uuid');
+    expect(readRow(THREE, 'wren').overrideTtsVoices.qwen.name).toBe('qwen-t-uuid');
+  });
+});
+
+describe.each([
+  ['"All books"', async () => void (await assignAll(TWO))],
+  ['the rebaseline', async () => void (await rebaseline(TWO, { engine: 'qwen', name: 'qwen-t-uuid' }))],
+])('%s: staged previews', (_name, write) => {
+  beforeEach(myVoices);
+
+  it('drops the preview of a written row whose voice changed', async () => {
+    const { previewVoiceIdFor } = await import('./qwen-voice.js');
+    const preview = previewVoiceIdFor('qwen-z-uuid', bookId(THREE), 'wren');
+    chain(false, LEFT_BE['a designed voice of her own'].y());
+    writePt(preview, 'PREVIEW');
+
+    await write();
+
+    expect(() => readPt(preview)).toThrow('ENOENT');
   });
 });

@@ -25,7 +25,6 @@ import { isLibraryVoiceUuidOnRecheck } from '../workspace/voice-library.js';
 import { voiceFileRenderedOutside } from '../workspace/voice-uuid-fork.js';
 import type { SeriesBooks } from './assign-series-books.js';
 import { mintVoiceCopy, VoiceFilesMissingError, type VoiceCopy } from './qwen-voice.js';
-import { onCopy } from './voice-override-linked.js';
 import { normaliseCastCharacter } from './voices.js';
 
 export const SERIES_CHANGED_MESSAGE =
@@ -157,6 +156,23 @@ export async function copyKeptDesigns(series: SeriesBooks, to: SharedIdentity): 
   return { to: { ...to, voiceUuid }, rows, undo };
 }
 
+/* #6585 -- `qwen`, with each name under the key left behind on the copy's. A variant the copy
+   does not carry goes. */
+export function onCopy<T extends object>(
+  qwen: T,
+  { fromKey, copy }: { fromKey: string; copy?: VoiceCopy },
+): T {
+  const slot = { ...qwen } as T & { name?: string; variants?: Record<string, { name: string }> };
+  if (slot.name === fromKey) slot.name = copy!.key;
+  const variants = Object.entries(slot.variants ?? {}).flatMap(([emotion, v]) => {
+    if (!v.name.startsWith(`${fromKey}__`)) return [[emotion, v] as const];
+    return copy!.emotions.includes(emotion) ? [[emotion, { ...v, name: `${copy!.key}__${emotion}` }] as const] : [];
+  });
+  if (variants.length) slot.variants = Object.fromEntries(variants);
+  else delete slot.variants;
+  return slot;
+}
+
 /** `row` on the shared voice, marked as #6283's series rebaseline marks it. */
 export function onSharedVoice<T extends Row>(row: T, to: { voiceId: string; voiceUuid: string }): T {
   const next: T = { ...row, voiceId: to.voiceId, voiceUuid: to.voiceUuid };
@@ -199,6 +215,8 @@ export async function seriesCastWrites<T extends Row>(
   { to, rows: copies }: KeptDesigns,
   withVoice: (row: T, engine: TtsEngine) => T,
   withoutMarks: (row: T) => T,
+  /** The `linkedVoice` mark of a written row, made from the row as it was. */
+  marked: (was: T, next: T, bookDir: string) => T,
 ): Promise<CastWrite[]> {
   return Promise.all(
     writtenBooks(series).map(async ({ entry, bookDir, rows }) => {
@@ -210,8 +228,8 @@ export async function seriesCastWrites<T extends Row>(
         if (planned?.state === 'same') {
           const next = onSharedVoice(withoutMarks(stored), to);
           const moved = copies.get(`${bookDir}|${stored.id}`);
-          if (!moved) return next;
-          return {
+          if (!moved) return marked(stored, next, bookDir);
+          return marked(stored, {
             ...next,
             /* A row on another file than the first keeps to its own copy. */
             voiceUuid: moved.copy.voiceUuid,
@@ -219,13 +237,13 @@ export async function seriesCastWrites<T extends Row>(
               ...next.overrideTtsVoices,
               qwen: onCopy(next.overrideTtsVoices!.qwen as Parameters<typeof onCopy>[0], moved),
             },
-          };
+          }, bookDir);
         }
         if (planned?.state !== 'differs') return stored;
         let base = normaliseCastCharacter(live[i] as unknown as CastCharacter) as unknown as T;
         /* #6243 — a borrowed link goes, as before any write of the row's own voice. */
         if (borrowsVoiceLink(asRejoining(stored), cast.characters)) base = withoutVoiceLink(base);
-        return onSharedVoice(withVoice(withoutMarks(base), planned.engine), to);
+        return marked(stored, onSharedVoice(withVoice(withoutMarks(base), planned.engine), to), bookDir);
       });
       return { title: entry.title, bookDir, cast: { ...cast, characters } };
     }),
