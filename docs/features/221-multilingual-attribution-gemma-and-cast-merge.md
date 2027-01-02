@@ -304,7 +304,7 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > Since #7033 this also goes for two rows kept apart by their voices, which the heal joined before
 > (then 1 entry and no question). Characters found under ids that are on disk add no entry. Four analyses under new ids:
 > - Mostly one entry more, and then no more (3 entries with 3 questions).
-> - Two men on disk and a man and a woman found: 4, then 5 entries.
+> - Two men on disk and a man and a woman found: 4 entries, and then no more (before #7110: 4, then 5).
 > - Two men and a woman found in every analysis: 4, 6, 8, 10 entries beside a `neutral` and a `female`
 >   row. A man and a woman on disk already grew like that before #7033.
 >
@@ -317,13 +317,10 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   the questions does not stop it.
 > - A chapter analysed again on its own can still add entries, also after such a merge: when the
 >   analyzer gives new ids there while other chapters keep the earlier ids, those chapters' rows
->   already have the entries. With a man and a woman: 4, then 6 entries with 4, then 12 questions
->   (before #6893: 6, then 8 entries with 12, then 24 questions).
+>   already have the entries. With a man and a woman: 4 entries with 4 questions, and since #7110 no
+>   more after that (before it: 4, then 6 entries with 4, then 12 questions).
 > - Two characters of that gender found in one analysis both stay a question. When exactly one entry
->   has the open question, they go to that entry.
-> - The open-question entry ignores gender, so a woman's lines can land on a man's question entry.
->   The rule is older than #6893, but now that fewer entries have a question, it also does this in
->   some books where the two stayed apart before. Overall a man and a woman share an entry less often.
+>   has the open question and is not of the other known gender (#7110), they go to that entry.
 > - A gender the analyzer got wrong can pick the other person's entry.
 > - Another man of that name takes the old man's entry and voice when the old man is not found in that
 >   analysis (the same for two women). A single entry of the name already worked this way.
@@ -331,6 +328,41 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   one takes its entry, the `neutral` one becomes an entry of its own with a question. Before #6893
 >   the two became one new entry when the other person was not found in that analysis, and two new
 >   entries when she was.
+> **A known gender also counts at the open-question entry, as of #7110 (owner decision, 2027-01-02):**
+> a `male` character does not join a `female` entry that has the open question, nor the other way
+> round. It takes the open entry of its own gender, or gets a new entry with a question against each
+> entry of the name. With `neutral` or no gender on either side everything is as before: the two join
+> when the entry has a question against every other entry of the name. The gender of the
+> entry is the one on disk, so one the user set counts, but not for a stopped analysis that is
+> continued: it keeps what it had already decided. A turned-away character usually costs one
+> more entry, which later analyses then use (the last limit is the exception). Known limits:
+> - Two women (or two men) of one analysis who are turned away share the one new entry. Before, they
+>   shared the other gender's.
+> - When that new entry stands beside the only old entry of its gender, the old one is no longer the
+>   only one (#6893), so that character then goes to the new entry until the user merges the two.
+> - The one-name rule looks at the entries, not at the name found. With two men "Pell" and an open man and woman
+>   "Pell" from one analysis, a man "Pell Arden" and a man "Pell Marsh" found together both go to the open man,
+>   without a question. Before #7110 that happened only when the open entry asked about everyone.
+> - Only the open-question entry is checked. An entry that is the only one with exactly the name still takes a character of
+>   either gender, also when it has an open question: a new "Pell" beside "Pell Arden" and "Pell Marsh".
+>   Since #7110 this also happens when a woman "Pell" is turned away from a man "Pell Arden" and gets
+>   an entry "Pell": a later man "Pell" joins it. Before, both went to the man's entry.
+> - When only the surname matches and the entries have different names, an open entry must have a
+>   question against every one of them, whatever their gender. If both a man and a woman have an open
+>   entry, a "Pell" beside "Pell Arden" and "Pell Marsh" can therefore get one more entry "Pell".
+>   Later ones of that name go there.
+> - Some casts now grow with every analysis that gives new ids, until the user merges entries. New
+>   entries of one analysis have no question against each other, so several women (or men) added
+>   together can leave their gender without an entry that asks about all the others. Before, a man
+>   found alone in the next analysis got an entry that asks about everyone, and the women joined it
+>   too. Now he goes to the open man's entry, and the women get new entries each time. Example: two
+>   men on disk, then a man and two women, then a man, then a man, a woman and a `neutral` each time:
+>   5, 6, 6, 6, 6, 6 entries before, 5, 5, 7, 10, 13, 16 now. Casts could grow like this before too,
+>   and more sequences stop growing than start. Counted over six analyses, the last four with the same
+>   characters (a cast counts as growing when each of the last three analyses adds entries):
+>   - all 109,744 sequences with one name: 538 grow before and after, 318 only before, 104 only now;
+>   - 41,154 that find the short name from the third analysis on: 146, 68 and 18;
+>   - 60,000 random ones with several names: 178, 20 and 1.
 > The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
 > holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
 > A `neutral` and a known-gender row are still merged there, unless their voices, engines or personas
