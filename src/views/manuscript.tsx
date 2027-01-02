@@ -56,7 +56,12 @@ import { ReassignLinesModal } from '../modals/reassign-lines';
 import { api } from '../lib/api';
 import { pausedControlProps, useCastReadOnly } from '../components/cast-edits-paused-banner';
 import { handleCastIdentityBusy } from '../store/cast-gate';
-import { selectVisibleReview, unresolvedCountForChapters, scriptReviewActions } from '../store/script-review-slice';
+import {
+  SUGGESTIONS_NOT_LOADED,
+  selectVisibleReview,
+  unresolvedCountForChapters,
+  scriptReviewActions,
+} from '../store/script-review-slice';
 import { selectAnalysisBusyForBook } from '../store/analysis-substage-selectors';
 import { formatSubstageDetail } from '../lib/substage-progress-text';
 import { notificationsActions } from '../store/notifications-slice';
@@ -229,7 +234,7 @@ export function ManuscriptView({
         dispatch(
           notificationsActions.pushToast({
             kind: 'error',
-            message: 'Couldn’t load pending script-review suggestions. They’re saved — reload to try again.',
+            message: SUGGESTIONS_NOT_LOADED,
             dedupeKey: `script-review-hydrate-failed:${bookId}`,
           }),
         );

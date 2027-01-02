@@ -1462,6 +1462,36 @@ describe('Layout — an unfinished book is re-run when it is next opened (#3435)
     expect(unfinishedPuts()).toEqual(['b1']);
   });
 
+  it('#7130: a library-triggered run applies nothing once an analysis began during it, even after that analysis is over', async () => {
+    let release!: () => void;
+    detectEmotionsMock.mockImplementation(async (_id: string, opts: Opts) => {
+      await new Promise<void>((r) => (release = r));
+      emit(opts, [ch1, ch2]);
+      return { totalAnnotations: 2, annotatedChapters: 2 };
+    });
+    const store = makeStore(true);
+    store.dispatch(uiActions.openBook({ id: 'b1', status: 'cast_pending' }));
+    renderAnyPath(store);
+    await waitFor(() => expect(store.getState().manuscript.manuscriptId).toBe('mns_b1'));
+    await settle(30);
+    await act(async () => {
+      store.dispatch(librarySlice.actions.addBook(makeBook('b1', 'cast_pending')));
+    });
+    await waitFor(() => expect(detectEmotionsMock).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      store.dispatch(castSlice.actions.latchAnalysisEra({ bookId: 'b1' }));
+    });
+    await act(async () => {
+      const { epoch } = store.getState().cast.analysisEra!.b1!;
+      store.dispatch(castSlice.actions.clearAnalysisEra({ bookId: 'b1', epoch }));
+    });
+    await act(async () => release());
+    await settle(300);
+    expect(emotionOf(store, 1)).toBeUndefined();
+    expect(emotionOf(store, 2)).toBeUndefined();
+    expect(watermarkPuts('b1')).toEqual([]);
+  });
+
   it('restructure: a library run that would start during one does not start and sends no state write until it ends; then the book is unfinished, and opening it runs it', async () => {
     const store = makeStore(true);
     renderAnyPath(store);

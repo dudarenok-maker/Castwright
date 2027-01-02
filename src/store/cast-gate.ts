@@ -55,6 +55,7 @@ import {
 } from './persistence-middleware';
 import { bookMetaActions } from './book-meta-slice';
 import { notificationsActions } from './notifications-slice';
+import { SUGGESTIONS_NOT_LOADED, scriptReviewActions, type ScriptReviewBucket } from './script-review-slice';
 import {
   CAST_READ_ONLY_DEDUPE_KEY,
   CAST_READ_ONLY_MESSAGE,
@@ -75,6 +76,7 @@ interface GateState extends BusyPollState {
   loadedBook: { loadedBookId: string | null };
   manuscript?: { bookId?: string | null };
   ui?: { stage: unknown; mergingBookId?: string | null };
+  scriptReview?: { byBook: Record<string, ScriptReviewBucket | undefined> };
 }
 
 type GateThunk<R> = ThunkAction<R, GateState, unknown, UnknownAction>;
@@ -84,6 +86,45 @@ const eraEpochOf = (s: GateState, bookId: string) => s.cast?.analysisEra?.[bookI
    re-read gives up (the next state change re-issues it). */
 const MAX_OVERTAKEN_READS = 3;
 
+/* #7130 -- the analysis took the saved script-review suggestions of every chapter it gave other
+   lines out of the server's list. Take the same ones out of this page's copy, and say so. A
+   chapter whose saved entry is still the one this page read keeps its own, ticks included. `saved`
+   is null when the list could not be read: then nothing tells which still fit, so all go. */
+function dropReplacedSuggestions(
+  bookId: string,
+  saved: Record<string, { version: number }> | null,
+): GateThunk<void> {
+  return (dispatch, getState) => {
+    const copy = getState().scriptReview?.byBook[bookId];
+    if (!copy) return;
+    if (!saved) {
+      dispatch(scriptReviewActions.forgetSuggestions({ bookId }));
+      dispatch(
+        notificationsActions.pushToast({
+          kind: 'error',
+          message: SUGGESTIONS_NOT_LOADED,
+          dedupeKey: `script-review-hydrate-failed:${bookId}`,
+        }),
+      );
+      return;
+    }
+    const chapterOfEach = [...copy.ops, ...copy.unappliable.map((u) => u.op)].map((o) => o.chapterId);
+    const gone = chapterOfEach.filter((id) => {
+      const version = saved[id]?.version;
+      return version === undefined || version !== copy.versionByChapter[id];
+    });
+    if (gone.length === 0) return;
+    dispatch(scriptReviewActions.removeChaptersLocally({ bookId, chapterIds: [...new Set(gone)] }));
+    dispatch(
+      notificationsActions.pushToast({
+        kind: 'info',
+        message: `${gone.length} script-review suggestion${gone.length === 1 ? ' was' : 's were'} removed: the analysis replaced the lines ${gone.length === 1 ? 'it was' : 'they were'} made for. Review the script again to get new ones.`,
+        dedupeKey: `script-review-replaced:${bookId}`,
+      }),
+    );
+  };
+}
+
 const rehydrateFlights = new WeakMap<object, Map<string, Promise<void>>>();
 
 /** Re-read `bookId`'s cast once its analysis has ended, then clear its era.
@@ -91,7 +132,8 @@ const rehydrateFlights = new WeakMap<object, Map<string, Promise<void>>>();
     no `analysis` and the snapshot is not running (polling when it must);
     sends and waits for the book's queued saves (`castWrittenSince`); reads
     the book and hydrates the cast only when the slices hold it (since #4098
-    the same response also restores the manuscript slice); then clears
+    the same response also restores the manuscript slice, and since #7130 the
+    page's script-review suggestions follow the server's list); then clears
     the era for that epoch. An analysis apply that moved the epoch meanwhile
     runs it again. For a book the stage does not name it only clears the era
     and reads nothing: the layout's next full read of it is the reload (R26).
@@ -139,8 +181,20 @@ export function rehydrateCastAfterAnalysis(bookId: string): GateThunk<Promise<vo
         if (writes instanceof Promise) await writes;
         const readSeq = dispatch(beginFullRead(bookId)) as unknown as number;
         let res;
+        let suggestions: Record<string, { version: number }> | null = null;
         try {
           res = await api.getBookState(bookId);
+          /* #7130 -- after the lines, never before: a list read first could still hold
+             suggestions for lines this read replaces. Not asked when the page has none. */
+          if (getState().scriptReview?.byBook[bookId]) {
+            suggestions = await api.getScriptReviewState(bookId).then(
+              (r) => r.entries,
+              (err) => {
+                console.warn('[cast-gate] script-review re-read failed:', (err as Error)?.message);
+                return null;
+              },
+            );
+          }
         } catch (err) {
           console.warn('[cast-gate] cast re-read failed:', (err as Error)?.message);
           if (!selectHoldsBook(getState(), bookId)) return;
@@ -153,6 +207,7 @@ export function rehydrateCastAfterAnalysis(bookId: string): GateThunk<Promise<vo
           return;
         }
         if (res && selectHoldsBook(getState(), bookId)) {
+          dispatch(dropReplacedSuggestions(bookId, suggestions));
           dispatch(castActions.hydrateCharacters(res.cast?.characters ?? []));
           dispatch(
             manuscriptActions.hydrateFromBookState({

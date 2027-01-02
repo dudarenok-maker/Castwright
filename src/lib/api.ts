@@ -4325,6 +4325,13 @@ async function realReviewScript(
     signal,
   });
   if (res.status === 404) throw new ReviewScriptError('Book not found.', 'not_found');
+  /* #7130 -- an analysis is running: the server's sentence says so. */
+  if (res.status === 409) {
+    const refused = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
+    if (refused?.code === 'book_busy' && refused.error) {
+      throw new ReviewScriptError(refused.error, refused.code);
+    }
+  }
   if (!res.ok || !res.body) throw new Error(`Script-review stream failed (${res.status}).`);
 
   const reader = res.body.getReader();

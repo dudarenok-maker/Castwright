@@ -562,7 +562,11 @@ export async function hydrateScriptReview(
   opts: { dispatch: AppDispatch; getState: () => RootState; subscribe: (listener: () => void) => () => void },
 ): Promise<void> {
   const { dispatch, getState, subscribe } = opts;
-  const state = await api.getScriptReviewState(bookId);
+  /* #7130 -- the server's list is the only truth: a copy this page kept from an earlier visit may
+     name lines an analysis has replaced since, and an empty list would leave it standing. */
+  if (getState().scriptReview?.byBook[bookId]) dispatch(scriptReviewActions.forgetSuggestions({ bookId }));
+  const linesWereLoaded = snapshotIfReady(getState, bookId) !== null;
+  let state = await api.getScriptReviewState(bookId);
 
   // Finding 2 (PR review round 3): hydrate whatever is currently persisted
   // in the ledger FIRST, even when a job is also running — otherwise
@@ -576,6 +580,8 @@ export async function hydrateScriptReview(
   const chapterEntries = Object.entries(state.entries);
   if (chapterEntries.length > 0) {
     const { sentences, characterIds, manuscriptId } = await waitForManuscriptAndCast(getState, subscribe, bookId);
+    /* #7130 -- the lines came after the list: read it again, or it may be older than they are. */
+    if (!linesWereLoaded) state = await api.getScriptReviewState(bookId);
     hydrateLedgerIntoBucket(bookId, state.entries, { dispatch, sentences, characterIds, manuscriptId });
   }
 

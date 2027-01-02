@@ -133,7 +133,11 @@ export function DetectEmotionsButton({
     const epoch = () => store.getState().ui.restructureEpochs[bookId] ?? 0;
     const startEpoch = epoch();
     const restructured = () => epoch() !== startEpoch;
+    /* #7130 -- an analysis that began during the run replaces the lines it was made for, so it
+       applies nothing more, even once the analysis is over. */
+    let analysed = false;
     const unsubscribe = store.subscribe(() => {
+      if (selectCastReadOnly(store.getState(), bookId)) analysed = true;
       if (restructured() && !controller.signal.aborted) controller.abort();
     });
     // Held while the book's restructure is in flight (a state.json write).
@@ -155,7 +159,7 @@ export function DetectEmotionsButton({
         chapterId: scope.chapterId,
         canApply: () => {
           const s = store.getState();
-          if (selectCastReadOnly(s, bookId)) {
+          if (analysed || selectCastReadOnly(s, bookId)) {
             readOnlySkipped = true;
             return false;
           }
@@ -187,7 +191,7 @@ export function DetectEmotionsButton({
           notificationsActions.pushToast({
             kind: 'warn',
             message: readOnlySkipped
-              ? 'Some detected emotions were not saved because a re-analysis is running — they will be filled in the next time you open the book.'
+              ? 'Some detected emotions were not saved because the book was being analysed again — they will be filled in the next time you open the book.'
               : 'Some detected emotions were not saved because you left the book — they will be filled in the next time you open it.',
           }),
         );

@@ -133,6 +133,7 @@ export function chaptersWithOtherLines(
   const byChapter = (lines: readonly StoredLine[]) => {
     const out = new Map<number, unknown[]>();
     for (const s of lines) {
+      if (!s) continue; // a saved file can hold an empty entry (#5437)
       const line = [s.id, s.text, withSpeaker.has(s.chapterId) ? s.characterId : null];
       out.set(s.chapterId, [...(out.get(s.chapterId) ?? []), line]);
     }
