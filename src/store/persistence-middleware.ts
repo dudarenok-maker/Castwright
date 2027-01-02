@@ -1070,8 +1070,6 @@ export const persistenceMiddleware: Middleware = (store) => {
     if (type === LEARN_MERGE) {
       const { bookId: merged, revisions } = a.payload as ReturnType<typeof learnMergeRevisions>['payload'];
       for (const slice of ['cast', 'manuscript'] as const) {
-        /* #6933 — nor may a merge's own answer hand a marked book's save a newer base. */
-        if (slice === 'manuscript' && failedChange.has(merged)) continue;
         const key = flushKey(merged, slice);
         const kn = { ...known.get(key) };
         for (const [f, token] of Object.entries(revisions?.after[slice] ?? {})) {

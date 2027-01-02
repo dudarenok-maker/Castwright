@@ -28,6 +28,7 @@ import {
   castWrittenSince,
   flushBookPersistence,
   learnSliceRevisions,
+  noteFailedChapterChange,
   persistenceMiddleware,
 } from './persistence-middleware';
 import { uiSlice } from './ui-slice';
@@ -765,8 +766,9 @@ describe('mergeKeepingSaves after a refused or renumbering merge (#6933)', () =>
   it('success with sentencesRenumbered: the held edit keeps the old revision and the book is read again', async () => {
     const t = setup();
     await mergeWithHeldEdit(t, () => {
-      const before = t.disk.revisions('b');
+      /* The server finishes a stopped change first, then takes the merge's `before`. */
       renumber(t);
+      const before = t.disk.revisions('b');
       t.mergeOnDisk();
       return {
         characters: [],
@@ -777,6 +779,25 @@ describe('mergeKeepingSaves after a refused or renumbering merge (#6933)', () =>
 
     refusedWithMessage(t);
     expect(t.marks()).toBeGreaterThan(0);
+  });
+
+  /* Red when: a marked book does not take the merge's revision, so its next save is refused. */
+  it('success after a failed chapter change that wrote nothing: the next edit is accepted', async () => {
+    const t = setup();
+    t.dispatch(noteFailedChapterChange('b'));
+    await t.merge(async () => {
+      const before = t.disk.revisions('b');
+      t.mergeOnDisk();
+      return { characters: [] as never[], mergeRevisions: { before, after: t.disk.revisions('b') } };
+    });
+    await advance(0);
+
+    t.move(1);
+    await advance(10_000);
+
+    expect(sent(t)).toEqual([[true, 'ok']]);
+    expect(t.speakers()).toEqual(['marcus', 'marcus', 'amy']);
+    expect(toasts(t)).toEqual([]);
   });
 
   it('restructure_pending: the held edit and later ones carry their base and the book is marked', async () => {
