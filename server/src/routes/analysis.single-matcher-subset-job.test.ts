@@ -1147,7 +1147,8 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       expect(textsOf(b, 1)).not.toContain(EDITED);
     });
 
-    it('#5197/#5437: a transient fault on the overlay refresh\'s own read of the edits refuses the run and keeps the edit', async () => {
+    /* #6933: the overlay takes the run's one read, so there is no second read to fail or to miss. */
+    it('#5197/#6933: the overlay refresh reads the edits no second time, and keeps the edit', async () => {
       const b = seed(PRIORS());
       expect(done(await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER))).toBe(true);
       await editChapter(b, 3, EDITED);
@@ -1162,8 +1163,8 @@ describe('#4031 subset job: classification, run start, Phase 0a and finalise (Ta
       });
       try {
         const events = await run(b.manuscriptId, b.bookDir, 'main', OLGA_ROSTER);
-        expect(thrown).toBe(1);
-        expect(done(events)).toBe(false);
+        expect(thrown).toBe(0);
+        expect(done(events)).toBe(true);
       } finally {
         vi.mocked(stateIo.readJson).mockImplementation(actual);
       }

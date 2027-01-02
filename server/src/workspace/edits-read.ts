@@ -12,6 +12,24 @@ import type { BookStateJson } from './scan.js';
 const HIDDEN_EDITS_WAIT_MS: number =
   (globalThis as { castwrightHiddenEditsWaitMs?: number }).castwrightHiddenEditsWaitMs ?? 1000;
 
+/** #6933 -- what manuscript-edits.json holds: the lines and the two marks. */
+export interface EditsContent {
+  sentences?: unknown;
+  mergedAwayKeys?: unknown;
+  emptiedChapterIds?: unknown;
+}
+
+/** #6933 -- one analysis run's memory of the edits. While the run is registered only it writes the
+    file, so an interim or final save that finds none uses this. Empty: the run saw no file. */
+export interface RememberedEdits {
+  content?: EditsContent;
+}
+
+/** A copy, so that a later change to the caller's rows does not reach the memory. */
+export function rememberEdits(into: RememberedEdits | undefined, content: EditsContent): void {
+  if (into && Array.isArray(content.sentences)) into.content = JSON.parse(JSON.stringify(content)) as EditsContent;
+}
+
 /** #6912 -- the edits, looked for twice: one miss is not proof there are none. */
 export async function readEditsOnRecheck(bookDir: string): Promise<EditsForCheck> {
   const found = await onRecheck(async () => {

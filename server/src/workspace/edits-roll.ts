@@ -3,6 +3,7 @@
 
 import { withVerifiedBookDir, type WithVerifiedBookDirOpts } from './book-dir-guard.js';
 import { withBookLock } from './book-lock.js';
+import { rememberEdits, type EditsContent, type RememberedEdits } from './edits-read.js';
 import { currentRunEpochFence, staleRunWriteDropped } from '../store/analysis-run-epoch.js';
 import { carryEmptiedChapterIds, emptiedChapterIds } from './emptied-chapters.js';
 import { applyMergeTombstones, tombstoneKeys } from './merge-tombstones.js';
@@ -47,6 +48,8 @@ export async function rollManuscriptEdits(
   /* Chapters this job did not produce but the file may lack (a cached take): used only
      where the file has no sentences for the chapter, never over what it has. */
   fallback?: () => unknown[],
+  /* #6933: stands in for a file that is absent, and takes what each save wrote. */
+  remembered?: RememberedEdits,
 ): Promise<number> {
   let suggestionsRemoved = 0;
   const fence = currentRunEpochFence(); // #3437: captured before any await
@@ -87,13 +90,10 @@ export async function rollManuscriptEdits(
         return;
       }
       const ownRun = await resolveIds(snap.sentences as RollSentence[]);
-      /* Absent is empty; an unreadable or malformed file throws, so a transient
-         read fault is never written over as "no other chapters". */
-      const onDisk = await readJson<{
-        sentences?: unknown;
-        mergedAwayKeys?: unknown;
-        emptiedChapterIds?: unknown;
-      }>(path);
+      /* Absent is what the run remembers, and empty only when it remembers nothing (#6933); an
+         unreadable or malformed file throws, so a transient read fault is never written over as
+         "no other chapters". */
+      const onDisk = (await readJson<EditsContent>(path)) ?? remembered?.content ?? null;
       if (onDisk && !Array.isArray(onDisk.sentences)) {
         throw new Error('manuscript-edits.json has no sentences array');
       }
@@ -114,11 +114,13 @@ export async function rollManuscriptEdits(
       const carried = carryEmptiedChapterIds(emptied, sentences); // #5319
       const changed = chaptersWithOtherLines(have, sentences, new Set(snap.chapterIds));
       suggestionsRemoved = await dropSuggestionsOf(bookDir, bookId, changed);
-      await writeJsonAtomicOrdered(path, {
+      const written = {
         sentences,
         ...(mergedAwayKeys ? { mergedAwayKeys } : {}),
         ...(carried ? { emptiedChapterIds: carried } : {}),
-      });
+      };
+      await writeJsonAtomicOrdered(path, written);
+      rememberEdits(remembered, written); // under the `book` lock, as the read
       suggestionsRemoved += await dropSuggestionsMissed(bookDir, bookId, changed);
     };
     /* #3784 — the write is `book`-locked, shared with the slice PUT's manuscript
