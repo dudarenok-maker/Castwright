@@ -14,6 +14,7 @@ import {
   mockReparseBook,
   mockReplaceManuscript,
   mockLinkPriorCharacter,
+  mockSetVoiceOverride,
   mockStreamGeneration,
   _resetMockBookStates,
 } from './api';
@@ -335,5 +336,50 @@ describe('mock generation and the book read (#5609)', () => {
       },
     } as never);
     expect((await mockGetBookState('cc'))!.chapterCharacters).toEqual({ 1: ['greene', 'eliza_cc'] });
+  });
+});
+
+/* Plan 317 -- the mock answers an Auto as the server does. */
+describe('mock Auto on a linked character (#6391)', () => {
+  const kokoro = (name: string) => ({ kokoro: { name } });
+  const link = { bookId: 'auto-one', characterId: 'bob', bookTitle: 'One', confidence: 1 };
+  const bob = { id: 'bob', voiceId: 'bob', ttsEngine: 'kokoro', overrideTtsVoices: kokoro('bm_george') };
+  const wren = {
+    id: 'wren',
+    voiceId: 'bob',
+    matchedFrom: link,
+    voiceStyle: 'hers',
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: kokoro('af_sky'),
+  };
+  const put = (bookId: string, characters: object[]) =>
+    mockPutBookState(bookId, { slice: 'cast', patch: { characters: characters as Character[] } });
+
+  it('gives her the linked voice back', async () => {
+    await put('auto-one', [bob]);
+    await put('auto-two', [wren]);
+    const { castVoices } = await mockSetVoiceOverride('wren', null, { bookId: 'auto-two', scope: 'book' });
+    expect(castVoices).toEqual([{ ...wren, overrideTtsVoices: kokoro('bm_george') }]);
+  });
+
+  it('leaves her with no voice when the linked character has none', async () => {
+    await put('auto-one', [{ id: 'bob', voiceId: 'bob' }]);
+    await put('auto-two', [wren]);
+    const { castVoices } = await mockSetVoiceOverride('wren', null, { bookId: 'auto-two', scope: 'book' });
+    const row = castVoices![0] as Character;
+    expect(row.overrideTtsVoices).toBeUndefined();
+    expect(row.ttsEngine).toBeUndefined();
+    expect(row.voiceStyle).toBe('hers');
+  });
+
+  it('by voice id, leaves a linked row the Auto does not start at', async () => {
+    await put('auto-one', [bob]);
+    await put('auto-two', [{ id: 'other', voiceId: 'bob', overrideTtsVoices: kokoro('am_adam') }, wren]);
+    const { castVoices } = await mockSetVoiceOverride('bob', null, {
+      bookId: 'auto-two',
+      characterId: 'other',
+    });
+    expect((castVoices![0] as Character).overrideTtsVoices).toBeUndefined();
+    expect(castVoices![1]).toEqual(wren);
   });
 });

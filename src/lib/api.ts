@@ -934,7 +934,22 @@ export async function mockSetVoiceOverride(
   const characters = prev.cast.characters.map((c) => {
     if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
     if (start && (apart(start, c) || apart(c, start))) return c;
-    if (!override) return { ...c, overrideTtsVoices: undefined };
+    if (!override) {
+      const { bookId: fromBook, characterId: fromId } = c.matchedFrom ?? {};
+      const linked = MOCK_BOOK_STATES.get(fromBook ?? '')?.cast?.characters.find(
+        (o) => o.id === fromId,
+      );
+      if (!linked) return { ...c, overrideTtsVoices: undefined };
+      /* Plan 317 -- a linked row is written only when the Auto starts at her, and then she takes
+         the linked voice again. Her persona stays. */
+      if (opts?.scope !== 'book' && c !== start) return c;
+      return {
+        ...c,
+        ttsEngine: linked.ttsEngine,
+        overrideTtsVoices: linked.overrideTtsVoices,
+        voiceUuid: linked.voiceUuid,
+      };
+    }
     const { engine, name } = override;
     return { ...c, ttsEngine: engine, overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } } };
   });

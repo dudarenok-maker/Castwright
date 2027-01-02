@@ -27,7 +27,13 @@ import {
   CarriedBadge,
   VariantsBadge,
 } from '../components/primitives';
-import { borrowsVoiceLink, hasDesignedVoice, hasOwnDesign, resolveVoiceStatus } from '../lib/voice-status';
+import {
+  autoNamesOwnRow,
+  borrowsVoiceLink,
+  hasDesignedVoice,
+  hasOwnDesign,
+  resolveVoiceStatus,
+} from '../lib/voice-status';
 import { CHAR_COLORS } from '../lib/colors';
 import { sampleScopeFor } from '../lib/sample-scope';
 import type { Character, Voice, CharColor } from '../lib/types';
@@ -433,6 +439,16 @@ export function ProfileDrawer({
     voice.voiceOwner.characterId !== character.id;
   const ownCardVoice =
     !borrowsLink && !cardIsAnothers && hasDesignedVoice(character, voice) ? voice : undefined;
+  /* Plan 317 -- the voice cards say whose id her `voiceId` is, so they are read first if the app
+     has none yet. */
+  async function autoNamesHerRow(book: string): Promise<boolean> {
+    const { cast, voices } = store.getState();
+    const opts = { bookId: book, borrowsLink, cast: cast.characters, cards: voices.voices };
+    if (autoNamesOwnRow(character, opts)) return true;
+    if (voices.loaded) return false;
+    const res = await api.getVoices({ currentBookId: book, engine: ttsEngine });
+    return autoNamesOwnRow(character, { ...opts, cards: res.voices });
+  }
   /* Designed voiceId staged this session — set by Design & preview, read
      by Save to write overrideTtsVoices.qwen.name. Seeds from the existing
      assignment so a re-open of an already-Qwen character can Save without
@@ -1817,9 +1833,20 @@ export function ProfileDrawer({
                      knows which tab a "next === null" (Auto) pick came from.
                      A next?.engine check here couldn't cover Auto at all. */
                   setOverrideError(null);
-                  if (borrowsLink) {
-                    /* #6243 — the card and its id belong to the source: write to this
-                       row by its own id. */
+                  let ownRow = borrowsLink;
+                  /* Plan 317 -- an Auto changes only the open character. A pick still goes by
+                     voice id, as one row's pick would split the series without asking. */
+                  if (!ownRow && next === null && bookId) {
+                    try {
+                      ownRow = await autoNamesHerRow(bookId);
+                    } catch (err) {
+                      setOverrideError((err as Error).message);
+                      return;
+                    }
+                  }
+                  if (ownRow) {
+                    /* #6243 — the card and its id can be another character's: write to this
+                       row by its own id, and leave the card to the answer. */
                     try {
                       if (!bookId) throw new Error('Open the book of this character to change its voice.');
                       await dispatch(saveVoiceOverride(character.id, next, { scope: 'book', bookId }));
