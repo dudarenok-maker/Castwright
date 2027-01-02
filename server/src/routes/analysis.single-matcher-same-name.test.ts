@@ -1438,6 +1438,33 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         }
       });
 
+      describe('"Pell" found beside entries that are all called "Pell Arden"', () => {
+        const pell = (id: string, gender: string) => ({ ...found(id, gender), name: 'Pell' });
+        const counts = async (second: string[], later: string[]) => {
+          const b = two();
+          const out: number[] = [];
+          for (let i = 0; i < 5; i++) {
+            const rows = i < 2
+              ? (i ? second : ['male', 'female']).map((gender, k) => found(`a${i}-${k}`, gender))
+              : later.map((gender, k) => pell(`a${i}-${k}`, gender));
+            await run(b.manuscriptId, b.bookDir, kind, { roster: [NARR, ...rows], speakerId: [] }, {
+              requestedFresh: true,
+              phase1: phase1Script(() => Array.from({ length: 9 }, (_, k) => given(b, rows[k % rows.length].id))),
+            });
+            out.push(entries(b).length);
+          }
+          return out;
+        };
+
+        it.each([
+          ['two men and a woman', ['male'], ['male', 'male', 'female'], [4, 4, 4, 4, 4]],
+          ['a man and a woman', ['male', 'female'], ['male', 'female'], [4, 4, 4, 4, 4]],
+          ['a man, a woman and a `neutral`', ['male', 'female'], ['male', 'female', 'neutral'], [4, 4, 5, 5, 5]],
+        ])('%s in every analysis: the cast does not grow with each one', async (_label, second, later, expected) => {
+          expect(await counts(second, later)).toEqual(expected);
+        });
+      });
+
       const voices = (b: HarnessBook) => entries(b).map((e) => [e[0], e[2], e[3]]);
 
       it('a `neutral` open entry that does not ask about the woman found with it: a man of a later analysis is not read in its voice', async () => {

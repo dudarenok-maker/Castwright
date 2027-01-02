@@ -853,18 +853,32 @@ describe('#7110: a known gender counts at the open-question entry too', () => {
     expect(man(asks('q', 'm1', 'm2'), asks('n', 'm1', 'm2', 'f'))).toEqual(own);
   });
 
-  it('only the surname matches: an open entry of the own gender must ask about everyone too', () => {
-    const rows = [M1, M2, e('q', 'male'), e('w', 'female')];
+  it('only the surname matches and the entries have different names: an open entry of the own gender must ask about everyone too', () => {
+    const rows = [M1, M2, e('q', 'male'), { ...e('w', 'female'), name: 'Pell Marsh' }];
     const pell = [{ id: 'x', name: 'Pell', gender: 'male' }];
     const openSuggestions = [...asks('q', 'm1', 'm2'), ...asks('w', 'm1', 'm2', 'q')];
     expect(brief(plan(pell, rows, { openSuggestions }))).toEqual({ x: { x: ['m1', 'm2', 'q', 'w'] } });
-    expect(brief(plan([g('x', 'male')], rows, { openSuggestions }))).toEqual({ x: 'q' });
     /* An open entry that does ask about everyone: its own gender joins, the other does not. */
     const three = rows.slice(0, 3);
     expect(brief(plan(pell, three, { openSuggestions: asks('q', 'm1', 'm2') }))).toEqual({ x: 'q' });
     expect(brief(plan([{ ...pell[0], gender: 'female' }], three, { openSuggestions: asks('q', 'm1', 'm2') }))).toEqual({
       x: { x: ['m1', 'm2', 'q'] },
     });
+  });
+
+  it('only the surname matches and the entries have one name: everyone goes to the open entry of the own gender', () => {
+    const rows = [M1, M2, e('q', 'male'), { ...e('w', 'female'), name: 'pell  arden' }];
+    const pell = (id: string, gender: string) => ({ id, name: 'Pell', gender });
+    for (const openSuggestions of [
+      [...asks('q', 'm1', 'm2'), ...asks('w', 'm1', 'm2')],
+      [...asks('q', 'm1', 'm2'), ...asks('w', 'm1', 'm2', 'q')],
+    ]) {
+      expect(brief(plan([pell('x1', 'male'), pell('x2', 'male'), pell('x3', 'female')], rows, { openSuggestions }))).toEqual({
+        x1: 'q',
+        x2: 'q',
+        x3: 'w',
+      });
+    }
   });
 
   it('two men of one analysis do not go to the one old man because the open entry is a woman', () => {

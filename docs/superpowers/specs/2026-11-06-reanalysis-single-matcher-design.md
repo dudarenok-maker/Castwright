@@ -221,8 +221,9 @@ For each fresh row `r`:
      candidate of its gender, unless another row of the run has it or would
      pick it too.
      Since #7110 a `male` row never joins a `female` open-question row, nor the
-     other way round, and for a T2 match one of the row's own gender need not
-     cover the other gender's candidates (plan 291, *Global Constraints*).
+     other way round, and when all candidates have one name, one of the row's own
+     gender need not cover the other gender's candidates (plan 291, *Global
+     Constraints*).
    - **None:** `new`, with no suggestion.
    - **Id/name conflict:** T1 picks live X by id, but `r.name` T2-matches a
      different row Y and matches none of X's names or aliases. Treat it as two

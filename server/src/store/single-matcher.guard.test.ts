@@ -81,7 +81,8 @@ const READERS_RE = /\b(?:readPriorCastForMerge|readPriorCastLockFree|materialise
 
 /** Exact per-comparator counts (absent = 0) in code, comments/strings excluded. */
 const ALLOWED: Record<string, Record<string, number>> = {
-  'store/match-fresh-to-prior.ts': { normaliseNameKey: 6, normaliseForMatch: 2, surnameTolerantMatch: 1 },
+  // One check (#7110): whether all candidates have one name.
+  'store/match-fresh-to-prior.ts': { normaliseNameKey: 7, normaliseForMatch: 2, surnameTolerantMatch: 1 },
   'store/cast-name-match.ts': { surnameTolerantMatch: 1 },
   // The heal (`dedupePriorCastByName`) - the survivor's name key + alias union.
   'store/merge-analysis-cast.ts': { normaliseNameKey: 1, 'trim-toLowerCase': 2 },

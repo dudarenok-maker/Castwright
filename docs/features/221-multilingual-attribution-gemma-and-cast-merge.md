@@ -334,8 +334,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > entry of the name. With `neutral` or no gender on either side everything is as before: the two join
 > when the entry has a question against every other entry of the name. The gender of the
 > entry is the one on disk, so one the user set counts, but not for a stopped analysis that is
-> continued: it keeps what it had already decided. For a turned-away character that usually
-> costs one more entry, and later analyses land on it. Known limits:
+> continued: it keeps what it had already decided. A turned-away character usually costs one
+> more entry, which later analyses then use (the last limit is the exception). Known limits:
 > - Two women (or two men) of one analysis who are turned away share the one new entry. Before, they
 >   shared the other gender's.
 > - When that new entry stands beside the only old entry of its gender, the old one is no longer the
@@ -344,8 +344,22 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   either gender, also when it has an open question: a new "Pell" beside "Pell Arden" and "Pell Marsh".
 >   Since #7110 this also happens when a woman "Pell" is turned away from a man "Pell Arden" and gets
 >   an entry "Pell": a later man "Pell" joins it. Before, both went to the man's entry.
-> - When only the surname matches and both a man and a woman have an open entry, a character gets one
->   more entry under the short name. Later ones of that name go there.
+> - When only the surname matches and the entries have different names, an open entry must have a
+>   question against every one of them, whatever their gender. If both a man and a woman have an open
+>   entry, a "Pell" beside "Pell Arden" and "Pell Marsh" can therefore get one more entry "Pell".
+>   Later ones of that name go there.
+> - Some casts now grow with every analysis that gives new ids, until the user merges entries. New
+>   entries of one analysis have no question against each other, so several women (or men) added
+>   together can leave their gender without an entry that asks about all the others. Before, a man
+>   found alone in the next analysis got an entry that asks about everyone, and the women joined it
+>   too. Now he goes to the open man's entry, and the women get new entries each time. Example: two
+>   men on disk, then a man and two women, then a man, then a man, a woman and a `neutral` each time:
+>   5, 6, 6, 6, 6, 6 entries before, 5, 5, 7, 10, 13, 16 now. Casts could grow like this before too,
+>   and more sequences stop growing than start. Counted over six analyses, the last four with the same
+>   characters (a cast counts as growing when each of the last three analyses adds entries):
+>   - all 109,744 sequences with one name: 538 grow before and after, 318 only before, 104 only now;
+>   - 41,154 that find the short name from the third analysis on: 146, 68 and 18;
+>   - 60,000 random ones with several names: 178, 20 and 1.
 > The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
 > holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
 > A `neutral` and a known-gender row are still merged there, unless their voices, engines or personas
