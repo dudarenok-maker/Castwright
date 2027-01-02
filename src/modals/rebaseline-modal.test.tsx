@@ -768,6 +768,29 @@ describe('RebaselineModal — the local mirror follows the LOADED book, not the 
     expect(marlow.borrowedVoice).toBeUndefined();
   });
 
+  it('says which linked characters changed, and does not repeat a book already listed as failed', async () => {
+    targetCast();
+    setVoiceOverrideLinked.mockImplementation(async () => ({
+      canonicalVoiceId: 'v_unified',
+      updated: [],
+      failed: [{ bookId: 'book-3', bookTitle: 'Book Three', error: 'disk full' }],
+      followers: {
+        moved: [{ bookId: 'book-4', title: 'Book Four', characterId: 'wren', name: 'Wren' }],
+        kept: [],
+        failed: [{ bookId: 'book-3', title: 'Book Three', characterId: 'wren', name: 'Wren', canRetry: true }],
+      },
+    }));
+    const store = makeStore(
+      [char('narrator', 'Narrator', 400), char('det-marlow', 'Marlow', 60)],
+      VOICES,
+      { openBookId: null, loadedBookId: 'book-1' },
+    );
+    await approve(store, 'book-2');
+    const said = store.getState().notifications.toasts.map((t) => t.message);
+    expect(said).toContain("Wren's voice also changed in Book Four.");
+    expect(said.join(' ')).not.toContain('could not be changed');
+  });
+
   it('keeps the slot extras (and other engines) on a linked row of the loaded book', async () => {
     targetCast();
     setVoiceOverrideLinked.mockImplementation(async () => ({

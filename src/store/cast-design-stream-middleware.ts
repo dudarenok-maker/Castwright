@@ -29,6 +29,7 @@ import { castDesignActions, type DesignAllRequestedPayload } from './cast-design
 import { castActions } from './cast-slice';
 import { selectHoldsBook } from './open-book';
 import { takeCastVoices } from './take-cast-voices';
+import { sayFollowers } from './say-followers';
 import type { AppDispatch, RootState } from '.';
 import { notificationsActions } from './notifications-slice';
 import { emitLanguageGuard } from '../lib/language-guard-bus';
@@ -119,7 +120,8 @@ export function createCastDesignMiddleware(): Middleware {
         dispatch(castDesignActions.tick({ bookId, currentName: name, lastTickAt: Date.now() })),
       onHeartbeat: () =>
         dispatch(castDesignActions.heartbeat({ bookId, lastTickAt: Date.now() })),
-      onCharacterDesigned: ({ characterId, voiceId, castVoices }) => {
+      onCharacterDesigned: ({ characterId, voiceId, castVoices, followers }) => {
+        sayFollowers(dispatch, followers);
         /* Mirror the persisted override into the cast slice so the row flips
            "Needs voice" → "Designed" live. #6429 — and take the rows the design moved. */
         if (holdsBook(bookId)) {
@@ -266,7 +268,8 @@ export function createCastDesignMiddleware(): Middleware {
         ),
       onHeartbeat: () =>
         dispatch(castDesignActions.heartbeat({ bookId, lastTickAt: Date.now() })),
-      onCharacterDesigned: ({ characterId: cid, voiceId, voiceUuid, separated, castVoices }) => {
+      onCharacterDesigned: ({ characterId: cid, voiceId, voiceUuid, separated, castVoices, followers }) => {
+        sayFollowers(dispatch, followers);
         /* Mirror the persisted override into the cast slice so the row flips
            "Needs voice" → "Designed" live. (The `designed` event may carry an
            extra `url` now — ignored; we don't auto-play on first design in v1.) */

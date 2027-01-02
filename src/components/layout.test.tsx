@@ -8136,6 +8136,20 @@ describe('Layout -- a drawer link or merge that takes a last voice is asked abou
     ],
   ] as const;
 
+  describe.each(ACTIONS)('%s -- linked characters', (_name, _button, testId, request, _args, answer) => {
+    it('says which linked characters changed too', async () => {
+      const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+      request.mockResolvedValueOnce({ ...answer, followers });
+      const store = await openDrawer();
+      fireEvent.click(screen.getByTestId(testId));
+      await waitFor(() =>
+        expect(store.getState().notifications.toasts.map((t) => t.message)).toContain(
+          "Wren's voice also changed in Book Three.",
+        ),
+      );
+    });
+  });
+
   describe.each(ACTIONS)('%s', (_name, button, testId, request, args, answer) => {
     it.each(QUESTIONS)('asks once with %o, and the yes repeats the request', async (lastVoice, text) => {
       request.mockResolvedValueOnce({ lastVoice }).mockResolvedValueOnce(answer);

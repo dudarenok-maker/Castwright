@@ -29,6 +29,7 @@ import { useStore } from 'react-redux';
 import { useAppDispatch, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { takeCastVoices } from '../store/take-cast-voices';
+import { sayFollowers } from '../store/say-followers';
 import { castActions } from '../store/cast-slice';
 import { CAST_EDITS_PAUSED_TOOLTIP, useCastReadOnly } from '../components/cast-edits-paused-banner';
 import { notificationsActions } from '../store/notifications-slice';
@@ -156,6 +157,7 @@ export function DuplicateReviewModal({
         setAsked({ linkKey, lastVoice: res.lastVoice });
         return;
       }
+      sayFollowers(dispatch, res.followers);
       /* Review pass 1 — the cast slice holds ONE book: mirror the link only into the
          book it was made in (the loser's), never into a same-id row of another
          open book, which the next autosave would then write. */

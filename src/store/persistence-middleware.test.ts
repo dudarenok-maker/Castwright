@@ -243,6 +243,17 @@ describe('persistenceMiddleware — payload shape', () => {
     });
   });
 
+  it('says which linked characters a confirm changed', async () => {
+    const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+    putBookState.mockResolvedValueOnce({ followers } as never);
+    const store = makeStore(baseState());
+    persistenceMiddleware(store)((x) => x)({ type: 'ui/confirmCast' });
+    await advance(500);
+    expect(store.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ message: "Wren's voice also changed in Book Three." }) }),
+    );
+  });
+
   it('sends castConfirmed=true for ui/confirmCast (slice="state")', async () => {
     const next = vi.fn((x) => x);
     persistenceMiddleware(makeStore(baseState()))(next)({ type: 'ui/confirmCast' });

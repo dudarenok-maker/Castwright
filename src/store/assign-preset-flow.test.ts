@@ -411,3 +411,28 @@ describe('assignPresetFlow — the question for a pick', () => {
     expect(!!row(store).ownVoiceId).toBe(own);
   });
 });
+
+describe('assignPresetFlow -- linked characters', () => {
+  const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+  const kept = { moved: [], kept: followers.moved, failed: [] };
+
+  it('says which linked characters changed too after a pick', async () => {
+    setVoiceOverride.mockResolvedValue({ castVoices: [], followers });
+    const store = makeStore(bob);
+    await run(store);
+    expect(toasts(store)).toEqual(["Wren's voice also changed in Book Three."]);
+  });
+
+  it('does not say who was kept after "Only this book"', async () => {
+    setVoiceOverride.mockResolvedValue({ castVoices: [], followers: kept });
+    const store = makeStore(bob);
+    await assignPresetFlow({
+      bookId: 'b1',
+      characterId: 'bob',
+      card: card(),
+      projectEngine: 'kokoro',
+      answer: { series: 'book' },
+    })(store.dispatch as unknown as AppDispatch, store.getState as unknown as () => RootState);
+    expect(toasts(store)).toEqual([]);
+  });
+});

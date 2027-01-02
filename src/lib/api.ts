@@ -654,6 +654,8 @@ export interface PromoteQwenVoiceArgs {
   replacesClone?: string;
 }
 export interface PromoteQwenVoiceResponse {
+  /** Plan 317 — what happened to the linked characters. */
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
   /** The committed (stable) voiceId. */
   voiceId: string;
   /** #6429 — the voices of the book's rows: Keep may have moved other rows. */
@@ -926,6 +928,8 @@ async function mockGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
     write. */
 export interface SetVoiceOverrideResponse {
   castVoices?: CastVoice[];
+  /** Plan 317 — what happened to the linked characters. */
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
   /** #6391 — the pick was not made: answer with `series` and `seriesDigest`. */
   question?: PickQuestion;
   /** #6391 — nothing was written: ask, then send again with `confirmLastVoice`. */
@@ -2928,8 +2932,14 @@ async function realPromoteQwenVoice(
   }
   /* srv-43: voiceUuid is now in the promote response so the drawer can
      stamp the in-memory voice and /sample resolves the uuid-keyed cache. */
-  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string; castVoices?: CastVoice[] };
-  return { voiceId: data.voiceId ?? '', url: data.url ?? '', voiceUuid: data.voiceUuid, castVoices: data.castVoices };
+  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string; castVoices?: CastVoice[]; followers?: ApiComponents['schemas']['VoiceFollowers']; };
+  return {
+    voiceId: data.voiceId ?? '',
+    url: data.url ?? '',
+    voiceUuid: data.voiceUuid,
+    castVoices: data.castVoices,
+    followers: data.followers,
+  };
 }
 
 async function realDiscardQwenPreview(
@@ -5876,6 +5886,7 @@ export interface CopyVoiceArgs {
 export interface CopyVoiceResponse {
   copied: boolean;
   character: Character;
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
 }
 
 async function realCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
@@ -7713,7 +7724,7 @@ export interface CastDesignCallbacks {
   onHeartbeat?: (e: { characterId: string }) => void;
   /** A character was designed + persisted; `voiceId` is the bespoke qwen name.
       srv-43: `voiceUuid` is present when the single-design SSE path emits it. */
-  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean; castVoices?: CastVoice[] }) => void;
+  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean; castVoices?: CastVoice[]; followers?: ApiComponents['schemas']['VoiceFollowers']; }) => void;
   /** fe-32 — a designed emotion VARIANT was persisted (bulk job). */
   onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt'; castVoices?: CastVoice[] }) => void;
   /** A character was skipped (already had a Qwen voice when its turn came). */
@@ -7773,6 +7784,7 @@ export interface CastDesignCallbacks {
 }
 
 interface CastDesignStreamEvent {
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
   type: string;
   total?: number;
   done?: number;
@@ -7877,6 +7889,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             voiceUuid: e.voiceUuid,
             separated: e.separated,
             ...(e.castVoices ? { castVoices: e.castVoices } : {}),
+            ...(e.followers ? { followers: e.followers } : {}),
           });
         break;
       case 'preview_ready':
@@ -7914,6 +7927,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             characterId: e.characterId,
             voiceId: e.voiceId,
             ...(e.castVoices ? { castVoices: e.castVoices } : {}),
+            ...(e.followers ? { followers: e.followers } : {}),
           });
         break;
       case 'variant_designed':

@@ -13,6 +13,7 @@ import {
   saveCastBeforeAssign,
 } from './assign-voice-shared';
 import { handleCastIdentityBusy } from './cast-gate';
+import { sayFollowers } from './say-followers';
 import { castActions } from './cast-slice';
 import { notificationsActions } from './notifications-slice';
 import { selectHoldsBook } from './open-book';
@@ -51,6 +52,8 @@ export function copyVoiceFlow(args: {
       if (dispatch(handleCastIdentityBusy(bookId, err))) return 'failed';
       return fail((err as Error).message);
     }
+
+    sayFollowers(dispatch, answer.followers);
 
     /* Another book was loaded while the request ran: its slices are not ours. */
     if (!selectHoldsBook(getState(), bookId)) return 'done';

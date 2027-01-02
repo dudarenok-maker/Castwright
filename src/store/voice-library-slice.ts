@@ -28,6 +28,7 @@
 
 import { createSlice, createAsyncThunk, createSelector, type PayloadAction } from '@reduxjs/toolkit';
 import { api, type VoiceLibraryEntry, type VoiceLibraryPatch, type VoiceLibraryUsageEntry, type CloneVoiceBody, type CloneEngineSlot } from '../lib/api';
+import { sayFollowers } from './say-followers';
 import type { TtsModelKey } from '../lib/types';
 
 export type VoiceLibraryStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -183,6 +184,7 @@ export const assignVoice = createAsyncThunk(
       if (code !== 'last_voice' || books === undefined) throw err;
       return { lastVoice: { books, unreadable } };
     }
+    sayFollowers(dispatch, result.followers);
     await dispatch(fetchVoiceLibrary());
     return result;
   },
@@ -195,11 +197,13 @@ export const assignVoice = createAsyncThunk(
    The caller mirrors the returned `cleared` slots into the cast slice. */
 export const unassignVoice = createAsyncThunk(
   'voiceLibrary/unassign',
-  async (args: { voiceUuid: string; bookId: string; characterId: string }) => {
-    return api.unassignLibraryVoice(args.voiceUuid, {
+  async (args: { voiceUuid: string; bookId: string; characterId: string }, { dispatch }) => {
+    const result = await api.unassignLibraryVoice(args.voiceUuid, {
       bookId: args.bookId,
       characterId: args.characterId,
     });
+    sayFollowers(dispatch, result.followers);
+    return result;
   },
 );
 

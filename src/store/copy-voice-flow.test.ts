@@ -209,3 +209,14 @@ describe('copyVoiceFlow', () => {
     log.mockRestore();
   });
 });
+
+describe('copyVoiceFlow -- linked characters', () => {
+  const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+
+  it('says which linked characters changed too', async () => {
+    copyVoice.mockResolvedValue({ copied: true, character: after, followers });
+    const store = makeStore();
+    await run(store, true);
+    expect(toasts(store)).toEqual(["Wren's voice also changed in Book Three."]);
+  });
+});

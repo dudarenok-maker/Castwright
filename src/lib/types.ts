@@ -718,6 +718,8 @@ export interface PutStateResponse {
   revision: SliceRevision;
   /** #6259 — `cast` slice only: the voices of the rows as saved. */
   castVoices?: CastVoice[];
+  /** Plan 317 — a `state` slice that confirms the cast: what happened to the linked characters. */
+  followers?: import('./api-types').components['schemas']['VoiceFollowers'];
 }
 
 /* ── Library (on-disk workspace) ──────────────────────────────────────── */

@@ -19,6 +19,7 @@ import {
 } from './assign-voice-shared';
 import { castActions } from './cast-slice';
 import { selectHoldsBook } from './open-book';
+import { sayFollowers } from './say-followers';
 import { fetchVoiceLibrary, type VoiceLibraryEntry } from './voice-library-slice';
 
 export type AssignLibraryVoiceOutcome =
@@ -78,6 +79,7 @@ export function assignLibraryVoiceFlow(args: {
       };
     }
 
+    sayFollowers(dispatch, answer.followers, { onlyThisBook: confirm.series === 'book' });
     await dispatch(fetchVoiceLibrary());
     const done: AssignLibraryVoiceOutcome = {
       kind: 'done',

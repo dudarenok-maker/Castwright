@@ -1206,3 +1206,17 @@ describe('a design that separates a declined row, then a later cast save (#4067)
     expect(sent.overrideTtsVoices?.qwen?.variants).toBeUndefined();
   });
 });
+
+describe('castDesignMiddleware -- linked characters', () => {
+  const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+
+  it('says which linked characters a saved design changed', () => {
+    const store = makeStore();
+    openBook(store, 'b1');
+    store.dispatch(
+      castDesignActions.designAllRequested({ bookId: 'b1', characterIds: ['c1'], modelKey: 'qwen3-tts-0.6b' }),
+    );
+    startCalls[0].cb.onCharacterDesigned?.({ characterId: 'c1', voiceId: 'qwen-c1', followers });
+    expect(store.getState().notifications.toasts.map((t) => t.message)).toContain("Wren's voice also changed in Book Three.");
+  });
+});

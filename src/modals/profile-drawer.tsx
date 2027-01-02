@@ -56,6 +56,7 @@ import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
 import { useLastVoiceAsk } from '../components/use-last-voice-ask';
 import type { Series } from '../components/series-choice';
 import { takeCastVoices } from '../store/take-cast-voices';
+import { sayFollowers } from '../store/say-followers';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { voicesActions } from '../store/voices-slice';
 import { notificationsActions } from '../store/notifications-slice';
@@ -353,11 +354,30 @@ export function ProfileDrawer({
     title: `Use the automatic voice for ${character.name}?`,
     confirmLabel: 'Change voice',
   };
+  /* Plan 317 -- an Auto or a removed My voice can put the linked character's voice on the row, on
+     another engine. Take the engine and the designed voice over, or a Save writes the old ones. */
+  const storeRow = () => store.getState().cast.characters.find((c) => c.id === character.id);
+  function takeAnsweredVoice(was: Character | undefined, choiceThen: EngineChoice) {
+    const now = storeRow();
+    if (!character.matchedFrom || !was || !now) return;
+    const voiceOf = (c: Character) =>
+      JSON.stringify([c.ttsEngine ?? null, c.overrideTtsVoices?.qwen?.name ?? null]);
+    /* An engine the user chose since the request stands. */
+    if (voiceOf(was) === voiceOf(now) || engineChoiceRef.current !== choiceThen) return;
+    if (!lockedToQwen) {
+      const engine = now.ttsEngine;
+      setEngineChoice(engine && pickerEngines.includes(engine) ? engine : 'default');
+    }
+    setDesignedVoiceId(now.overrideTtsVoices?.qwen?.name ?? null);
+    setStagedVoiceUuid(now.voiceUuid);
+  }
   async function writeOwnRow(
     book: string,
     next: BaseVoice | null,
     answer?: { series: Series; seriesDigest: string },
   ) {
+    const was = storeRow();
+    const choiceThen = engineChoiceRef.current;
     try {
       let question: PickQuestion | undefined;
       const written = await askingLastVoice(autoQuestion, async (confirmLastVoice) => {
@@ -378,6 +398,7 @@ export function ProfileDrawer({
         return;
       }
       setPickAsk(null);
+      takeAnsweredVoice(was, choiceThen);
       void dispatch(refreshVoiceCards(book, ttsEngine));
     } catch (err) {
       setPickAsk(null);
@@ -429,6 +450,8 @@ export function ProfileDrawer({
         ? character.ttsEngine
         : 'default',
   );
+  const engineChoiceRef = useRef(engineChoice);
+  engineChoiceRef.current = engineChoice;
   /* #6283 — what the drawer opened with, for the Save of a row on a shared voice. */
   const [opened] = useState(() => ({
     engine: engineChoice,
@@ -712,6 +735,8 @@ export function ProfileDrawer({
     setLibraryActionBusy('unassign');
     try {
       const before = store.getState().cast.characters;
+      const was = storeRow();
+      const choiceThen = engineChoiceRef.current;
       const { cleared, castVoices } = await dispatch(
         unassignVoice({ voiceUuid, bookId, characterId: character.id }),
       ).unwrap();
@@ -743,6 +768,7 @@ export function ProfileDrawer({
         setDesignedVoiceId(null);
         setStagedVoiceUuid(undefined);
       }
+      takeAnsweredVoice(was, choiceThen);
     } catch (e) {
       setLibraryActionError((e as Error).message || 'Could not remove this voice.');
     } finally {
@@ -1966,12 +1992,13 @@ export function ProfileDrawer({
                     return lastVoice;
                   }
                   /* A pick asks only with `scope: 'book'`; an Auto can take a last voice (#6391). */
-                  const { lastVoice } =
+                  const { lastVoice, followers } =
                     (await api.setVoiceOverride(
                       voiceIdForApi,
                       next,
                       ...(yes ? ([yes] as const) : ([] as const)),
                     )) ?? {};
+                  sayFollowers(dispatch, followers);
                   if (lastVoice) revert();
                   return lastVoice;
                   };
@@ -2645,7 +2672,8 @@ export function ProfileDrawer({
                       ? { scope: 'book', bookId }
                       : { scope: 'series', bookId, characterId: character.id, voiceBefore },
                   )
-                  .then(() => {
+                  .then((answer) => {
+                    sayFollowers(dispatch, answer?.followers);
                     if (!ownRowOnly) noteSeriesSaved(beforeKey, qwenVoiceId, next);
                   })
                   .catch(async (err: unknown) => {

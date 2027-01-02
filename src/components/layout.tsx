@@ -6,6 +6,7 @@ import { BuildStamp } from './build-stamp';
 import { useAppDispatch, useAppSelector, useAppSelectorShallow, type RootState } from '../store';
 import { uiActions } from '../store/ui-slice';
 import { takeCastVoices } from '../store/take-cast-voices';
+import { sayFollowers } from '../store/say-followers';
 import { castActions } from '../store/cast-slice';
 import { declineMatchFlow } from '../store/decline-match-flow';
 import { resetBookSlices } from '../store/reset-book-slices';
@@ -3117,6 +3118,7 @@ export function Layout() {
                         ...(confirmLastVoice ? { confirmLastVoice } : {}),
                       });
                       if ('lastVoice' in res) return res.lastVoice;
+                      sayFollowers(dispatch, res.followers);
                       /* Review pass 3 -- the cast slice holds ONE book: the link is
                          already saved on the server, so mirror it only if that book
                          is still the open one (else a same-id row of the book now

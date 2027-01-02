@@ -9,6 +9,7 @@ import type { AppDispatch, RootState } from '.';
 import { stageBookId } from './book-busy-slice';
 import { castActions } from './cast-slice';
 import { takeCastVoices } from './take-cast-voices';
+import { sayFollowers } from './say-followers';
 import { selectHoldsBook } from './open-book';
 import { flushBookPersistence, type BookFlushOutcome } from './persistence-middleware';
 import { uiActions } from './ui-slice';
@@ -55,7 +56,13 @@ export function saveVoiceOverride(
       throw new Error(SAVE_FAILED_BEFORE_ASSIGN);
     }
     const before = getState().cast.characters;
-    const { castVoices, question, lastVoice } = await api.setVoiceOverride(voiceId, override, opts);
+    const { castVoices, question, lastVoice, followers } = await api.setVoiceOverride(
+      voiceId,
+      override,
+      opts,
+    );
+    /* Before the held check: the write is made, whichever book the tab shows now. */
+    sayFollowers(dispatch, followers, { onlyThisBook: opts.series === 'book' });
     if (!selectHoldsBook(getState(), opts.bookId)) return { held: false };
     if (question) return { held: true, question };
     if (lastVoice) return { held: true, lastVoice };

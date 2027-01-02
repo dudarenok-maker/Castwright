@@ -993,6 +993,47 @@ describe('ProfileDrawer model-voice override picker', () => {
     });
   });
 
+  it('saves no old engine after an Auto put the linked voice on the row', async () => {
+    setVoiceOverride.mockClear();
+    setVoiceOverride.mockResolvedValueOnce({
+      castVoices: [
+        { id: 'brann', ttsEngine: 'qwen', voiceUuid: 'u1', overrideTtsVoices: { qwen: { name: 'qwen-u1' } } },
+      ],
+    } as never);
+    const linked: Character = {
+      ...brann,
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { kokoro: { name: 'af_heart' } },
+      matchedFrom: { bookId: 'b0', characterId: 'brann', bookTitle: 'Book Zero', confidence: 1 },
+    };
+    const onSave = vi.fn();
+    renderDrawer(linked, { bookId: 'book-1', live: true, baseVoices: baseCatalog, onSave });
+    fireEvent.click(await screen.findByRole('button', { name: /Model voice override/i }));
+    fireEvent.click(screen.getByRole('option', { name: /^Auto/i }));
+    await waitFor(() => expect(setVoiceOverride).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    setVoiceOverride.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /^Save changes$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect((onSave.mock.calls[0][0] as Character).ttsEngine).toBe('qwen');
+    for (const call of setVoiceOverride.mock.calls as unknown as Array<[string, { engine?: string } | null]>)
+      expect(call[1]?.engine).not.toBe('kokoro');
+  });
+
+  it('says which linked characters an Auto changed too', async () => {
+    const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+    setVoiceOverride.mockResolvedValueOnce({ followers } as never);
+    const overridden: Voice = { ...brannVoice, overrideTtsVoices: { coqui: { name: 'Asya Anara' } } };
+    const { store } = renderDrawer(withPicks(overridden), { voice: overridden, voices: [overridden], baseVoices: baseCatalog });
+    fireEvent.click(await screen.findByRole('button', { name: /Model voice override/i }));
+    fireEvent.click(screen.getByRole('option', { name: /Auto — currently Coqui/i }));
+    await waitFor(() =>
+      expect(store.getState().notifications.toasts.map((t) => t.message)).toContain("Wren's voice also changed in Book Three."),
+    );
+  });
+
   it('clears the override when the user picks "Auto"', async () => {
     setVoiceOverride.mockClear();
     const overridden: Voice = {

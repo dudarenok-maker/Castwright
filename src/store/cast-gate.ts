@@ -31,6 +31,8 @@
    the book the stage names (where the persistence middleware sends saves);
    a re-read lands only in slices that hold the book. */
 
+import type { VoiceFollowers } from '../lib/follower-lines';
+import { sayFollowers } from './say-followers';
 import type { Middleware, ThunkAction, UnknownAction } from '@reduxjs/toolkit';
 import { api } from '../lib/api';
 import { castActions, type CastApplyMeta, type CastState } from './cast-slice';
@@ -398,6 +400,8 @@ export function mergeKeepingSaves<R>(
       /* #7083 — before the answer changes the page: the address it writes then replaces the
          entry the page is on. */
       await backToEntry();
+      /* Plan 317 — the merge and the accept both name the linked characters. */
+      sayFollowers(dispatch, (res as { followers?: VoiceFollowers } | undefined)?.followers);
       if (!selectHoldsBook(getState(), bookId)) return; // #3519
       apply(res);
       /* #6391 — a `last_voice` question: the server wrote nothing. */

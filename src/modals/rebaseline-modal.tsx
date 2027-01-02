@@ -47,6 +47,7 @@ import { uiActions } from '../store/ui-slice';
 import { castActions } from '../store/cast-slice';
 import { refreshEmotionVariants } from '../store/emotion-variants-refresh';
 import { takeCastVoices } from '../store/take-cast-voices';
+import { sayFollowers } from '../store/say-followers';
 import { selectHeldBookId, selectLoadedBook } from '../store/loaded-book-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { rebaselineActions, includedProposals, type Proposal } from '../store/rebaseline-slice';
@@ -690,6 +691,10 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
           /* The row showed its last-voice sentence, so this press is the yes. */
           ...(p.lastVoice ? ([{ confirmLastVoice: true }] as const) : []),
         );
+        /* A book in the run's own failed list is not named a second time here. */
+        sayFollowers(dispatch, linked.followers, {
+          reportedBookIds: new Set(linked.failed.map((f) => f.bookId)),
+        });
         for (const title of linked.unreadableBooks ?? []) unreadableTitles.add(title);
         for (const f of linked.failed) {
           (isCloneRefusal(f) ? refusedBookTitles : failedBookTitles).add(f.bookTitle);

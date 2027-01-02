@@ -237,6 +237,20 @@ describe('DuplicateReviewModal — link path', () => {
     expect(store.getState().notifications.toasts).toHaveLength(1);
   });
 
+  it('says which linked characters changed too', async () => {
+    const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+    linkSpy.mockResolvedValue({
+      matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1 },
+      voiceId: 'v_eliza',
+      followers,
+    });
+    const onClose = vi.fn();
+    const { store } = renderModal(buildPair(), onClose);
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(store.getState().notifications.toasts.map((t) => t.message)).toContain("Wren's voice also changed in Book Three.");
+  });
+
   it('reports a link resolution: loser name → winner aliases (default survivor)', async () => {
     linkSpy.mockResolvedValue({
       matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1 },
