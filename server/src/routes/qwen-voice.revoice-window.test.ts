@@ -342,7 +342,7 @@ describe('a follower the window moved along with a character on a My voice (#659
   const assign = async (voiceUuid: string) => {
     const res = await request(app)
       .post(`/api/voice-library/${voiceUuid}/assign`)
-      .send({ bookId: bookId(ONE), characterId: 'wren', modelKey: QWEN_KEY });
+      .send({ bookId: bookId(ONE), characterId: 'wren', modelKey: QWEN_KEY, confirmLastVoice: true });
     expect(res.status).toBe(200);
   };
   const drawer = () => design({ moveOffUnreadable: false });
