@@ -796,8 +796,9 @@ describe('hydrateScriptReview', () => {
     expect(clearCalls).toHaveLength(1);
     // snapshotIfReady resolves immediately (manuscript/cast already ready),
     // so one waitForManuscriptAndCast call reads getState() exactly once —
-    // two calls (the pre-fix per-job behavior) would read it twice.
-    expect(getStateSpy).toHaveBeenCalledTimes(1);
+    // two calls (the pre-fix per-job behavior) would read it twice. The other two
+    // reads come before the fetch (#7130): is there an old copy, are the lines loaded.
+    expect(getStateSpy).toHaveBeenCalledTimes(3);
   });
 });
 

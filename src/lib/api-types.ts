@@ -10106,7 +10106,7 @@ export interface operations {
              *     has a RENDER job registered (generation,
              *     a chapter re-record, or an audio-QA repair that writes — the renders that
              *     rebuild the analysis cache; those renders
-             *     and analysis on one book are mutually exclusive), or because a voice design is live on it (see
+             *     and analysis on one book are mutually exclusive), because its script is being reviewed (#7130: the analysis would replace the lines under review), or because a voice design is live on it (see
              *     below). A splice `remix` (loudness
              *     fix) and a dry-run QA scan register as `audio-fix`, never refuse an analysis
              *     start, and are never refused by one.
@@ -10232,7 +10232,7 @@ export interface operations {
              *     sentence check, when a chapter's saved sentences are in no chapter of the
              *     book; the sentence names the chapter and says to re-analyse that chapter
              *     rather than re-parse, from the Generate screen (a subset start whose chapter ids include any such chapter proceeds); the body
-             *     also carries `chapterId`, the chapter to re-analyse. `book_busy` (#3436, #5154): the book has a RENDER job
+             *     also carries `chapterId`, the chapter to re-analyse. `book_busy` (#3436, #5154, #7130): the book has a script review running, or a RENDER job
              *     registered (generation, a chapter re-record or a QA repair that writes; not a
              *     splice remix or a dry-run scan), or a voice design is live on it, so the run was not started (body `{ error: <curated sentence>,
              *     code: book_busy }`; arrives as a terminal SSE `error` event with
@@ -16272,6 +16272,8 @@ export interface operations {
                     chapterId?: number;
                     /** @description Optional analyzer model id override (matches the analysis endpoints). */
                     model?: string;
+                    /** @description Chapters whose saved suggestions are removed when the first chapter is about to be reviewed (#7130). A review that is refused, cannot start its analyzer, or joins a running review removes none. */
+                    discardChapterIds?: number[];
                 };
             };
         };
@@ -16292,7 +16294,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Book has not been analysed yet */
+            /** @description Book has not been analysed yet. Also `{ error: <curated sentence>, code: book_busy }` (#7130) while the book is being analysed: its lines are being replaced, so no review is started. Wait for the analysis to finish, then try again. */
             409: {
                 headers: {
                     [name: string]: unknown;

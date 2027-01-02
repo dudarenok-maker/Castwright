@@ -72,9 +72,25 @@ describe('Detect emotions while the book is cast-read-only', () => {
 
     await waitFor(() => expect(put).toHaveBeenCalledWith(BOOK, { slice: 'state', patch: { prosodyAnnotated: false } }));
     const messages = toasts().map((t) => t.message).join(' | ');
-    expect(messages).toMatch(/re-analysis is running/i);
+    expect(messages).toMatch(/being analysed again/i);
     expect(messages).not.toMatch(/left the book/i);
     expect(store.getState().manuscript.sentences[0].emotion).toBeUndefined();
     expect(screen.queryByTestId('detect-emotions-done')).toBeNull();
+  });
+
+  it('#7130: an analysis that began and ended during the run — its lines are new, so nothing detected is applied', async () => {
+    detectEmotions.mockImplementation(async (_id: string, opts?: any) => {
+      latchEra();
+      const { epoch } = store.getState().cast.analysisEra![BOOK]!;
+      store.dispatch(castActions.clearAnalysisEra({ bookId: BOOK, epoch }));
+      opts.onAnnotation({ chapterId: 3, annotations: [{ sentenceId: 1, emotion: 'angry' }] });
+      return { annotatedChapters: 1, totalAnnotations: 1 } as never;
+    });
+    render(<Provider store={store}><DetectEmotionsButton /></Provider>);
+    fireEvent.click(screen.getByTestId('detect-emotions-button'));
+
+    await waitFor(() => expect(put).toHaveBeenCalledWith(BOOK, { slice: 'state', patch: { prosodyAnnotated: false } }));
+    expect(store.getState().manuscript.sentences[0].emotion).toBeUndefined();
+    expect(toasts().map((t) => t.message).join(' | ')).toMatch(/being analysed again/i);
   });
 });

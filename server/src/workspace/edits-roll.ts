@@ -8,6 +8,7 @@ import { carryEmptiedChapterIds, emptiedChapterIds } from './emptied-chapters.js
 import { applyMergeTombstones, tombstoneKeys } from './merge-tombstones.js';
 import { manuscriptEditsJsonPath } from './paths.js';
 import { writeJsonAtomicOrdered } from './ordered-write.js';
+import { chaptersWithOtherLines, dropSuggestionsMissed, dropSuggestionsOf } from './script-review-ledger.js';
 import { readJson } from './state-io.js';
 
 /** The two fields a roll reads off a sentence; the rest is passed through. */
@@ -35,7 +36,9 @@ export interface RollSnapshot {
    the `book` lock and replaces just those, so chapters it did not produce — and
    a merge's remap of them — stay as the file has them. The `resolveIds` form
    also carries the file's merge tombstones and folds them into the run's own
-   sentences (#4155). */
+   sentences (#4155).
+   Before the `resolveIds` form stores other lines for a chapter it removes that chapter's saved
+   script-review suggestions (#7130), and returns how many; if it cannot, it stores nothing. */
 export async function rollManuscriptEdits(
   opts: WithVerifiedBookDirOpts,
   buildRunning: () => unknown[] | RollSnapshot,
@@ -44,7 +47,8 @@ export async function rollManuscriptEdits(
   /* Chapters this job did not produce but the file may lack (a cached take): used only
      where the file has no sentences for the chapter, never over what it has. */
   fallback?: () => unknown[],
-): Promise<void> {
+): Promise<number> {
+  let suggestionsRemoved = 0;
   const fence = currentRunEpochFence(); // #3437: captured before any await
   await withVerifiedBookDir(opts, async (bookDir) => {
     /* `withVerifiedBookDir` awaits a state.json read (with a sleeping retry on a
@@ -108,11 +112,14 @@ export async function rollManuscriptEdits(
         [...own, ...seed.filter((x) => !present.has(x.chapterId) && !drop.has(x.chapterId))],
       );
       const carried = carryEmptiedChapterIds(emptied, sentences); // #5319
+      const changed = chaptersWithOtherLines(have, sentences, new Set(snap.chapterIds));
+      suggestionsRemoved = await dropSuggestionsOf(bookDir, bookId, changed);
       await writeJsonAtomicOrdered(path, {
         sentences,
         ...(mergedAwayKeys ? { mergedAwayKeys } : {}),
         ...(carried ? { emptiedChapterIds: carried } : {}),
       });
+      suggestionsRemoved += await dropSuggestionsMissed(bookDir, bookId, changed);
     };
     /* #3784 — the write is `book`-locked, shared with the slice PUT's manuscript
        revision check + write, so a roll cannot land between them. The analysis
@@ -122,6 +129,7 @@ export async function rollManuscriptEdits(
     if (bookId) await withBookLock(bookId, roll);
     else await roll();
   });
+  return suggestionsRemoved;
 }
 
 /* `incoming` replaces the file's sentences of the chapters in `owned` (and of any chapter

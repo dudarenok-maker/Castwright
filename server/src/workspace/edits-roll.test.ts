@@ -72,7 +72,7 @@ describe('rollManuscriptEdits ordering (#3427)', () => {
   it('a slow verification on the first roll does not let its older snapshot land last', async () => {
     const done: string[] = [];
     verifyDelays = [40, 0]; // chapter A: transient state.json read; chapter B: immediate
-    const rolls: Array<Promise<void>> = [];
+    const rolls: Array<Promise<number>> = [];
     done.push('A');
     rolls.push(rollManuscriptEdits(opts, () => [...done]));
     await new Promise((r) => setTimeout(r, 5));
@@ -84,7 +84,7 @@ describe('rollManuscriptEdits ordering (#3427)', () => {
 
   it('with no transient read every roll writes the latest snapshot (identical snapshots; order is pinned by the next test)', async () => {
     const done: string[] = [];
-    const rolls: Array<Promise<void>> = [];
+    const rolls: Array<Promise<number>> = [];
     for (const ch of ['A', 'B', 'C']) {
       done.push(ch);
       rolls.push(rollManuscriptEdits(opts, () => [...done]));
@@ -302,6 +302,23 @@ describe('rollManuscriptEdits keeps the emptied-chapter mark (#5319)', () => {
     await rollManuscriptEdits(opts, () => [t(1, 1, 'A2.')], 'book-5319-d', identity);
     expect(landedData).toHaveLength(1);
     expect(landedData[0]).not.toHaveProperty('emptiedChapterIds');
+  });
+});
+
+describe('rollManuscriptEdits and the saved script-review suggestions (#7130)', () => {
+  type T = { chapterId: number; id: number; characterId: string; text: string };
+  const t = (chapterId: number, characterId: string): T => ({ chapterId, id: 1, characterId, text: 'A.' });
+
+  it('a rolled chapter whose only change is a speaker loses its suggestions; one it did not roll keeps them', async () => {
+    const dir = tmpBook();
+    verifiedDir = dir;
+    mkdirSync(join(dir, '.audiobook'), { recursive: true });
+    const entry = { manuscriptId: 'm', version: 1, ops: [{ id: 1, op: 'strip_tag' }], selected: {} };
+    writeFileSync(join(dir, '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences: [t(1, 'olga'), t(2, 'olga')] }));
+    writeFileSync(join(dir, '.audiobook', 'script-review-pending.json'), JSON.stringify({ nextVersion: 2, entries: { 1: entry, 2: entry } }));
+    await rollManuscriptEdits(opts, () => [t(1, 'anton')], 'book-7130', (ss: any[]) => ss);
+    const ledger = landedData.find((d) => (d as { entries?: unknown }).entries) as { entries: object } | undefined;
+    expect(Object.keys(ledger?.entries ?? {})).toEqual(['2']);
   });
 });
 

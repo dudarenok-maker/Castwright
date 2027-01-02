@@ -18,11 +18,11 @@ import userEvent from '@testing-library/user-event';
 import { manuscriptSlice } from '../store/manuscript-slice';
 import { changeLogSlice } from '../store/change-log-slice';
 import { tourSlice } from '../store/tour-slice';
-import { scriptReviewSlice, unresolvedCountForChapters } from '../store/script-review-slice';
+import { scriptReviewActions, scriptReviewSlice, unresolvedCountForChapters } from '../store/script-review-slice';
 import { uiSlice, uiActions } from '../store/ui-slice';
 import { notificationsSlice } from '../store/notifications-slice';
 import { bookMetaSlice } from '../store/book-meta-slice';
-import { castSlice } from '../store/cast-slice';
+import { castActions, castSlice } from '../store/cast-slice';
 import { chaptersSlice, chaptersActions } from '../store/chapters-slice';
 import { accountSlice } from '../store/account-slice';
 import type { Toast } from '../store/notifications-slice';
@@ -2116,6 +2116,28 @@ describe('unresolvedCountForChapters', () => {
   });
 });
 
+/* #7130 — on mount the page drops its own copy and reads the saved list. These stores are seeded
+   with a copy but no server list, so put the same suggestion back once that read is over. */
+async function savedListRead(
+  store: { dispatch: (a: ReturnType<typeof scriptReviewActions.hydrateBucket>) => unknown },
+  bookId: string,
+  chapterId = 1,
+) {
+  await act(async () => {});
+  act(() => {
+    store.dispatch(
+      scriptReviewActions.hydrateBucket({
+        bookId,
+        ops: [{ id: 1, op: 'strip_tag', chapterId, rationale: 'r' }] as never,
+        unappliable: [],
+        selected: {},
+        manuscriptId: 'ms-1',
+        versionByChapter: { [chapterId]: 1 },
+      }),
+    );
+  });
+}
+
 describe('ManuscriptView — unresolved-findings badge', () => {
   const badgeChapter: Chapter = {
     id: 1,
@@ -2134,7 +2156,7 @@ describe('ManuscriptView — unresolved-findings badge', () => {
     characters: {},
   };
 
-  function renderBadgeView(currentChapterId: number) {
+  async function renderBadgeView(currentChapterId: number) {
     const store = configureStore({
       reducer: {
         loadedBook: heldBook('bk-badge'),
@@ -2170,7 +2192,7 @@ describe('ManuscriptView — unresolved-findings badge', () => {
         },
       },
     });
-    return render(
+    const view = render(
       <Provider store={store}>
         <ManuscriptView
           characters={characters}
@@ -2181,15 +2203,17 @@ describe('ManuscriptView — unresolved-findings badge', () => {
         />
       </Provider>,
     );
+    await savedListRead(store, 'bk-badge');
+    return view;
   }
 
-  it('shows a count badge on the Review Script button when the current chapter has unresolved findings', () => {
-    renderBadgeView(1);
+  it('shows a count badge on the Review Script button when the current chapter has unresolved findings', async () => {
+    await renderBadgeView(1);
     expect(screen.getByTestId('review-script-chapter')).toHaveTextContent('Review Script (1)');
   });
 
-  it('omits the badge when the current chapter has no unresolved findings', () => {
-    renderBadgeView(2);
+  it('omits the badge when the current chapter has no unresolved findings', async () => {
+    await renderBadgeView(2);
     expect(screen.getByTestId('review-script-chapter')).toHaveTextContent('Review Script');
     expect(screen.getByTestId('review-script-chapter')).not.toHaveTextContent('Review Script (');
   });
@@ -2250,6 +2274,7 @@ describe('ManuscriptView — unresolved-findings badge', () => {
         />
       </Provider>,
     );
+    await savedListRead(store, 'bk-badge-excl', 2);
 
     await user.click(screen.getByTestId('review-script-menu-toggle'));
     const wholeBookButton = screen.getByTestId('review-script-wholebook');
@@ -2599,9 +2624,10 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
     discardScriptReview.mockResolvedValue(undefined);
   });
 
-  function renderGateView() {
+  async function renderGateView() {
     const store = configureStore({
       reducer: {
+        cast: castSlice.reducer,
         loadedBook: heldBook('bk-gate'),
         manuscript: manuscriptSlice.reducer,
         changeLog: changeLogSlice.reducer,
@@ -2649,12 +2675,13 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
         />
       </Provider>,
     );
+    await savedListRead(store, 'bk-gate');
     return store;
   }
 
   it('clicking Review Script with unresolved findings in scope opens a confirm dialog instead of starting a new run', async () => {
     const user = userEvent.setup();
-    renderGateView();
+    await renderGateView();
 
     await user.click(screen.getByTestId('review-script-chapter'));
 
@@ -2666,7 +2693,7 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
 
   it('"Review existing" in the confirm dialog reopens the hidden modal without discarding', async () => {
     const user = userEvent.setup();
-    const store = renderGateView();
+    const store = await renderGateView();
 
     await user.click(screen.getByTestId('review-script-chapter'));
     await user.click(screen.getByTestId('review-script-confirm-review-existing'));
@@ -2734,6 +2761,7 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
         />
       </Provider>,
     );
+    await savedListRead(store, 'bk-gate');
 
     // Opens the gate for chapter 1 — confirmGate.chapterIds freezes [1].
     await user.click(screen.getByTestId('review-script-chapter'));
@@ -2760,19 +2788,42 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
     expect(screen.getByTestId('review-script-confirm-gate')).not.toHaveTextContent('chapter 2');
   });
 
-  it('"Discard and start new" calls discardReview then starts a fresh run', async () => {
+  it('"Discard and start new" starts a run that discards the old suggestions once the first chapter is reviewed', async () => {
     const user = userEvent.setup();
-    renderGateView();
+    const store = await renderGateView();
+    let finish!: () => void;
+    reviewScript.mockImplementation(async (_id: string, opts: { onPhase: (e: unknown) => void }) => {
+      const kept = () => expect(store.getState().scriptReview.byBook['bk-gate']?.ops).toHaveLength(1);
+      kept();
+      opts.onPhase({ progress: 0, label: 'Loading model', activityState: 'loading' });
+      kept();
+      opts.onPhase({ progress: 0, label: 'Reviewing script', activityState: 'waiting', fallbackReason: 'Ollama unreachable' });
+      kept();
+      opts.onPhase({ progress: 0, label: 'Reviewing script', chapterIndex: 1, totalChapters: 1 });
+      await new Promise<void>((r) => (finish = r));
+      return { reviewedChapters: 1, totalOps: 0 };
+    });
 
     await user.click(screen.getByTestId('review-script-chapter'));
     await user.click(screen.getByTestId('review-script-confirm-discard'));
 
     await waitFor(() => {
-      expect(discardScriptReview).toHaveBeenCalledWith('bk-gate', [1]);
+      expect(reviewScript).toHaveBeenCalledWith('bk-gate', expect.objectContaining({ discardChapterIds: [1] }));
     });
-    await waitFor(() => {
-      expect(reviewScript).toHaveBeenCalled();
-    });
+    await waitFor(() => expect(store.getState().scriptReview.byBook['bk-gate']).toBeUndefined());
+    await act(async () => finish());
+  });
+
+  it('"Discard and start new" while the book is analysed discards nothing and starts nothing (#7130)', async () => {
+    const user = userEvent.setup();
+    const store = await renderGateView();
+    await user.click(screen.getByTestId('review-script-chapter'));
+    act(() => void store.dispatch(castActions.latchAnalysisEra({ bookId: 'bk-gate' })));
+    await user.click(screen.getByTestId('review-script-confirm-discard'));
+
+    expect(reviewScript).not.toHaveBeenCalled();
+    expect(discardScriptReview).not.toHaveBeenCalled();
+    expect(store.getState().scriptReview.byBook['bk-gate']?.ops).toHaveLength(1);
   });
 
   /* Round-3 review Important Finding 3 — "Discard and start new" used the
@@ -2831,6 +2882,7 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
         />
       </Provider>,
     );
+    await savedListRead(store, 'bk-gate');
 
     // Opens the gate for chapter 1 — confirmGate.chapterIds freezes [1].
     await user.click(screen.getByTestId('review-script-chapter'));
@@ -2854,10 +2906,7 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
     await user.click(screen.getByTestId('review-script-confirm-discard'));
 
     await waitFor(() => {
-      expect(discardScriptReview).toHaveBeenCalledWith('bk-gate', [1]);
-    });
-    await waitFor(() => {
-      expect(reviewScript).toHaveBeenCalled();
+      expect(reviewScript).toHaveBeenCalledWith('bk-gate', expect.objectContaining({ discardChapterIds: [1] }));
     });
     // The restart must target the FROZEN chapter (1), not the live chapter
     // (2) that became current while the dialog was still open.
@@ -2865,11 +2914,10 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
     expect(reviewOpts.chapterId).toBe(1);
   });
 
-  /* PR-gate finding 2 — a failed discardScriptReview must surface an error
-     toast instead of silently closing the confirm dialog with no feedback. */
-  it('shows an error toast when "Discard and start new" fails', async () => {
-    discardScriptReview.mockReset();
-    discardScriptReview.mockRejectedValue(new Error('discard boom'));
+  /* PR-gate finding 2 — a failure must surface an error toast instead of silently closing the
+     confirm dialog with no feedback. #7130: a refused review keeps the old suggestions. */
+  it('a refused "Discard and start new" shows the reason and keeps the old suggestions', async () => {
+    reviewScript.mockRejectedValue(new Error('review refused'));
     const user = userEvent.setup();
 
     const store = configureStore({
@@ -2919,19 +2967,20 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
         />
       </Provider>,
     );
+    await savedListRead(store, 'bk-gate');
 
     await user.click(screen.getByTestId('review-script-chapter'));
     await user.click(screen.getByTestId('review-script-confirm-discard'));
 
     await waitFor(() => {
       const toasts: Toast[] = store.getState().notifications.toasts;
-      expect(toasts.some((t) => t.kind === 'error' && /discard boom/i.test(t.message))).toBe(true);
+      expect(toasts.some((t) => t.kind === 'error' && /review refused/i.test(t.message))).toBe(true);
     });
     // The confirm dialog does not reopen — the failure surfaces via toast,
     // not by reviving the closed dialog.
     expect(screen.queryByTestId('review-script-confirm-gate')).toBeNull();
-    // A fresh run must NOT have started when the discard itself failed.
-    expect(reviewScript).not.toHaveBeenCalled();
+    expect(discardScriptReview).not.toHaveBeenCalled();
+    expect(store.getState().scriptReview.byBook['bk-gate']?.ops).toHaveLength(1);
   });
 });
 

@@ -37,6 +37,35 @@ describe('realReviewScript — chapter-failed is surfaced', () => {
 
 });
 
+describe('realReviewScript — refused while the book is analysed (#7130)', () => {
+  beforeEach(() => vi.restoreAllMocks());
+  it('a 409 book_busy carries the server sentence; any other 409 stays the general error', async () => {
+    const answer = (body: object) => new Response(JSON.stringify(body), { status: 409 });
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(answer({ error: 'This book is busy (analysing).', code: 'book_busy' }))
+      .mockResolvedValueOnce(answer({ error: 'Book has not been analysed yet.' })));
+    const { api } = await import('./api');
+    await expect(api.reviewScript('bk', {})).rejects.toMatchObject({
+      code: 'book_busy',
+      message: 'This book is busy (analysing).',
+    });
+    await expect(api.reviewScript('bk', {})).rejects.toThrow('Script-review stream failed (409).');
+  });
+});
+
+describe('reviewScript — starting over (#7130)', () => {
+  beforeEach(() => vi.restoreAllMocks());
+  it('the chapters to discard go with the start request', async () => {
+    const fetched = vi.fn().mockResolvedValue(sseResponse([
+      JSON.stringify({ kind: 'result', done: true, reviewedChapters: 1, totalOps: 0 }),
+    ]));
+    vi.stubGlobal('fetch', fetched);
+    const { api } = await import('./api');
+    await api.reviewScript('bk', { chapterId: 2, discardChapterIds: [2] });
+    expect(JSON.parse(fetched.mock.calls[0][1].body)).toEqual({ chapterId: 2, discardChapterIds: [2] });
+  });
+});
+
 describe('realReviewScript — chapter/ETA fields', () => {
   beforeEach(() => vi.restoreAllMocks());
   it('parses chapterIndex/totalChapters/estRemainingMs from a phase event', async () => {

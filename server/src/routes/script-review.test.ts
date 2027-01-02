@@ -1730,6 +1730,90 @@ describe('priorChapterIdFor (fs-64)', () => {
   });
 });
 
+/* #7130 -- "Discard and start new": the saved suggestions go only when a review really begins. */
+describe('a review that starts over (#7130)', () => {
+  const ledgerPath = () => join(bookDir(), '.audiobook', 'script-review-pending.json');
+  const seedLedger = () => {
+    const entry = { manuscriptId, version: 1, ops: CANNED_OPS.ops, selected: {}, completedAt: '2027-01-01T00:00:00.000Z' };
+    writeFileSync(ledgerPath(), JSON.stringify({ nextVersion: 2, entries: { 1: entry, 2: entry } }));
+  };
+  const savedChapters = () => Object.keys(JSON.parse(readFileSync(ledgerPath(), 'utf8')).entries);
+  const startOver = { chapterId: 1, discardChapterIds: [1] };
+  const post = (body: Record<string, unknown>) => request(app).post(`/api/books/${bookId}/script-review`).send(body);
+  const codes = (res: request.Response) => parseSse(res.text).filter((e) => e.kind === 'error').map((e) => e.code);
+  const selectLocal = () => {
+    const base = (selectAnalyzerForPhaseMock.getMockImplementation() as (o: unknown) => Record<string, unknown>)({ phase: 'phase1' });
+    selectAnalyzerForPhaseMock.mockImplementationOnce(() => ({ ...base, engine: 'local', model: 'qwen3.5:9b' }));
+  };
+
+  it('with Ollama off it keeps them', async () => {
+    writeBook(SENTENCES);
+    seedLedger();
+    selectLocal();
+    warmOllamaModelMock.mockResolvedValue({ ok: false, kind: 'unreachable', status: 503, error: 'connect ECONNREFUSED' });
+    expect(codes(await post(startOver))).toEqual(['model_load_failed']);
+    expect(savedChapters()).toEqual(['1', '2']);
+  });
+
+  it('with an endpoint that is gone it keeps them', async () => {
+    writeBook(SENTENCES);
+    seedLedger();
+    _setUserSettingsCacheForTest({ analyzerEndpoints: [] });
+    try {
+      expect(codes(await post({ ...startOver, model: 'openai:gone::m' }))).toEqual(['analyzer-endpoint-missing']);
+    } finally {
+      _resetUserSettingsCache();
+    }
+    expect(savedChapters()).toEqual(['1', '2']);
+  });
+
+  it('in a book without a language it keeps them: no chapter is reviewed', async () => {
+    writeBook(SENTENCES);
+    seedLedger();
+    const statePath = join(bookDir(), '.audiobook', 'state.json');
+    writeFileSync(statePath, JSON.stringify({ ...JSON.parse(readFileSync(statePath, 'utf8')), language: null }));
+    expect(codes(await post(startOver))).toEqual(['review_failed']);
+    expect(savedChapters()).toEqual(['1', '2']);
+  });
+
+  it('once the model is ready they are gone before the first chapter is reviewed', async () => {
+    writeBook(SENTENCES);
+    seedLedger();
+    selectLocal();
+    const whileLoading: string[][] = [];
+    warmOllamaModelMock.mockImplementation(async () => {
+      whileLoading.push(savedChapters());
+      return { ok: true };
+    });
+    const whileReviewing: string[][] = [];
+    runReview.mockImplementation(async () => {
+      whileReviewing.push(savedChapters());
+      return { ops: [] };
+    });
+    await post({ discardChapterIds: [1, 2] });
+    expect(whileLoading).toEqual([['1', '2']]);
+    expect(whileReviewing).toEqual([[], []]);
+  });
+
+  it('one that joins a running review removes nothing', async () => {
+    writeBook(SENTENCES);
+    seedLedger();
+    const call = makeGate<ScriptReviewOutput>();
+    runReview.mockImplementation(() => {
+      call.enter();
+      return call.gate;
+    });
+    const first = firePost(`/api/books/${bookId}/script-review`, { chapterId: 1 });
+    await call.entered;
+    const joined = firePost(`/api/books/${bookId}/script-review`, { chapterId: 1, discardChapterIds: [1, 2] });
+    await new Promise((r) => setTimeout(r, 100)); // the join has no signal of its own, see 'sticky job registry'
+    call.release({ ops: [] });
+    await Promise.all([first.done, joined.done]);
+    expect(runReview).toHaveBeenCalledTimes(1);
+    expect(savedChapters()).toContain('2');
+  });
+});
+
 describe('sticky job registry', () => {
   it('a second POST for the same chapter joins the running job and is replayed its ops', async () => {
     writeBook([
