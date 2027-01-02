@@ -98,26 +98,39 @@ function approvedFor(
   return home ? [home] : undefined;
 }
 
-/* #7100 - who follows an approve of `voice` through a link, though their book is not written. One
-   whom another ticked row writes gets a voice of its own from that, and follows nobody. */
+/* #7100 - who follows an approve of the proposal through a link, though their book is not written.
+   One whom another ticked row writes gets a voice of its own from that, and follows nobody.
+   A voice designed in this window (it has a preview) is judged by the row as it was at Propose:
+   before a design lands, the server gives a linked character of another language the voice she
+   speaks with as her own, and only the row from before it says who that was. */
 function followersOf(
   row: Character,
-  voice: string | null,
+  proposal: Proposal,
+  proposedRows: Map<string, Character>,
   proposals: Proposal[],
   charById: Map<string, Character>,
   languageOf: (c: Character) => string | undefined,
 ): Character[] {
-  const followers = (voice === qwenVoiceName(row) ? row.linkedFollow : row.linkedFollowNewDesign) ?? [];
+  const followers =
+    (proposal.previewUrl
+      ? (proposedRows.get(proposal.characterId) ?? row).linkedFollowNewDesign
+      : proposal.proposedVoiceId === qwenVoiceName(row)
+        ? row.linkedFollow
+        : row.linkedFollowNewDesign) ?? [];
+  /* By book and id: a design can replace the loaded book's rows since the one at Propose. */
+  const characterIn = (c: Character) => `${c.sourceBookId ?? ''}::${c.id}`;
   const writtenElsewhere = new Set(
     proposals.flatMap((p) => {
       const other = charById.get(p.characterId);
       const ticked = p.include && (p.status === 'ready' || p.status === 'applied');
       if (!ticked || !other || keyOf(other) === keyOf(row)) return [];
       const languages = approvedFor(other, p.proposedVoiceId, languageOf);
-      return (other.members ?? []).filter((m) => !hasClone(m) && inLanguages(languageOf(m), languages));
+      return (other.members ?? [])
+        .filter((m) => !hasClone(m) && inLanguages(languageOf(m), languages))
+        .map(characterIn);
     }),
   );
-  return followers.filter((c) => !writtenElsewhere.has(c));
+  return followers.filter((c) => !writtenElsewhere.has(characterIn(c)));
 }
 
 const hasChosenVoice = (c: Character): boolean =>
@@ -747,7 +760,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         keptTheirs ||= left.length > 0;
         allHadOne &&= left.every(hasChosenVoice);
         followed ||=
-          followersOf(character, p.proposedVoiceId, Object.values(proposals), charById, languageOf)
+          followersOf(character, p, proposedRows, Object.values(proposals), charById, languageOf)
             .length > 0;
         dispatchToRun(rebaselineActions.proposalApplied({ characterId: p.characterId }));
         applied += 1;
@@ -1278,7 +1291,7 @@ function ProposeStep({
           p.status === 'ready'
             ? [
                 ...new Set(
-                  followersOf(character, p.proposedVoiceId, proposals, charById, languageOf).map((c) =>
+                  followersOf(character, p, proposedRows, proposals, charById, languageOf).map((c) =>
                     c.name === character.name ? inBookOf(c) : `${c.name} in ${inBookOf(c)}`,
                   ),
                 ),

@@ -3583,3 +3583,146 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
     );
   });
 });
+
+/* #7100 - the server gives a linked character of another language the voice she speaks with as her
+   own before a new design lands (`keepLinkedVoices`), so a Re-design does not move her. */
+describe('RebaselineModal — who follows after a Re-design (#7100)', () => {
+  const linkTo = (bookId: string) => ({
+    matchedFrom: { bookId, characterId: 'wren', bookTitle: 'the linked book', confidence: 1 },
+  });
+  const wren = (extra: object): Character =>
+    ({ ...char('wren', 'Wren', 80), voiceId: 'wren', ...extra }) as Character;
+  const design = (name: string) => ({ overrideTtsVoices: { qwen: { name } } });
+  const lent = { voiceUuid: 'one-uuid', ...design('qwen-one-uuid') };
+  const follower = (bookId: string) =>
+    wren({
+      ...linkTo(bookId),
+      ...lent,
+      ttsEngine: 'qwen',
+      borrowedVoice: { ...lent, ttsEngine: 'qwen' },
+    });
+  const sibling = (n: number, title: string, language: string, row: Character): Character => ({
+    ...row,
+    sourceBookId: `book-${n}`,
+    sourceBookTitle: title,
+    sourceBookLanguage: language,
+  });
+
+  async function proposeAndRedesign(
+    anchor: Character[],
+    siblings: Character[],
+    opened: string,
+    answers: object[],
+  ) {
+    getSeriesCast.mockResolvedValue({ characters: siblings });
+    const store = makeStore(anchor, [], {
+      openBookId: opened,
+      libraryBooks: [{ bookId: opened, language: 'en', languageSet: true }],
+    });
+    render(
+      <Provider store={store}>
+        <RebaselineModalContainer bookId={opened} />
+      </Provider>,
+    );
+    await waitForReady();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-propose'));
+    });
+    await screen.findByTestId('rebaseline-proposal-wren');
+    for (const answer of answers) {
+      designQwenVoice.mockResolvedValueOnce(answer as never);
+      fireEvent.change(screen.getByTestId('rebaseline-persona-wren'), { target: { value: 'p' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rebaseline-redesign-wren'));
+      });
+      await waitFor(() => expect(store.getState().rebaseline.proposals.wren.status).toBe('ready'));
+    }
+    return store;
+  }
+
+  async function approve(store: ReturnType<typeof makeStore>, ...written: string[]): Promise<string> {
+    setVoiceOverrideLinked.mockImplementation(async (_bookId: string, characterId: string) => ({
+      canonicalVoiceId: characterId,
+      updated: written.map((bookId) => ({ bookId, bookTitle: bookId, characterId })),
+      failed: [],
+    }));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('rebaseline-approve'));
+    });
+    await waitFor(() => expect(store.getState().notifications.toasts).not.toHaveLength(0));
+    return store.getState().notifications.toasts[0].message;
+  }
+
+  /* A design of a row with a voice of its own gives it a new key, on the loaded book's row only. */
+  const rekeyed = (uuid: string) => ({
+    voiceId: `qwen-${uuid}`,
+    previewUrl: `blob:${uuid}`,
+    castVoices: [
+      { id: 'wren', voiceId: 'wren', voiceUuid: uuid, ttsEngine: 'qwen', ...design(`qwen-${uuid}`) },
+    ],
+  });
+
+  it.each([
+    ['once', ['new-1']],
+    ['twice', ['new-1', 'new-2']],
+  ])('does not name her when the loaded book designs a new key, %s', async (_name, uuids) => {
+    const one = wren({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bf_alice' } } });
+    const two = wren({ ...linkTo('book-1'), ...lent, ttsEngine: 'qwen' });
+    const store = await proposeAndRedesign(
+      [two],
+      [sibling(1, 'Book One', 'en', one), sibling(3, 'Book Three', 'ru', follower('book-2'))],
+      'book-2',
+      uuids.map(rekeyed),
+    );
+    expect(store.getState().cast.characters[0].voiceUuid).toBe(uuids.at(-1));
+
+    expect(screen.queryByTestId('rebaseline-follows-wren')).not.toBeInTheDocument();
+    expect(await approve(store, 'book-1', 'book-2')).toContain(
+      'in 2 books; books in another language kept their own voices',
+    );
+  });
+
+  it('does not name her when the design keeps its key and the row plays a ready-made voice', async () => {
+    const slots = { qwen: { name: 'qwen-one-uuid' }, kokoro: { name: 'bm_george' } };
+    const row = { voiceUuid: 'one-uuid', ttsEngine: 'kokoro' as const, overrideTtsVoices: slots };
+    const store = await proposeAndRedesign(
+      [wren(row)],
+      [sibling(2, 'Book Two', 'ru', wren({ ...linkTo('book-1'), ...row, borrowedVoice: row }))],
+      'book-1',
+      [{ voiceId: 'qwen-one-uuid', previewUrl: 'blob:again' }],
+    );
+
+    expect(screen.queryByTestId('rebaseline-follows-wren')).not.toBeInTheDocument();
+    expect(await approve(store, 'book-1')).toContain(
+      'in 1 book; books in another language kept their own voices',
+    );
+  });
+
+  /* A design gives a row with no voice of its own no slot, so there is none to keep at the next one. */
+  it('still names one linked to a row that had no voice, after two designs', async () => {
+    const readyMade = wren({
+      ttsEngine: 'kokoro',
+      overrideTtsVoices: { kokoro: { name: 'bf_alice' } },
+    });
+    const store = await proposeAndRedesign(
+      [readyMade],
+      [
+        sibling(
+          2,
+          'Book Two',
+          'ru',
+          wren({ ...linkTo('book-1'), overrideTtsVoices: { kokoro: { name: 'bf_alice' } } }),
+        ),
+      ],
+      'book-1',
+      ['a', 'b'].map((n) => ({ voiceId: `qwen-${n}`, previewUrl: `blob:${n}` })),
+    );
+
+    expect(screen.getByTestId('rebaseline-follows-wren')).toHaveTextContent(
+      'Through its link, "Book Two" will play the new voice too.',
+    );
+    expect(await approve(store, 'book-1')).toContain(
+      'linked characters in another language follow the new voice',
+    );
+  });
+});
