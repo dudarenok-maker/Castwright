@@ -163,12 +163,11 @@ export async function rebuildCacheFromEdits(
       return;
     }
   }
+  /* In the stored order, never by id: a render speaks this list, and a later piece of a split
+     line has the book's highest id (#7092). */
   const chapters: Record<number, SentenceOutput[]> = {};
   for (const s of sentences) {
     (chapters[s.chapterId] ??= []).push(s);
-  }
-  for (const list of Object.values(chapters)) {
-    list.sort((a, b) => a.id - b.id);
   }
   /* One atomic op (#4031): the prior is read inside it, so a concurrent write
      cannot be lost between a load and a save. A file this op creates is stamped

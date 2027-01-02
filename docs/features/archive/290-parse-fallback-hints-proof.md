@@ -291,7 +291,7 @@ The `title` rule is `parseTitlesPairWithState`'s per-position test: `titleOverri
 - **Orphans** (a `chapterId` not in state) are ignored: neither evidence nor alternatives. The calibration found 0 orphans on all 25 analysed books.
 - Chapter `i`'s **evidence** is its counted sentences whose normalised length is at least 24. **Each saved sentence is one item, duplicates included**: a line saved three times is three items (round 8 implementation choice, as calibrated). Shorter sentences ("Yes.", "okay,") are not used at all.
 - `E_i` is the number of chapter `i`'s evidence items. A chapter with `E_i = 0` is **evidence-less**: excluded front matter, the unanalysed tail of a paused book, a chapter whose sentences are all short, or any chapter of a book with the marker set.
-- **File order is not used anywhere (A5).** `splitSentence` gives later pieces a book-wide `maxId + 1` id, and they are re-sorted to the chapter's end. Scoring is containment, and the block walk orders by match position in the parse.
+- **File order is not used anywhere (A5).** `splitSentence` gives later pieces a book-wide `maxId + 1` id, and before #7092 a chapter change moved them to the chapter's end. Scoring is containment, and the block walk orders by match position in the parse.
 
 ### Occurrence index
 

@@ -141,7 +141,9 @@ export function planApply(
       const ch = members[0]!.chapterId;
       const sameChar = members.every((m) => m!.characterId === members[0]!.characterId);
       const sameChapter = members.every((m) => m!.chapterId === ch);
-      const adjacent = ids.every((id, k) => k === 0 || id === ids[k - 1] + 1);
+      // By place, not by id: a later piece of a split line has the book's highest id (#7092).
+      const places = live.filter((s) => s.chapterId === ch).flatMap((s, i) => (members.includes(s) ? [i] : []));
+      const adjacent = places.length === ids.length && places.at(-1)! - places[0] === ids.length - 1;
       if (!sameChar || !adjacent || !sameChapter) { unappliable.push({ op, reason: 'merge members not adjacent / same character / same chapter' }); continue; }
       ids.forEach((id) => { consumed.add(keyOf(op, id)); structTargets.add(keyOf(op, id)); });
       appliable.push(op);

@@ -38,13 +38,14 @@ afterEach(async () => {
 });
 
 describe('rebuildCacheFromEdits', () => {
-  it('groups manuscript-edits.json sentences by chapterId and sorts by sentence id', async () => {
+  it('groups manuscript-edits.json sentences by chapterId in the stored order, not by id (#7092)', async () => {
     writeFileSync(
       editsPath,
       JSON.stringify({
         sentences: [
+          { id: 1, chapterId: 1, characterId: 'narr', text: 'A1 head,' },
+          { id: 7, chapterId: 1, characterId: 'sam', text: 'A1 tail.' },
           { id: 2, chapterId: 1, characterId: 'narr', text: 'A2' },
-          { id: 1, chapterId: 1, characterId: 'narr', text: 'A1' },
           { id: 1, chapterId: 2, characterId: 'sam', text: 'B1' },
         ],
       }),
@@ -54,8 +55,8 @@ describe('rebuildCacheFromEdits', () => {
     const cache = await loadAnalysisCache(manuscriptId);
 
     expect(Object.keys(cache.chapters).sort()).toEqual(['1', '2']);
-    expect(cache.chapters[1].map((s) => s.id)).toEqual([1, 2]);
-    expect(cache.chapters[1].map((s) => s.text)).toEqual(['A1', 'A2']);
+    expect(cache.chapters[1].map((s) => s.id)).toEqual([1, 7, 2]);
+    expect(cache.chapters[1].map((s) => s.text)).toEqual(['A1 head,', 'A1 tail.', 'A2']);
     expect(cache.chapters[2][0].characterId).toBe('sam');
   });
 

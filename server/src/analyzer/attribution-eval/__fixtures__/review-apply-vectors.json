@@ -144,6 +144,25 @@
     }
   },
   {
+    "name": "adjacency is by place: a later piece of a split line has the highest id (#7092)",
+    "ops": [
+      { "id": 2, "op": "merge", "mergeIds": [2, 3], "rationale": "a piece stands between" },
+      { "id": 2, "op": "merge", "mergeIds": [2, 11], "rationale": "over-split" }
+    ],
+    "live": [
+      { "id": 2, "chapterId": 1, "text": "He waited,", "characterId": "narrator" },
+      { "id": 11, "chapterId": 1, "text": "then left.", "characterId": "narrator" },
+      { "id": 3, "chapterId": 1, "text": "Rain fell.", "characterId": "narrator" }
+    ],
+    "roster": [],
+    "expected": {
+      "appliableOpIndexes": [1],
+      "unappliable": [
+        { "opIndex": 0, "reason": "merge members not adjacent / same character / same chapter" }
+      ]
+    }
+  },
+  {
     "name": "non-adjacent merge is rejected",
     "ops": [
       { "id": 5, "op": "merge", "mergeIds": [5, 7], "rationale": "bad merge span" }

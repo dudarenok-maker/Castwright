@@ -155,6 +155,31 @@ describe('RestructureChaptersPanel — split affordance', () => {
     await waitFor(() => expect(onSplit).toHaveBeenCalledWith(1, 1));
   });
 
+  it('offers the pieces of a split line in their place and passes the number shown (#7092)', async () => {
+    const onSplit = vi.fn();
+    render(
+      <RestructureChaptersPanel
+        chapters={FIXTURES.chapters}
+        sentences={[
+          makeSentence(1, 1, 'A1 head,'),
+          makeSentence(9, 1, 'A1 tail.'),
+          makeSentence(2, 1, 'A2 last.'),
+        ]}
+        onMerge={vi.fn()}
+        onSplit={onSplit}
+        onReorder={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('restructure-split-toggle-1'));
+    const list = screen.getByTestId('restructure-sentences-1').textContent!;
+    expect(list.indexOf('A1 head,')).toBeLessThan(list.indexOf('A1 tail.'));
+    // The last line shown has no split after it; the piece has one.
+    expect(screen.queryByTestId('restructure-split-after-1-2')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('restructure-split-after-1-9'));
+    fireEvent.click(screen.getByTestId('restructure-confirm-apply'));
+    await waitFor(() => expect(onSplit).toHaveBeenCalledWith(1, 9));
+  });
+
   it('disables split toggle for single-sentence chapters', () => {
     render(
       <RestructureChaptersPanel

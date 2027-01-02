@@ -461,19 +461,18 @@ export function ManuscriptView({
   }, [sentences, currentChapterId]);
 
   /* Promote-first-sentence-to-title (2026-07-01 spec) — the first sentence
-     by MINIMUM id within the current chapter, never array position (that
-     array isn't guaranteed id-ordered — see the design spec).
+     by place within the current chapter, as the page shows it, never by id:
+     a later piece of a split line has the book's highest id (#7092).
      `chapterSentences` above is the whole book only when `currentChapterId`
      is null, which happens only when `chapters` is empty and the view returns
-     null further down. Guarded to null on an empty chapter's sentence list —
-     an unguarded `.reduce()` throws on `[]`. */
+     null further down. Null on an empty chapter's sentence list. */
   /* `isOnlySentence` (PR-gate review finding 2 — true when promoting would
      empty the chapter's narration entirely) is derived from the SAME list
      this memo already reads, not a second `.filter()` call. */
   const { firstSentence, isOnlySentence } = useMemo(() => {
     if (chapterSentences.length === 0) return { firstSentence: null, isOnlySentence: false };
     return {
-      firstSentence: chapterSentences.reduce((min, s) => (s.id < min.id ? s : min)),
+      firstSentence: chapterSentences[0],
       isOnlySentence: chapterSentences.length === 1,
     };
   }, [chapterSentences]);
