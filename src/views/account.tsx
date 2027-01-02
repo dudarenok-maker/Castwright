@@ -22,7 +22,14 @@ import { selectLibraryRows, libraryActions } from '../store/library-slice';
 import { useAppDispatch, useAppSelector } from '../store';
 import { uiActions } from '../store/ui-slice';
 import { bookMetaActions } from '../store/book-meta-slice';
-import { libraryRowKey, NO_SNAPSHOT_NOTE } from '../components/library/library-status-ui';
+import {
+  DAMAGED_RESTORE_ANALYSIS_NOTE,
+  libraryRowKey,
+  NO_SNAPSHOT_NOTE,
+  OTHER_IMPORT_MARK,
+  OTHER_IMPORT_WARNING,
+  restoreSnapshotLabel,
+} from '../components/library/library-status-ui';
 import { fetchAccountSettings, saveAccountSettings } from '../store/account-slice';
 import {
   settingsActions,
@@ -393,13 +400,13 @@ export function AccountView() {
             group={acctGroup(
               'acct-backups',
               'Backups',
-              "Automatic snapshots of each book's state.json (chapters, metadata) so an accidental edit or corrupt write can be rolled back. Snapshots are kept in the .backups folder of your workspace, not in the book's own folder.",
+              "Automatic snapshots of each book's details and chapters, so an accidental edit or a damaged file can be rolled back. Snapshots are kept in the .backups folder of your workspace, not in the book's own folder.",
             )}
             overriddenCount={0}
           >
             <FieldRow
               label="Automatic backups"
-              sublabel="When on, the server snapshots a book's state.json on the cadence below, pruning to the retention count. Turn off to manage backups manually with 'Back up now'."
+              sublabel="When on, the server takes a snapshot of each book's details and chapters at the cadence below, and keeps as many as you set. Turn off to take them yourself with 'Back up now'."
             >
               <Checkbox
                 checked={backupEnabled}
@@ -407,7 +414,7 @@ export function AccountView() {
                 data-testid="account-backup-enabled"
                 label={
                   backupEnabled
-                    ? 'Enabled — the server snapshots state.json automatically.'
+                    ? 'Enabled — the server takes snapshots automatically.'
                     : 'Disabled — snapshots only when you click "Back up now".'
                 }
               />
@@ -612,11 +619,6 @@ export function AccountView() {
   );
 }
 
-/* #7018 — a snapshot whose manuscript id is not the book's current one. */
-const OTHER_IMPORT_MARK = 'from a different import of this book';
-const OTHER_IMPORT_QUESTION =
-  "This snapshot is from a different import of this book. Restoring it replaces this book's chapters and details with that import's. The cast, the audio and the manuscript file stay as they are now, so the book may stop matching its manuscript. Restore it?";
-
 /* The book a list or restore is about. A damaged one also sends `idFromFolder` and `folder`
    (#7012): its id can be a healthy book's too. */
 interface BackupTarget {
@@ -656,6 +658,19 @@ function BackupRestoreSection() {
   const [error, setError] = useState<string | null>(null);
   /* The marked snapshot the dialog is asking about. */
   const [asking, setAsking] = useState<{ target: BackupTarget; file: string } | null>(null);
+  /* Read the library again; false when the row `key` is no longer in it, which also drops it
+     from the picker. */
+  const rereadLibrary = async (key: string): Promise<boolean> => {
+    const refreshed = await api.getLibrary().catch(() => null);
+    if (!refreshed) return true;
+    dispatch(libraryActions.hydrate(refreshed));
+    const stillThere = refreshed.authors
+      .flatMap((a) => a.series.flatMap((series) => series.books))
+      .some((b) => libraryRowKey(b) === key);
+    if (!stillThere && picked.current === key) select('');
+    return stillThere;
+  };
+
   /* #7018 — nothing that answers for another book is shown: every book's swept snapshot has
      the same file name, so a row under the wrong book would still restore, unmarked. */
   const picked = useRef('');
@@ -678,7 +693,11 @@ function BackupRestoreSection() {
     } catch (e) {
       /* After a failed restore the rows and its reason are worth more than this error. */
       if (read !== latestRead.current || keepShownOnFailure) return;
-      setError((e as Error).message);
+      /* Not the damaged book any more (#7012): the library says what it is now. */
+      const gone =
+        of.damaged && (e as { status?: number }).status === 404 && !(await rereadLibrary(of.key));
+      if (read !== latestRead.current) return;
+      setError(gone ? 'This book has changed. Pick it again.' : (e as Error).message);
       setSnapshots([]);
     } finally {
       if (read === latestRead.current) setLoading(false);
@@ -723,7 +742,7 @@ function BackupRestoreSection() {
     }
     if (
       !window.confirm(
-        `Restore this book from "${s.file}"? The book's current details and chapters will be replaced.`,
+        `Restore this book from "${s.file}"? The book's current details and chapters will be replaced.${target.damaged ? ` ${DAMAGED_RESTORE_ANALYSIS_NOTE}` : ''}`,
       )
     )
       return;
@@ -771,13 +790,7 @@ function BackupRestoreSection() {
       if (picked.current === key) setError((e as Error).message);
       if (!damaged) return;
       /* A failed restore can still have put the snapshot in place. */
-      const refreshed = await api.getLibrary().catch(() => null);
-      if (!refreshed) return;
-      dispatch(libraryActions.hydrate(refreshed));
-      const stillThere = refreshed.authors
-        .flatMap((a) => a.series.flatMap((series) => series.books))
-        .some((b) => libraryRowKey(b) === key);
-      if (!stillThere && picked.current === key) select('');
+      await rereadLibrary(key);
     } finally {
       setBusy(false);
     }
@@ -848,6 +861,7 @@ function BackupRestoreSection() {
                   type="button"
                   onClick={() => onRestore(s)}
                   disabled={busy}
+                  aria-label={restoreSnapshotLabel(s.createdAt)}
                   className="shrink-0 min-h-[44px] fine-pointer:min-h-0 px-3 py-2 rounded-xl border border-ink/15 bg-white text-sm text-ink/70 hover:bg-ink/4 disabled:opacity-50"
                 >
                   Restore
@@ -865,7 +879,7 @@ function BackupRestoreSection() {
         open={asking !== null}
         eyebrow={asking?.file}
         title="Restore snapshot"
-        body={OTHER_IMPORT_QUESTION}
+        body={`${OTHER_IMPORT_WARNING} ${asking?.target.damaged ? `${DAMAGED_RESTORE_ANALYSIS_NOTE} ` : ''}Restore it?`}
         confirmLabel="Restore"
         variant="danger"
         onConfirm={() => {

@@ -136,12 +136,12 @@ describe('AccountView — Backups card (srv-2)', () => {
   /* A snapshot is state.json alone: a restore never brings back cast.json. */
   it('does not promise the cast in a snapshot', () => {
     renderView();
-    expect(screen.getByText(/Automatic snapshots of each book's state\.json/)).not.toHaveTextContent(/cast/i);
+    expect(screen.getByText(/Automatic snapshots of each book's details and chapters/)).not.toHaveTextContent(/cast/i);
   });
 
   it('says where snapshots are: not in the folder of the book', () => {
     renderView();
-    expect(screen.getByText(/Automatic snapshots of each book's state\.json/)).toHaveTextContent(
+    expect(screen.getByText(/Automatic snapshots of each book's details and chapters/)).toHaveTextContent(
       "Snapshots are kept in the .backups folder of your workspace, not in the book's own folder.",
     );
   });
@@ -227,7 +227,7 @@ describe('AccountView — Backups card (srv-2)', () => {
       expect(api.listBookBackups).toHaveBeenCalledWith('sb');
     });
     expect(await screen.findByText('state.2026-05-31.json')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^restore$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^restore the snapshot from/i })).toBeInTheDocument();
   });
 
   it('refreshes the library from the server after a successful restore (#424)', async () => {
@@ -257,7 +257,7 @@ describe('AccountView — Backups card (srv-2)', () => {
     await user.selectOptions(screen.getByTestId('account-backup-book-picker'), 'sb');
     await screen.findByText('20260531-080000.json');
 
-    await user.click(screen.getByRole('button', { name: /^restore$/i }));
+    await user.click(screen.getByRole('button', { name: /^restore the snapshot from/i }));
 
     await waitFor(() => {
       expect(api.restoreBookBackup).toHaveBeenCalledWith('sb', '20260531-080000.json');
@@ -299,7 +299,7 @@ describe('AccountView — snapshots of a different import (#7018)', () => {
     await screen.findByText(OTHER.file);
     const [own, other] = screen.getAllByTestId('account-backup-snapshot');
     const restoreIn = (row: HTMLElement) =>
-      within(row).getByRole('button', { name: /^restore$/i });
+      within(row).getByRole('button', { name: /^restore the snapshot from/i });
     return { user, own, other, restoreIn, confirmSpy };
   }
 
@@ -411,7 +411,7 @@ describe('AccountView — a list belongs to the book picked now (#7018)', () => 
     const user = userEvent.setup();
     const pick = (id: string) =>
       user.selectOptions(screen.getByTestId('account-backup-book-picker'), id);
-    const restoreButton = () => screen.getByRole('button', { name: /^restore$/i });
+    const restoreButton = () => screen.getByRole('button', { name: /^restore the snapshot from/i });
     return { user, pick, restoreButton };
   }
   const row = () => screen.getByTestId('account-backup-snapshot');
@@ -591,6 +591,8 @@ describe('AccountView — a list belongs to the book picked now (#7018)', () => 
 describe('AccountView — restoring a damaged book (#7012)', () => {
   const NONE =
     'No snapshot was found for this book. Import a full backup (.zip) or the manuscript, then delete the damaged book.';
+  const ANALYSIS =
+    'If your saved lines may not fit its chapters, the book must be analysed again, and your corrections to lines are not carried over.';
   const FOLDER = 'Marin Vale/Northern Coast Trilogy/Solway Bay';
   /* Same id as the healthy book, as a renamed and re-imported book leaves it. */
   const DAMAGED = {
@@ -627,7 +629,7 @@ describe('AccountView — restoring a damaged book (#7012)', () => {
       user.selectOptions(picker, screen.getByRole('option', { name }));
     const restore = async () => {
       vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
-      await user.click(await screen.findByRole('button', { name: /^restore$/i }));
+      await user.click(await screen.findByRole('button', { name: /^restore the snapshot from/i }));
     };
     const selected = () => picker.selectedOptions[0].textContent;
     return { ...view, pick, restore, selected };
@@ -710,8 +712,37 @@ describe('AccountView — restoring a damaged book (#7012)', () => {
     expect(screen.queryByTestId('account-backup-snapshot')).toBeNull();
   });
 
-  it('names no state.json in the section', () => {
-    renderView();
+  it('reads the library again when the list says "book not found", and drops the row that is gone', async () => {
+    mocked(api.listBookBackups).mockRejectedValue(
+      Object.assign(new Error('book not found'), { status: 404 }),
+    );
+    const { pick, selected } = open();
+    await pick('Solway Bay (damaged)');
+    await waitFor(() => expect(selected()).toBe('Select a book…'));
+    expect(screen.getByText('This book has changed. Pick it again.')).toBeInTheDocument();
+    expect(api.getLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('says that the book may need a new analysis, without the corrections to lines', async () => {
+    const { pick } = open();
+    await pick('Solway Bay (damaged)');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    await userEvent.click(await screen.findByRole('button', { name: /^restore the snapshot from/i }));
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining(ANALYSIS));
+  });
+
+  it('asks the question of another import with that sentence (#7018)', async () => {
+    mocked(api.listBookBackups).mockResolvedValue([{ ...SNAP, otherImport: true }]);
+    const { pick } = open();
+    await pick('Solway Bay (damaged)');
+    await userEvent.click(await screen.findByRole('button', { name: /^restore the snapshot from/i }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('from a different import of this book');
+    expect(screen.getByRole('dialog')).toHaveTextContent(ANALYSIS);
+  });
+
+  it('names no state.json in the card', () => {
+    const { container } = renderView();
+    expect(container).not.toHaveTextContent('state.json');
     expect(
       screen.getByText('Pick a book to list its snapshots, take a fresh one, or roll back to an earlier snapshot.'),
     ).toBeInTheDocument();

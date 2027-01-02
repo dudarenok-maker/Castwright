@@ -12,7 +12,7 @@ test('a damaged card restores a snapshot, and the book opens', async ({ page }) 
   await card.getByRole('button', { name: 'Restore a snapshot' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('listitem')).toHaveCount(2);
-  await dialog.getByRole('listitem').first().getByRole('button', { name: 'Restore' }).click();
+  await dialog.getByRole('listitem').first().getByRole('button', { name: /^Restore the snapshot from / }).click();
   await expect(dialog).toContainText('Restore the snapshot from');
   await dialog.getByRole('button', { name: 'Restore' }).click();
 

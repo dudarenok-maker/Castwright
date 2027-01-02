@@ -1,13 +1,14 @@
 /* #7012 — a damaged book offers its own snapshots, on the grid card and on the table row. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureStore } from '@reduxjs/toolkit';
-import { Provider } from 'react-redux';
+import { Provider, useSelector, type TypedUseSelectorHook } from 'react-redux';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../lib/api';
 import { librarySlice } from '../../store/library-slice';
 import { accountSlice } from '../../store/account-slice';
 import { bookMetaSlice } from '../../store/book-meta-slice';
+import { notificationsSlice } from '../../store/notifications-slice';
 import type { BackupSnapshot, LibraryAuthor, LibraryBook } from '../../lib/types';
 import { DamagedBookActions } from './damaged-book-actions';
 import { LibraryGrid } from './library-grid';
@@ -57,6 +58,7 @@ function makeStore() {
       account: accountSlice.reducer,
       library: librarySlice.reducer,
       bookMeta: bookMetaSlice.reducer,
+      notifications: notificationsSlice.reducer,
     },
   });
 }
@@ -82,13 +84,14 @@ function renderView(view: 'grid' | 'table', books: LibraryBook[]) {
   return { store, onOpenBook };
 }
 
+const useAppSelector: TypedUseSelectorHook<ReturnType<ReturnType<typeof makeStore>['getState']>> = useSelector;
 const dialog = () => screen.getByRole('dialog');
 
 /** Open the list, choose the row with `snapshot`'s date, and confirm. */
 async function restoreFrom(user: ReturnType<typeof userEvent.setup>, button: HTMLElement, snapshot: BackupSnapshot) {
   await user.click(button);
   const item = within(dialog()).getByText(day(snapshot)).closest('li')!;
-  await user.click(within(item).getByRole('button', { name: 'Restore' }));
+  await user.click(within(item).getByRole('button', { name: `Restore the snapshot from ${day(snapshot)}` }));
   expect(dialog()).toHaveTextContent(`Restore the snapshot from ${day(snapshot)}?`);
   await user.click(within(dialog()).getByRole('button', { name: 'Restore' }));
 }
@@ -158,6 +161,31 @@ describe.each(['grid', 'table'] as const)('a damaged book in the %s view', (view
     expect(store.getState().bookMeta.needsFullRead).toEqual({ 'a__s__book': 1 });
   });
 
+  it('says that the book may need a new analysis, without the corrections to lines', async () => {
+    const user = userEvent.setup();
+    renderView(view, [row()]);
+    await user.click(await screen.findByRole('button', { name: 'Restore a snapshot' }));
+    await user.click(screen.getByRole('button', { name: `Restore the snapshot from ${day(NEWER)}` }));
+    expect(dialog()).toHaveTextContent(
+      'If your saved lines may not fit its chapters, the book must be analysed again, and your corrections to lines are not carried over.',
+    );
+    expect(dialog()).not.toHaveTextContent('different import');
+  });
+
+  it('marks a snapshot of another import, and asks the question of the normal restore (#7018)', async () => {
+    const user = userEvent.setup();
+    list.mockResolvedValue([{ ...NEWER, otherImport: true }, OLDER]);
+    renderView(view, [row()]);
+    await user.click(await screen.findByRole('button', { name: 'Restore a snapshot' }));
+    const [marked, plain] = within(dialog()).getAllByRole('listitem');
+    expect(marked).toHaveTextContent('from a different import of this book');
+    expect(plain).not.toHaveTextContent('different import');
+    await user.click(within(marked).getByRole('button'));
+    expect(dialog()).toHaveTextContent(/This snapshot is from a different import of this book\..*the book must be analysed again.*Restore it\?/);
+    await user.click(within(dialog()).getByRole('button', { name: 'Restore' }));
+    expect(restore).toHaveBeenCalledWith('a__s__book', NEWER.file, true, 'A/S/Book');
+  });
+
   it('with two rows of one id, restores the row that was clicked', async () => {
     const user = userEvent.setup();
     renderView(view, [row(), row({ title: 'Other', folder: 'A/S/Other' })]);
@@ -169,6 +197,85 @@ describe.each(['grid', 'table'] as const)('a damaged book in the %s view', (view
   it('does not offer snapshots on an ordinary row', () => {
     renderView(view, [row({ status: 'complete', idFromFolder: false })]);
     expect(list).not.toHaveBeenCalled();
+  });
+});
+
+/** The real library around one row, so that what is read again shows. */
+function renderLive(book: LibraryBook) {
+  const store = makeStore();
+  store.dispatch(librarySlice.actions.hydrate({ authors: authorsOf([book]) }));
+  function Row() {
+    const books = useAppSelector((s) => s.library.authors.flatMap((a) => a.series.flatMap((x) => x.books)));
+    return (
+      <>
+        {books.map((b) =>
+          b.status === 'unreadable' ? <DamagedBookActions key={b.bookId} book={b} /> : <p key={b.bookId}>fine: {b.title}</p>,
+        )}
+      </>
+    );
+  }
+  render(
+    <Provider store={store}>
+      <Row />
+    </Provider>,
+  );
+  return store;
+}
+const HEALTHY = row({ bookId: 'real-id', status: 'complete', idFromFolder: false, folder: undefined });
+const notFound = () => Object.assign(new Error('book not found'), { status: 404 });
+
+describe('a row that is no longer what the page shows', () => {
+  it('reads the library again when the list says "book not found": the healthy book appears', async () => {
+    list.mockRejectedValue(notFound());
+    getLibrary.mockResolvedValue({ authors: authorsOf([HEALTHY]) });
+    renderLive(row());
+    expect(await screen.findByText('fine: Book')).toBeInTheDocument();
+    expect(screen.queryByText('book not found')).toBeNull();
+    expect(getLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('still damaged after that: says why, asks once, and "Try again" asks again', async () => {
+    const user = userEvent.setup();
+    list.mockRejectedValueOnce(notFound());
+    getLibrary.mockResolvedValue({ authors: authorsOf([row()]) });
+    renderLive(row());
+    expect(await screen.findByText('book not found')).toBeInTheDocument();
+    expect(list).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Restore a snapshot' })).toBeInTheDocument();
+    expect(getLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not read the library again for a book in use', async () => {
+    list.mockRejectedValue(Object.assign(new Error(IN_USE), { status: 503 }));
+    renderLive(row());
+    expect(await screen.findByText(IN_USE)).toBeInTheDocument();
+    expect(getLibrary).not.toHaveBeenCalled();
+  });
+
+  it('a restore that failed after the snapshot went in still says why', async () => {
+    const user = userEvent.setup();
+    restore.mockRejectedValue(new Error('the rest failed'));
+    getLibrary.mockResolvedValue({ authors: authorsOf([HEALTHY]) });
+    const store = renderLive(row());
+    await restoreFrom(user, await screen.findByRole('button', { name: 'Restore a snapshot' }), NEWER);
+    expect(await screen.findByText('fine: Book')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(store.getState().notifications.toasts).toEqual([
+        expect.objectContaining({ kind: 'error', message: '“Book”: the rest failed' }),
+      ]),
+    );
+  });
+
+  it('a failed restore whose row stays says it there, not in a toast', async () => {
+    const user = userEvent.setup();
+    restore.mockRejectedValue(new Error('backup is corrupt'));
+    getLibrary.mockResolvedValue({ authors: authorsOf([row()]) });
+    const store = renderLive(row());
+    await restoreFrom(user, await screen.findByRole('button', { name: 'Restore a snapshot' }), NEWER);
+    expect(await screen.findByRole('alert')).toHaveTextContent('backup is corrupt');
+    await screen.findByRole('button', { name: 'Restore a snapshot' });
+    expect(store.getState().notifications.toasts).toEqual([]);
   });
 });
 

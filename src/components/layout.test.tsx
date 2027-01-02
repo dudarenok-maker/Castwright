@@ -4838,7 +4838,7 @@ describe('Layout — a save made stale elsewhere is refused, and the book re-rea
         </Provider>,
       );
       fireEvent.change(await account.findByTestId('account-backup-book-picker'), { target: { value: 'A' } });
-      fireEvent.click(await account.findByRole('button', { name: /^restore$/i }));
+      fireEvent.click(await account.findByRole('button', { name: /^restore the snapshot/i }));
       await waitFor(() => expect(restoreBookBackupMock).toHaveBeenCalledWith('A', '20260101-000000.json'));
       await waitFor(() => expect(store.getState().bookMeta.needsFullRead?.A).toBe(1));
       account.unmount();

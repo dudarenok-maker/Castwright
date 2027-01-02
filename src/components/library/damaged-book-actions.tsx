@@ -3,12 +3,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { IconRefresh } from '../../lib/icons';
-import type { BackupSnapshot, LibraryBook } from '../../lib/types';
+import type { BackupSnapshot, LibraryBook, LibraryResponse } from '../../lib/types';
 import { ConfirmDialog } from '../../modals/confirm-dialog';
 import { useAppDispatch } from '../../store';
 import { bookMetaActions } from '../../store/book-meta-slice';
 import { libraryActions } from '../../store/library-slice';
-import { DAMAGED_BOOK_NOTE, NO_SNAPSHOT_NOTE } from './library-status-ui';
+import { notificationsActions } from '../../store/notifications-slice';
+import {
+  DAMAGED_BOOK_NOTE,
+  DAMAGED_RESTORE_ANALYSIS_NOTE,
+  libraryRowKey,
+  NO_SNAPSHOT_NOTE,
+  OTHER_IMPORT_MARK,
+  OTHER_IMPORT_WARNING,
+  restoreSnapshotLabel,
+} from './library-status-ui';
 
 const BUTTON =
   'rounded-full text-xs font-semibold px-4 py-1.5 min-h-[44px] fine-pointer:min-h-0 disabled:opacity-60';
@@ -26,6 +35,12 @@ export function DamagedBookActions({ book }: { book: LibraryBook }) {
   const [asking, setAsking] = useState<BackupSnapshot | null>(null);
   const [restoring, setRestoring] = useState(false);
 
+  const rereadLibrary = useCallback(async (): Promise<LibraryResponse | null> => {
+    const library = await api.getLibrary().catch(() => null);
+    if (library) dispatch(libraryActions.hydrate(library));
+    return library;
+  }, [dispatch]);
+
   const load = useCallback(async () => {
     setLoadError(null);
     setSnapshots(null);
@@ -33,9 +48,12 @@ export function DamagedBookActions({ book }: { book: LibraryBook }) {
       const list = await api.listBookBackups(bookId, idFromFolder, folder);
       setSnapshots([...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
     } catch (e) {
+      /* Not the damaged book any more, as after another program let go of its file: the
+         library says what it is now. */
+      if ((e as { status?: number }).status === 404) await rereadLibrary();
       setLoadError((e as Error).message);
     }
-  }, [bookId, idFromFolder, folder]);
+  }, [bookId, idFromFolder, folder, rereadLibrary]);
 
   useEffect(() => {
     void load();
@@ -45,20 +63,27 @@ export function DamagedBookActions({ book }: { book: LibraryBook }) {
     setRestoring(true);
     setRestoreError(null);
     let restoredId = bookId;
-    let failed = false;
+    let failure: string | null = null;
     try {
       restoredId = (await api.restoreBookBackup(bookId, file, idFromFolder, folder)).bookId ?? bookId;
     } catch (e) {
-      failed = true;
-      setRestoreError((e as Error).message);
+      failure = (e as Error).message;
+      setRestoreError(failure);
     }
     /* Good or failed: a restore that landed but lost its answer has an unknown outcome. */
     dispatch(bookMetaActions.markNeedsFullRead({ bookId: restoredId, libraryReread: true }));
-    const library = await api.getLibrary().catch(() => null);
-    if (library) dispatch(libraryActions.hydrate(library));
+    const library = await rereadLibrary();
     setRestoring(false);
+    if (failure === null) return;
+    /* The snapshot can have gone in before the rest failed: then this row is gone, and the
+       reason with it. */
+    const rows = library?.authors.flatMap((a) => a.series.flatMap((s) => s.books));
+    if (rows && !rows.some((b) => libraryRowKey(b) === libraryRowKey(book))) {
+      dispatch(notificationsActions.pushToast({ kind: 'error', message: `“${book.title}”: ${failure}` }));
+      return;
+    }
     /* What made it fail can have changed the list too. */
-    if (failed) void load();
+    void load();
   };
 
   return (
@@ -114,9 +139,15 @@ export function DamagedBookActions({ book }: { book: LibraryBook }) {
           <ul className="max-h-[50vh] overflow-y-auto divide-y divide-ink/10">
             {snapshots?.map((s) => (
               <li key={s.file} className="flex items-center justify-between gap-3 py-2">
-                <span>{dateOf(s)}</span>
+                <span>
+                  {dateOf(s)}
+                  {s.otherImport && (
+                    <span className="block text-xs font-semibold text-ink">{OTHER_IMPORT_MARK}</span>
+                  )}
+                </span>
                 <button
                   type="button"
+                  aria-label={restoreSnapshotLabel(s.createdAt)}
                   onClick={() => {
                     setListOpen(false);
                     setAsking(s);
@@ -137,9 +168,11 @@ export function DamagedBookActions({ book }: { book: LibraryBook }) {
         title={book.title}
         icon={<IconRefresh className="w-4 h-4" />}
         body={
-          asking
-            ? `Restore the snapshot from ${dateOf(asking)}? The book's details and chapters go back to that day. Your audio files stay. If the chapters have changed since then, the book must be analysed again.`
-            : ''
+          !asking
+            ? ''
+            : asking.otherImport
+              ? `${OTHER_IMPORT_WARNING} ${DAMAGED_RESTORE_ANALYSIS_NOTE} Restore it?`
+              : `Restore the snapshot from ${dateOf(asking)}? The book's details and chapters go back to that day. Your audio files stay. ${DAMAGED_RESTORE_ANALYSIS_NOTE}`
         }
         confirmLabel="Restore"
         takesKeyboard
