@@ -3417,11 +3417,36 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
     async (_name, s) => {
       await open(s, approved(s));
 
-      expect(screen.getByText('Already on Qwen — kept')).toBeInTheDocument();
+      const wren = within(screen.getByTestId('rebaseline-proposal-wren'));
+      expect(wren.getByText('Already on Qwen — kept')).toBeInTheDocument();
       expect(screen.queryByTestId('rebaseline-replaces-wren')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('rebaseline-also-wren')).not.toBeInTheDocument();
+      /* A row that holds her link target is another's: the window says so of it again. */
+      if (!s.alsoAfter) expect(screen.queryByTestId('rebaseline-also-wren')).not.toBeInTheDocument();
     },
   );
+
+  /* #7100 - a row that is ticked writes her a voice of her own. */
+  it('does not name a linked character whom another ticked row writes', async () => {
+    const s = approveStates().find((x) => x.name.endsWith('opened in her own book'))!;
+    const [one, two, three] = s.books;
+    /* She reads the design through a ready-made engine, so her own row designs one for her. */
+    const shown = {
+      ...three.shown,
+      ttsEngine: 'kokoro',
+      borrowedVoice: { ...(three.shown!.borrowedVoice as object), ttsEngine: 'kokoro' },
+    };
+    await open(s, [one, two, { ...three, shown }]);
+
+    const other = await screen.findByTestId('rebaseline-include-ptitsa');
+    await waitFor(() => expect(other).toBeChecked());
+    await waitFor(() => expect(designQwenVoice).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.queryByTestId('rebaseline-follows-wren')).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(other);
+    expect(screen.getByTestId('rebaseline-follows-wren').textContent).toBe(s.followsText);
+  });
 
   it('does not offer a Russian book a design with no language set that an English book plays', async () => {
     await open({ ...approveStates()[0], opened: 0, carried: undefined }, sharedWithEnglish());

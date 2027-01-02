@@ -98,9 +98,27 @@ function approvedFor(
   return home ? [home] : undefined;
 }
 
-/* #7100 - who follows an approve of `voice` through a link, though their book is not written. */
-const followersOf = (row: Character, voice: string | null): Character[] =>
-  (voice === qwenVoiceName(row) ? row.linkedFollow : row.linkedFollowNewDesign) ?? [];
+/* #7100 - who follows an approve of `voice` through a link, though their book is not written. One
+   whom another ticked row writes gets a voice of its own from that, and follows nobody. */
+function followersOf(
+  row: Character,
+  voice: string | null,
+  proposals: Proposal[],
+  charById: Map<string, Character>,
+  languageOf: (c: Character) => string | undefined,
+): Character[] {
+  const followers = (voice === qwenVoiceName(row) ? row.linkedFollow : row.linkedFollowNewDesign) ?? [];
+  const writtenElsewhere = new Set(
+    proposals.flatMap((p) => {
+      const other = charById.get(p.characterId);
+      const ticked = p.include && (p.status === 'ready' || p.status === 'applied');
+      if (!ticked || !other || keyOf(other) === keyOf(row)) return [];
+      const languages = approvedFor(other, p.proposedVoiceId, languageOf);
+      return (other.members ?? []).filter((m) => !hasClone(m) && inLanguages(languageOf(m), languages));
+    }),
+  );
+  return followers.filter((c) => !writtenElsewhere.has(c));
+}
 
 const hasChosenVoice = (c: Character): boolean =>
   !!qwenVoiceName(c) || Object.values(c.overrideTtsVoices ?? {}).some((slot) => !!slot?.name);
@@ -728,7 +746,9 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         );
         keptTheirs ||= left.length > 0;
         allHadOne &&= left.every(hasChosenVoice);
-        followed ||= followersOf(character, p.proposedVoiceId).length > 0;
+        followed ||=
+          followersOf(character, p.proposedVoiceId, Object.values(proposals), charById, languageOf)
+            .length > 0;
         dispatchToRun(rebaselineActions.proposalApplied({ characterId: p.characterId }));
         applied += 1;
       } catch (e) {
@@ -1253,9 +1273,16 @@ function ProposeStep({
                 return name && name !== p.proposedVoiceId ? [`${name}${ofOther(m)} in ${inBookOf(m)}`] : [];
               })
             : [];
-        const followerBooks =
+        /* #7100 - one of another name is named too: her book alone would not say who. */
+        const followerNames =
           p.status === 'ready'
-            ? [...new Set(followersOf(character, p.proposedVoiceId).map(inBookOf))]
+            ? [
+                ...new Set(
+                  followersOf(character, p.proposedVoiceId, proposals, charById, languageOf).map((c) =>
+                    c.name === character.name ? inBookOf(c) : `${c.name} in ${inBookOf(c)}`,
+                  ),
+                ),
+              ]
             : [];
         const cloneRow = members.find(hasClone);
         const noOffer = !!character.clonedNoneHere || !!character.linkedVoiceOnly;
@@ -1411,13 +1438,13 @@ function ProposeStep({
                         Approve replaces {listed([...new Set(replaced)])}.
                       </p>
                     )}
-                    {followerBooks.length > 0 && (
+                    {followerNames.length > 0 && (
                       <p
                         data-testid={`rebaseline-follows-${p.characterId}`}
                         className="mt-1 text-[11px] text-ink/70 leading-relaxed break-words"
                       >
-                        Through {followerBooks.length === 1 ? 'its link' : 'their links'},{' '}
-                        {listed(followerBooks)} will play the new voice too.
+                        Through {followerNames.length === 1 ? 'its link' : 'their links'},{' '}
+                        {listed(followerNames)} will play the new voice too.
                       </p>
                     )}
                     {p.status === 'ready' && cloneRow && (

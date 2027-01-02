@@ -155,6 +155,12 @@ export interface ApproveState {
       and the window's sentence that says so. */
   follows?: number[];
   followsText?: string;
+  /** The book whose Wren row the approve starts at, when it is not the opened one. */
+  from?: number;
+  /** The row of her link target is not this one, so the window still says an approve changes it. */
+  alsoAfter?: true;
+  /** The unwritten books the new design gives the voice they had as their own, by index. */
+  kept?: number[];
 }
 
 const readyMade = (name: string): Row =>
@@ -207,6 +213,12 @@ const linkedOnQwen = (language: string, bookId: string, slots: Row): ApproveBook
     overrideTtsVoices: { qwen: { name: 'qwen-one-uuid' }, ...slots },
   };
   return { language, row, shown: { ...row, ...lent, borrowedVoice: lent } };
+};
+/* #7100 - a character under another name, linked to Wren of `bookId`: she has a row of her own. */
+const ptitsa = (bookId: string): ApproveBook => {
+  const { row, shown } = linkedRow('ru', bookId, lentDesign());
+  const named = { id: 'ptitsa', name: 'Ptitsa' };
+  return { language: 'ru', row: { ...row, ...named }, shown: { ...shown, ...named } };
 };
 const wrote = (uuid: string, slot: Row = {}): Row => ({
   voiceUuid: uuid,
@@ -461,6 +473,55 @@ export function approveStates(ids = ['book-1', 'book-2', 'book-3']): ApproveStat
       writes: [0],
       replaces: 'Approve replaces bm_george in this book.',
       said: KEPT.replace('2 books', '1 book'),
+    },
+    /* #7100 - the follower is on another row, under another name. */
+    {
+      name: 'a differently named linked character, opened in the second English book',
+      books: [en(design('one-uuid')), en(onKokoroWithDesign('two-uuid')), ptitsa(ids[0])],
+      opened: 1,
+      carried: 'qwen-two-uuid',
+      writes: [0, 1],
+      replaces: 'Approve replaces bm_george in this book and qwen-one-uuid in "Book One".',
+      said: FOLLOW.replace('1 book', '2 books'),
+      follows: [2],
+      followsText: 'Through its link, Ptitsa in "Book Three" will play the new voice too.',
+      after: wrote('two-uuid'),
+    },
+    {
+      name: 'a differently named linked character, opened in her own book',
+      books: [en(design('one-uuid')), en(onKokoroWithDesign('two-uuid')), ptitsa(ids[0])],
+      opened: 2,
+      from: 1,
+      carried: 'qwen-two-uuid',
+      writes: [0, 1],
+      replaces: 'Approve replaces bm_george in "Book Two".',
+      said: FOLLOW.replace('1 book', '2 books'),
+      follows: [2],
+      tick: true,
+      alsoAfter: true,
+      followsText: 'Through its link, Ptitsa in this book will play the new voice too.',
+      after: wrote('two-uuid'),
+    },
+    /* #7100 - linked through the Russian book only, to an English design. */
+    {
+      name: 'an English book linked through the opened Russian book to an English design',
+      books: [en(design('one-uuid')), linkedRow('en', ids[2], lentDesign()), linkedOnReadyMade('ru', ids[0])],
+      opened: 2,
+      writes: [2],
+      kept: [1],
+      replaces: 'Approve replaces bf_alice in this book.',
+      said: KEPT.replace('2 books', '1 book'),
+      after: wrote('new-uuid'),
+    },
+    {
+      name: 'the first English book linked through the opened Russian book to an English design',
+      books: [linkedRow('en', ids[2], lentDesign()), en(design('one-uuid')), linkedOnReadyMade('ru', ids[1])],
+      opened: 2,
+      writes: [2],
+      kept: [0],
+      replaces: 'Approve replaces bf_alice in this book.',
+      said: KEPT.replace('2 books', '1 book'),
+      after: wrote('new-uuid'),
     },
   ];
 }

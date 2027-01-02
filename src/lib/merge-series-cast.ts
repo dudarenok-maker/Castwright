@@ -38,9 +38,10 @@
      - `designReaches`: those whose voice a new design for the row changes, at once: it writes
        the file they play. The window designs nothing for either kind of row on its own.
      - `members`: the characters the row stands for, its first one first.
-     - `linkedFollow`, `linkedFollowNewDesign`: #7100 - members a design leaves out for their
-       language that play another voice afterwards all the same, through their link. One list for the
-       carried voice and one for a new design, which can be for other books.
+     - `linkedFollow`, `linkedFollowNewDesign`: #7100 - characters, on this row or any other, that a
+       design leaves out for their language and that play another voice afterwards all the same,
+       through their link. One list for the carried voice and one for a new design, which can be for
+       other books, and which leaves the old voice with some of them.
 
    #7053 - a design speaks one language: its own book's, or for a book with none, that of the other
    rows on the voice (`languagesOf`). It is carried only to a row of that language, and books of
@@ -451,8 +452,19 @@ export function mergeSeriesCast(
       if (!rep.voiceStyle && c.voiceStyle) rep.voiceStyle = c.voiceStyle;
     }
     carryVoice(rep, row, hasVoice, anchorBookId, nodes);
-    /* #7100 - who of the row is not written for `languages`, but follows a character who is, and so
-       plays another voice than before. Without `voice`, it is a new design: new to everybody. */
+    /* #7100 - before a new design lands, the server gives a linked character of another language the
+       voice she speaks with as her own (`keepLinkedVoices`), so she keeps it: everybody who speaks
+       the first one's voice, when that one holds it, else those whose link leads through her. */
+    const keepsOld = (n: Node): boolean => {
+      const spoken = qwenVoiceName(first.c);
+      if (!spoken || hasSlot(n.row) || !isDesigned(n.c) || qwenVoiceName(n.c) !== spoken) return false;
+      if (hasSlot(first.row)) return true;
+      const up = chainOf(n);
+      const end = up.findIndex((x) => hasSlot(x.row));
+      return up.slice(0, end < 0 ? up.length : end + 1).includes(first);
+    };
+    /* #7100 - who is not written for `languages`, but follows a character who is, and so plays another
+       voice than before: on any row, as a link crosses them. Without `voice`, it is a new design. */
     const followers = (languages: string[] | undefined, voice?: string): Character[] | undefined => {
       const written = nodes.filter(
         (n) =>
@@ -461,13 +473,13 @@ export function mergeSeriesCast(
           inLanguages(n.language, languages),
       );
       const changed = withFollowers(new Set(written));
-      const out = row.filter(
+      const out = nodes.filter(
         (n) =>
           changed.has(n) &&
           !inLanguages(n.language, languages) &&
           /* An engine of her own stays hers; the link lends only what she lacks. */
           (n.row.ttsEngine ?? 'qwen') === 'qwen' &&
-          (!voice || n.c.ttsEngine !== 'qwen' || qwenVoiceName(n.c) !== voice),
+          (voice ? n.c.ttsEngine !== 'qwen' || qwenVoiceName(n.c) !== voice : !keepsOld(n)),
       );
       return out.length > 0 ? out.map((n) => n.c) : undefined;
     };
