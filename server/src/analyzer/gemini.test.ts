@@ -963,7 +963,7 @@ afterAll(async () => {
 
 describe('GeminiAnalyzer.runStage1Chapter — two-schema runStage tolerates a tone-less response (srv-45)', () => {
   it('a stage-1 response with NO tone validates with no retry (non-fatal)', async () => {
-    /* The validation schema (stage1ChapterSchema → characterSchema) marks tone
+    /* The validation schema (stage1ChapterReplySchema → characterSchema) marks tone
        optional; a missing tone must NOT fail parseAndValidate or trigger the
        single retry. Mirrors the Ollama two-schema test, validation half only. */
     const noTone = JSON.stringify({

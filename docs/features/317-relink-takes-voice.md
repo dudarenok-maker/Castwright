@@ -194,7 +194,7 @@ A link does not repair a row the render refuses. A chapter with a cloned voice t
 |---|---|
 | Cast PUT | Taken from disk, never from the client (as `sharedVoiceId`, `preserve-cast-voices.ts`). A stale tab cannot forge it |
 | Re-analysis, reparse | Add to `PRESERVED_VOICE_FIELDS` (`merge-analysis-cast.ts:17`) |
-| Analyzer | Add to `characterSchema` and to the `.omit(...)` in `handoff/schemas.ts:341`, so a model is never asked for it |
+| Analyzer | Add to `characterSchema` and to `APP_OWNED_CHARACTER_FIELDS` in `handoff/schemas.ts`, so a model is never asked for it |
 | OpenAPI, browser | Read-only field; kept when an answer is merged into a row (`cast-slice.ts:11-69`, and the server's list at `preserve-cast-voices.ts:173`) |
 | Merged or renamed id | `from` and `matchedFrom` keep the old id together, so they still match. The character is found through the id history |
 | Restored or copied book | Travels inside `cast.json`. A copy of a book gets new uuids (plan 316), so those values are hers |

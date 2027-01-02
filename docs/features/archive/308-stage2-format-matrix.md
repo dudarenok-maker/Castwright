@@ -1,6 +1,12 @@
+---
+status: stable
+shipped: 2026-12-30
+owner: null
+---
+
 # 308 — Test the short stage-2 format across styles, languages and engines
 
-> Status: active. 2026-12-29: the defaults are set (see "How the default is stored"). Results: [6180-stage2-format-matrix.md](../testing/6180-stage2-format-matrix.md). The app leg passed on the local model and on Gemini (see "App leg"). 2026-12-30: Russian was compared on the local model and switched on there (see "Russian on the local model").
+> Status: stable, shipped 2026-12-30 (see "Ship notes"). 2026-12-29: the defaults are set (see "How the default is stored"). Results: [6180-stage2-format-matrix.md](../../testing/6180-stage2-format-matrix.md). The app leg passed on the local model and on Gemini (see "App leg"). 2026-12-30: Russian was compared on the local model and switched on there (see "Russian on the local model").
 > Issue: [#6180](https://github.com/dudarenok-maker/Castwright/issues/6180). Builds on plan [298](298-stage2-compact-output.md) (#2366).
 > URL: none (measurement tooling, then a default change).
 > Revised 2026-12-24 after an adversarial review that ran the real code on the sources: see "What the review changed".
@@ -277,7 +283,7 @@ A failure of 1 to 3 on a language takes that language out of the table, corrects
 
 The local runs used build `57997501d`; the last splitter fixes came after it. Gemini Spanish and French ran again on the final splitter (`de6a866ea`). The progress counter was read from the server's event stream, not from the screen. It ended at the total, except in an English chapter of two sentences, where the last figure sent was 1 of 2. In German it went back once on each engine, when the rejected chunk was sent again in the full format. It was not recorded for Chinese, because the test script stopped on an extra heading after the analysis had finished; the Chinese text was compared afterwards.
 
-**Result for `ru`, 2026-12-30.** Run after Russian was switched on, on the local model, on 3 chapters (87,557 characters) of a present-day Russian novel, not a public-domain passage, and with the default format only ([observations](../testing/onbox-2026-12-30/6593-russian-book.md)). Check 1: the analysis finished; with no `full` run, the chapter counts were not compared. Check 2: 14 short calls, 2 rejected and redone in full (1 `unknown-speaker`, 1 `shifted`); every source sentence is stored once and in order, with no `[tag]`; the stored text is identical to the book except one word in chapter 5, in a section redone in full. Check 3: the counter reached its total (620 of 620) in the event stream; the screen was not watched.
+**Result for `ru`, 2026-12-30.** Run after Russian was switched on, on the local model, on 3 chapters (87,557 characters) of a present-day Russian novel, not a public-domain passage, and with the default format only ([observations](../../testing/onbox-2026-12-30/6593-russian-book.md)). Check 1: the analysis finished; with no `full` run, the chapter counts were not compared. Check 2: 14 short calls, 2 rejected and redone in full (1 `unknown-speaker`, 1 `shifted`); every source sentence is stored once and in order, with no `[tag]`; the stored text is identical to the book except one word in chapter 5, in a section redone in full. Check 3: the counter reached its total (620 of 620) in the event stream; the screen was not watched.
 
 ## Tasks
 
@@ -329,4 +335,15 @@ Dialogue tables for more languages; a per-style or per-book switch; other models
 
 ## Ship notes
 
-(Filled in when the status becomes `stable`.)
+Shipped 2026-12-30, with the Russian comparison. Merge commits:
+
+- #6786, `153c1c726`, 2026-12-29: the test tooling, the report and the defaults (#6180).
+- #6837, `d56ccecad`, 2026-12-30: Russian on the local model (#6593).
+
+Automated tests: `server/src/analyzer/attribution-eval/format-matrix/*.test.ts` (among them `decide.test.ts`, `runner.test.ts`, `score.test.ts`, `cards.test.ts`) and `server/src/analyzer/stage2-units.test.ts`.
+
+**What differs from the plan** (the sections above have the detail): rows 3, 4 and 8 of the decision rule were changed after results had been seen; the sample was run in halves; Russian, first left out, was compared afterwards; and in the app leg the matching `full` runs were not made and the progress counter was not watched on screen.
+
+**Follow-ups left.** The long format is still used for Gemini in Japanese (no time saved), Chinese (worse) and Russian (not measured, private passages), for OpenAI-compatible endpoints in every language but English (not measured), for languages that were never measured (Dutch, Italian, Portuguese, Finnish and others without a quote-rules table), and for chapters with line breaks inside their paragraphs outside English. Two tickets cover part of this: [#7158](https://github.com/dudarenok-maker/Castwright/issues/7158) (srv-105), joining those lines in the six other languages, and [#7159](https://github.com/dudarenok-maker/Castwright/issues/7159) (srv-106), the short format on OpenAI-compatible servers in the six other languages. Figures and reasons: [plan 298, "Ship notes"](298-stage2-compact-output.md#ship-notes).
+
+Also left: a reading card still shows the raw id when a format names a speaker who is not in the cast list (`format-matrix/cards.ts`, `namesOf`), which can hint at the format (noted on #6180, #7158 and #7159; to be settled before the tool is used for another test).

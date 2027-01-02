@@ -2,7 +2,7 @@
 
 > **This is a working document.** Fill in the `Result:` lines as you run it on the box, with a real model. Do not pre-fill them. An agent task cannot run it: every measured step needs a real analyzer.
 >
-> Plan of record: [`docs/features/298-stage2-compact-output.md`](../features/298-stage2-compact-output.md) ("Revision 2026-12-24", "Shadow mode" and "Rollout"; where they disagree, the revision wins)
+> Plan of record: [`docs/features/archive/298-stage2-compact-output.md`](../features/archive/298-stage2-compact-output.md) ("Revision 2026-12-24", "Shadow mode" and "Rollout"; where they disagree, the revision wins)
 > Register rows: B112 (local analyzer) and E125 (Gemini), both discharged 2026-12-29 and removed from the register; outcomes in section 7 and in [`onbox-acceptance-register-history.md`](onbox-acceptance-register-history.md)
 > Issue: [#2366](https://github.com/dudarenok-maker/Castwright/issues/2366)
 

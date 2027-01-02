@@ -334,6 +334,55 @@ export type CharacterOutput = z.infer<typeof characterSchema>;
 export type SentenceOutput = z.infer<typeof sentenceSchema>;
 export type EmotionAnnotationOutput = z.infer<typeof emotionAnnotationSchema>;
 
+/* ── App-owned character fields (#7116) ─────────────────────────────────── */
+
+/** A field that only the user or the app sets goes here. The analyzer grammar leaves it out, and a
+    stage-1 reply that has it anyway loses it before the check. */
+export const APP_OWNED_CHARACTER_FIELDS = [
+  'voiceId',
+  'voiceUuid',
+  'ttsEngine',
+  'ttsModelKey',
+  'voiceStyle',
+  'overrideTtsVoice',
+  'overrideTtsVoices',
+  'voiceState',
+  'matchedFrom',
+  'matchFactors',
+  'notLinkedTo',
+  'declinedVoiceFrom',
+  'declinedVoiceUuids',
+  'sharedVoiceId',
+  'ownVoiceId',
+  'linkedVoice',
+] as const;
+
+const appOwnedFields: ReadonlySet<string> = new Set(APP_OWNED_CHARACTER_FIELDS);
+
+/* Before the strict check, so a wrong-typed value cannot fail the reply either. */
+const replyCharacterSchema = z.preprocess(
+  (raw) =>
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? Object.fromEntries(Object.entries(raw).filter(([key]) => !appOwnedFields.has(key)))
+      : raw,
+  characterSchema,
+);
+
+/** What checks a whole-book stage-1 model reply: stage1Schema, app-owned fields dropped. */
+export const stage1ReplySchema = z
+  .object({
+    characters: z.array(replyCharacterSchema).min(1),
+    chapters: stage1Schema.shape.chapters,
+  })
+  .strict();
+
+/** What checks a per-chapter stage-1 model reply: stage1ChapterSchema, app-owned fields dropped. */
+export const stage1ChapterReplySchema = z
+  .object({
+    characters: z.array(replyCharacterSchema),
+  })
+  .strict();
+
 /* ── Analyzer grammar schemas (Task 6) ──────────────────────────────────────
    These are used ONLY to constrain the analyzer model's output via structured
    decoding (Ollama format / Gemini responseSchema). They are NEVER used for
@@ -352,6 +401,11 @@ export const requiredToneSchema = z
   })
   .strict();
 
+/* The listed fields that characterSchema has; `.omit` refuses a key that is not in the shape. */
+const appOwnedInShape = Object.fromEntries(
+  APP_OWNED_CHARACTER_FIELDS.filter((key) => key in characterSchema.shape).map((key) => [key, true]),
+) as Record<Extract<(typeof APP_OWNED_CHARACTER_FIELDS)[number], keyof typeof characterSchema.shape>, true>;
+
 /** Character schema for the analyzer GRAMMAR — tone AND gender required so
     constrained decoding forces the model to emit them on every character.
     `gender` is optional in `characterSchema` (validation), but a small local
@@ -364,25 +418,10 @@ export const requiredToneSchema = z
     never deadlock on it. Never used for validation (that stays
     characterSchema, gender + tone optional so old cast.json files load). */
 export const analyzerCharacterSchema = characterSchema
-  /* #3992 — `declinedVoiceFrom` is server-owned (the decline route is its only
-     writer); the analyzer is never asked for it, so it stays out of the grammar.
-     #4988 — same for a notLinkedTo entry's `origin`: only server code (the plan
-     overlay and the not-linked-to route) writes it, so the grammar's entry shape
-     omits it. #6283 — `sharedVoiceId` and `ownVoiceId` are server-owned too, and so
-     is `linkedVoice` (#6608). */
-  .omit({
-    declinedVoiceFrom: true,
-    declinedVoiceUuids: true,
-    sharedVoiceId: true,
-    ownVoiceId: true,
-    linkedVoice: true,
-  })
+  .omit(appOwnedInShape)
   .extend({
     tone: requiredToneSchema,
     gender: z.enum(['male', 'female', 'neutral']),
-    notLinkedTo: z
-      .array(z.object({ bookId: z.string().min(1), characterId: z.string().min(1) }).strict())
-      .optional(),
   });
 
 /** Grammar variant of stage1ChapterSchema — embeds analyzerCharacterSchema

@@ -1,6 +1,6 @@
 /* #5881 pass 2 (finding B, owner decision 2026-12-15) — buildRetryMessage lists at most RETRY_MESSAGE_MAX_ISSUES zod
    issues, each bounded, then one count line, so the correction a replayed retry carries is a real bound the cloud
-   stage-1 reserve can price. The issues are built by parseAndValidate on stage1ChapterSchema, the shape the runner sends. */
+   stage-1 reserve can price. The issues are built by parseAndValidate on stage1ChapterSchema, which the reply check follows. */
 
 import { describe, it, expect } from 'vitest';
 import { parseAndValidate, buildRetryMessage, RETRY_MESSAGE_MAX_ISSUES, RETRY_MESSAGE_MAX_ISSUE_CHARS } from './parse.js';

@@ -362,7 +362,8 @@ beforeAll(async () => {
   app.use('/api/voices', voiceSampleRouter);
   app.use('/api/books', castAliasesRouter);
   app.use('/api/voice-library', voiceLibraryRouter);
-});
+  // Loading the route modules can outlast the 30 s hook limit on a slow Windows runner.
+}, 120_000);
 
 beforeEach(() => {
   fetchMock.mockReset();

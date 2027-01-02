@@ -1,6 +1,6 @@
 # Stage-2 compact rebuild: offline replay (#2366)
 
-Task 2 of [plan 298](../features/298-stage2-compact-output.md). It takes the
+Task 2 of [plan 298](../features/archive/298-stage2-compact-output.md). It takes the
 full-text stage-2 replies a server already left on disk, derives the compact
 reply each one would have been, rebuilds it against the body the model was
 given, and counts what each rule rejects. It makes no model call and does not
