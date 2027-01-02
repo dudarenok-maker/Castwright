@@ -906,9 +906,9 @@ export function GenerationView({
       });
 
       /* #7125 — the chapter's lines are not taken from the result: merged by number
-         into the page's old ones they doubled the end of a longer take. The cast
-         merge below keeps the book read-only until the cast gate has read its saved
-         lines and cast again (rehydrateCastAfterAnalysis). */
+         into the page's old ones they doubled the end of a longer take. The book
+         stays read-only until the cast gate has read its saved lines and cast again
+         (rehydrateCastAfterAnalysis). */
       if (isOpenBook()) {
         dispatch(castActions.mergeCharacters(res.characters ?? [], { fromAnalysis: true, bookId }));
         dispatch(chaptersActions.mergeSubsetAnalysis({ response: res, chapterIds: [chapterId] }));
