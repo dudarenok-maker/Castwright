@@ -56,6 +56,17 @@ describe('PairShell', () => {
     });
   });
 
+  it.each(['/pair?c=ABC', '/pair?c=ABC&self=1'])(
+    'keeps the count the router gave the entry when it takes the code out of the address (%s)',
+    async (url) => {
+      window.history.replaceState({ idx: 3 }, '', '#/pair?c=ABC');
+      renderPair(url);
+      if (!url.includes('self')) fireEvent.click(screen.getByRole('button', { name: /Authorize/i }));
+      await waitFor(() => expect(window.location.hash).toBe('#/'));
+      expect(window.history.state).toEqual({ idx: 3 });
+    },
+  );
+
   it('shows expired error on 401', async () => {
     const { ApiError } = await import('../lib/api');
     vi.mocked(api.redeemBrowserPair).mockRejectedValueOnce(new ApiError('expired', 401));
