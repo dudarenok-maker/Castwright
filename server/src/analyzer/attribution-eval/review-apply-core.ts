@@ -13,6 +13,10 @@ import type { ScriptReviewOp } from '../../handoff/schemas.js';
 
 export const REVIEW_EMOTIONS = ['neutral', 'whisper', 'angry', 'excited', 'sad'] as const;
 
+/** The wire op plus the chapter it was made for, which line numbers need (they
+    restart in every chapter). The eval reviews one chapter and leaves it out. */
+export type ReviewApplyOp = ScriptReviewOp & { chapterId?: number };
+
 export interface LiveSentence {
   id: number;
   chapterId: number;
@@ -97,17 +101,26 @@ export function resolveAnchorOffset(text: string, anchor: string): number | null
   return origAt[first + nAnchor.length] ?? null;
 }
 
+/* A line is its chapter and its number (#7120). A suggestion without a chapter
+   belongs to the list's only chapter; over several chapters it matches nothing. */
+function lineIndex<T extends { id: number; chapterId: number }>(live: T[]) {
+  const only = live.every((s) => s.chapterId === live[0]?.chapterId) ? live[0]?.chapterId : undefined;
+  const lines = new Map(live.map((s) => [`${s.chapterId}:${s.id}`, s]));
+  const keyOf = (op: { id: number; chapterId?: number }, id = op.id) => `${op.chapterId ?? only}:${id}`;
+  return { lines, keyOf };
+}
+
 export function planApply(
-  ops: ScriptReviewOp[],
+  ops: ReviewApplyOp[],
   live: LiveSentence[],
   roster: Set<string> = new Set(),
 ): { appliable: ScriptReviewOp[]; unappliable: Array<{ op: ScriptReviewOp; reason: string }> } {
-  const byId = new Map(live.map((s) => [s.id, s]));
+  const { lines, keyOf } = lineIndex(live);
   const appliable: ScriptReviewOp[] = [];
   const unappliable: Array<{ op: ScriptReviewOp; reason: string }> = [];
   const STRUCTURAL = new Set(['split', 'extract_dialogue', 'merge']);
-  const consumed = new Set<number>();
-  const structTargets = new Set<number>();
+  const consumed = new Set<string>();
+  const structTargets = new Set<string>();
 
   for (const op of ops.filter((o) => STRUCTURAL.has(o.op))) {
     if (op.op === 'merge') {
@@ -116,8 +129,8 @@ export function planApply(
       // "malformed op must be unappliable, never crash" contract as the arity
       // guard a few lines down.
       const ids = [...(Array.isArray(op.mergeIds) ? op.mergeIds : [])].sort((a, b) => a - b);
-      if (ids.some((id) => structTargets.has(id))) { unappliable.push({ op, reason: 'second structural op on the same id' }); continue; }
-      const members = ids.map((id) => byId.get(id));
+      if (ids.some((id) => structTargets.has(keyOf(op, id)))) { unappliable.push({ op, reason: 'second structural op on the same id' }); continue; }
+      const members = ids.map((id) => lines.get(keyOf(op, id)));
       // A `merge` the analyzer emitted with missing/empty/single mergeIds must
       // be rejected here: `[].some(m => !m)` is vacuously false, so an empty
       // `members` slipped this guard and `members[0]!.chapterId` below threw
@@ -132,19 +145,19 @@ export function planApply(
       const places = live.filter((s) => s.chapterId === ch).flatMap((s, i) => (members.includes(s) ? [i] : []));
       const adjacent = places.length === ids.length && places.at(-1)! - places[0] === ids.length - 1;
       if (!sameChar || !adjacent || !sameChapter) { unappliable.push({ op, reason: 'merge members not adjacent / same character / same chapter' }); continue; }
-      ids.forEach((id) => { consumed.add(id); structTargets.add(id); });
+      ids.forEach((id) => { consumed.add(keyOf(op, id)); structTargets.add(keyOf(op, id)); });
       appliable.push(op);
     } else {
-      if (structTargets.has(op.id)) { unappliable.push({ op, reason: 'second structural op on the same id' }); continue; }
-      const s = byId.get(op.id);
+      if (structTargets.has(keyOf(op))) { unappliable.push({ op, reason: 'second structural op on the same id' }); continue; }
+      const s = lines.get(keyOf(op));
       if (!s) { unappliable.push({ op, reason: 'target id missing' }); continue; }
       if (resolveAnchorOffset(s.text, op.anchor ?? '') === null) { unappliable.push({ op, reason: 'anchor not found or not unique' }); continue; }
       if (op.op === 'extract_dialogue' && resolveAnchorOffset(s.text, op.anchorEnd ?? '') === null) { unappliable.push({ op, reason: 'extract anchorEnd not found or not unique' }); continue; }
-      consumed.add(op.id); structTargets.add(op.id); appliable.push(op);
+      consumed.add(keyOf(op)); structTargets.add(keyOf(op)); appliable.push(op);
     }
   }
 
-  const textTargets = new Set<number>(); // strip_tag / validate_instruct-vocalization collisions
+  const textTargets = new Set<string>(); // strip_tag / validate_instruct-vocalization collisions
 
   // strip_tag first so it deterministically wins a same-id text collision.
   const nonStructural = ops.filter((o) => !STRUCTURAL.has(o.op));
@@ -154,12 +167,12 @@ export function planApply(
   ];
 
   for (const op of ordered) {
-    if (consumed.has(op.id)) { unappliable.push({ op, reason: 'id consumed by a structural op' }); continue; }
-    const s = byId.get(op.id);
+    if (consumed.has(keyOf(op))) { unappliable.push({ op, reason: 'id consumed by a structural op' }); continue; }
+    const s = lines.get(keyOf(op));
     if (!s) { unappliable.push({ op, reason: 'target id missing' }); continue; }
 
     if (op.op === 'strip_tag') {
-      textTargets.add(op.id);
+      textTargets.add(keyOf(op));
       appliable.push(op);
       continue;
     }
@@ -186,12 +199,12 @@ export function planApply(
       let vocalDropReason: string | null = null;
       if (norm.newVocalizationText !== undefined) {
         if (!s.vocalization) vocalDropReason = 'sentence is not a vocalization';
-        else if (textTargets.has(op.id)) vocalDropReason = 'text already claimed by strip_tag'; // strip_tag wins
+        else if (textTargets.has(keyOf(op))) vocalDropReason = 'text already claimed by strip_tag'; // strip_tag wins
         if (vocalDropReason) {
           delete norm.newVocalizationText;
           delete norm.vocalization;
         } else {
-          textTargets.add(op.id);
+          textTargets.add(keyOf(op));
         }
       }
       const hasInstruct = norm.newInstruct !== undefined;

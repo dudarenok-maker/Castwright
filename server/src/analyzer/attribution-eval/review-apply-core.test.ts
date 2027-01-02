@@ -45,6 +45,23 @@ describe('review-apply-core — shared no-drift vector', () => {
   }
 });
 
+// Outside the shared vectors: the accepted op is a normalised copy, which they cannot name by index.
+describe('review-apply-core — line numbers restart in every chapter (#7120)', () => {
+  it('a text change in one chapter does not claim the same number in another', () => {
+    const ops = [
+      { chapterId: 1, id: 4, op: 'strip_tag' as const, newText: 'x', rationale: 'r' },
+      { chapterId: 2, id: 4, op: 'validate_instruct' as const, newVocalizationText: 'Ha ha.', rationale: 'r' },
+    ];
+    const live = [
+      { id: 4, chapterId: 1, text: '[x] c', characterId: 'narrator' },
+      { id: 4, chapterId: 2, text: 'Haha.', characterId: 'narrator', vocalization: true },
+    ];
+    const result = planApply(ops, live);
+    expect(result.unappliable).toEqual([]);
+    expect(result.appliable.map((op) => op.op)).toEqual(['strip_tag', 'validate_instruct']);
+  });
+});
+
 interface AnchorVector {
   name: string;
   text: string;
