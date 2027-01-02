@@ -50,13 +50,17 @@ import { castIdentityBusyRefusal } from './book-state.js';
 import { LINK_VOICE_UNREADABLE, LinkVoiceUnreadableError, prepareLink, rendered, rowIn, type Prepared, type Row } from './prepare-link.js';
 import { CharacterGoneError, RetryableForkError } from '../workspace/voice-uuid-fork.js';
 import {
+  askLastVoice,
+  type Look,
   dropPreviews,
-  findFollowers,
   followChange,
+  lookUpFollowers,
+  prepareFollowers,
   type FollowAnswer,
   type Followers,
 } from './voice-follow.js';
 import { qwenVariantBaseKey } from '../workspace/variant-base-rev.js';
+import { designedFile, LastVoiceError, lastVoiceBody } from '../workspace/last-voice.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 
 export const castLinkPriorRouter = Router();
@@ -87,6 +91,63 @@ interface LinkPriorBody {
   sourceCharacterId?: unknown;
   targetBookId?: unknown;
   targetCharacterId?: unknown;
+  /** The user said yes to `last_voice`. */
+  confirmLastVoice?: unknown;
+}
+
+/* What the link makes of her row, with `takeFromLink` yet to be saved. No cast is written; `undo`
+   removes the voice files it copied. */
+async function linkedRow(p: {
+  sourceRows: Row[];
+  sourceCharacterId: string;
+  language: string;
+  targetRows: Row[];
+  targetBookId: string;
+  targetCharacterId: string;
+  targetTitle: string;
+}): Promise<{ prepared: Prepared; voiced: Row }> {
+  const source = p.sourceRows.find((c) => c.id === p.sourceCharacterId)!;
+  const target = p.targetRows.find((c) => c.id === p.targetCharacterId)!;
+  const link = source.matchedFrom;
+  const from = { bookId: p.targetBookId, characterId: p.targetCharacterId };
+  const uuid = (asLinkTarget(target, p.targetRows) as Row).voiceUuid;
+  const declined = (source as Row & { declinedVoiceUuids?: string[] }).declinedVoiceUuids ?? [];
+  const prepared = await prepareLink({
+    rows: p.sourceRows,
+    characterId: p.sourceCharacterId,
+    language: p.language,
+    linked: link?.bookId ? await rowIn(link.bookId, link.characterId ?? source.id) : undefined,
+    target: { ...from, rows: p.targetRows },
+    byHand: true,
+    declined:
+      !!source.declinedVoiceFrom?.includes(p.targetBookId) || (!!uuid && declined.includes(uuid)),
+  });
+  const taken = takeFromLink(prepared.row, prepared.voice, from, prepared.context);
+  const voiced = {
+    ...withLinkId(prepared.row, taken, prepared.voiceId),
+    matchedFrom: { ...from, bookTitle: p.targetTitle, confidence: 1, byHand: true },
+  } as Row;
+  return { prepared, voiced };
+}
+
+/* Plan 317 part 5: does this link leave a designed voice with no character on it? */
+function linkQuestion(look: Look, source: Row, prepared: Prepared, voiced: Row) {
+  const before = designedFile(source);
+  const after = designedFile(voiced);
+  /* A copy of a voice is that voice. */
+  const copies = new Map(prepared.copies);
+  const leaves = !!before && before !== ((after && copies.get(after)) ?? after);
+  const qwen = prepared.voice.overrideTtsVoices?.qwen;
+  return askLastVoice([
+    {
+      look,
+      leaves,
+      followers: !hasAnyVoice(prepared.voice)
+        ? 'clear'
+        : /* When she keeps a voice of her own, nothing new reaches her followers. */
+          { qwen: !!qwen && (leaves || !before), designed: !!qwen && !qwen.libraryUuid },
+    },
+  ]);
 }
 
 castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: Response) => {
@@ -119,10 +180,21 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
     /* Plan 317 part 3 -- her followers are looked up, and marked, while she is still on her old
        voice; they move after her own write, with every lock released. */
     let followers: Followers | undefined;
+    let look: Look | undefined;
+    const confirmed = body.confirmLastVoice === true;
     if (await canLink(sourceBookId, sourceCharacterId, targetBookId, targetCharacterId)) {
       try {
-        followers = await findFollowers({ bookId: sourceBookId, characterId: sourceCharacterId });
+        look = await lookUpFollowers({ bookId: sourceBookId, characterId: sourceCharacterId });
+        if (!confirmed) {
+          /* Asked before anything is written, the marks included. */
+          const question = await previewQuestion(look, targetBookId, targetCharacterId);
+          if (question) return res.status(409).json(lastVoiceBody(question));
+        }
+        followers = await prepareFollowers(look);
       } catch (e) {
+        if (e instanceof LinkVoiceUnreadableError) {
+          return res.status(503).json({ error: LINK_VOICE_UNREADABLE });
+        }
         /* #5426 — a library folder it cannot list hides books that may hold the voice: a retryable 409, nothing written. */
         if (refuseIfScanBlind(e, res)) return;
         /* Gone since the check above: the locked step says which. */
@@ -251,28 +323,36 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
       /* Her row as a render gave it before the link. */
       let had: Row | undefined;
       if (!locked) {
-        const link = (source as Row).matchedFrom;
-        const from = { bookId: targetBookId, characterId: targetCharacterId };
         try {
-          prepared = await prepareLink({
-            rows: sourceCast.characters as Row[],
-            characterId: sourceCharacterId,
+          ({ prepared, voiced } = await linkedRow({
+            sourceRows: sourceCast.characters as Row[],
+            sourceCharacterId,
             language: bookStateLanguage(sourceLocated.state),
-            linked: link?.bookId ? await rowIn(link.bookId, link.characterId ?? source.id) : undefined,
-            target: { ...from, rows: targetCast.characters as Row[] },
-            byHand: true,
-            declined: declineCleared,
-          });
+            targetRows: targetCast.characters as Row[],
+            targetBookId,
+            targetCharacterId,
+            targetTitle: targetLocated.state.title,
+          }));
           had = await rendered(source as Row);
         } catch (e) {
           if (e instanceof LinkVoiceUnreadableError) return res.status(503).json({ error: LINK_VOICE_UNREADABLE });
           throw e;
         }
-        const taken = takeFromLink(prepared.row, prepared.voice, from, prepared.context);
-        voiced = {
-          ...withLinkId(prepared.row, taken, prepared.voiceId),
-          matchedFrom: { ...from, bookTitle: targetLocated.state.title, confidence: 1, byHand: true },
-        } as Row;
+        /* Decided again on the rows read under the locks, before the first write of a cast. */
+        if (!confirmed) {
+          try {
+            const fresh = await lookUpFollowers({
+              bookId: sourceBookId,
+              characterId: sourceCharacterId,
+            });
+            const question = await linkQuestion(fresh, source as Row, prepared, voiced);
+            if (question) throw new LastVoiceError(question);
+          } catch (e) {
+            await prepared.undo();
+            if (e instanceof LastVoiceError) return res.status(409).json(lastVoiceBody(e.question));
+            throw e;
+          }
+        }
       }
       const landed = (voiced ?? source) as PersistedCharacter;
       /* The rows of her book that moved with her on a "Don't reuse" go back only when she takes his
@@ -447,6 +527,28 @@ castLinkPriorRouter.post('/:bookId/cast/link-prior', async (req: Request, res: R
     });
   }
 });
+
+/* The question, from a trial of the link that is taken back. Lock-free; the locked step decides
+   again. */
+async function previewQuestion(look: Look, targetBookId: string, targetCharacterId: string) {
+  const [from, to] = await Promise.all([peekBook(look.bookId), peekBook(targetBookId)]);
+  if (!from || !to) return undefined;
+  const targetRows = (await readJson<CastFile>(castJsonPath(to.bookDir)))?.characters as Row[];
+  const { prepared, voiced } = await linkedRow({
+    sourceRows: look.rows as Row[],
+    sourceCharacterId: look.characterId,
+    language: bookStateLanguage(from.state),
+    targetRows,
+    targetBookId,
+    targetCharacterId,
+    targetTitle: to.state.title,
+  });
+  try {
+    return await linkQuestion(look, look.x as Row, prepared, voiced);
+  } finally {
+    await prepared.undo();
+  }
+}
 
 /* Whether the locked step will link her, asked before her followers are looked up: a request it
    refuses, or a locked row, writes nothing to anybody. Lock-free; the locked step decides again. */

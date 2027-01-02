@@ -36,6 +36,7 @@ import { castJsonPath, castReuseCarryoverJsonPath } from '../workspace/paths.js'
 import { bookStateLanguage, collectBooks, findBookByBookId } from '../workspace/scan.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { getResolvedTtsModelKey } from '../workspace/user-settings.js';
+import { lastUse, type LastVoice } from '../workspace/last-voice.js';
 import {
   chainFollowers,
   CharacterGoneError,
@@ -317,6 +318,28 @@ export async function findFollowers(p: {
   /** Of the followers' books, those this change does not reach: nothing is read or written there. */
   leave?: (dirs: string[]) => Promise<ReadonlySet<string>>;
 }): Promise<Followers> {
+  return prepareFollowers(await lookUpFollowers(p), p.leave);
+}
+
+/** The reading half of `findFollowers`: it writes nothing. */
+export interface Look {
+  bookId: string;
+  characterId: string;
+  dir: string;
+  /** The rows of X's book, X among them. */
+  rows: Row[];
+  x: Row;
+  scan: VoiceScan;
+  books: { dir: string; rows: Row[] }[];
+  chain: Awaited<ReturnType<typeof chainFollowers>>;
+  keep?: true;
+}
+
+export async function lookUpFollowers(p: {
+  bookId: string;
+  characterId: string;
+  keep?: true;
+}): Promise<Look> {
   const book = await findBookByBookId(p.bookId);
   if (!book) throw new CharacterGoneError();
   let rows = await rowsIn(book.bookDir);
@@ -349,13 +372,32 @@ export async function findFollowers(p: {
     undefined,
     p.bookId,
   );
-  const facts = {
-    confirmed: await readBookCastConfirmed(book.bookDir),
-    language: scan.language,
+  return {
+    bookId: p.bookId,
+    characterId: p.characterId,
+    dir: own.dir,
+    rows,
+    x,
+    scan,
+    books: books as Look['books'],
+    chain,
     keep: p.keep,
   };
+}
 
-  const left = p.leave && (await p.leave(chain.map((c) => resolve(c.dir))));
+/** The writing half: the marks, and what a follower who must stay keeps. */
+export async function prepareFollowers(
+  look: Look,
+  leave?: (dirs: string[]) => Promise<ReadonlySet<string>>,
+): Promise<Followers> {
+  const { scan, books, chain } = look;
+  const facts = {
+    confirmed: await readBookCastConfirmed(look.dir),
+    language: scan.language,
+    keep: look.keep,
+  };
+
+  const left = leave && (await leave(chain.map((c) => resolve(c.dir))));
   const out: Followers = { scan, followers: [], failed: [] };
   for (const { dir, bookId, characterId } of chain) {
     if (left?.has(resolve(dir))) continue;
@@ -373,6 +415,106 @@ export async function findFollowers(p: {
     }
   }
   return out;
+}
+
+/* What a change does to the followers: a clear takes their lent voice away, `keep` leaves them what
+   they play, and otherwise they take the new voice: `qwen` when it brings a Qwen voice, `designed`
+   when that is a designed one. */
+export type FollowerChange = 'clear' | 'keep' | { qwen: boolean; designed: boolean };
+
+export interface LastVoiceChange {
+  look: Look;
+  /** X leaves the file of her voice: another voice, none, or her row goes. */
+  leaves: boolean;
+  followers: FollowerChange;
+}
+
+/* Is the Qwen voice stored on her own, so that the change leaves it? */
+async function ownQwen(row: Row, linked: Row, bookDir: string): Promise<boolean> {
+  if (!row.overrideTtsVoices?.qwen) return false;
+  if (markedForItsLink(row)) return !lentOf(row).slots.includes('qwen');
+  const mark = await lentBefore(row, linked, await readBookState(bookDir), false);
+  return !mark || !lentOf({ ...row, linkedVoice: mark }).slots.includes('qwen');
+}
+
+/* Does this follower, whose lender takes the change, take it too, now or at her confirm? */
+async function takesChange(
+  row: Row,
+  linked: Row,
+  dir: string,
+  look: Look,
+  change: FollowerChange,
+): Promise<boolean> {
+  if (change === 'keep' || row.voiceState === 'locked') return false;
+  if (change === 'clear') {
+    /* Decision 11: after an Auto she keeps hers in an unconfirmed book, for good. */
+    if (!(await readBookCastConfirmed(look.dir)) || !(await readBookCastConfirmed(dir))) {
+      return false;
+    }
+  } else {
+    if (!change.qwen) return false;
+    const language = stateLanguage(await readBookState(dir));
+    if (change.designed && differentLanguage(language, look.scan.language)) return false;
+  }
+  return !(await ownQwen(row, linked, dir));
+}
+
+/** Plan 317 part 5: would these changes leave a designed voice with no character on it? Reads only,
+    so it can be asked before the first write and again under the locks. */
+export async function askLastVoice(changes: LastVoiceChange[]): Promise<LastVoice | undefined> {
+  const books = new Map<string, Row[]>();
+  const waiting = new Map<string, Row[]>();
+  let unreadable = false;
+  for (const { look } of changes) {
+    for (const book of look.books) books.set(resolve(book.dir), book.rows);
+    for (const book of look.scan.waiting) waiting.set(resolve(book.dir), book.rows as Row[]);
+    const { unreadableDirs, lostCast, waitingHidden } = look.scan;
+    unreadable ||= unreadableDirs.length > 0 || !!lostCast || !!waitingHidden;
+  }
+
+  const leaving = new Map<string, { dir: string; bookId: string; characterId: string }>();
+  for (const { look, leaves } of changes) {
+    if (!leaves) continue;
+    const { dir, bookId, characterId } = look;
+    leaving.set(rowKeyOf(bookId, characterId), { dir, bookId, characterId });
+  }
+  for (const { look, followers } of changes) {
+    const goes = new Set([rowKeyOf(look.bookId, look.characterId)]);
+    /* Nearest book first, so a lender is judged before those who follow her. */
+    for (const { dir, bookId, characterId } of look.chain) {
+      const at = resolve(dir);
+      const stored = books.get(at)?.find((c) => c.id === characterId);
+      if (!stored) continue;
+      const row: Row = normaliseCastCharacter(stored);
+      let takes = false;
+      try {
+        const linked = (await linkedCast(row))?.linked;
+        takes =
+          !!linked &&
+          goes.has(rowKeyOf(row.matchedFrom!.bookId!, linked.id)) &&
+          (await takesChange(row, linked, dir, look, followers));
+        /* One who stays with nothing stored plays her voice through the link. */
+        if (!takes && !row.overrideTtsVoices?.qwen) {
+          const shown = await rendered(row);
+          books.set(at, books.get(at)!.map((c) => (c.id === characterId ? shown : c)));
+        }
+      } catch (e) {
+        console.warn(`[voice-follow] could not judge ${characterId} in book ${bookId}`, e);
+      }
+      if (!takes) continue;
+      goes.add(rowKeyOf(bookId, characterId));
+      leaving.set(rowKeyOf(bookId, characterId), { dir, bookId, characterId });
+    }
+  }
+
+  const listed = (from: Map<string, Row[]>) => [...from].map(([dir, rows]) => ({ dir, rows }));
+  const gone = [...leaving.values()];
+  const answer = lastUse(gone, { books: listed(books), waiting: listed(waiting), unreadable });
+  if (!answer.files.length) return undefined;
+  return {
+    books: new Set(gone.map((row) => row.bookId)).size,
+    ...(answer.unreadable ? { unreadable: true as const } : {}),
+  };
 }
 
 /** A follower `keepFollowers` could not write. */

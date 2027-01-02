@@ -37,7 +37,10 @@ import {
   findMergeFollowers,
   followMerge,
   refuseMergeFollowers,
+  askBeforeMerge,
+  askAgainBeforeMerge,
 } from './cast-merge.js';
+import { LastVoiceError, lastVoiceBody } from '../workspace/last-voice.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 import type { Followers } from './voice-follow.js';
 import { castIdentityBusyRefusal } from './book-state.js';
@@ -48,6 +51,8 @@ export const castMergeSuggestionsRouter = Router();
 interface SuggestionBody {
   sourceId?: unknown;
   targetId?: unknown;
+  /** The user said yes to `last_voice`. */
+  confirmLastVoice?: unknown;
 }
 
 /* GET /:bookId/cast/merge-suggestions
@@ -138,12 +143,19 @@ castMergeSuggestionsRouter.post(
     let followers: Followers | undefined;
     /* Set once the merge is on disk: from then on her followers move, whatever else fails. */
     let applied = false;
+    const confirmed = body.confirmLastVoice === true;
     const follow = () => followMerge(bookId, sourceId, targetId, followers);
     let outcome;
     try {
       try {
-        followers = await findMergeFollowers(bookId, sourceId, targetId);
+        followers = await findMergeFollowers(
+          bookId,
+          sourceId,
+          targetId,
+          confirmed ? undefined : (look, keep) => askBeforeMerge(look, targetId, keep),
+        );
       } catch (e) {
+        if (e instanceof LastVoiceError) return res.status(409).json(lastVoiceBody(e.question));
         if (refuseIfScanBlind(e, res)) return;
         if (isLockAcquisitionTimeout(e)) throw e;
         console.error('[cast-merge-suggestions] accept failed', e);
@@ -158,8 +170,20 @@ castMergeSuggestionsRouter.post(
         if (busy) return { status: 409, body: busy as object };
         let merged: Awaited<ReturnType<typeof performCastMerge>>;
         try {
-          merged = await performCastMerge({ bookId, bookDir, state, sourceId, targetId });
+          merged = await performCastMerge({
+            bookId,
+            bookDir,
+            state,
+            sourceId,
+            targetId,
+            ...(confirmed
+              ? {}
+              : { beforeWrite: () => askAgainBeforeMerge(bookId, sourceId, targetId) }),
+          });
         } catch (err) {
+          if (err instanceof LastVoiceError) {
+            return { status: 409, body: lastVoiceBody(err.question) as object };
+          }
           /* #2260 round 4 (C1) — a `LockAcquisitionTimeoutError` out of
          `performCastMerge` is DEFERRED, not aborting (#4031 C3: so is ANY other
          failure of the history write, e.g. an EPERM): it is parked at the

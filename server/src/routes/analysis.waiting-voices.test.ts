@@ -350,7 +350,7 @@ describe.each(['main', 'subset'] as const)('#6862 - the voices a Re-parse left w
       await runFenced(b);
       const merge = await request(mkApp())
         .post(`/api/books/${b.bookId}/cast/merge`)
-        .send({ sourceId: FRESH_ID, targetId: 'olga' });
+        .send({ sourceId: FRESH_ID, targetId: 'olga', confirmLastVoice: true });
       expect(merge.status).toBe(200);
       const actual = await vi.importActual<typeof history>('../store/cast-id-history.js');
       vi.mocked(history[step]).mockImplementationOnce((...a) => {

@@ -2332,6 +2332,11 @@ export interface paths {
          *     when the request starts at her. Her followers then move as after any
          *     change, and the answer names them in `followers`.
          *
+         *     An Auto that would leave a designed voice with no character on it is
+         *     asked about first (#6391): a 409 `last_voice` with `books`, the number
+         *     of books it would change, and `unreadable` when a book could not be
+         *     read. Nothing is written. Send `confirmLastVoice: true` to go through.
+         *
          *     A pick of a ready-made voice with `scope: 'book'` on a character who
          *     follows others is asked about first (#6391): when a confirmed book
          *     above her in the chain would change, the answer is a 409
@@ -4203,6 +4208,19 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description A 409 of an action that can drop the last use of a designed voice.
+         *     `code: last_voice` is the question (#6391). The other refusals of the
+         *     same route carry `error`, some with another `code`.
+         */
+        LastVoiceRefusal: {
+            error: string;
+            code?: string;
+            /** @description With `last_voice`, the number of books the action would change. */
+            books?: number;
+            /** @description With `last_voice`, set when a book could not be read, so another character may use the voice. */
+            unreadable?: boolean;
+        };
         /** @description A character linked to the one whose voice changed. */
         VoiceFollower: {
             bookId: string;
@@ -11557,6 +11575,8 @@ export interface operations {
                     sourceId: string;
                     /** @description The id of the survivor. */
                     targetId: string;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
                 };
             };
         };
@@ -11590,12 +11610,19 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Book has no cast yet; or `{ error, code: book_busy }` while an analysis runs; or a series book cannot be read. */
+            /**
+             * @description Book has no cast yet; or `{ error, code: book_busy }` while an analysis runs; or a series book cannot be read.
+             *     Or (#6391) `code: last_voice`: a designed voice would lose its last
+             *     character. Nothing was written. Send the request again with
+             *     `confirmLastVoice: true`.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["LastVoiceRefusal"];
+                };
             };
             /** @description The merge failed, or was applied and a later write failed; the body carries a curated sentence with no filesystem path. */
             500: {
@@ -11701,6 +11728,8 @@ export interface operations {
                     sourceId: string;
                     /** @description The id of the canonical survivor. */
                     targetId: string;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
                 };
             };
         };
@@ -11741,12 +11770,17 @@ export interface operations {
              * @description Book has no cast yet; or `{ error, code: book_busy }` while an analysis
              *     job is registered for the book (R55, #4031): a merge waits until the
              *     analysis finishes. Nothing was written.
+             *     Or (#6391) `code: last_voice`: a designed voice would lose its last
+             *     character. Nothing was written. Send the request again with
+             *     `confirmLastVoice: true`.
              */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["LastVoiceRefusal"];
+                };
             };
         };
     };
@@ -13407,6 +13441,8 @@ export interface operations {
                      *     `castVoices` the answer carries (#6259).
                      */
                     bookId?: string;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
                     /**
                      * @description With `scope: 'book'` and a ready-made voice: the answer to
                      *     the `confirm_needed` question (#6391). `all` is the whole
@@ -13505,13 +13541,17 @@ export interface operations {
                         engine?: "kokoro" | "qwen" | "coqui" | "gemini" | "piper";
                         seriesDigest?: string;
                         listChanged?: boolean;
+                        /** @description With `last_voice`. */
+                        books?: number;
+                        /** @description With `last_voice`. */
+                        unreadable?: boolean;
                         seriesBooks?: components["schemas"]["SeriesBookEntry"][];
                         error: string;
                         /**
                          * @description Names the refusal (#5426,
                          * @enum {string}
                          */
-                        code?: "scan_blind" | "confirm_needed" | "book_repaired_reload";
+                        code?: "scan_blind" | "confirm_needed" | "book_repaired_reload" | "last_voice";
                         skipped?: {
                             /** @description Book folder that was skipped. Non-loopback requests receive the home directory collapsed to `~`; a path not under the home directory is unchanged. */
                             bookDir: string;
@@ -16119,6 +16159,8 @@ export interface operations {
                     sourceCharacterId: string;
                     targetBookId: string;
                     targetCharacterId: string;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
                 };
             };
         };
@@ -16169,12 +16211,19 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A book has no cast on disk yet, or this book is being analysed (`book_busy`) */
+            /**
+             * @description A book has no cast on disk yet, or this book is being analysed (`book_busy`).
+             *     Or (#6391) `code: last_voice`: a designed voice would lose its last
+             *     character. Nothing was written. Send the request again with
+             *     `confirmLastVoice: true`.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["LastVoiceRefusal"];
+                };
             };
             /** @description The link was not saved (a book could not be read, or a write failed); the body is a sentence and a retry can work */
             500: {

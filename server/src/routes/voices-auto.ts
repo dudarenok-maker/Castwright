@@ -25,10 +25,14 @@ import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { CharacterGoneError, readBookCastConfirmed } from '../workspace/voice-uuid-fork.js';
 import { askAboutPick } from './pick-question.js';
 import { prepareLink, type Row } from './prepare-link.js';
+import type { LastVoice } from '../workspace/last-voice.js';
 import {
+  askLastVoice,
   dropPreviews,
   findFollowers,
   followChange,
+  lookUpFollowers,
+  type LastVoiceChange,
   followedRows,
   lentBefore,
   linkedCast,
@@ -227,6 +231,22 @@ export async function before(rows: RowRef[]) {
     }
   }
   return afterWrite(planned, move);
+}
+
+/* Plan 317 part 5: every row of `rows` gives its voice up. */
+async function lastVoice(rows: RowRef[]): Promise<LastVoice | undefined> {
+  const changes: LastVoiceChange[] = [];
+  for (const ref of rows) {
+    const bookId = await bookIdOf(ref.bookDir);
+    if (!bookId) continue;
+    try {
+      const look = await lookUpFollowers({ bookId, characterId: ref.characterId });
+      changes.push({ look, leaves: true, followers: 'clear' });
+    } catch (e) {
+      if (!(e instanceof CharacterGoneError)) throw e;
+    }
+  }
+  return askLastVoice(changes);
 }
 
 /* A pick: only the followers of a written row that the write does not reach itself get the follow
@@ -435,7 +455,7 @@ export async function beforeSeriesWrite(
   };
 }
 
-const steps: AutoSteps = { lenders, rowKey, relink, before };
+const steps: AutoSteps = { lenders, rowKey, relink, before, lastVoice };
 const pickSteps: PickSteps = { marker, before: beforePick };
 
 export const voicesAutoRouter = Router();

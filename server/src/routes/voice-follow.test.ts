@@ -888,6 +888,7 @@ function linkWorld(y: Row = lent(), x: Row = lent({}, SOURCE), more: Row[] = [ze
 
 const link = async (to = 'bob') => {
   const res = await post(X_BOOK, 'link-prior', {
+    confirmLastVoice: true,
     sourceCharacterId: 'wren',
     targetBookId: bookId(SOURCE),
     targetCharacterId: to,
@@ -1432,7 +1433,7 @@ const M_VOICED = (id = 'mm', uuid = 'mm-uuid', bytes = 'M'): Row => {
 const M_SILENT = (id = 'mm'): Row => row(id, { name: id });
 
 describe.each(ROUTES)('%s: the followers of the merged character (row 38)', (_name, path) => {
-  const merge = (sourceId = 'wren', targetId = 'mm') => post(X_BOOK, path, { sourceId, targetId });
+  const merge = (sourceId = 'wren', targetId = 'mm') => post(X_BOOK, path, { sourceId, targetId, confirmLastVoice: true });
   const KINDS = [
     ['a lent follower', () => lent()],
     ['a follower with nothing stored', () => follower()],
@@ -1991,7 +1992,7 @@ describe('"Only this book": the linked characters keep their voice', () => {
     const put = (override: Row | null) =>
       supertest(app)
         .put('/api/voices/wren/override')
-        .send({ override, bookId: bookId(X_BOOK), characterId: 'wren' });
+        .send({ confirmLastVoice: true, override, bookId: bookId(X_BOOK), characterId: 'wren' });
     const designAndSave = async (title: string) => {
       const res = await post(title, 'wren/design-voice/stream', {
         persona: 'a dark voice',

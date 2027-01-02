@@ -40,6 +40,7 @@ import {
   stateJsonPath,
   voicesMetaPath,
 } from '../workspace/paths.js';
+import { lastVoiceBody, type LastVoice } from '../workspace/last-voice.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { isCloneEntry, isLibraryVoiceUuidOnRecheck, readEntry } from '../workspace/voice-library.js';
 import { withCastLock } from '../workspace/cast-lock.js';
@@ -119,6 +120,8 @@ type Followed = { moved: unknown[]; kept: unknown[]; failed: unknown[] };
 /** Plan 317, what an Auto does beyond clearing rows. Handed in by `voices-auto.ts` on
     `res.locals`: the follow step imports qwen-voice.ts, which imports this file. */
 export interface AutoSteps {
+  /** Would an Auto over `rows` leave a designed voice with no character on it? Writes nothing. */
+  lastVoice(rows: RowRef[]): Promise<LastVoice | undefined>;
   /** The rows above her in her link chain, as `rowKey`; none when she has no link. */
   lenders(row: RowRef): Promise<Set<string>>;
   rowKey(row: RowRef): string;
@@ -1021,6 +1024,7 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
     bookId?: unknown;
     characterId?: unknown;
     voiceBefore?: unknown;
+    confirmLastVoice?: unknown;
   };
   const parsed = parseOverrideField(body.override);
   if (parsed === 'invalid') {
@@ -1180,6 +1184,11 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
           },
         };
       }
+      /* Plan 317 part 5 -- an Auto that has become a last use since the question was skipped. */
+      if (steps && body.confirmLastVoice !== true) {
+        const question = await steps.lastVoice(rows);
+        if (question) return { status: 409, body: lastVoiceBody(question) };
+      }
       /* #6891 -- a drawer opened before a My voice was deleted still sends its name. */
       const uuid = parsed?.engine === 'qwen' ? /^qwen-(.+)$/.exec(parsed.name)?.[1] : undefined;
       const nameGone = !!uuid && (await voiceIsGone(uuid));
@@ -1252,6 +1261,11 @@ voicesRouter.put('/:voiceId/override', async (req: Request, res: Response) => {
         const { origin, checked, rows } = await reach(filter, onlyBook);
         /* A clone refuses the whole write, so nothing is prepared for it. */
         if (!(await hasClonedSlotAmongMatches(voiceId, filter, engine, onlyBook, undefined, origin, checked))) {
+          /* Plan 317 part 5 -- asked before the follower lookup writes its marks. */
+          if (steps && body.confirmLastVoice !== true) {
+            const question = await steps.lastVoice(rows);
+            if (question) return res.status(409).json(lastVoiceBody(question));
+          }
           plan = steps ? await steps.before(rows) : await picks!.before(rows, engine === 'qwen');
           if (plan.bookIds.length && (await refuseUnreadRepairedBooks(plan.bookIds, req, res))) return;
         }

@@ -2208,6 +2208,9 @@ paths:
               properties:
                 sourceId: { type: string, description: The id of the character to fold. }
                 targetId: { type: string, description: The id of the survivor. }
+                confirmLastVoice:
+                  type: boolean
+                  description: The yes to `last_voice` (#6391).
       responses:
         '200':
           description: Merge performed. Carries the merged cast.
@@ -2230,7 +2233,14 @@ paths:
         '404':
           description: Book or character not found
         '409':
-          description: 'Book has no cast yet; or `{ error, code: book_busy }` while an analysis runs; or a series book cannot be read.'
+          description: |
+            Book has no cast yet; or `{ error, code: book_busy }` while an analysis runs; or a series book cannot be read.
+            Or (#6391) `code: last_voice`: a designed voice would lose its last
+            character. Nothing was written. Send the request again with
+            `confirmLastVoice: true`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LastVoiceRefusal' }
         '500':
           description: The merge failed, or was applied and a later write failed; the body carries a curated sentence with no filesystem path.
 
@@ -2326,6 +2336,9 @@ paths:
                 targetId:
                   type: string
                   description: The id of the canonical survivor.
+                confirmLastVoice:
+                  type: boolean
+                  description: The yes to `last_voice` (#6391).
       responses:
         '200':
           description: |
@@ -2354,6 +2367,12 @@ paths:
             Book has no cast yet; or `{ error, code: book_busy }` while an analysis
             job is registered for the book (R55, #4031): a merge waits until the
             analysis finishes. Nothing was written.
+            Or (#6391) `code: last_voice`: a designed voice would lose its last
+            character. Nothing was written. Send the request again with
+            `confirmLastVoice: true`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LastVoiceRefusal' }
 
   /api/books/{bookId}/cast/tier:
     post:
@@ -3752,6 +3771,11 @@ paths:
         when the request starts at her. Her followers then move as after any
         change, and the answer names them in `followers`.
 
+        An Auto that would leave a designed voice with no character on it is
+        asked about first (#6391): a 409 `last_voice` with `books`, the number
+        of books it would change, and `unreadable` when a book could not be
+        read. Nothing is written. Send `confirmLastVoice: true` to go through.
+
         A pick of a ready-made voice with `scope: 'book'` on a character who
         follows others is asked about first (#6391): when a confirmed book
         above her in the chain would change, the answer is a 409
@@ -3799,6 +3823,9 @@ paths:
                     scope, or the one book of `scope: 'book'`. Required for
                     both. With `book` or `workspace` it also names the book whose
                     `castVoices` the answer carries (#6259).
+                confirmLastVoice:
+                  type: boolean
+                  description: The yes to `last_voice` (#6391).
                 series:
                   type: string
                   enum: [all, book]
@@ -3924,13 +3951,15 @@ paths:
                     enum: [kokoro, qwen, coqui, gemini, piper]
                   seriesDigest: { type: string }
                   listChanged: { type: boolean }
+                  books: { type: integer, description: 'With `last_voice`.' }
+                  unreadable: { type: boolean, description: 'With `last_voice`.' }
                   seriesBooks:
                     type: array
                     items: { $ref: '#/components/schemas/SeriesBookEntry' }
                   error: { type: string }
                   code:
                     type: string
-                    enum: [scan_blind, confirm_needed, book_repaired_reload]
+                    enum: [scan_blind, confirm_needed, book_repaired_reload, last_voice]
                     description: Names the refusal (#5426, #6391, #3713).
                   skipped:
                     type: array
@@ -6303,6 +6332,9 @@ paths:
                 sourceCharacterId: { type: string }
                 targetBookId: { type: string }
                 targetCharacterId: { type: string }
+                confirmLastVoice:
+                  type: boolean
+                  description: The yes to `last_voice` (#6391).
       responses:
         '200':
           description: The link the client records, and what the server changed on the source character
@@ -6344,7 +6376,14 @@ paths:
         '404':
           description: A book or character was not found, or the target is not a series-mate
         '409':
-          description: A book has no cast on disk yet, or this book is being analysed (`book_busy`)
+          description: |
+            A book has no cast on disk yet, or this book is being analysed (`book_busy`).
+            Or (#6391) `code: last_voice`: a designed voice would lose its last
+            character. Nothing was written. Send the request again with
+            `confirmLastVoice: true`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LastVoiceRefusal' }
         '500':
           description: The link was not saved (a book could not be read, or a write failed); the body is a sentence and a retry can work
         '503':
@@ -7200,6 +7239,22 @@ components:
         `book_repaired_reload`. Sent on every write by the client.
       schema: { type: string }
   schemas:
+    LastVoiceRefusal:
+      type: object
+      description: |
+        A 409 of an action that can drop the last use of a designed voice.
+        `code: last_voice` is the question (#6391). The other refusals of the
+        same route carry `error`, some with another `code`.
+      required: [error]
+      properties:
+        error: { type: string }
+        code: { type: string }
+        books:
+          type: integer
+          description: With `last_voice`, the number of books the action would change.
+        unreadable:
+          type: boolean
+          description: With `last_voice`, set when a book could not be read, so another character may use the voice.
     VoiceFollower:
       type: object
       description: A character linked to the one whose voice changed.

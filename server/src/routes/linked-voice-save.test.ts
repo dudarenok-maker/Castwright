@@ -1239,7 +1239,7 @@ describe('a design leaves the own-voice mark on a kept voice', () => {
 const byId = async (title: string, override: Row | null, extra: Row = {}) => {
   const res = await request(app)
     .put('/api/voices/wren/override')
-    .send({ override, scope: 'series', bookId: bookId(title), characterId: 'wren', ...extra });
+    .send({ confirmLastVoice: true, override, scope: 'series', bookId: bookId(title), characterId: 'wren', ...extra });
   expect([200, 204], JSON.stringify(res.body)).toContain(res.status);
 };
 
@@ -1412,7 +1412,7 @@ describe.each(Object.entries(PICKS))('%s by voice id', (_pick, override) => {
 
     const res = await request(app)
       .put('/api/voices/v_wren/override')
-      .send({ override, scope: 'series', bookId: bookId(BOB), characterId: 'wren' });
+      .send({ confirmLastVoice: true, override, scope: 'series', bookId: bookId(BOB), characterId: 'wren' });
 
     expect([200, 204]).toContain(res.status);
     for (const title of [BOB, WREN, LATER]) {

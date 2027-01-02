@@ -777,7 +777,7 @@ describe('cast/link-prior clears the marker for the book it links to', () => {
   const link = () =>
     request(app)
       .post(`/api/books/${twoId}/cast/link-prior`)
-      .send({ sourceCharacterId: 'wren', targetBookId: oneId, targetCharacterId: 'wren' });
+      .send({ confirmLastVoice: true, sourceCharacterId: 'wren', targetBookId: oneId, targetCharacterId: 'wren' });
 
   it('drops only the re-linked book from the marker, forcing the write even when nothing else changed', async () => {
     writeBook('Book Two', twoId, [wren({ declinedVoiceFrom: [oneId, 'another-book'] })]);
@@ -926,9 +926,9 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
   const linkTo2 = (t: Title, characterId: string) => ({ matchedFrom: { bookId: ids[t], characterId, bookTitle: t, confidence: 1 } });
   const ash = (extra: Record<string, unknown> = {}) => ({ id: 'ash', name: 'Ash', role: 'supporting', color: 'sky', voiceId: 'v_ash', ...extra });
   const linkAsh = () =>
-    request(app).post(`/api/books/${twoId}/cast/link-prior`).send({ sourceCharacterId: 'wren', targetBookId: oneId, targetCharacterId: 'ash' });
+    request(app).post(`/api/books/${twoId}/cast/link-prior`).send({ confirmLastVoice: true, sourceCharacterId: 'wren', targetBookId: oneId, targetCharacterId: 'ash' });
   const linkWren = () =>
-    request(app).post(`/api/books/${twoId}/cast/link-prior`).send({ sourceCharacterId: 'wren', targetBookId: oneId, targetCharacterId: 'wren' });
+    request(app).post(`/api/books/${twoId}/cast/link-prior`).send({ confirmLastVoice: true, sourceCharacterId: 'wren', targetBookId: oneId, targetCharacterId: 'wren' });
   const rowOf = (t: Title, id: string) => readRows(t).find((r) => r.id === id)!;
 
   it('P1: a Confirm back-edge (Book One Wren links to Two) makes Book One Wren a follower: on the identical file she moves to Ash voice too (plan 317)', async () => {
@@ -1019,7 +1019,7 @@ describe('cast/link-prior of a linked row (review pass 2)', () => {
     const hartley = { id: 'wren_h', name: 'Wren Hartley', role: 'supporting', color: 'sky', voiceId: 'v_wren', voiceUuid: 'u_wren', voiceState: 'reused', ...linkTo('Book One'), ...slot('u_wren', ['angry']) };
     book('Book Two', [wren({ voiceUuid: 'u_wren', voiceState: 'reused', ...linkTo('Book One'), ...slot('u_wren', ['angry']) }), hartley]);
     const sibling = rowOf('Book Two', 'wren');
-    const res = await request(app).post(`/api/books/${twoId}/cast/link-prior`).send({ sourceCharacterId: 'wren_h', targetBookId: oneId, targetCharacterId: 'ash' });
+    const res = await request(app).post(`/api/books/${twoId}/cast/link-prior`).send({ confirmLastVoice: true, sourceCharacterId: 'wren_h', targetBookId: oneId, targetCharacterId: 'ash' });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(rowOf('Book Two', 'wren_h').voiceUuid).toBe('u_ash');
     expect(rowOf('Book Two', 'wren')).toEqual(sibling);

@@ -67,7 +67,7 @@ const lent = (id: string, title: string, sourceId: string, uuid: string, extra: 
 const auto = async (id: string, body: Row) => {
   const res = await request(app)
     .put(`/api/voices/${id}/override`)
-    .send({ override: null, ...body });
+    .send({ confirmLastVoice: true, override: null, ...body });
   expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
   return res;
 };
@@ -336,7 +336,7 @@ const OWN: Record<string, Row> = {
 const kokoroOnOther = async (name: string) => {
   const res = await request(app)
     .put('/api/voices/wren/override')
-    .send({ override: { engine: 'kokoro', name }, bookId: bookId(ONE), characterId: 'wren' });
+    .send({ confirmLastVoice: true, override: { engine: 'kokoro', name }, bookId: bookId(ONE), characterId: 'wren' });
   expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
 };
 
@@ -522,7 +522,7 @@ describe('a ready-made voice picked', () => {
   /** The drawer's pick on a linked row: that row, by its own id. `series`: the answer to the
       question a confirmed character above her brings. */
   async function pickOnRow(book: string, id: string, override: Row, series?: 'book') {
-    const res = await put(id, { override, scope: 'book', bookId: bookId(book), series });
+    const res = await put(id, { override, scope: 'book', bookId: bookId(book), series, confirmLastVoice: true });
     expect(res.status).toBeLessThan(300);
     return res;
   }
@@ -568,6 +568,7 @@ describe('a ready-made voice picked', () => {
           ...extra(),
         });
         const link = await post(WREN, 'link-prior', {
+          confirmLastVoice: true,
           sourceCharacterId: id,
           targetBookId: bookId(BOB),
           targetCharacterId: 'bob',
@@ -1159,7 +1160,7 @@ describe('a save after a design goes by the voice’s owner', () => {
       const put = (override: Row) =>
         request(app)
           .put('/api/voices/wren/override')
-          .send({ override, scope, bookId: bookId(TWO), characterId: 'wren' });
+          .send({ confirmLastVoice: true, override, scope, bookId: bookId(TWO), characterId: 'wren' });
       expect((await put(P)).status).toBeLessThan(300);
       expect(await sounds(THREE)).toBe(P.name);
 
@@ -1490,7 +1491,7 @@ describe('the question for a pick', () => {
   const pick = (extra: Row = {}, override: Row | null = P, title = THREE) =>
     request(app)
       .put('/api/voices/wren/override')
-      .send({ override, scope: 'book', bookId: bookId(title), ...extra });
+      .send({ confirmLastVoice: true, override, scope: 'book', bookId: bookId(title), ...extra });
   const casts = () => TITLES.map(castBytes);
   const playsAll = () => Promise.all(TITLES.map((title) => plays(title)));
   const ask = async () => {
@@ -2123,6 +2124,7 @@ describe.each(SERIES_WRITES)('%s: the list and the followers', (_name, write, so
   };
   const relinkBob = async () => {
     const res = await post(ONE, 'link-prior', {
+      confirmLastVoice: true,
       sourceCharacterId: 'bob',
       targetBookId: bookId(FOUR),
       targetCharacterId: 'dora',

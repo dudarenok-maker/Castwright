@@ -110,6 +110,7 @@ function library(wren: Row, theBob: Row, source: Row = oldWren(), z = 'a-uuid') 
 
 const link = (targetTitle = TWO, targetId = 'bob', sourceId = 'wren') =>
   post(THREE, 'link-prior', {
+    confirmLastVoice: true,
     sourceCharacterId: sourceId,
     targetBookId: bookId(targetTitle),
     targetCharacterId: targetId,
@@ -132,7 +133,7 @@ const design = async (title: string, id: string) => {
 const save = async (id: string, title: string, override: Row | null, extra: Row = {}) => {
   const res = await request(app)
     .put(`/api/voices/${id}/override`)
-    .send({ override, scope: 'series', bookId: bookId(title), ...extra });
+    .send({ confirmLastVoice: true, override, scope: 'series', bookId: bookId(title), ...extra });
   expect([200, 204], JSON.stringify(res.body)).toContain(res.status);
 };
 /** A design and the Save after it, as the drawer sends them. */

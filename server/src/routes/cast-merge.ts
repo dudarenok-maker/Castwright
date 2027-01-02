@@ -48,7 +48,16 @@ import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import { refuseIfScanBlind } from '../workspace/scan-blind.js';
 import { CharacterGoneError } from '../workspace/voice-uuid-fork.js';
 import { rendered, type Row as LinkRow } from './prepare-link.js';
-import { findFollowers, followChange, type FollowAnswer, type Followers } from './voice-follow.js';
+import {
+  askLastVoice,
+  followChange,
+  lookUpFollowers,
+  prepareFollowers,
+  type FollowAnswer,
+  type Followers,
+  type Look,
+} from './voice-follow.js';
+import { designedFile, LastVoiceError, lastVoiceBody } from '../workspace/last-voice.js';
 
 export const castMergeRouter = Router();
 
@@ -70,6 +79,8 @@ interface EditsFile {
 interface MergeBody {
   sourceId?: unknown;
   targetId?: unknown;
+  /** The user said yes to `last_voice`. */
+  confirmLastVoice?: unknown;
 }
 
 /** Result returned by `performCastMerge`. */
@@ -143,6 +154,8 @@ export interface CastMergeArgs {
   sourceId: string;
   /** The id of the surviving character (the "target" / canonical). */
   targetId: string;
+  /** Run under the cast lock before anything is written; a throw stops the merge. */
+  beforeWrite?: () => Promise<void>;
 }
 
 /** Perform the cast merge: fold `sourceId` into `targetId`, rewriting
@@ -189,6 +202,9 @@ export async function performCastMerge(args: CastMergeArgs): Promise<CastMergeRe
       target = createdBucket;
     }
     if (!target) throw { status: 404, error: `Character "${targetId}" not found.` };
+
+    /* Plan 317 part 5 -- decided again under the lock, before the first write. */
+    await args.beforeWrite?.();
 
     /* Build the merged target. The field rules are close to mergeRosterChapter's but
        not the same: gender and ageRange only fill an empty value, except that a
@@ -585,6 +601,8 @@ export async function findMergeFollowers(
   bookId: string,
   sourceId: string,
   targetId: string,
+  /** Throws `LastVoiceError` before anything is written. */
+  ask?: (look: Look, keep: boolean) => Promise<void>,
 ): Promise<Followers | undefined> {
   const book = await findBookByBookId(bookId);
   if (!book || castIdentityBusyRefusal(bookId)) return undefined;
@@ -593,11 +611,13 @@ export async function findMergeFollowers(
   if (!rows.some((c) => c.id === sourceId) || (!target && !isBucket(targetId))) return undefined;
   const keep = isBucket(sourceId) || !target || !(await hasVoiceNow(target));
   try {
-    const found = await findFollowers({
+    const look = await lookUpFollowers({
       bookId,
       characterId: sourceId,
       ...(keep ? { keep: true as const } : {}),
     });
+    await ask?.(look, keep);
+    const found = await prepareFollowers(look);
     const merging = (f: { bookId: string; characterId: string }) =>
       f.bookId === bookId && (f.characterId === sourceId || f.characterId === targetId);
     return { ...found, followers: found.followers.filter((f) => !merging(f)) };
@@ -605,6 +625,38 @@ export async function findMergeFollowers(
     if (e instanceof CharacterGoneError) return undefined; // the merge says so
     throw e;
   }
+}
+
+/** Plan 317 part 5: her row goes. Throws `LastVoiceError` when no other character is on her
+    designed voice. */
+export async function askBeforeMerge(look: Look, targetId: string, keep: boolean): Promise<void> {
+  const target = look.rows.find((c) => c.id === targetId);
+  const shown = target && (await rendered(target as LinkRow));
+  const qwen = shown?.overrideTtsVoices?.qwen;
+  /* The two merging rows are no followers: her row goes, and the target keeps its voice. */
+  const chain = look.chain.filter(
+    (f) => f.bookId !== look.bookId || (f.characterId !== targetId && f.characterId !== look.characterId),
+  );
+  const question = await askLastVoice([
+    {
+      look: { ...look, chain },
+      leaves: true,
+      followers: keep ? 'keep' : { qwen: !!qwen, designed: !!shown && !!designedFile(shown) },
+    },
+  ]);
+  if (question) throw new LastVoiceError(question);
+}
+
+/** The same question, on fresh rows, for the locked step of the merge. */
+export async function askAgainBeforeMerge(
+  bookId: string,
+  sourceId: string,
+  targetId: string,
+): Promise<void> {
+  const look = await lookUpFollowers({ bookId, characterId: sourceId });
+  const target = look.rows.find((c) => c.id === targetId);
+  const keep = isBucket(sourceId) || !target || !(await hasVoiceNow(target as CharacterOutput));
+  await askBeforeMerge(look, targetId, keep);
 }
 
 /** The repaired-series gate for the followers' books. True when it has answered. */
@@ -653,8 +705,14 @@ castMergeRouter.post('/:bookId/cast/merge', async (req: Request, res: Response) 
 
   try {
     let followers: Followers | undefined;
+    const confirmed = body.confirmLastVoice === true;
     try {
-      followers = await findMergeFollowers(bookId, sourceId, targetId);
+      followers = await findMergeFollowers(
+        bookId,
+        sourceId,
+        targetId,
+        confirmed ? undefined : (look, keep) => askBeforeMerge(look, targetId, keep),
+      );
     } catch (e) {
       /* #5426 — a library folder it cannot list hides books that may follow her. */
       if (refuseIfScanBlind(e, res)) return;
@@ -668,7 +726,16 @@ castMergeRouter.post('/:bookId/cast/merge', async (req: Request, res: Response) 
       /* R55 — refused while an analysis runs, checked inside this book-op span. */
       const busy = castIdentityBusyRefusal(bookId);
       if (busy) return busy;
-      return performCastMerge({ bookId, bookDir, state, sourceId, targetId });
+      return performCastMerge({
+        bookId,
+        bookDir,
+        state,
+        sourceId,
+        targetId,
+        ...(confirmed
+          ? {}
+          : { beforeWrite: () => askAgainBeforeMerge(bookId, sourceId, targetId) }),
+      });
     }).catch(async (err) => {
       /* A parked write error: the merge is applied, so her followers move, then it comes out. */
       if (didCastMergeApply(err)) await followMerge(bookId, sourceId, targetId, followers);
@@ -681,6 +748,7 @@ castMergeRouter.post('/:bookId/cast/merge', async (req: Request, res: Response) 
       followers: await followMerge(bookId, sourceId, targetId, followers),
     });
   } catch (err) {
+    if (err instanceof LastVoiceError) return res.status(409).json(lastVoiceBody(err.question));
     const e = err as { status?: number; error?: string };
     if (e.status && e.error) {
       return res.status(e.status).json({ error: e.error });

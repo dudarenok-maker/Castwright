@@ -175,7 +175,7 @@ function callLink(bookId: string, body: object) {
   return request(app)
     .post(`/api/books/${bookId}/cast/link-prior`)
     .set('Content-Type', 'application/json')
-    .send(body);
+    .send({ confirmLastVoice: true, ...body });
 }
 
 describe('POST /api/books/:bookId/cast/link-prior', () => {
