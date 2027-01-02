@@ -7,6 +7,9 @@
 
 import type { LibraryResponse } from '../lib/types';
 
+/* #7012 — the one damaged book: its id comes from its folder names. */
+export const MOCK_DAMAGED_ROW_ID = 'ellis-ward__standalones__the-salt-ledger';
+
 export const MOCK_LIBRARY: LibraryResponse = {
   authors: [
     {
@@ -148,6 +151,35 @@ export const MOCK_LIBRARY: LibraryResponse = {
               tags: [],
               language: 'en',
               languageSet: true,
+            },
+          ],
+        },
+      ],
+    },
+    {
+      name: 'Ellis Ward',
+      series: [
+        {
+          name: 'Standalones',
+          books: [
+            {
+              bookId: MOCK_DAMAGED_ROW_ID,
+              title: 'The Salt Ledger',
+              author: 'Ellis Ward',
+              series: 'Standalones',
+              seriesPosition: null,
+              isStandalone: true,
+              status: 'unreadable',
+              idFromFolder: true,
+              folder: 'Ellis Ward/Standalones/The Salt Ledger',
+              chapterCount: 0,
+              completedChapters: 0,
+              characterCount: 0,
+              voiceCount: 0,
+              voiceIds: [],
+              lastWorkedOn: '1 week ago',
+              coverGradient: ['#4A3B2A', '#15100B'],
+              tags: [],
             },
           ],
         },

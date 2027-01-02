@@ -49,9 +49,9 @@ interface ConfirmDialogProps {
   variant?: ConfirmDialogVariant;
   onConfirm?: () => void;
   onClose: () => void;
-  /** #7018 — for a question the user has just opened, with no controls in its body. Focus
-      goes to the first footer button (Cancel), Escape does what Cancel does, Tab stays
-      inside, focus goes back on close, and the second click of a double click is ignored.
+  /** #7018 — for a dialog the user has just opened. The only controls in its body are
+      buttons, or none. Focus goes to the first footer button (Cancel, or the single one),
+      Escape does what it does, Tab stays inside, focus goes back on close, and the second click of a double click is ignored.
       Not for a dialog that opens by itself: a key typed elsewhere would press its button. */
   takesKeyboard?: boolean;
 }

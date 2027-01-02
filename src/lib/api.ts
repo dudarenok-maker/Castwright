@@ -101,7 +101,7 @@ import { initialCharacters } from '../data/characters';
 import { initialSentences } from '../data/sentences';
 import { ANALYSIS_NORTHERN_STAR, MOCK_STAGED_COVER_CANDIDATES } from '../mocks/canned-data';
 import mockStagedCover from '../mocks/assets/staged-cover.jpg';
-import { MOCK_LIBRARY } from '../mocks/library';
+import { MOCK_DAMAGED_ROW_ID, MOCK_LIBRARY } from '../mocks/library';
 import { mockQueueRequest } from '../mocks/mock-queue';
 import { MOCK_SERIES_MEMORY } from '../mocks/series-memory';
 import {
@@ -844,15 +844,42 @@ export interface BaseVoiceSampleArgs {
 
 /* ── mock implementations ────────────────────────────────────────────── */
 
+/* #7012 — a restore gives the damaged row its readable book back, under the snapshot's id. */
+const MOCK_RESTORED_BOOK_ID = 'salt-ledger';
+let mockDamagedBookRestored = false;
+
+function withDamagedBookRestored(library: LibraryResponse): LibraryResponse {
+  const restored = (b: LibraryBook): LibraryBook =>
+    b.bookId !== MOCK_DAMAGED_ROW_ID
+      ? b
+      : {
+          ...b,
+          bookId: MOCK_RESTORED_BOOK_ID,
+          idFromFolder: false,
+          folder: undefined,
+          status: 'complete',
+          chapterCount: 2,
+          completedChapters: 2,
+          runtime: '40m',
+        };
+  return {
+    authors: library.authors.map((a) => ({
+      ...a,
+      series: a.series.map((s) => ({ ...s, books: s.books.map(restored) })),
+    })),
+  };
+}
+
 export async function mockGetLibrary(): Promise<LibraryResponse> {
   await wait(120);
   if (DEMO_CAPTURE) return HOLLOW_TIDE_LIBRARY;
-  if (!mockSampleLibraryEntry) return MOCK_LIBRARY;
+  const library = mockDamagedBookRestored ? withDamagedBookRestored(MOCK_LIBRARY) : MOCK_LIBRARY;
+  if (!mockSampleLibraryEntry) return library;
   /* Inject the seeded sample as a standalone under a synthetic "Castwright"
      author so the library grid shows it without mutating the MOCK_LIBRARY const. */
   return {
     authors: [
-      ...MOCK_LIBRARY.authors,
+      ...library.authors,
       {
         name: 'Castwright',
         series: [
@@ -10427,12 +10454,22 @@ async function mockGetOllamaHealth(): Promise<OllamaHealth> {
    (server/src/routes/backup.ts). Mock path keeps an in-memory per-book
    list seeded with a couple of fake snapshots so mock-mode / e2e never
    404s on the Account view's Restore picker. */
-async function realListBookBackups(bookId: string): Promise<BackupSnapshot[]> {
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/backups`);
-  if (!res.ok)
-    throw new Error(
-      `Backups fetch failed (${res.status}): ${(await res.text()) || res.statusText}`,
-    );
+/* #7012 — a damaged row's id comes from its folder name and can be a healthy book's too,
+   so its requests also say which row is meant (as realDeleteBook does). */
+function damagedRowQuery(idFromFolder?: boolean, folder?: string): string {
+  if (!idFromFolder) return '';
+  return `?idFromFolder=1${folder === undefined ? '' : `&folder=${encodeURIComponent(folder)}`}`;
+}
+
+async function realListBookBackups(
+  bookId: string,
+  idFromFolder?: boolean,
+  folder?: string,
+): Promise<BackupSnapshot[]> {
+  const res = await fetch(
+    `/api/books/${encodeURIComponent(bookId)}/backups${damagedRowQuery(idFromFolder, folder)}`,
+  );
+  if (!res.ok) throw await apiErrorFromResponse(res, `Couldn't read the snapshots (${res.status}).`);
   const body = (await res.json()) as { backups: BackupSnapshot[] };
   return body.backups;
 }
@@ -10453,8 +10490,14 @@ async function realBackupBookNow(bookId: string): Promise<{ file: string }> {
   return res.json();
 }
 
-async function realRestoreBookBackup(bookId: string, backupFile: string): Promise<void> {
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/backups/restore`, {
+async function realRestoreBookBackup(
+  bookId: string,
+  backupFile: string,
+  idFromFolder?: boolean,
+  folder?: string,
+): Promise<{ bookId?: string }> {
+  const url = `/api/books/${encodeURIComponent(bookId)}/backups/restore`;
+  const res = await fetch(url + damagedRowQuery(idFromFolder, folder), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ backupFile }),
@@ -10468,12 +10511,25 @@ async function realRestoreBookBackup(bookId: string, backupFile: string): Promis
     }
     throw new Error(detail || `Restore failed (${res.status}).`);
   }
+  /* A damaged book comes back under the snapshot's id. */
+  const body = (await res.json().catch(() => ({}))) as { bookId?: string };
+  return body.bookId ? { bookId: body.bookId } : {};
 }
 
 const MOCK_BACKUPS = new Map<string, BackupSnapshot[]>();
 
-async function mockListBookBackups(bookId: string): Promise<BackupSnapshot[]> {
+/* #7012 — the mock library's one damaged book. */
+const MOCK_DAMAGED_SNAPSHOTS: BackupSnapshot[] = [
+  { file: 'state.2026-06-02T08-00-00-000Z.json', sizeBytes: 4_100, createdAt: '2026-06-02T08:00:00.000Z' },
+  { file: 'state.2026-05-26T08-00-00-000Z.json', sizeBytes: 3_900, createdAt: '2026-05-26T08:00:00.000Z' },
+];
+
+async function mockListBookBackups(
+  bookId: string,
+  idFromFolder?: boolean,
+): Promise<BackupSnapshot[]> {
   await wait(40);
+  if (idFromFolder) return bookId === MOCK_DAMAGED_ROW_ID ? [...MOCK_DAMAGED_SNAPSHOTS] : [];
   if (!MOCK_BACKUPS.has(bookId)) {
     const now = Date.now();
     MOCK_BACKUPS.set(bookId, [
@@ -10502,8 +10558,32 @@ async function mockBackupBookNow(bookId: string): Promise<{ file: string }> {
   return { file };
 }
 
-async function mockRestoreBookBackup(_bookId: string, _backupFile: string): Promise<void> {
+async function mockRestoreBookBackup(
+  bookId: string,
+  _backupFile: string,
+  idFromFolder?: boolean,
+): Promise<{ bookId?: string }> {
   await wait(60);
+  if (!idFromFolder || bookId !== MOCK_DAMAGED_ROW_ID) return {};
+  mockDamagedBookRestored = true;
+  const empty = emptyBookStateResponse(MOCK_RESTORED_BOOK_ID);
+  MOCK_BOOK_STATES.set(MOCK_RESTORED_BOOK_ID, {
+    ...empty,
+    state: {
+      ...empty.state,
+      title: 'The Salt Ledger',
+      author: 'Ellis Ward',
+      series: 'Standalones',
+      isStandalone: true,
+      castConfirmed: true,
+      chapters: [
+        { id: 1, title: 'The First Entry', slug: '01-the-first-entry', duration: '21:10' },
+        { id: 2, title: 'The Last Entry', slug: '02-the-last-entry', duration: '19:45' },
+      ],
+    },
+    completedSlugs: ['01-the-first-entry', '02-the-last-entry'],
+  });
+  return { bookId: MOCK_RESTORED_BOOK_ID };
 }
 
 /* ── Advanced config (/api/config + /api/config/prompts) ──────────────── */
