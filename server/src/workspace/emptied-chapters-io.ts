@@ -27,10 +27,15 @@ export async function honouredEmptiedChapterIds(
   cache: AnalysisCache,
   bookDir: string,
   onError?: (e: unknown) => void,
+  /* #6933 -- the edits the caller has already read (null: there are none), so that a file hidden
+     since cannot lose the mark. Left out, the file is read here. */
+  edits?: { emptiedChapterIds?: unknown } | null,
 ): Promise<Set<number>> {
   if (!reachedConfirm(state, cache) || state?.sentencesPredateChapters === true) return new Set();
+  const read = async () =>
+    edits === undefined ? readEmptiedChapterIds(bookDir) : emptiedChapterIds(edits);
   return new Set(
-    await readEmptiedChapterIds(bookDir).catch((e) => {
+    await read().catch((e) => {
       onError?.(e);
       return undefined;
     }),

@@ -82,7 +82,6 @@ import {
 } from '../workspace/manuscript-fingerprint.js';
 import {
   audioDir,
-  castJsonPath,
   manuscriptEditsJsonPath,
   manuscriptHintsJsonPath,
   stateJsonPath,
@@ -97,7 +96,8 @@ import {
   writeRestructureEditsJournal,
 } from '../workspace/restructure-edits-journal.js';
 import { judgeParsePairing as judgeHintsPairing } from '../workspace/hints-mismatch.js';
-import { readEditsForHintsCheck, sentencesOf, type EditsForCheck } from '../workspace/hints-proof-io.js';
+import { sentencesOf } from '../workspace/hints-proof-io.js';
+import { hasSentencesToLose, readEditsOnRecheck, SentencesHiddenError } from '../workspace/edits-read.js';
 import {
   buildHintsEntry,
   composeHintsFile,
@@ -117,8 +117,6 @@ import { requestFailureMessageFs, withStateJsonLock } from '../workspace/file-lo
 import { ensureChapterUuids } from '../workspace/chapter-uuid.js';
 import { getOrHydrateManuscript, putManuscript, type ManuscriptRecord } from '../store/manuscripts.js';
 import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
-import { loadAnalysisCache } from '../store/analysis-cache.js';
-import { existsOnRecheck, onRecheck } from '../workspace/rename-optional.js';
 import { deleteSubsetAnalysisState } from '../store/analysis-state.js';
 import { parseManuscript } from '../parsers/index.js';
 import { extractorVersionOf } from '../parsers/version.js';
@@ -306,50 +304,9 @@ function mispairedError(pairing: ParsePairing | null): HintsOutOfSyncError | Cha
     : new HintsOutOfSyncError();
 }
 
-/** #6912 -- the edits, looked for twice: one miss is not proof there are none. */
-async function readEditsOnRecheck(bookDir: string): Promise<EditsForCheck> {
-  const found = await onRecheck(async () => {
-    const read = await readEditsForHintsCheck(bookDir);
-    return read.kind === 'absent' ? null : read;
-  });
-  return found ?? { kind: 'absent' };
-}
-
 /** #6912 -- the check judged the book without its edits file. */
 const judgedWithoutEdits = (pairing: ParsePairing | null): boolean =>
   pairing?.mode === 'main' ? pairing.editsUnread === true : pairing?.editsKind === 'absent';
-
-/** #6912 -- the edits file is not there, yet the book has sentences. Fixed and path-free. */
-class SentencesHiddenError extends Error {
-  constructor() {
-    super(
-      "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment. If it keeps happening, open the manuscript view. If it shows the lines, change who speaks one of them to save them all again, then check your latest changes. If it shows none, reload the page. If there are still none, use Re-analyse (or Retry) on every chapter in the Generate view, twice.",
-    );
-    this.name = 'SentencesHiddenError';
-  }
-}
-
-/** #6912 -- two looks cannot outlast a long hide, so a sign decides whether an absent edits file
-    is a book without sentences: a confirmed cast whose cast.json is there, or an analysis cache
-    that holds some (or that reached Confirm). A cast.json or a cache that cannot be read counts.
-    `castConfirmed` alone is no sign: a 1.18.0 backup restores it with no cast and no sentences. */
-async function hasSentencesToLose(
-  bookDir: string,
-  state: Pick<BookStateJson, 'manuscriptId' | 'castConfirmed'>,
-): Promise<boolean> {
-  return (
-    (state.castConfirmed === true && (await existsOnRecheck(castJsonPath(bookDir)))) ||
-    (await onRecheck(async () => {
-      try {
-        const cache = await loadAnalysisCache(state.manuscriptId);
-        return cache.confirmReached === true || Object.values(cache.chapters).some((list) => list.length > 0);
-      } catch (err) {
-        console.warn('[chapters-restructure] the analysis cache could not be read:', err);
-        return true;
-      }
-    }))
-  );
-}
 
 /** Runs under the `book` lock, BEFORE `withStateJsonLock` (A6): the check takes
     up to about a second on the largest books, and the 10-second leaf must not

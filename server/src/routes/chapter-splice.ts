@@ -52,9 +52,7 @@ import { isNonEnglish, sidecarLanguageName, resolveEligibleEngines } from '../tt
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
 import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-language.js';
 import { getLastKnownQwenInstallState } from '../workspace/user-settings.js';
-import { loadAnalysisCache } from '../store/analysis-cache.js';
-import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
-import { manuscriptEditsJsonPath } from '../workspace/paths.js';
+import { loadLinesForRender } from '../workspace/render-edits.js';
 import { bookStateLanguage, bookStateLanguageOrNull } from '../workspace/scan.js';
 import {
   spliceChapterSegments,
@@ -302,15 +300,7 @@ chapterSpliceRouter.post(
     if (mode === 'rerecord') {
       /* Sentences come from the same analysis source generation uses; rebuild
          from edits first so a re-record matches the last rendered text. */
-      const editsPath = manuscriptEditsJsonPath(bookDir);
-      const editsSnapshot = await readJson<{ sentences?: unknown[] }>(editsPath);
-      if (Array.isArray(editsSnapshot?.sentences) && editsSnapshot.sentences.length > 0) {
-        /* Plan 290 — skipped while the edits predate the chapter list. */
-        await refreshCacheFromEdits(state, editsPath, {
-          excludedChapterIds: state.chapters.filter((c) => c.excluded).map((c) => c.id),
-        }).catch(() => {});
-      }
-      const analysis = await loadAnalysisCache(state.manuscriptId);
+      const { analysis } = await loadLinesForRender(bookDir, state, { onCopyError: () => {} });
       const sentences = analysis.chapters?.[chapterId] ?? [];
       if (!sentences.length) {
         return fail('No analysed sentences cached for this chapter — re-run analysis first.');

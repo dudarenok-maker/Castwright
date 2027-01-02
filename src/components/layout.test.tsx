@@ -7243,6 +7243,54 @@ describe('Layout — a rejected profile-drawer merge re-reads the cast (plan 291
     expect(getBookStateMock.mock.calls.length).toBeGreaterThan(reads);
   });
 
+  it.each([
+    [undefined, false],
+    [true, true],
+  ])('a merge refused sentences_unreadable (renumbered: %s) re-reads: %s (#6933)', async (sentencesRenumbered, reread) => {
+    getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
+    const store = makeStore();
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    const reads = getBookStateMock.mock.calls.length;
+    mergeCharactersMock.mockRejectedValueOnce(
+      Object.assign(new Error('Nothing was changed.'), { code: 'sentences_unreadable', sentencesRenumbered }),
+    );
+    act(() => {
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    fireEvent.click(await screen.findByTestId('mock-profile-merge'));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(getBookStateMock.mock.calls.length > reads).toBe(reread);
+  });
+
+  it('the real drawer shows the sentence of a refused merge (#6933)', async () => {
+    profileDrawerStub.on = false;
+    const cast = { characters: [
+      { id: 'eliza', name: 'Eliza', role: '', color: 'narrator' },
+      { id: 'kestrel', name: 'Kestrel', role: '', color: 'peach' },
+    ] };
+    getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null, { cast }));
+    const store = makeStore();
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().cast.characters).toHaveLength(2));
+    const sentence = "Castwright could not read this book's sentences, so nothing was changed. Try again in a moment.";
+    mergeCharactersMock.mockRejectedValueOnce(
+      Object.assign(new Error(sentence), { code: 'sentences_unreadable' }),
+    );
+    act(() => {
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /Merge Eliza into another character/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Merge target/i }));
+    fireEvent.click(screen.getByRole('option', { name: /Kestrel/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Merge$/i }));
+    expect(await screen.findByText(`⚠ ${sentence}`)).toBeInTheDocument();
+  });
+
   it('blocks the page while the drawer merge runs (#6866)', async () => {
     getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
     let finish!: () => void;

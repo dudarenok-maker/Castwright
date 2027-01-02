@@ -401,8 +401,9 @@ export interface BookFlushOutcome {
    run. */
 export const FLUSH_RETRY_DELAYS_MS = [1000, 2000, 4000];
 /* A 4xx is a deliberate refusal (analysis running, path collision, consent);
-   it will not change in seven seconds, so it is never re-sent. The one
-   exception is a manuscript save's `restructure_pending` (#7044). */
+   it will not change in seven seconds, so it is never re-sent. The exceptions
+   are a manuscript save's `restructure_pending` (#7044) and
+   `sentences_unreadable` (#6933). */
 const PUT_REFUSED_RE = /^Book state PUT failed \(4\d\d\)/;
 const FLUSH_FAILED_MESSAGE =
   "Some changes to this book couldn't be saved. Check your connection and try again.";
@@ -415,8 +416,9 @@ const STALE_MESSAGE =
 const staleMessage = (title: string) =>
   `Your changes to "${title}" weren't saved: the book was changed elsewhere since you made them.`;
 
-/* #7044 — the server could not finish an interrupted chapter change, so it took
-   no sentences. Temporary: the save is kept, and `sentence` (the server's) says why. */
+/* #7044, #6933 — the server could not finish an interrupted chapter change, or could
+   not read the sentences, so it took none. Temporary: the save is kept, and `sentence`
+   (the server's) says why. */
 const pendingMessage = (sentence: string, title?: string) =>
   title ? `Your changes to "${title}" aren't saved yet. ${sentence}` : sentence;
 
@@ -544,8 +546,8 @@ export const noteDroppedMerge = (
   bookId: string,
   answer: 'unanswered' | 'mayHaveMerged' | 'notMerged',
 ) => ({ type: DROPPED_MERGE, payload: { bookId, answer } });
-/* #7044 — a chapter change of the book failed on this page, or a save was answered
-   `restructure_pending`. The server may still finish it (its
+/* #7044 — a chapter change of the book failed on this page, a save was answered
+   `restructure_pending`, or a merge met or finished a stopped change (#6933). The server may still finish it (its
    next start, an export, another change), and then the page's chapter numbers are old. While
    marked, every manuscript send carries the tokens the page read, the first one included. Ends
    only with a read that replaces the sentences on screen, stamped after the failure: Layout's
@@ -617,9 +619,9 @@ export const persistenceMiddleware: Middleware = (store) => {
     dropped.has(bookId) && (slice === 'cast' || slice === 'manuscript');
   /* #7044 — per book, the `clock` reading of the latest failed or pending chapter change. */
   const failedChange = new Map<string, number>();
-  /* The books whose pending change has been said; forgotten when a sentence save gets an answer
-     that ends it, or another book is opened. */
-  const pendingSaid = new Set<string>();
+  /* Per book, the code of the pending save that has been said; forgotten when a sentence save
+     gets an answer that ends it, or another book is opened. */
+  const pendingSaid = new Map<string, string>();
   const endFailedChange = (bookId: string, readSeq: number) => {
     const since = failedChange.get(bookId);
     if (since === undefined || readSeq <= since) return;
@@ -785,7 +787,8 @@ export const persistenceMiddleware: Middleware = (store) => {
      so a value built meanwhile rides it; after a server answer, what is left
      goes at once unless a debounce timer is pending (that timer sends it, so
      typing still coalesces). A transport failure (network / 5xx), or a
-     manuscript save's `restructure_pending` (#7044), is retried at +1 s, +2 s,
+     manuscript save's `restructure_pending` (#7044) or `sentences_unreadable`
+     (#6933), is retried at +1 s, +2 s,
      +4 s, then given up on. */
   const run = async (bookId: string, slice: StateSlice): Promise<{ slice: StateSlice; ok: boolean }> => {
     const key = flushKey(bookId, slice);
@@ -859,8 +862,9 @@ export const persistenceMiddleware: Middleware = (store) => {
         if (slice === 'state' && COVER_FIELDS.some((f) => sent.has(f))) void refreshCoverUrl(bookId);
       } catch (err) {
         console.error(`[persist] PUT /api/books/${bookId}/state slice=${slice} failed`, err);
+        const code = (err as { code?: unknown } | null)?.code;
         const pending =
-          slice === 'manuscript' && (err as { code?: unknown } | null)?.code === 'restructure_pending';
+          slice === 'manuscript' && (code === 'restructure_pending' || code === 'sentences_unreadable');
         if (isStaleRefusal(err)) {
           /* Plan 289 (D2, C6) — the server wrote nothing: a field it names was
              changed elsewhere since this unit's base. Only a based unit can be
@@ -955,11 +959,12 @@ export const persistenceMiddleware: Middleware = (store) => {
         } else {
           /* #7044 — `restructure_pending` comes here too: kept and re-sent like a
              failed connection. The server may finish the change at any time from
-             now, so the book is marked as after a failed change. */
+             now, so the book is marked as after a failed change. `sentences_unreadable`
+             (#6933) is kept the same way, unmarked: nothing will renumber the lines. */
           if (pending) {
-            failedChange.set(bookId, ++clock);
-            if (!pendingSaid.has(bookId)) {
-              pendingSaid.add(bookId);
+            if (code === 'restructure_pending') failedChange.set(bookId, ++clock);
+            if (pendingSaid.get(bookId) !== code) {
+              pendingSaid.set(bookId, code as string);
               const sentence = (err as Error).message.replace(/^Book state PUT failed \(\d+\): /, '');
               const title = savedTitleOf(store.getState() as PersistableRootState, bookId);
               toast(pendingMessage(sentence, title), `book-persist-restructure:${bookId}`);
@@ -997,7 +1002,7 @@ export const persistenceMiddleware: Middleware = (store) => {
           const s = store.getState() as PersistableRootState;
           const title = savedTitleOf(s, bookId);
           const handler = Array.from(sent.values(), (x) => x.handler).find(Boolean);
-          /* A pending chapter change has had its toast; the connection is fine. */
+          /* A pending save has had its toast; the connection is fine. */
           if (!pending) {
             toast(
               handler ? handler.message(err, title) : title ? flushFailedMessage(title) : FLUSH_FAILED_MESSAGE,

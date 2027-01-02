@@ -55,6 +55,7 @@ import {
   rehydrateCastAfterAnalysis,
   selectCastReadOnly,
   mergeKeepingSaves,
+  mergeRefusedUntouched,
   SAVE_FAILED_BEFORE_MERGE,
 } from '../store/cast-gate';
 import { CastEditsPausedStatus } from './cast-edits-paused-banner';
@@ -3069,8 +3070,12 @@ export function Layout() {
                         if ((err as Error).message === SAVE_FAILED_BEFORE_MERGE) throw err;
                         /* Plan 291 (C3) — a failed merge may have finished its
                            other writes: re-read the cast. R55 — a merge refused
-                           while an analysis runs takes the read-only path instead. */
-                        if (!dispatch(handleCastIdentityBusy(bookId, err))) {
+                           while an analysis runs takes the read-only path instead.
+                           #6933 — no re-read after a refusal that changed nothing. */
+                        if (
+                          !dispatch(handleCastIdentityBusy(bookId, err)) &&
+                          !mergeRefusedUntouched(err)
+                        ) {
                           void dispatch(rehydrateCastAfterAnalysis(bookId));
                         }
                         throw err;

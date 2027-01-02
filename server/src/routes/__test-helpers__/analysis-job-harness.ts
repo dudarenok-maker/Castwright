@@ -55,7 +55,13 @@ import {
 import { putManuscript, removeManuscript, getManuscript } from '../../store/manuscripts.js';
 import * as historyStore from '../../store/cast-id-history.js';
 import * as stateIo from '../../workspace/state-io.js';
-import { BOOKS_ROOT, makeBookId, castMergeSuggestionsJsonPath } from '../../workspace/paths.js';
+import {
+  BOOKS_ROOT,
+  makeBookId,
+  castMergeSuggestionsJsonPath,
+  manuscriptEditsJsonPath,
+} from '../../workspace/paths.js';
+import { findBookByBookId } from '../../workspace/scan.js';
 import type { StoredSuggestion } from '../../store/reanalysis-types.js';
 
 /** Keys of the test-only globals the file's `select-analyzer` mock reads. */
@@ -524,6 +530,14 @@ export const routeVoice = (app: Express, bookId: string, id: string, name = `rou
     .set('Content-Type', 'application/json')
     .send({ override: { engine: 'qwen', name } });
 
+/** #6933: a merge on a book with a confirmed cast and no sentences file is refused, and these
+    runs merge before their first roll. An empty list lets the merge through and moves nothing;
+    a file already there is left alone. */
+export function writeEmptyEditsIfAbsent(bookDir: string): void {
+  const path = manuscriptEditsJsonPath(bookDir);
+  if (!existsSync(path)) writeFileSync(path, JSON.stringify({ sentences: [] }));
+}
+
 /** Install a one-shot hook that merges `sourceId` into `targetId` through the
     merge route the first time the run reaches `phase`. `done` resolves with the
     route's response once it has been answered; it never resolves if the run never
@@ -548,6 +562,8 @@ export function mergeMidRun(
   const hook = async (): Promise<void> => {
     if (fired) return;
     fired = true;
+    const book = await findBookByBookId(bookId);
+    if (book) writeEmptyEditsIfAbsent(book.bookDir);
     resolve(
       await request(app)
         .post(`/api/books/${bookId}/cast/merge`)

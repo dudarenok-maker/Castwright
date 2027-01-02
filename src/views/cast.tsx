@@ -55,6 +55,8 @@ import {
   handleCastIdentityBusy,
   rehydrateCastAfterAnalysis,
   mergeKeepingSaves,
+  mergeRefusalSentence,
+  mergeRefusedUntouched,
   SAVE_FAILED_BEFORE_MERGE,
 } from '../store/cast-gate';
 import { copyVoiceFlow } from '../store/copy-voice-flow';
@@ -1362,7 +1364,8 @@ export function CastView({
       /* R55 — refused while an analysis runs: the read-only path, and keep the card. */
       if (dispatch(handleCastIdentityBusy(bookId, err))) return;
       /* Plan 291 (C3) — a failed accept may have finished its other writes:
-         re-read the cast, and keep the card. */
+         re-read the cast, and keep the card. #6933 — not after a refusal that says nothing
+         was changed. */
       console.error('[cast] merge-suggestion accept failed', err);
       /* #5609 — a queued save that cannot be sent stops the accept before the request. */
       const unsent = (err as Error).message === SAVE_FAILED_BEFORE_MERGE;
@@ -1371,11 +1374,11 @@ export function CastView({
           kind: 'error',
           message: unsent
             ? SAVE_FAILED_BEFORE_MERGE
-            : 'Couldn’t merge those characters. Try again.',
+            : (mergeRefusalSentence(err) ?? 'Couldn’t merge those characters. Try again.'),
           dedupeKey: `merge-suggestion-error:${bookId}:${sourceId}:${targetId}`,
         }),
       );
-      if (!unsent) void dispatch(rehydrateCastAfterAnalysis(bookId));
+      if (!unsent && !mergeRefusedUntouched(err)) void dispatch(rehydrateCastAfterAnalysis(bookId));
       return;
     } finally {
       setMergeBusy(false);

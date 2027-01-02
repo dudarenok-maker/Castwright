@@ -365,6 +365,8 @@ export interface MergeCharactersResponse {
   characters: Character[];
   /** #6911 — absent from the mock, which keeps no revisions. */
   mergeRevisions?: MergeRevisions;
+  /** #6933 — a stopped chapter change was finished first and renumbered lines. */
+  sentencesRenumbered?: boolean;
 }
 /* Tier-2b diminutive merge-suggestions (Task 12). Sourced from api-types.ts. */
 export type MergeSuggestion = ApiComponents['schemas']['MergeSuggestion'];
@@ -5012,15 +5014,24 @@ async function realMergeCharacters({
   if (!res.ok) {
     let detail = '';
     let code: string | undefined;
+    let sentencesRenumbered: boolean | undefined;
     try {
-      const body = (await res.json()) as { error?: string; code?: string };
+      const body = (await res.json()) as {
+        error?: string;
+        code?: string;
+        sentencesRenumbered?: boolean;
+      };
       detail = body.error ?? '';
       code = body.code;
+      sentencesRenumbered = body.sentencesRenumbered;
     } catch {
       /* not json */
     }
     /* R55 — `code` tells a `book_busy` refusal (an analysis holds the book) from a failure. */
-    throw Object.assign(new Error(detail || `Character merge failed (${res.status}).`), { code });
+    throw Object.assign(new Error(detail || `Character merge failed (${res.status}).`), {
+      code,
+      sentencesRenumbered,
+    });
   }
   return res.json();
 }
@@ -5068,6 +5079,7 @@ async function mockListMergeSuggestions(_bookId: string): Promise<MergeSuggestio
 export interface AcceptMergeSuggestionResponse {
   characters?: Character[];
   mergeRevisions?: MergeRevisions;
+  sentencesRenumbered?: boolean;
 }
 
 async function realAcceptMergeSuggestion(
@@ -5086,15 +5098,24 @@ async function realAcceptMergeSuggestion(
   if (!res.ok) {
     let detail = '';
     let code: string | undefined;
+    let sentencesRenumbered: boolean | undefined;
     try {
-      const body = (await res.json()) as { error?: string; code?: string };
+      const body = (await res.json()) as {
+        error?: string;
+        code?: string;
+        sentencesRenumbered?: boolean;
+      };
       detail = body.error ?? '';
       code = body.code;
+      sentencesRenumbered = body.sentencesRenumbered;
     } catch {
       /* not json */
     }
     /* R55 — `code` tells a `book_busy` refusal (an analysis holds the book) from a failure. */
-    throw Object.assign(new Error(detail || `Accept merge-suggestion failed (${res.status}).`), { code });
+    throw Object.assign(new Error(detail || `Accept merge-suggestion failed (${res.status}).`), {
+      code,
+      sentencesRenumbered,
+    });
   }
   return res.json();
 }
@@ -5105,6 +5126,9 @@ async function mockAcceptMergeSuggestion(
   targetId: string,
 ): Promise<AcceptMergeSuggestionResponse> {
   await wait(60);
+  /* The same hold as `mockMergeCharacters`: a browser test refuses the accept through it. */
+  if (typeof window !== 'undefined')
+    await (window as unknown as { __mockMergeHold?: Promise<void> }).__mockMergeHold;
   mockMergeSuggestions = mockMergeSuggestions.filter(
     (s) => !(s.sourceId === sourceId && s.targetId === targetId),
   );

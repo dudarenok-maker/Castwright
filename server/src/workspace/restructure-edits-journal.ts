@@ -63,7 +63,8 @@
 
    Triggers: the start of every restructure, server boot (both added by later
    children of #4227), the registration of an analysis run (#3506 pass 3), and
-   an export or a sentence save (`finishPendingRestructure`, #7044). The page
+   an export, a sentence save (`finishPendingRestructure`, #7044) or a merge of
+   characters (#7048). The page
    re-sends a sentence save answered `restructure_pending`, so that trigger
    comes round again. Any other long job registering finishes only a change
    that moves no line (#7044). Reads never replay a journal.
@@ -83,9 +84,8 @@
    Accepted residual: an in-process edits-write failure WITHOUT a crash leaves
    the old-keyed edits until one of those triggers runs for the book. A sentence
    save finishes the change before it writes, and when it cannot, the page keeps
-   the text and sends it again (#7044). The merge of characters
-   does not yet (#7048): its write changes the sha, so the journal is then
-   discarded rather than applied. */
+   the text and sends it again (#7044). A merge of characters
+   finishes the change too, and is refused when it cannot (#7048). */
 
 import { readFile, unlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';

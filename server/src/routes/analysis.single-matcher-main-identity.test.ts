@@ -32,6 +32,7 @@ import {
   mkApp,
   mkBook,
   mkJob,
+  writeEmptyEditsIfAbsent,
   phase0,
   phase1,
   putCast,
@@ -1126,6 +1127,7 @@ describe('#4031 main job: cache saves and rolls are additive (Task 19)', { timeo
       hook: async (chapterId: number): Promise<void> => {
         if (chapterId === 1) return;
         for (let i = 0; i < 300 && !chapterOneRolled(b); i++) await sleep(20);
+        writeEmptyEditsIfAbsent(b.bookDir);
         merged ??= request(app)
           .post(`/api/books/${b.bookId}/cast/merge`)
           .set('Content-Type', 'application/json')
@@ -1319,6 +1321,7 @@ describe('#4031 main job: cache saves and rolls are additive (Task 19)', { timeo
     const app = mkApp();
     let merge: Promise<{ status: number }> | undefined;
     setPhase1Hook(async () => {
+      writeEmptyEditsIfAbsent(b.bookDir);
       merge ??= request(app)
         .post(`/api/books/${b.bookId}/cast/merge`)
         .set('Content-Type', 'application/json')
@@ -1348,6 +1351,7 @@ describe('#4031 main job: cache saves and rolls are additive (Task 19)', { timeo
     cacheSpy.beforePatch = async (patch) => {
       if (merge || !patch.chapters) return;
       chapterId = Number(Object.keys(patch.chapters)[0]);
+      writeEmptyEditsIfAbsent(b.bookDir);
       merge = request(app)
         .post(`/api/books/${b.bookId}/cast/merge`)
         .set('Content-Type', 'application/json')

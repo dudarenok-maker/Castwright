@@ -332,6 +332,11 @@ describe('POST /api/books/:bookId/cast/create — history-protected ids (srv-86 
       { id: 'anton', name: 'Anton', role: 'character', color: 'unset' },
       { id: 'антон', name: 'Антон', role: 'character', color: 'unset' },
     ]);
+    /* #6933: a confirmed cast with no sentences file is refused a merge. */
+    writeFileSync(
+      join(bookDir(), '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({ sentences: [{ id: 1, chapterId: 1, characterId: 'anton', text: 'Hello.' }] }),
+    );
 
     // 1. Merge "anton" into "антон" — the real route, so cast-id-history.json
     //    gets its "anton" -> "антон" entry the same way a user's merge would.

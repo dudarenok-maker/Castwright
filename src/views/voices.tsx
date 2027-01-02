@@ -56,6 +56,8 @@ import {
   rehydrateCastAfterAnalysis,
   selectCastIdentityPaused,
   mergeKeepingSaves,
+  mergeRefusalSentence,
+  mergeRefusedUntouched,
   SAVE_FAILED_BEFORE_MERGE,
 } from '../store/cast-gate';
 import {
@@ -1060,14 +1062,15 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
       /* #5609 — a queued save that cannot be sent stops the merge before the request. */
       const unsent = (err as Error).message === SAVE_FAILED_BEFORE_MERGE;
       /* Plan 291 (C3) — a failed merge may have finished its other writes:
-         re-read the cast. */
-      if (!unsent) void dispatch(rehydrateCastAfterAnalysis(bookId));
+         re-read the cast. #6933 — not after a refusal that says nothing was changed. */
+      if (!unsent && !mergeRefusedUntouched(err)) void dispatch(rehydrateCastAfterAnalysis(bookId));
       dispatch(
         notificationsActions.pushToast({
           kind: 'error',
           message: unsent
             ? SAVE_FAILED_BEFORE_MERGE
-            : `Couldn’t merge "${source.name}" into "${target.name}". Try again.`,
+            : (mergeRefusalSentence(err) ??
+              `Couldn’t merge "${source.name}" into "${target.name}". Try again.`),
           dedupeKey: `voices-merge-error:${bookId}:${target.id}`,
         }),
       );

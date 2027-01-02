@@ -82,7 +82,7 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
   'routes/samples.ts': { count: 1, why: 'installs a sample as a new book; no journal can exist.' },
   'routes/cast-merge.ts': {
     count: 1,
-    why: 'the merge of characters does NOT finish the journal yet: open as #7048.',
+    why: 'the merge of characters: both routes finish a pending journal first (finishChangeBeforeMerge).',
   },
 };
 

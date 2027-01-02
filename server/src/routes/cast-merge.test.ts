@@ -1018,7 +1018,14 @@ describe('#1981 — two /cast/merge calls for one book overlap', () => {
   let raceBookId: string;
   let raceBookDir: string;
 
-  const seedRaceCast = () =>
+  const seedRaceCast = () => {
+    /* #6933: a confirmed cast with no sentences file is refused a merge. */
+    writeFileSync(
+      join(raceBookDir, '.audiobook', 'manuscript-edits.json'),
+      JSON.stringify({
+        sentences: ['a1', 'a2', 'b1', 'b2'].map((characterId, i) => ({ id: i + 1, chapterId: 1, characterId, text: characterId })),
+      }),
+    );
     writeFileSync(
       join(raceBookDir, '.audiobook', 'cast.json'),
       JSON.stringify({
@@ -1030,6 +1037,7 @@ describe('#1981 — two /cast/merge calls for one book overlap', () => {
         ],
       }),
     );
+  };
 
   beforeAll(async () => {
     const { makeBookId } = await import('../workspace/paths.js');

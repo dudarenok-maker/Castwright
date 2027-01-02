@@ -41,6 +41,8 @@ afterAll(() => {
 (globalThis as { castwrightAbsentRecheckMs?: number }).castwrightAbsentRecheckMs = 1;
 /* #6891 -- the same for the cast save's longer wait, read by workspace/preserve-cast-voices.ts. */
 (globalThis as { castwrightDeletedVoiceRecheckMs?: number }).castwrightDeletedVoiceRecheckMs = 1;
+/* #6933 -- the same for the wait for a hidden sentences file, read by workspace/edits-read.ts. */
+(globalThis as { castwrightHiddenEditsWaitMs?: number }).castwrightHiddenEditsWaitMs = 5;
 
 process.env.USER_SETTINGS_FILE ??= join(tempDir('audiobook-settings-'), 'user-settings.json');
 

@@ -320,9 +320,9 @@ vi.mock('../workspace/state-io.js', async () => {
       }
       return actual.readJsonWithRecovery(...args);
     },
-    /* #5197 — a case sets `__analysis_test_overlay_edits_read_throws` to a count of the overlay's own read
-       of manuscript-edits.json (`refreshCacheFromSavedEdits`'s, which answers "no edits" on a fault) that
-       throw. Pass-through otherwise. */
+    /* #5197 — a case sets `__analysis_test_overlay_edits_read_throws` to a count of reads of
+       manuscript-edits.json by `refreshCacheFromSavedEdits` that throw. Since #6933 the run hands it the
+       value it read at its start, so such a fault must find no read to hit. Pass-through otherwise. */
     readJson: async (...args: Parameters<typeof actual.readJson>) => {
       const g = globalThis as Record<string, unknown>;
       if (
@@ -334,8 +334,7 @@ vi.mock('../workspace/state-io.js', async () => {
         g.__analysis_test_overlay_edits_read_throws -= 1;
         throw new Error('EBUSY: resource busy or locked');
       }
-      /* #5437 — likewise the overlay refresh's second read (`refreshCacheFromEdits`'s), the one a fault on
-         which must not read as "no sentences". */
+      /* #5437 — likewise `refreshCacheFromEdits`'s read, also gone since #6933. */
       if (
         typeof g.__analysis_test_overlay_second_read_throws === 'number' &&
         g.__analysis_test_overlay_second_read_throws > 0 &&
@@ -5542,8 +5541,6 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
     for (const [label, flag, count] of [
       ['one unreadable edits read', '__analysis_test_edits_unreadable', 1],
       ['one thrown state.json read', '__analysis_test_state_read_throws', 1],
-      ['one failed overlay read of the edits', '__analysis_test_overlay_edits_read_throws', 1],
-      ['one failed second overlay read of the edits', '__analysis_test_overlay_second_read_throws', 1],
     ] as const) {
       it(
         `${kind} job: ${label} at run start refuses the run and leaves manuscript-edits.json unchanged (#5197)`,
@@ -5557,6 +5554,30 @@ describe('both analysis jobs — a take that is not the chapter’s own text is 
             expect(errors[0].message).toBe(FAILURE_REMEDIATIONS['saved-edits-unreadable'].userMessage);
             expect(r.events.some((e) => e.kind === 'result')).toBe(false);
             expect(r.edits).toBe(r.priorEdits);
+          } finally {
+            delete (globalThis as Record<string, unknown>)[flag];
+          }
+        },
+        60_000,
+      );
+    }
+
+    /* #6933 — the overlay takes the value the run read at its start. A second read could miss a file the
+       first one saw, so a fault armed on one finds nothing to hit and the run keeps the saved sentences. */
+    for (const [label, flag] of [
+      ['the overlay copy', '__analysis_test_overlay_edits_read_throws'],
+      ['the overlay rebuild', '__analysis_test_overlay_second_read_throws'],
+    ] as const) {
+      it(
+        `${kind} job: ${label} makes no read of manuscript-edits.json of its own (#6933)`,
+        async () => {
+          (globalThis as Record<string, unknown>)[flag] = 1;
+          try {
+            const r = await run(kind, INVENTED_TAKE);
+            expect((globalThis as Record<string, unknown>)[flag]).toBe(1);
+            expect(r.events.some((e) => e.kind === 'error')).toBe(false);
+            expect(r.events.some((e) => e.kind === 'result')).toBe(true);
+            expect(r.edits).toContain(PRIOR_TEXT);
           } finally {
             delete (globalThis as Record<string, unknown>)[flag];
           }

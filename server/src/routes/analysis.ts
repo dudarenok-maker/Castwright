@@ -108,8 +108,7 @@ import {
   type CachePatch,
   type ChapterErrorRecord,
 } from '../store/analysis-cache.js';
-import { chapterSentencesOf, refreshCacheFromSavedEdits } from '../store/analysis-cache-rebuild.js';
-import { readEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
+import { refreshCacheFromSavedEdits } from '../store/analysis-cache-rebuild.js';
 import {
   deleteAnalysisState,
   deleteSubsetAnalysisState,
@@ -216,6 +215,13 @@ import { BOOK_GONE, BookStateUnreadableError, bookJobKinds, peekBook } from '../
 import { busySentence } from '../workspace/busy-sentence.js';
 import { judgeParsePairing } from '../workspace/hints-mismatch.js';
 import { readEditsForHintsCheck, sentencesOf } from '../workspace/hints-proof-io.js';
+import {
+  readEditsPatiently,
+  rememberEdits,
+  type EditsContent,
+  type RememberedEdits,
+} from '../workspace/edits-read.js';
+import { emptiedChapterIds } from '../workspace/emptied-chapters.js';
 import {
   assertHintsPairWithState,
   ChapterAnalysisMismatchError,
@@ -1768,6 +1774,7 @@ function plannedPersistArgs(a: {
   sentences: SentenceOutput[];
   prior: PriorRow[];
   ledgers: RunLedgers;
+  remembered: RememberedEdits;
 }): (driftRefused: boolean) => Parameters<typeof persistPlannedCast>[0] {
   const plan = rekeyPlanForMergedNew(
     a.cache.matchPlan ?? { version: 1, runToken: randomBytes(4).toString('hex'), decisions: {} },
@@ -1783,6 +1790,7 @@ function plannedPersistArgs(a: {
       ? []
       : [...planSuggestionsFor(plan, a.roster, a.prior), ...pruneSuggestionsToRoster(a.dd.suggestions, a.roster)],
     driftRefused,
+    remembered: a.remembered,
     analysed: a.dd.preDedupRoster.map((c) => ({ ...c, into: a.dd.rewrites[c.id] ?? c.id })),
     ...(a.ledgers.kind === 'main'
       ? { ledger: a.cache.addedRows ?? {}, runAddedPairs: a.cache.runAddedPairs ?? [] }
@@ -5427,6 +5435,7 @@ const retryableFault = (e: unknown): boolean =>
 async function copySavedEditsIntoCache(
   job: AnalysisJob,
   cache: AnalysisCache,
+  remembered: RememberedEdits,
   logPrefix: string,
   skip = false,
   loaded?: SavedEditsLoad,
@@ -5441,10 +5450,18 @@ async function copySavedEditsIntoCache(
         throw retryableFault(e) ? new SavedEditsUnreadableError() : e;
       })
     : null;
-  const editsRead =
-    loadDir && loadState?.manuscriptId === manuscriptId && loadState.sentencesPredateChapters !== true
-      ? await readEditsForHintsCheck(loadDir)
+  /* #6933 - the run's ONE read of the edits: the cache copy, the marks and the memory all come from
+     it. It is waited for when the book has sentences (a hidden file). Start fresh has deleted the
+     file, so it neither waits nor remembers. */
+  const found =
+    loadDir && loadState?.manuscriptId === manuscriptId
+      ? skip
+        ? await readEditsForHintsCheck(loadDir)
+        : await readEditsPatiently(loadDir, loadState)
       : null;
+  if (!skip && found?.kind === 'ok') rememberEdits(remembered, (found.value ?? {}) as EditsContent);
+  /* Edits keyed to an older chapter list are only remembered, never copied or refused on. */
+  const editsRead = loadState?.sentencesPredateChapters === true ? null : found;
   if (editsRead?.kind === 'unreadable') {
     console.error(`${logPrefix} manuscript-edits.json read failed at run start`, editsRead.error);
     throw new SavedEditsUnreadableError();
@@ -5456,8 +5473,10 @@ async function copySavedEditsIntoCache(
   }
   const reached = reachedConfirm(loadState?.manuscriptId === manuscriptId ? loadState : null, cache);
   let emptied: ReadonlySet<number> = new Set<number>();
-  if (!skip && cache.stage1 && loadDir && loadState?.manuscriptId === manuscriptId) {
+  if (!skip && cache.stage1 && loadDir && loadState && editsRead?.kind === 'ok') {
+    const saved = (editsRead.value ?? {}) as EditsContent;
     const outcome = await refreshCacheFromSavedEdits(loadState, loadDir, {
+      edits: saved,
       excludedChapterIds: loadState.chapters.filter((c) => c.excluded).map((c) => c.id),
       ...(reached ? {} : { onlyChaptersWithTakes: true }),
     }).catch((e) => {
@@ -5467,17 +5486,11 @@ async function copySavedEditsIntoCache(
          refusal, a non-fs error) goes on as it is, so the classifier gives it its own sentence. */
       throw retryableFault(e) ? new SavedEditsUnreadableError() : e;
     });
-    /* `refreshCacheFromSavedEdits` swallows its own read of the edits as "no edits": when the read
-       above saw sentences and this answers `no-edits`, that read failed. */
-    if (outcome === 'no-edits' && editsRead?.kind === 'ok' && chapterSentencesOf(editsRead.value).length > 0) {
-      console.error(`${logPrefix} manuscript-edits.json read failed during the overlay`);
-      throw new SavedEditsUnreadableError();
-    }
     if (outcome === 'rebuilt') {
       cache.chapters = (await loadAnalysisCache(manuscriptId)).chapters;
       if (reached) {
         try {
-          emptied = new Set(await readEmptiedChapterIds(loadDir));
+          emptied = new Set(emptiedChapterIds(saved));
         } catch (e) {
           console.error(`${logPrefix} read of the emptied-chapter mark failed`, e);
         }
@@ -7280,7 +7293,8 @@ async function runMainAnalyzerJobBody(
        and edits are gone; after a legacy discard the cache holds no stage1. Every chapter this run
        attributes is replaced by its own take; a cached one is replayed as it now stands. */
     const savedEditsLoad: SavedEditsLoad = {};
-    const { emptied } = await copySavedEditsIntoCache(job, cache, '[analysis]', requestedFresh, savedEditsLoad);
+    const remembered: RememberedEdits = {};
+    const { emptied } = await copySavedEditsIntoCache(job, cache, remembered, '[analysis]', requestedFresh, savedEditsLoad);
     /* #5197 — the sentences the book's edits hold at run start, before any roll of this run
        rewrites the file: a chapter the run skips as ungrounded keeps its own (`keepCarriedTake`).
        Only under the conditions `copySavedEditsIntoCache` overlays them: a state.json of this
@@ -9225,6 +9239,7 @@ async function runMainAnalyzerJobBody(
                 addedIds,
               ),
             rollSet.fallback,
+            remembered,
           );
           logSuggestionsRemoved(log, suggestionsRemoved);
         } catch (persistErr) {
@@ -9939,6 +9954,7 @@ async function runMainAnalyzerJobBody(
           sentences: reconciled.sentences,
           prior: priorCastForMerge as PriorRow[],
           ledgers: { kind: 'main' },
+          remembered,
         });
         if (phase1DriftExceeded) {
           log(
@@ -11070,7 +11086,8 @@ async function runSubsetAnalyzerJobBody(
        authoritative persist since the cache was last cleared) always passes
        the result gate, since decision F never demotes it. A state.json that
        belongs to another manuscript (a stale path) counts as not confirmed. */
-    const { reached: bookReachedConfirm } = await copySavedEditsIntoCache(job, cache, '[analysis-subset]');
+    const remembered: RememberedEdits = {};
+    const { reached: bookReachedConfirm } = await copySavedEditsIntoCache(job, cache, remembered, '[analysis-subset]');
     const chapterCast: Record<number, CharacterOutput[]> = cache.chapterCast ?? {};
     const cachedChapters = cache.chapters ?? {};
     /* The subset route serves two flows: (a) un-exclude an
@@ -11877,6 +11894,7 @@ async function runSubsetAnalyzerJobBody(
             (sentences) =>
               resolveCurrentIds(liveBookDir(job) ?? undefined, {}, sentences, priorIds, cache.matchPlan?.decisions, addedIds),
             rollSet.fallback,
+            remembered,
           );
           logSuggestionsRemoved(log, suggestionsRemoved);
         } catch (persistErr) {
@@ -12260,6 +12278,7 @@ async function runSubsetAnalyzerJobBody(
           sentences: subsetReconciled.sentences,
           prior: priorCastForMerge as PriorRow[],
           ledgers: { kind: 'subset', ...subsetLedgers },
+          remembered,
         });
         if (subsetDriftExceeded) {
           log(

@@ -2,7 +2,8 @@
    (#3837, plan 290). Both seams call it: analysis start (which must not read the
    file itself — `analysis.edits-routing.guard.test.ts` pins every
    `manuscriptEditsJsonPath(` site in analysis.ts to the ordered write queue) and
-   the restructure routes.
+   the restructure routes. `edits-read.ts`
+   (#6912, #6933) reads through it too.
 
    It never throws. Every outcome is a kind, so the pre-leaf seam falls back to
    main's rule on anything but `ok`, and the leaf seam can rethrow exactly what

@@ -47,6 +47,7 @@ import { ABSENT, UNREADABLE, readJsonWithStatus } from './cast-fingerprint.js';
 import { PriorCastUnreadableError } from './prior-cast-error.js';
 import { applyStaleLinkPrune, type LinkableCharacter } from './series-reuse-link.js';
 import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } from './paths.js';
+import type { RememberedEdits } from './edits-read.js';
 import { savedVoicesDamaged, setAsideDamagedSavedVoices } from './saved-voices.js';
 import { waitingVoicesNoted } from './voice-uuid-fork.js';
 import { dropStaleVariants } from './variant-base-rev.js';
@@ -683,6 +684,9 @@ export async function persistPlannedCast(a: {
   runAddedPairs: Array<[string, string]>;
   driftRefused: boolean;
   mainLedger?: RunAddedLedger;
+  /** #6933 - the run's memory of the edits, read when the file is absent. This is the run's last
+      save, so it is not updated here. */
+  remembered?: RememberedEdits;
   /** #6889 - the analyzer rows before the dedup (see `overlayPlanOntoCast`). */
   analysed?: ReadonlyArray<{ id: string; name: string; into: string }>;
 }): Promise<PersistOutcome> {
@@ -829,8 +833,10 @@ export async function persistPlannedCast(a: {
     let editsErr: unknown = null;
     let suggestionsRemoved = 0;
     const writeSpan = async (): Promise<Rows> => {
-      // Absent = no tombstones; an unreadable or malformed file throws before anything is written.
-      const onDisk = await readJson<EditsMarks>(manuscriptEditsJsonPath(a.bookDir));
+      // Absent = what the run remembers (#6933), and no tombstones only when it remembers nothing;
+      // an unreadable or malformed file throws before anything is written.
+      const onDisk =
+        (await readJson<EditsMarks>(manuscriptEditsJsonPath(a.bookDir))) ?? a.remembered?.content ?? null;
       const mergedAwayKeys = tombstoneKeys(onDisk);
       const emptied = emptiedChapterIds(onDisk); // #5319
       if (mergedAwayKeys) sentences = applyMergeTombstones(sentences, mergedAwayKeys);
@@ -888,11 +894,12 @@ export async function persistPlannedCast(a: {
 
       const carried = carryEmptiedChapterIds(emptied, sentences); // #5319
       try {
-        await writeJsonAtomicOrdered(manuscriptEditsJsonPath(a.bookDir), {
+        const written = {
           sentences,
           ...(mergedAwayKeys ? { mergedAwayKeys } : {}),
           ...(carried ? { emptiedChapterIds: carried } : {}),
-        });
+        };
+        await writeJsonAtomicOrdered(manuscriptEditsJsonPath(a.bookDir), written);
         suggestionsRemoved += await dropSuggestionsMissed(a.bookDir, a.bookId, changed);
       } catch (err) {
         editsErr = err ?? new Error('manuscript-edits.json write failed');

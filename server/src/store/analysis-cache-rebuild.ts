@@ -36,8 +36,8 @@
    #5232 — `onlyChaptersWithTakes` narrows the overlay to the takes the cache already
    holds (see `RebuildCacheOptions`).
 
-   Plan 290 (#3837) — `refreshCacheFromEdits` is the entry point the four
-   callers use: while state.json carries the stale-evidence marker
+   Plan 290 (#3837) — `refreshCacheFromEdits` is the entry point every caller
+   uses: while state.json carries the stale-evidence marker
    (`sentencesPredateChapters`), the edits are keyed to an older chapter list,
    so a restructure (`'replace'`) clears the cache and the overlay callers leave
    it untouched rather than re-seed it with stale takes. */
@@ -65,8 +65,8 @@ interface EditsFile {
 export interface RebuildCacheOptions {
   /** Default `'overlay'`. */
   mode?: 'overlay' | 'replace';
-  /** #6912 -- replace only: the edits the caller has just written, used instead of reading
-      `editsPath`: a file hidden at that moment would read as no sentences and clear the takes. */
+  /** #6912, #6933 -- the edits the caller has just written or has already read, used instead of
+      reading `editsPath`: a file hidden at that moment would read as no sentences. */
   edits?: { sentences?: unknown };
   /** Overlay only: the chapters excluded in state.json, whose prior take is
       kept although the edits do not carry it. */
@@ -234,7 +234,7 @@ export async function refreshCacheFromEdits(
   if ((opts.mode ?? 'overlay') === 'overlay') {
     /* A fault on this read propagates and refuses the run, as the rebuild's own read does: swallowed, it
        would read as "no sentences" and let the caller go on with edits it could not read (#5197). */
-    const edits = await readJson<EditsFile>(editsPath);
+    const edits = opts.edits ?? (await readJson<EditsFile>(editsPath));
     if (chapterSentencesOf(edits).length === 0) return 'skipped';
   }
   await rebuildCacheFromEdits(state.manuscriptId, editsPath, opts);
@@ -249,7 +249,7 @@ export async function refreshCacheFromSavedEdits(
   opts: RebuildCacheOptions,
 ): Promise<'rebuilt' | 'cleared' | 'skipped' | 'no-edits'> {
   const editsPath = manuscriptEditsJsonPath(bookDir);
-  const saved = await readJson<EditsFile>(editsPath).catch(() => null);
+  const saved = opts.edits ?? (await readJson<EditsFile>(editsPath).catch(() => null));
   if (chapterSentencesOf(saved).length === 0) return 'no-edits';
   return refreshCacheFromEdits(state, editsPath, opts);
 }

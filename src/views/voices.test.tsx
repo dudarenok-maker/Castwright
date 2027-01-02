@@ -1388,6 +1388,41 @@ describe('LibraryView merge-cast-duplicates affordance (plan 98)', () => {
     err.mockRestore();
   });
 
+  /* #6933 — the toast says why, and nothing is read again after a refusal that changed nothing. */
+  it.each([
+    ['restructure_pending', undefined, true, true],
+    ['sentences_unreadable', undefined, true, false],
+    ['sentences_unreadable', true, true, true],
+    ['merge_failed', undefined, false, true],
+  ])('a merge refused %s (renumbered: %s)', async (code, sentencesRenumbered, ownWords, reread) => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sentence = 'Nothing was changed. Try again in a moment.';
+    mergeCharactersMock.mockRejectedValue(
+      Object.assign(new Error(sentence), { code, sentencesRenumbered }),
+    );
+    const store = makeMergeStore();
+    store.dispatch(manuscriptSlice.actions.resetForBook('b1'));
+    getBookState.mockClear();
+    render(
+      <Provider store={store}>
+        <LibraryView library={libraryB1} />
+      </Provider>,
+    );
+    selectCard('Wren');
+    selectCard('Wren Sparrow');
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into Wren Sparrow' }));
+    await waitFor(() =>
+      expect(store.getState().notifications.toasts.map((t) => t.message)).toEqual([
+        ownWords ? sentence : 'Couldn’t merge "Wren" into "Wren Sparrow". Try again.',
+      ]),
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(getBookState.mock.calls.length > 0).toBe(reread);
+    err.mockRestore();
+  });
+
   /* R57 (PR #4103 pass 5b) — the server refuses a merge while an analysis runs (R55): while
      the merge's book is read-only the button is disabled with the paused tooltip and sends
      nothing; editable, the same button is enabled (the test above sends through it). */
