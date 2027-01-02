@@ -342,7 +342,7 @@ describe('a linked row’s own ids in a write that names no Qwen voice (#6715)',
     const res = await revoice(one.bookId, { engine: 'coqui', name: 'Claribel Dervla' });
     expect(res.status).toBe(200);
     expect(hide.looks).toBe(0);
-    expect(one.rows()[0].matchedFrom).toEqual(matchedFrom);
+    expect(one.rows()[0].matchedFrom).toEqual({ ...matchedFrom, byHand: true }); // its first mark
     expect(one.rows()[0].voiceId).toBeUndefined();
   });
 });

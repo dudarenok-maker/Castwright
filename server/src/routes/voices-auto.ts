@@ -232,7 +232,11 @@ export async function before(rows: RowRef[]) {
 /* A pick: only the followers of a written row that the write does not reach itself get the follow
    step. `saved`, the Save of a design: all of them do. One the Save wrote can still be on another
    engine than the character she follows, and one it wrote already changes no further. */
-async function lookUp(rows: RowRef[], saved?: boolean): Promise<Planned[]> {
+async function lookUp(
+  rows: RowRef[],
+  saved?: boolean,
+  leave?: Parameters<typeof findFollowers>[0]['leave'],
+): Promise<Planned[]> {
   const ids = new Map<string, string>();
   for (const ref of rows) {
     const bookId = await bookIdOf(ref.bookDir);
@@ -250,7 +254,7 @@ async function lookUp(rows: RowRef[], saved?: boolean): Promise<Planned[]> {
     const theirs = (await followedRows(bookId, cast, ref.bookDir)).get(ref.characterId);
     if (!row || !theirs || theirs.every(isWritten)) continue;
     try {
-      const found = await findFollowers({ bookId, characterId: ref.characterId });
+      const found = await findFollowers({ bookId, characterId: ref.characterId, leave });
       const followers = {
         ...found,
         followers: found.followers.filter((f) => !isWritten(f)),
@@ -327,9 +331,17 @@ export async function followDesignSave(p: {
   };
 }
 
+/** "All books" and the rebaseline: the user chose these voices for the series. `clone`: nothing of
+    a clone is ever lent. */
+export interface SeriesChoice {
+  engines: TtsEngine[];
+  clone?: boolean;
+}
+
 /* Rule 2 of the series writes, judged before the write: once the lender has her new voice, an old
-   row no longer shows what was lent. */
-async function marker(rows: RowRef[], engine: TtsEngine) {
+   row no longer shows what was lent. With `chosen`, what is written on a row whose lender is not
+   written is her own. */
+export async function marker(rows: RowRef[], engine: TtsEngine, chosen?: SeriesChoice) {
   const written = new Set(rows.map(rowKey));
   const judged = new Map<string, { lenderWritten: boolean; lent?: Row['linkedVoice'] }>();
   for (const ref of rows) {
@@ -347,24 +359,79 @@ async function marker(rows: RowRef[], engine: TtsEngine) {
       if (markedForItsLink(row)) judged.set(rowKey(ref), { lenderWritten: false });
       continue;
     }
+    let lent: Row['linkedVoice'];
+    try {
+      if (!markedForItsLink(row)) {
+        lent = await lentBefore(
+          row,
+          src.linked,
+          await readStateJsonWithRecovery(stateJsonPath(ref.bookDir)),
+          row.voiceState === 'locked',
+        );
+      }
+    } catch (e) {
+      if (!chosen) throw e;
+      /* Judged as "nothing was lent": she keeps what the write does not replace. */
+      console.warn('[voices-auto] what was lent could not be judged', e);
+    }
     judged.set(rowKey(ref), {
       lenderWritten: written.has(rowKey({ bookDir: book.bookDir, characterId: src.linked.id })),
-      lent: markedForItsLink(row)
-        ? undefined
-        : await lentBefore(
-            row,
-            src.linked,
-            await readStateJsonWithRecovery(stateJsonPath(ref.bookDir)),
-            row.voiceState === 'locked',
-          ),
+      lent,
     });
   }
   return (was: CastCharacter, next: CastCharacter, bookDir: string): CastCharacter => {
     const found = judged.get(rowKey({ bookDir, characterId: was.id }));
+    if (found && chosen) {
+      const lend = found.lenderWritten && !chosen.clone;
+      return chosen.engines.reduce<Row>(
+        (done, each, i) => {
+          const marked = markWritten(i ? done : (was as Row), done, each, lend, found.lent);
+          return lend ? marked : ownValue(marked, each);
+        },
+        next as Row,
+      );
+    }
     /* The save of a designed voice changes a mark only where it writes her with the character she is
        linked to: what she got is then lent. */
     if (!found || (engine === 'qwen' && !found.lenderWritten)) return next;
     return markWritten(was as Row, next as Row, engine, found.lenderWritten, found.lent);
+  };
+}
+
+/** Is a row of some book linked to one of `rows`? Reads casts only, so the caller may hold a
+    book-op: the rebaseline asks before it lets go of one to look the followers up. */
+export async function anyFollowers(rows: RowRef[]): Promise<boolean> {
+  for (const bookDir of new Set(rows.map((r) => r.bookDir))) {
+    try {
+      const bookId = await bookIdOf(bookDir);
+      if (!bookId) continue;
+      const theirs = await followedRows(bookId, await rowsIn(bookDir), bookDir);
+      if (rows.some((r) => r.bookDir === bookDir && theirs.has(r.characterId))) return true;
+    } catch (e) {
+      console.warn('[voices-auto] the followers of a series write could not be looked up', e);
+    }
+  }
+  return false;
+}
+
+/** "All books" and the rebaseline: before the first write, the followers of every row they write.
+    A written row is not visited again. `cleared`: the write takes the voice away. `after` runs once
+    the writes have landed, for the rows `wrote` names. The caller holds no book-op and no cast
+    lock. */
+export async function beforeSeriesWrite(
+  rows: RowRef[],
+  cleared?: boolean,
+  leave?: Parameters<typeof findFollowers>[0]['leave'],
+) {
+  const planned = await lookUp(rows, false, leave);
+  const run = cleared ? move : follow();
+  return {
+    bookIds: afterWrite(planned, run).bookIds,
+    after: (wrote?: (bookId: string, characterId: string) => boolean) =>
+      afterWrite(
+        planned.filter((p) => !wrote || wrote(p.bookId, p.ref.characterId)),
+        run,
+      ).after(),
   };
 }
 

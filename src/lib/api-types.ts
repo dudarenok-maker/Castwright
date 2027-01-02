@@ -2371,7 +2371,10 @@ export interface paths {
          *     (plan 122). Writes the override to every member book of the
          *     character's group. 207 when any book failed, or a book that is or may
          *     be in the series cannot be read; the other books' writes stand. A book with a consented cloned voice on a targeted row is
-         *     refused whole and reported with `reason: clone_protected`.
+         *     refused whole and reported with `reason: clone_protected`. A linked
+         *     character in the group is written too, also with a voice of her own.
+         *     Linked characters outside the group then follow, and are named in
+         *     `followers`.
          */
         post: operations["setVoiceOverrideLinked"];
         delete?: never;
@@ -6498,6 +6501,8 @@ export interface components {
         };
         LinkedVoiceOverrideResponse: {
             canonicalVoiceId: string;
+            /** @description Linked characters the write did not reach itself. Absent when there are none. */
+            followers?: components["schemas"]["VoiceFollowers"];
             /** @description Titles of books that are, or may be, in the series and were not changed because they cannot be read. */
             unreadableBooks?: string[];
             updated: {
@@ -14152,7 +14157,7 @@ export interface operations {
                             /** @enum {string} */
                             outcome: "assigned" | "unchanged" | "follows" | "left_alone";
                         }[];
-                        /** @description When linked characters follow the picked one. With `confirm.series` `book` they kept their voice (`kept`). With no series answer they take the voice (`moved`), except where it is a clone, which is never passed on. Not with `all`. */
+                        /** @description When linked characters follow the picked one. With `confirm.series` `book` they kept their voice (`kept`). With no series answer they take the voice (`moved`), except where it is a clone, which is never passed on. With `all`, the characters in books the write does not reach follow, and are named here; a written one is not. */
                         followers?: components["schemas"]["VoiceFollowers"];
                         /**
                          * @description The engine slots this assign actually PERSISTED (fs-38 Wave 3c).

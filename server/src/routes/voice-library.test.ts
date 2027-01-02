@@ -8264,7 +8264,8 @@ describe('POST /api/voice-library/:voiceUuid/assign — all books in the series 
     pickedBook();
     const borrower = seriesBook('b-borrow', [marlow({ matchedFrom: { bookId: 'pick', characterId: 'char-marlow' } })]);
     expect((await assignAll()).status).toBe(200);
-    expect(rowOf(borrower).matchedFrom).toEqual({ bookId: 'pick', characterId: 'char-marlow' });
+    /* Its first mark: the link counts as made by hand (plan 317). */
+    expect(rowOf(borrower).matchedFrom).toEqual({ bookId: 'pick', characterId: 'char-marlow', byHand: true });
     expect(rowOf(borrower).overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
   });
 

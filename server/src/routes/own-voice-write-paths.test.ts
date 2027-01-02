@@ -785,6 +785,12 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       });
       expect(res.status).toBe(200);
     };
+    /* Book Three is under review for it, so its character is left behind on the file she is on. */
+    const rebaselineWithoutThree = async () => {
+      setConfirmed('Book Three', false);
+      await rebaseline();
+      setConfirmed('Book Three', true);
+    };
     async function designWren(label: string) {
       await routes['the JSON design']('Book One', 'wren');
       tag('Book One', 'wren', label);
@@ -836,7 +842,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await begin(three, 'Captain Sparrow');
           await presetThenBack('Book Two');
           await designWren('WREN-V1');
-          await rebaseline();
+          await rebaselineWithoutThree();
           makeHers(three);
           await presetThenBack('Book Two');
         },
@@ -848,9 +854,8 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await begin(three, 'Wren Sparrow', true);
           await presetThenBack('Book Two');
           await designWren('WREN-V1');
-          setConfirmed('Book Three', false);
-          await rebaseline();
-          setConfirmed('Book Three', true);
+          await rebaselineWithoutThree();
+          makeHers(three);
           await presetThenBack('Book Two');
         },
       ],
@@ -862,7 +867,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await presetThenBack('Book Two');
           await routes['a variant']('Book Two', SPARROW);
           tag('Book Two', SPARROW, 'V0');
-          await rebaseline();
+          await rebaselineWithoutThree();
           makeHers(three);
           await presetThenBack('Book Two');
         },
@@ -874,7 +879,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await begin(three, 'Captain Sparrow');
           await presetThenBack('Book Two');
           await stoppedWrenDesign(three);
-          await rebaseline();
+          await rebaselineWithoutThree();
           await designWren('WREN-V2');
           makeHers(three);
           await presetThenBack('Book Two');
@@ -924,7 +929,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       await begin(CAPTAIN, 'Captain Sparrow');
       await presetThenBack('Book Two');
       await designWren('WREN-V1');
-      await rebaseline();
+      await rebaselineWithoutThree();
       expect(ptOf(readRow('Book Three', CAPTAIN))).toBe('V0');
       await override('Book Two', { engine: 'kokoro', name: 'bm_george' });
       const [two, captain] = [readRow('Book Two', SPARROW), readRow('Book Three', CAPTAIN)];
@@ -938,7 +943,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       await begin(CAPTAIN, 'Captain Sparrow');
       await presetThenBack('Book Two');
       await designWren('WREN-V1');
-      await rebaseline();
+      await rebaselineWithoutThree();
       await routes['a variant']('Book Three', CAPTAIN);
       const hers = readRow('Book Three', CAPTAIN);
       expect(hers.linkedVoice.slots?.qwen).toBeUndefined();
@@ -1022,7 +1027,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
         await begin(CAPTAIN, 'Captain Sparrow');
         await presetThenBack('Book Two');
         await leftOpen('stopped', () => design('Book One', 'wren', { emotion: 'angry' }));
-        await rebaseline();
+        await rebaselineWithoutThree();
         await routes['a variant']('Book Three', CAPTAIN);
         writePt(`qwen-${readRow('Book Three', CAPTAIN).voiceUuid}__angry`, 'HERS-ANGRY');
         await presetThenBack('Book Two');

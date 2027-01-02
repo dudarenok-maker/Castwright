@@ -1287,7 +1287,7 @@ describe('a follower with a voice of her own on the file the character moves to'
         characterId: 'bob',
         voiceBefore: { engine: 'qwen', name: 'qwen-bob-uuid' },
       });
-    expect(saved.status, JSON.stringify(saved.body)).toBe(204);
+    expect(saved.ok, JSON.stringify(saved.body)).toBe(true);
     expect(await plays(SOURCE, 'bob')).not.toBe('B');
   }
 
@@ -2009,7 +2009,7 @@ describe('"Only this book": the linked characters keep their voice', () => {
           characterId: 'wren',
           voiceBefore: null,
         });
-      expect(saved.status, JSON.stringify(saved.body)).toBe(204);
+      expect(saved.ok, JSON.stringify(saved.body)).toBe(true);
     };
 
     it.each([

@@ -1815,6 +1815,36 @@ describe('rows that share a file (#6597)', () => {
         expect(file('Book Two', 'wrenna')).toBe(file('Book Two', 'wren'));
         expect(sound(readRow('Book One', 'wren'))).toBe('K-VOICE');
       }
+      /* Book One's voice stayed behind, so what they play is no longer lent by it. */
+      const { lentOf } = await import('../workspace/linked-voice.js');
+      for (const id of ['wren', 'wrenna']) {
+        expect(lentOf(readRow('Book Two', id) as Parameters<typeof lentOf>[0]).slots, id).not.toContain('qwen');
+      }
+    });
+
+    it.each(Object.keys(WAYS))('her voice is her own, another row has it from Book One: %s leaves that row on it', async (way) => {
+      oneBook();
+      const from = { bookId: makeBookId('Della Renwick', 'The Hollow Tide', 'Book One'), characterId: 'wren' };
+      writeBook(
+        'Book Two',
+        2,
+        [
+          on('wren', 'k', { voiceId: 'wren', ...link('Book One', 'wren'), linkedVoice: { from } }),
+          on('wrenna', 'k', {
+            voiceId: 'wren',
+            ...link('Book One', 'wren'),
+            linkedVoice: { from, voiceUuid: 'k', slots: { qwen: { name: 'qwen-k' } } },
+          }),
+        ],
+        unconfirmed,
+      );
+
+      const res = await WAYS[way]('Book Two', 'wren');
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expectNew('Book Two', 'wren', way);
+      expect(file('Book Two', 'wrenna')).toBe('qwen-k');
+      expect(sound(readRow('Book Two', 'wrenna'))).toBe('K-VOICE');
     });
 
     it('somebody of her book who arrives on her new file refuses the landing, and the next one lands', async () => {

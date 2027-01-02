@@ -2315,7 +2315,8 @@ async function ownBookPlan(
 /* #6597 -- the other rows of an unconfirmed book on `row`'s file that do not change with her: they
    stay on it when she is isolated, and no file is copied for them. Somebody else, a row marked
    "Not the same character", and one of a group with a voice of its own. When she herself has such a
-   voice, only the rows on her link id go with her. Told by who the rows are
+   voice, only the rows on her link id go with her, and with nobody of another book on the file, the
+   rows linked to the character she is linked to as well: these are one person (plan 317). Told by who the rows are
    and not by who left whom: the isolation itself leaves her source on another file. */
 async function staysOnFile(row: MarkedCharacter, scan: VoiceScan, bookDir: string): Promise<Set<string>> {
   const key = qwenStorageKey(row, row.id);
@@ -2337,9 +2338,14 @@ async function staysOnFile(row: MarkedCharacter, scan: VoiceScan, bookDir: strin
   const kept = holders.filter((g) => !g.departed).flatMap((g) => g.members);
   const isKept = (id: string) => kept.some((m) => m.characterId === id && resolve(m.dir) === resolve(bookDir));
   const leftHer = (c: CastCharacter) => hasOwnMark(row) && (c.voiceId ?? c.id) !== (row.voiceId ?? row.id);
+  const alone = !scan.heldElsewhere && !scan.followers.length && !scan.waitingOnVoice;
+  const fromOf = (c: CastCharacter) => (c as BorrowableRow).matchedFrom as { bookId?: string; characterId?: string } | null | undefined;
+  const from = fromOf(row);
+  const twin = (c: CastCharacter) =>
+    alone && !!from?.bookId && fromOf(c)?.bookId === from.bookId && fromOf(c)?.characterId === from.characterId;
   return new Set(
     others
-      .filter((c) => apart(c, bookDir) || stranger(c, bookDir) || isKept(c.id) || leftHer(c))
+      .filter((c) => apart(c, bookDir) || (stranger(c, bookDir) && !twin(c)) || isKept(c.id) || leftHer(c))
       .map((c) => c.id),
   );
 }
@@ -2667,8 +2673,9 @@ export async function separateVoiceLocked(
       const c = fresh.characters[i];
       if (!holds(c) || !comes(c)) continue;
       const forked = await withForkedUuid(c, newUuid, isCopied);
-      /* #6391 -- the row the step is for does not carry: after "Don't reuse" her voice is her own. */
-      fresh.characters[i] = c.id === characterId ? forked : keepLent(c, forked);
+      /* #6391 -- the row the step is for does not carry: after "Don't reuse" her voice is her own. Before
+         Confirm nor does a row that goes with her: whoever lent the voice stays on the old file. */
+      fresh.characters[i] = c.id === characterId || unconfirmed ? forked : keepLent(c, forked);
       if (ownBookId) moved.push({ bookId: ownBookId, characterId: c.id });
       if (c.id !== characterId) movedSameBook.push(c.id);
     }

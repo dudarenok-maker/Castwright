@@ -61,6 +61,10 @@ import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import { castJsonPath } from '../workspace/paths.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
+import { qwenVariantBaseKey } from '../workspace/variant-base-rev.js';
+import { dropPreviews } from './voice-follow.js';
+import { anyFollowers, beforeSeriesWrite, marker } from './voices-auto.js';
+import { onCopy } from './assign-series-all.js';
 import { itemFailureReason, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { refuseUnreadRepairedBooks } from '../workspace/repaired-book-gate.js';
 import {
@@ -153,6 +157,13 @@ interface CastFile {
 /* The consented-clone refusal in applyToBookLocked: the 207 failed entry carries
    reason: 'clone_protected' so the client need not match the sentence (#4104). */
 class CloneProtectedError extends Error {}
+
+/* `mark`: the row's `linkedVoice` mark, from the row as it was. `changed`: a written row whose Qwen
+   voice is another one now, as it was before. */
+interface WriteHooks {
+  mark?: (was: CastCharacter, next: CastCharacter, bookDir: string) => CastCharacter;
+  changed?: (before: PersistedCharacter) => void;
+}
 
 /* Does a targeted row still belong to the group? The route's whole group decision (inGroup:
    the "Don't reuse" rules, the shared key, the name/alias match and `notLinkedTo`), re-run on
@@ -267,6 +278,13 @@ voiceOverrideLinkedRouter.post(
 
     const updated: Array<{ bookId: string; bookTitle: string; characterId: string; saved: SavedRow }> = [];
     const failed: Array<{ bookId: string; bookTitle: string; error: string; reason?: 'clone_protected' }> = [];
+    /* Plan 317, "Series writes": the followers of the written rows (undefined until asked, null when
+       there are none or they could not be looked up), and the rows' marks. */
+    let followers: Awaited<ReturnType<typeof beforeSeriesWrite>> | null | undefined;
+    /* The rows whose followers the source step asks for before it runs again. */
+    let lookFirst: Parameters<typeof beforeSeriesWrite>[0] | undefined;
+    let leave: Parameters<typeof beforeSeriesWrite>[2];
+    let mark: Awaited<ReturnType<typeof marker>> | undefined;
     const writeBook = async (
       bookDir: string,
       w: { bookId: string; bookTitle: string; ids: string[] },
@@ -278,6 +296,7 @@ voiceOverrideLinkedRouter.post(
       handOn: HandedSlot | undefined,
       keepsIds: ReadonlySet<string> | undefined,
     ): Promise<void> => {
+      const changed: { characterId: string; before: PersistedCharacter }[] = [];
       try {
         const wrote = await applyToBook(
           bookDir,
@@ -289,7 +308,14 @@ voiceOverrideLinkedRouter.post(
           left,
           handOn,
           keepsIds,
+          {
+            mark,
+            changed: (before) => changed.push({ characterId: before.id, before }),
+          },
         );
+        for (const { characterId: id, before } of changed) {
+          await dropPreviews([before as CastCharacter], [{ bookId: w.bookId, characterId: id }]);
+        }
         for (const { id, saved } of wrote) {
           /* As after a design that moves a row: Keep still takes a preview waiting on the old key. */
           if (left?.copy && saved.voiceUuid === left.copy.voiceUuid) await notePreviewRowMoved(left.fromKey, left.copy.key, w.bookId, id);
@@ -316,7 +342,7 @@ voiceOverrideLinkedRouter.post(
        reads its row, discovers the group and writes the source; each series-mate
        is then resolved AND written inside its OWN step (never a resolve in the
        loop body), so a rename of any one book lands before or after its write. */
-    const sourceStep = await withBookOp(bookId, async (sourceLocated) => {
+    const runSource = () => withBookOp(bookId, async (sourceLocated) => {
       let sourceCast: CastFile | null;
       try {
         sourceCast = await readJson<CastFile>(castJsonPath(sourceLocated.bookDir));
@@ -492,6 +518,30 @@ voiceOverrideLinkedRouter.post(
          the whole fan-out before the source (or any mate) is written. */
       if (await refuseUnreadRepairedBooks([...byBook.keys()], req, res)) return res;
 
+      /* Plan 317 -- the followers of every written row are looked up before the first write, with no
+         book-op held: this step lets go, and runs again once they are. */
+      const written = [
+        ...sourceIds.map((id) => ({ bookDir: sourceLocated.bookDir, characterId: id })),
+        ...siblings
+          .filter((rec) => byBook.get(rec.bookId)?.ids.includes(rec.character.id))
+          .map((rec) => ({ bookDir: rec.bookDir, characterId: rec.character.id })),
+      ];
+      if (followers === undefined) {
+        if (await anyFollowers(written)) {
+          lookFirst = written;
+          /* #7053 -- a design has one language: a linked character in a book of another one is not
+             taken through the follow step, and goes on playing what her link gives her. */
+          const writer = holder ?? { row: source, bookDir: sourceLocated.bookDir, rows: sourceCast.characters };
+          if (override?.engine === 'qwen' && !handOn && !(await isLibraryVoiceUuidOnRecheck(writer.row.voiceUuid))) {
+            leave = (dirs) => booksApartFromDesign(writer, sourceLocated.bookDir, seriesHolders, dirs);
+          }
+          return res; // nothing is answered: the caller runs this step again
+        }
+        followers = null;
+      }
+      /* Judged before the first write: a written linked row is lent when her lender is written. */
+      if (override) mark = await marker(written, override.engine, { engines: [override.engine] });
+
       /* #6585 -- the rows this write leaves on one voice must not leave it on a uuid somebody
          else holds too, or the next design of one overwrites the other's. Then they take
          another. A row with no uuid whose link id changes needs one too, to keep its voice, and
@@ -643,6 +693,19 @@ voiceOverrideLinkedRouter.post(
       console.error(`[voice-override-linked] source=${bookId}/${characterId} failed`, err);
       return res.status(500).json({ error: requestFailureMessageFs(err, 'The voice could not be saved.') });
     });
+    let sourceStep = await runSource();
+    if (lookFirst) {
+      try {
+        followers = await beforeSeriesWrite(lookFirst, override === null, leave);
+      } catch (e) {
+        /* A follower who is not looked up keeps her voice; the write goes on. */
+        console.warn(`[voice-override-linked] the followers could not be looked up`, e);
+        followers = null;
+      }
+      if (followers && (await refuseUnreadRepairedBooks(followers.bookIds, req, res))) return res;
+      lookFirst = undefined;
+      sourceStep = await runSource();
+    }
     if (sourceStep === BOOK_GONE) return res.status(404).json({ error: `Book "${bookId}" not found.` });
     if (!('byBook' in sourceStep)) return sourceStep;
     const { canonicalVoiceId, canonicalVoiceUuid, name, left, handOn, keptIds, stillInGroup, byBook, series, unreadableBooks } =
@@ -692,8 +755,19 @@ voiceOverrideLinkedRouter.post(
         `updated=${updated.length} failed=${failed.length}`,
     );
 
+    /* Only the followers of a row that was written move. */
+    const wrote = new Set(updated.map((u) => `${u.bookId}|${u.characterId}`));
+    const moved = await followers?.after((book, id) => wrote.has(`${book}|${id}`));
+    const named = !!moved && moved.moved.length + moved.kept.length + moved.failed.length > 0;
+
     const incomplete = failed.length > 0 || unreadableBooks.length > 0;
-    return res.status(incomplete ? 207 : 200).json({ canonicalVoiceId, updated, failed, unreadableBooks });
+    return res.status(incomplete ? 207 : 200).json({
+      canonicalVoiceId,
+      updated,
+      failed,
+      unreadableBooks,
+      ...(named ? { followers: moved } : {}),
+    });
   },
 );
 
@@ -740,20 +814,6 @@ async function voiceToLeaveWith(
   const voiceUuid = nanoid();
   await recordSeparatedVoice(voiceUuid, UNNAMED_OWN_STAMP);
   return { voiceUuid, key: `qwen-${voiceUuid}`, emotions: [], undo: () => forgetSeparatedVoice(voiceUuid) };
-}
-
-/* #6585 -- `qwen`, with each name under the key left behind on the copy's. A variant the copy
-   does not carry goes. */
-export function onCopy(qwen: NonNullable<SavedRow['qwen']>, { fromKey, copy }: Pick<LeftVoice, 'fromKey' | 'copy'>): NonNullable<SavedRow['qwen']> {
-  const slot = { ...qwen } as NonNullable<SavedRow['qwen']> & { variants?: Record<string, { name: string }> };
-  if (slot.name === fromKey) slot.name = copy!.key;
-  const variants = Object.entries(slot.variants ?? {}).flatMap(([emotion, v]) => {
-    if (!v.name.startsWith(`${fromKey}__`)) return [[emotion, v] as const];
-    return copy!.emotions.includes(emotion) ? [[emotion, { ...v, name: `${copy!.key}__${emotion}` }] as const] : [];
-  });
-  if (variants.length) slot.variants = Object.fromEntries(variants);
-  else delete slot.variants;
-  return slot;
 }
 
 /* #6604 -- the holder's My voice slot on `c`. The row's emotion variants stay only when they
@@ -894,6 +954,7 @@ export async function applyToBook(
   left?: LeftVoice,
   handOn?: HandedSlot,
   keepsIds?: ReadonlySet<string>,
+  hooks?: WriteHooks,
 ): Promise<Array<{ id: string; saved: SavedRow }>> {
   /* #1981 — the read is inside the lock; every guard/throw below (cloned-slot
      refusal, the reserved-prefix consent check) is a decision derived from
@@ -907,7 +968,7 @@ export async function applyToBook(
      unlocked read and a given target's write. Cross-book propagation
      staleness is tracked on #2006, not fixed here. */
   return withCastLock(bookDir, () =>
-    applyToBookLocked(bookDir, ids, canonicalVoiceId, canonicalVoiceUuid, override, keep, left, handOn, keepsIds),
+    applyToBookLocked(bookDir, ids, canonicalVoiceId, canonicalVoiceUuid, override, keep, left, handOn, keepsIds, hooks),
   );
 }
 
@@ -921,6 +982,7 @@ async function applyToBookLocked(
   left?: LeftVoice,
   handOn?: HandedSlot,
   keepsIds?: ReadonlySet<string>,
+  hooks?: WriteHooks,
 ): Promise<Array<{ id: string; saved: SavedRow }>> {
   const cast = await readJson<CastFile>(castJsonPath(bookDir));
   if (!cast?.characters?.length) throw new Error('Cast on disk is empty');
@@ -1047,6 +1109,7 @@ async function applyToBookLocked(
       : await rowsKeepingIds(cast.characters, want, canonicalVoiceId, canonicalVoiceUuid, left);
 
   const wrote: Array<{ id: string; saved: SavedRow }> = [];
+  const changed: PersistedCharacter[] = [];
   let dirty = false;
   cast.characters = cast.characters.map((stored) => {
     if (!want.has(stored.id)) return stored;
@@ -1113,8 +1176,22 @@ async function applyToBookLocked(
     }
     dirty = true;
     wrote.push({ id: c.id, saved: { voiceUuid: next.voiceUuid, qwen: next.overrideTtsVoices?.qwen } });
-    return next;
+    /* A staged preview goes where her Qwen voice changed. A move to a copy is the same voice. */
+    const copied = !!left?.copy && next.voiceUuid === left.copy.voiceUuid;
+    const before = stored as CastCharacter;
+    if (
+      !copied &&
+      (override === null ||
+        qwenVariantBaseKey(before) !== qwenVariantBaseKey(next as CastCharacter) ||
+        stored.overrideTtsVoices?.qwen?.libraryUuid !== next.overrideTtsVoices?.qwen?.libraryUuid)
+    ) {
+      changed.push(stored);
+    }
+    return hooks?.mark
+      ? (hooks.mark(before, next as CastCharacter, bookDir) as PersistedCharacter)
+      : next;
   });
   if (dirty) await writeJsonAtomic(castJsonPath(bookDir), cast);
+  for (const before of changed) hooks?.changed?.(before);
   return wrote;
 }

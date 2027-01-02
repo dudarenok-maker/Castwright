@@ -1694,7 +1694,11 @@ describe('a series write that names no Qwen voice (#6798)', () => {
       const after = readRow(THREE);
       expect(after.ttsEngine).toBe(override.engine);
       expect(after.overrideTtsVoices[override.engine]).toEqual({ name: override.name });
-      expect(ids(after)).toEqual(ids(before));
+      /* A linked row gets its first mark here, so its link counts as made by hand (plan 317). */
+      const was = ids(before);
+      expect(ids(after)).toEqual(
+        was.matchedFrom ? { ...was, matchedFrom: { ...was.matchedFrom, byHand: true } } : was,
+      );
       expect(after).not.toHaveProperty('overrideTtsVoice');
       if (before.overrideTtsVoices) expect(after.overrideTtsVoices.qwen).toEqual(before.overrideTtsVoices.qwen);
       expect([await onQwen(ONE), await onQwen(THREE)]).toEqual(['ONE-VOICE', voice]);
