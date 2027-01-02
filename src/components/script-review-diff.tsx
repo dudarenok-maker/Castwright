@@ -541,11 +541,10 @@ export function ScriptReviewDiff({ bookId }: { bookId: string }) {
     // #7122 — a suggestion refused for a line this Apply splits or joins goes with them: offered
     // again, it would write the old line over the new one. Reading the saved list back already
     // set such a suggestion aside in `unappliable`, so look there too.
-    const setAside = planApply(
-      [...appliable, ...unappliable.map((u) => u.op)],
-      live,
-      roster,
-    ).unappliable;
+    // Each on its own: one that is not applied must not use up the line for the next.
+    const setAside = unappliable.flatMap(({ op }) =>
+      planApply([...appliable, op], live, roster).unappliable.filter((u) => u.op === op),
+    );
     const supersededOps = [...planUnappliable, ...setAside]
       .filter((u) => SUPERSEDED_REASONS.has(u.reason))
       .map((u) => u.op as ReviewOpWithChapter);

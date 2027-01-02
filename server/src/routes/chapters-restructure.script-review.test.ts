@@ -16,11 +16,20 @@ const fault = vi.hoisted(() => ({
   state: false,
   /** Fail the Nth ledger write from now (1 = the next one); 0 = none. */
   ledgerWrite: 0,
+  /** The next N reads of the ledger find no file, as when a sync tool hides it. */
+  ledgerMisses: 0,
 }));
 vi.mock('../workspace/state-io.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../workspace/state-io.js')>();
   return {
     ...real,
+    readJson: async (path: string) => {
+      if (path.endsWith('script-review-pending.json') && fault.ledgerMisses) {
+        fault.ledgerMisses--;
+        return null;
+      }
+      return real.readJson(path);
+    },
     writeJsonAtomic: async (...args: Parameters<typeof real.writeJsonAtomic>) => {
       const path = String(args[0]);
       if (fault.edits && path.endsWith('manuscript-edits.json')) throw new Error('edits write boom');
@@ -166,9 +175,14 @@ afterAll(() => {
 });
 
 beforeEach(async () => {
-  Object.assign(fault, { edits: false, state: false, ledgerWrite: 0 });
+  Object.assign(fault, { edits: false, state: false, ledgerWrite: 0, ledgerMisses: 0 });
   for (const name of readdirSync(join(bookDir, '.audiobook'))) {
-    rmSync(join(bookDir, '.audiobook', name), { recursive: true, force: true });
+    rmSync(join(bookDir, '.audiobook', name), {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
   }
   if (existsSync(cachePath)) rmSync(cachePath, { force: true });
   const { removeManuscript } = await import('../store/manuscripts.js');
@@ -201,6 +215,39 @@ describe('#7120 -- a chapter change carries the saved script-review suggestions'
     const said = droppedSentences(res.body.warnings);
     if (c.dropped === 0) expect(said).toEqual([]);
     else expect(said).toEqual([expect.stringContaining(`${c.dropped} script-review suggestion`)]);
+  });
+
+  it('a ledger missed at the first read is carried at the second', async () => {
+    fault.ledgerMisses = 1;
+    const res = await post('reorder', { order: [2, 1, 3] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const swap = fixture.cases[0]!.entries as unknown as Saved;
+    for (const [chapter, entry] of Object.entries(swap)) {
+      expect(readLedger().entries[chapter]!.ops, `chapter ${chapter}`).toEqual(opsOf(entry.ops));
+    }
+    expect(droppedSentences(res.body.warnings)).toEqual([]);
+  });
+
+  it('a ledger missed at the first read, and the sentences not written: taken out', async () => {
+    const untouched = readLedger().entries['3'];
+    fault.ledgerMisses = 1;
+    fault.edits = true;
+    expect((await post('reorder', { order: [2, 1, 3] })).status).toBe(500);
+    expect(readLedger().entries).toEqual({ '3': untouched });
+  });
+
+  /* A join's own `id` is unused (chapter-chunker.ts): only its `mergeIds` name lines. */
+  it('a join whose own id is no line of the chapter follows its mergeIds', async () => {
+    const ledger = readLedger();
+    const chapter = ledger.entries['2']!;
+    chapter.ops = [{ ...ops.B2, id: 9 }];
+    chapter.selected = { '2:9:merge': false };
+    writeFileSync(ledgerPath(), JSON.stringify(ledger));
+    const res = await post('reorder', { order: [2, 1, 3] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readLedger().entries['1']!.ops).toEqual([{ ...ops.B2, id: 2, mergeIds: [2, 3] }]);
+    expect(readLedger().entries['1']!.selected).toEqual({ '1:2:merge': false });
+    expect(droppedSentences(res.body.warnings)).toEqual([]);
   });
 
   it('a late write with the old version is refused after the change', async () => {

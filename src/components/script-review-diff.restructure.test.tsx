@@ -154,6 +154,56 @@ describe('#7122 -- a suggestion refused because the same Apply split or joined i
     }) as Entry;
   const line = (id: number, text: string): Line => ({ chapterId: 1, id, text, characterId: 'narr' });
 
+  /* Two of the three are set aside when the list is read; the offered one is left unticked. */
+  it.each([
+    [
+      'three splits of one line',
+      [line(1, 'One. Two. Three. Four.'), line(2, 'um Done.')],
+      [
+        { id: 1, op: 'split', anchor: 'One.' },
+        { id: 1, op: 'split', anchor: 'Two.' },
+        { id: 1, op: 'split', anchor: 'Three.' },
+        { id: 2, op: 'strip_tag', newText: 'Done.' },
+      ],
+      { '1:1:split': false },
+    ],
+    [
+      'a join, a split and a strip of one line',
+      [line(1, 'One. Two.'), line(2, 'Three.'), line(3, 'um Done.')],
+      [
+        { id: 1, op: 'merge', mergeIds: [1, 2] },
+        { id: 1, op: 'split', anchor: 'One.' },
+        { id: 1, op: 'strip_tag', newText: 'One. Two.' },
+        { id: 3, op: 'strip_tag', newText: 'Done.' },
+      ],
+      { '1:1:merge': false },
+    ],
+  ] as const)('%s, none applied: all stay', async (_name, lines, ops, selected) => {
+    saved = { '1': entry(ops as unknown as Op[], { ...selected }) };
+    const store = await load([...lines]);
+    await apply();
+    expect(saved['1']!.ops).toHaveLength(ops.length - 1);
+    expect(toasts(store)).toEqual([]);
+  });
+
+  it('a set-aside join does not count the applied suggestions as refused', async () => {
+    saved = {
+      '1': entry(
+        [
+          { id: 1, op: 'split', anchor: 'One.' },
+          { id: 1, op: 'merge', mergeIds: [1, 2] },
+          { id: 2, op: 'strip_tag', newText: 'Three.' },
+          { id: 2, op: 'fix_emotion', emotion: 'angry' } as Op,
+        ],
+        { '1:1:split': false },
+      ),
+    };
+    const store = await load([line(1, 'One. Two.'), line(2, 'um Three.')]);
+    await apply();
+    expect(texts(store)).toEqual(['One. Two.', 'Three.']);
+    expect(toasts(store)).toEqual([]);
+  });
+
   it.each([
     [
       'join',

@@ -115,8 +115,8 @@ async function loadForCarry(bookDir: string): Promise<LedgerFile | null> {
   }
 }
 
-/** How the saved suggestions follow a chapter change, or `null` when none is in a changed
-    chapter. The caller holds `withLedgerLock`; nothing here takes a lock. A suggestion follows
+/** How the saved suggestions follow a chapter change: `null` when none is in a changed chapter,
+    `undefined` when no ledger could be read (there is none, or a tool hides it). The caller holds `withLedgerLock`; nothing here takes a lock. A suggestion follows
     when every line it names has one new place, all in one chapter, with the same text. */
 export async function planLedgerCarry(
   bookDir: string,
@@ -128,7 +128,7 @@ export async function planLedgerCarry(
     oldSentences: readonly RestructureSentence[];
     newSentences: readonly RestructureSentence[];
   },
-): Promise<LedgerCarry | null> {
+): Promise<LedgerCarry | null | undefined> {
   const moved = new Set<number>();
   const targets = new Map<string, SentenceRemap[]>();
   for (const r of change.remap) {
@@ -144,7 +144,7 @@ export async function planLedgerCarry(
   const newTexts = textsOf(change.newSentences);
 
   const raw = await loadForCarry(bookDir);
-  if (!raw) return null;
+  if (!raw) return undefined;
   const changed = Object.entries(raw.entries)
     .filter(([key, entry]) => {
       const id = Number(key);
@@ -174,12 +174,16 @@ export async function planLedgerCarry(
     for (const op of entry.ops as SavedOp[]) {
       held += 1;
       const mergeIds = Array.isArray(op.mergeIds) ? op.mergeIds : undefined;
-      const places = [op.id, ...(mergeIds ?? [])].map((line) => placeOf(Number(key), line));
-      const to = places[0];
-      if (!to || places.some((p) => p?.newChapterId !== to.newChapterId)) {
+      /* A join names its lines in `mergeIds` only: its own `id` is unused (chapter-chunker.ts). */
+      const joined = op.op === 'merge' && mergeIds?.length ? mergeIds : undefined;
+      const places = (joined ?? [op.id, ...(mergeIds ?? [])]).map((line) => placeOf(Number(key), line));
+      const first = places[0];
+      if (!first || places.some((p) => p?.newChapterId !== first.newChapterId)) {
         dropped += 1;
         continue;
       }
+      const own = placeOf(Number(key), op.id);
+      const to = own?.newChapterId === first.newChapterId ? own : first;
       let dest = carried.get(to.newChapterId);
       if (!dest) {
         dest = { ops: [], selected: {}, completedAt: entry.completedAt };
@@ -188,7 +192,9 @@ export async function planLedgerCarry(
       dest.ops.push({
         ...op,
         id: to.newSentenceId,
-        ...(mergeIds ? { mergeIds: places.slice(1).map((p) => p!.newSentenceId) } : {}),
+        ...(mergeIds
+          ? { mergeIds: places.slice(joined ? 0 : 1).map((p) => p!.newSentenceId) }
+          : {}),
       });
       const selected = entry.selected[`${key}:${op.id}:${op.op}`];
       if (selected !== undefined) {

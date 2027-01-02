@@ -1157,7 +1157,14 @@ async function applyRestructureClaimed(
     const carryNoText = restructureIdMapByUuid(oldChapters, result.state.chapters, result.mergedSources);
     let stateLanded = false;
     /* #7120 -- the saved script-review suggestions of the chapters that change. */
-    let carry: LedgerCarry | null = null;
+    let carry: LedgerCarry | null | undefined = null;
+    const change = {
+      manuscriptId,
+      idMap,
+      remap: result.remap,
+      oldSentences: sentences,
+      newSentences: result.sentences,
+    };
     let suggestionsHeld = false;
     let suggestionsRemoved = 0;
     /* The state whose copy to `.bak.1` failed and is owed one more try (#6929). */
@@ -1202,13 +1209,7 @@ async function applyRestructureClaimed(
         language: result.state.language ?? null,
         ...(relabelJournal ? { relabelJid: relabelJournal.jid } : {}),
       };
-      carry = await planLedgerCarry(bookDir, {
-        manuscriptId,
-        idMap,
-        remap: result.remap,
-        oldSentences: sentences,
-        newSentences: result.sentences,
-      });
+      carry = await planLedgerCarry(bookDir, change);
       if (carry) {
         await carry.hold();
         suggestionsHeld = true;
@@ -1276,6 +1277,16 @@ async function applyRestructureClaimed(
     }
     /* #7120 -- only beside sentences that carry the new numbers. A parked edits write leaves the
        held suggestions out: its replay may never run, and they would then name other lines. */
+    /* A ledger the first read did not find is read once more, without waiting: one that was only
+       hidden must not keep the old numbers. The change has landed, so a failure here is logged. */
+    if (carry === undefined) {
+      try {
+        carry = await planLedgerCarry(bookDir, change);
+        await carry?.hold();
+      } catch (e) {
+        console.error('[chapters-restructure] the script-review suggestions could not be read again', e);
+      }
+    }
     if (carry && !editsParked) {
       try {
         await carry.land();
