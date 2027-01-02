@@ -114,6 +114,11 @@ test.describe('the pick question on a phone', () => {
     await expectVoice(page, LINKED_VOICE);
 
     const question = await pickVoice(page, PICKED_VOICE);
+    /* Wider letters stand in for longer text and for another platform's fonts: the title
+       does not wrap, and must be cut short without widening the dialog. */
+    await page.addStyleTag({
+      content: '[data-testid="pick-question-dialog"] { letter-spacing: 0.1em; }',
+    });
     const choices = [/All books in the series/, /Only this book/].map((name) =>
       question.locator('label').filter({ hasText: name }),
     );

@@ -91,7 +91,7 @@ export function PickQuestionDialog({
           ref={panelRef}
           tabIndex={-1}
           data-testid="pick-question-dialog"
-          className="bg-white sm:rounded-3xl shadow-float w-full h-full min-h-0 sm:h-auto sm:max-w-lg sm:max-h-[90vh] pointer-events-auto fade-in flex flex-col focus:outline-hidden"
+          className="bg-white sm:rounded-3xl shadow-float w-full h-full min-w-0 min-h-0 sm:h-auto sm:max-w-lg sm:max-h-[90vh] pointer-events-auto fade-in flex flex-col focus:outline-hidden"
         >
           <div className="px-6 py-4 border-b border-ink/10 flex items-center gap-3">
             <h3 className="flex-1 min-w-0 text-base font-bold text-ink truncate">
