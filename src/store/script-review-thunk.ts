@@ -39,8 +39,8 @@ export interface RunReviewScriptOpts {
       accumulated from onCheckpoint below, so the bucket carries the same
       identifiers the ledger does. */
   manuscriptId: string;
-  /** "Discard and start new": the chapters whose old suggestions go once the server has accepted
-      the run, never before -- a refused one must not cost them (#7130). */
+  /** "Discard and start new": the chapters whose old suggestions go when the first chapter is
+      reviewed, never before -- a run that cannot begin must not cost them (#7130). */
   discardChapterIds?: number[];
 }
 
@@ -103,7 +103,7 @@ export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts)
   // reducer just re-rounds the same fraction, a no-op for the displayed %).
   let lastProgress = 0;
 
-  /* The run is accepted: the server has dropped these, so drop this page's copy too. */
+  /* Called at the first event about a chapter: the server dropped these just before it. */
   let toDiscard = discardChapterIds;
   const dropDiscarded = (): void => {
     if (toDiscard) dispatch(scriptReviewActions.removeChaptersLocally({ bookId, chapterIds: toDiscard }));
@@ -126,7 +126,7 @@ export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts)
         engine,
         fallbackReason,
       }) => {
-        dropDiscarded();
+        if (chapterIndex !== undefined) dropDiscarded();
         lastProgress = progress;
         dispatch(
           scriptReviewActions.updateProgress({
@@ -167,7 +167,6 @@ export async function runReviewScript(bookId: string, opts: RunReviewScriptOpts)
         }
       },
     });
-    dropDiscarded();
     /* Task 9d (#2407) — batch shape. The route fails each chapter on its own
        `chapter-failed` event rather than a whole-request 409, so an unset
        language surfaces as a clean run in which every chapter failed. Route it

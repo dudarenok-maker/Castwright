@@ -16272,7 +16272,7 @@ export interface operations {
                     chapterId?: number;
                     /** @description Optional analyzer model id override (matches the analysis endpoints). */
                     model?: string;
-                    /** @description Chapters whose saved suggestions are removed once the review is accepted (#7130). A refused review, or one that joins a running review, removes none. */
+                    /** @description Chapters whose saved suggestions are removed when the first chapter is about to be reviewed (#7130). A review that is refused, cannot start its analyzer, or joins a running review removes none. */
                     discardChapterIds?: number[];
                 };
             };

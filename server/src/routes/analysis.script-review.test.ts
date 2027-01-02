@@ -20,7 +20,8 @@ afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true, maxRetries: 5, 
 const fault = vi.hoisted(() => ({
   /** How many writes of the saved list fail. */
   ledgerWrites: 0,
-  editsWrite: false,
+  /** How many writes of the edits fail. */
+  editsWrites: 0,
   /** How long a wait for the ledger lock may take (ms); 0 is the real 10 s. */
   ledgerWait: 0,
   /** The next reads of the saved list that find no file. */
@@ -104,7 +105,10 @@ vi.mock('../workspace/ordered-write.js', async (importOriginal) => {
     writeJsonAtomicOrdered: async (...args: Parameters<typeof actual.writeJsonAtomicOrdered>) => {
       if (String(args[0]).endsWith('manuscript-edits.json')) {
         fault.atEditsWrite.push(savedChapters(join(String(args[0]), '..')));
-        if (fault.editsWrite) throw new Error('edits write boom');
+        if (fault.editsWrites > 0) {
+          fault.editsWrites -= 1;
+          throw new Error('edits write boom');
+        }
       }
       return actual.writeJsonAtomicOrdered(...args);
     },
@@ -220,7 +224,7 @@ const told = (events: Sent[]) => logsOf(events).filter((m) => m.includes('script
 afterEach(async () => {
   resetHarness();
   fault.ledgerWrites = 0;
-  fault.editsWrite = false;
+  fault.editsWrites = 0;
   fault.ledgerWait = 0;
   fault.ledgerHidden = 0;
   fault.atEditsWrite = [];
@@ -350,7 +354,7 @@ describe('a saved list that cannot be changed (#7130)', () => {
 
   it('lines that could not be written cost the suggestions, never a wrong line', async () => {
     const book = await reviewedBook();
-    fault.editsWrite = true;
+    fault.editsWrites = Infinity;
     await runJob('subset')(book, undefined, again([2]));
     expect(textsOf(book)).toEqual([OLD, OLD, OLD]);
     expect(Object.keys(await saved(book))).toEqual(['1', '3']);
@@ -382,6 +386,17 @@ describe('a saved list that cannot be changed (#7130)', () => {
     const book = await reviewedBook();
     fault.ledgerHidden = 1;
     const events = await runJob('subset')(book, undefined, again([2]));
+    expect(textsOf(book)).toEqual([OLD, NEW, OLD]);
+    expect(Object.keys(await saved(book))).toEqual(['1', '3']);
+    expect(told(events)).toHaveLength(1);
+  });
+
+  it('a list hidden until the final write, the only one that lands, is found after it', async () => {
+    const book = await reviewedBook();
+    fault.editsWrites = 1; // the chapter's own write
+    fault.ledgerHidden = 2; // the look before it, and the one before the final write
+    const events = await runJob('subset')(book, undefined, again([2]));
+    expect(fault.atEditsWrite).toHaveLength(2);
     expect(textsOf(book)).toEqual([OLD, NEW, OLD]);
     expect(Object.keys(await saved(book))).toEqual(['1', '3']);
     expect(told(events)).toHaveLength(1);
@@ -442,6 +457,19 @@ describe('a review and an analysis of one book exclude each other (#7130)', () =
     const res = await request(app).post(`/api/books/${book.bookId}/script-review`).send(startOver);
     expect(res.status).toBe(200);
     expect(await saved(book)).toEqual({ 2: before[2], 3: before[3] });
+  });
+
+  it('a review that cannot remove them loses nothing, sends no path and leaves the book free', async () => {
+    const book = await reviewedBook();
+    const before = await saved(book);
+    (globalThis as Record<string, unknown>)[PHASE1_GLOBAL] = sel(phase1(FRESH_ID), 'review-model');
+    fault.ledgerWrites = Infinity;
+    const res = await request(app).post(`/api/books/${book.bookId}/script-review`).send(startOver);
+    expect(res.text).toContain('"kind":"error"');
+    expect(res.text).not.toContain('"chapterIndex"'); // the event at which the page drops its copy
+    expect(res.text).not.toMatch(/script-review-pending|EPERM|audiobook-7130/);
+    expect(bookJobKinds(book.bookId)).toEqual([]);
+    expect(await saved(book)).toEqual(before);
   });
 
   it('a review is refused while the book is analysed, and stores nothing', async () => {

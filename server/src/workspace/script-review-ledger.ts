@@ -139,7 +139,9 @@ export function chaptersWithOtherLines(
       if (!s) continue; // a saved file can hold an empty entry (#5437)
       const text = typeof s.text === 'string' ? extractInlineEmotion(s.text).text : s.text;
       const line = [s.id, text, withSpeaker.has(s.chapterId) ? s.characterId : null];
-      out.set(s.chapterId, [...(out.get(s.chapterId) ?? []), line]);
+      const list = out.get(s.chapterId);
+      if (list) list.push(line);
+      else out.set(s.chapterId, [line]);
     }
     return out;
   };

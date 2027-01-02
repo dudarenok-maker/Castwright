@@ -6507,7 +6507,7 @@ paths:
                 discardChapterIds:
                   type: array
                   items: { type: integer }
-                  description: 'Chapters whose saved suggestions are removed once the review is accepted (#7130). A refused review, or one that joins a running review, removes none.'
+                  description: 'Chapters whose saved suggestions are removed when the first chapter is about to be reviewed (#7130). A review that is refused, cannot start its analyzer, or joins a running review removes none.'
       responses:
         '200':
           description: SSE stream of ops/phase/result events.

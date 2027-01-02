@@ -2788,13 +2788,18 @@ describe('ManuscriptView — re-run confirm gate (fs-58 Task 11)', () => {
     expect(screen.getByTestId('review-script-confirm-gate')).not.toHaveTextContent('chapter 2');
   });
 
-  it('"Discard and start new" starts a run that discards the old suggestions once it is accepted', async () => {
+  it('"Discard and start new" starts a run that discards the old suggestions once the first chapter is reviewed', async () => {
     const user = userEvent.setup();
     const store = await renderGateView();
     let finish!: () => void;
     reviewScript.mockImplementation(async (_id: string, opts: { onPhase: (e: unknown) => void }) => {
-      expect(store.getState().scriptReview.byBook['bk-gate']?.ops).toHaveLength(1);
-      opts.onPhase({ progress: 0, label: 'Reviewing' });
+      const kept = () => expect(store.getState().scriptReview.byBook['bk-gate']?.ops).toHaveLength(1);
+      kept();
+      opts.onPhase({ progress: 0, label: 'Loading model', activityState: 'loading' });
+      kept();
+      opts.onPhase({ progress: 0, label: 'Reviewing script', activityState: 'waiting', fallbackReason: 'Ollama unreachable' });
+      kept();
+      opts.onPhase({ progress: 0, label: 'Reviewing script', chapterIndex: 1, totalChapters: 1 });
       await new Promise<void>((r) => (finish = r));
       return { reviewedChapters: 1, totalOps: 0 };
     });

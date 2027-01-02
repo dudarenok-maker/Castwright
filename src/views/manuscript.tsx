@@ -1019,7 +1019,7 @@ export function ManuscriptView({
   async function handleDiscardAndStartNew() {
     if (!bookId || !confirmGate) return;
     /* #7130 — an analysis is running: the review would be refused, so discard nothing. The server
-       discards, and only once it has accepted the review. */
+       discards, and only when the first chapter is reviewed. */
     if (refuseIfLocked()) return;
     const { wholeBook, chapterIds } = confirmGate;
     setConfirmGate(null);

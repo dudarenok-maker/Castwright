@@ -305,6 +305,23 @@ describe('rollManuscriptEdits keeps the emptied-chapter mark (#5319)', () => {
   });
 });
 
+describe('rollManuscriptEdits and the saved script-review suggestions (#7130)', () => {
+  type T = { chapterId: number; id: number; characterId: string; text: string };
+  const t = (chapterId: number, characterId: string): T => ({ chapterId, id: 1, characterId, text: 'A.' });
+
+  it('a rolled chapter whose only change is a speaker loses its suggestions; one it did not roll keeps them', async () => {
+    const dir = tmpBook();
+    verifiedDir = dir;
+    mkdirSync(join(dir, '.audiobook'), { recursive: true });
+    const entry = { manuscriptId: 'm', version: 1, ops: [{ id: 1, op: 'strip_tag' }], selected: {} };
+    writeFileSync(join(dir, '.audiobook', 'manuscript-edits.json'), JSON.stringify({ sentences: [t(1, 'olga'), t(2, 'olga')] }));
+    writeFileSync(join(dir, '.audiobook', 'script-review-pending.json'), JSON.stringify({ nextVersion: 2, entries: { 1: entry, 2: entry } }));
+    await rollManuscriptEdits(opts, () => [t(1, 'anton')], 'book-7130', (ss: any[]) => ss);
+    const ledger = landedData.find((d) => (d as { entries?: unknown }).entries) as { entries: object } | undefined;
+    expect(Object.keys(ledger?.entries ?? {})).toEqual(['2']);
+  });
+});
+
 describe('rollManuscriptEdits run-epoch fence (#3437)', () => {
   it('a roll from a superseded run writes nothing and logs; the current run and no fence write', async () => {
     const { beginRunEpoch, runWithRunEpoch, __resetRunEpochsForTests } = await import(

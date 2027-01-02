@@ -4316,7 +4316,7 @@ async function mockDetectInstruct(
 export interface ReviewScriptOpts {
   chapterId?: number;
   model?: string;
-  /** Chapters whose saved suggestions the server drops once it has accepted the run (#7130). */
+  /** Chapters whose saved suggestions the server drops when the first chapter is reviewed (#7130). */
   discardChapterIds?: number[];
   signal?: AbortSignal;
   onPhase?: (e: SubstagePhaseEvent) => void;
