@@ -34,7 +34,7 @@ import {
   isLockAcquisitionTimeout,
   requestFailureMessageFs,
 } from '../workspace/file-lock.js';
-import { castJsonPath, audioDir, manuscriptEditsJsonPath } from '../workspace/paths.js';
+import { castJsonPath, audioDir } from '../workspace/paths.js';
 import { readJson } from '../workspace/state-io.js';
 import {
   TAKE_JOURNAL_CONFLICT_ERROR,
@@ -74,7 +74,7 @@ import { clearMismatchedDesignedVoices } from '../tts/verify-designed-voice-lang
 import { ALL_TTS_ENGINES } from '../tts/model-keys.js';
 import { getLastKnownQwenInstallState } from '../workspace/user-settings.js';
 import { loadAnalysisCache } from '../store/analysis-cache.js';
-import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
+import { loadLinesForRender } from '../workspace/render-edits.js';
 import { loadCastIdHistoryRechecked } from '../store/cast-id-history.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
 import { assertDecodedBaseMatchesSegments, spliceChapterSegments, secToByteOffset, type SegmentReplacement } from '../audio/splice-chapter.js';
@@ -384,6 +384,14 @@ chapterQaRepairRouter.post(
       const { history: castIdHistory } = await loadCastIdHistoryRechecked(bookDir);
       const castResolver = buildCastResolver(cast.characters, castIdHistory);
 
+      /* Sentences from the same source generation uses; rebuild from edits first
+         so a re-record matches the last rendered text. #6933 — this can wait for a hidden
+         file, so it comes before the repair displaces anything. */
+      const { analysis } = await loadLinesForRender(bookDir, state, {
+        onReadError: () => {},
+        onCopyError: () => {},
+      });
+
       /* Displace any in-flight regen of this chapter, only now that the repair
          has work to do. One that a newer render has already reached ends here and
          leaves it running. */
@@ -471,17 +479,6 @@ chapterQaRepairRouter.post(
       const qwenState = getLastKnownQwenInstallState();
       const qwenUnavailable = qwenInUse && qwenState !== 'ready' && qwenState !== 'loaded';
 
-      /* Sentences from the same source generation uses; rebuild from edits first
-         so a re-record matches the last rendered text. */
-      const editsPath = manuscriptEditsJsonPath(bookDir);
-      const editsSnapshot = await readJson<{ sentences?: unknown[] }>(editsPath).catch(() => null);
-      if (Array.isArray(editsSnapshot?.sentences) && editsSnapshot.sentences.length > 0) {
-        /* Plan 290 — skipped while the edits predate the chapter list. */
-        await refreshCacheFromEdits(state, editsPath, {
-          excludedChapterIds: state.chapters.filter((c) => c.excluded).map((c) => c.id),
-        }).catch(() => {});
-      }
-      const analysis = await loadAnalysisCache(state.manuscriptId);
       const sentences = analysis.chapters?.[chapterId] ?? [];
       if (!sentences.length) {
         return fail('No analysed sentences cached for this chapter — re-run analysis first.');

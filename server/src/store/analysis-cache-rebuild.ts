@@ -36,8 +36,8 @@
    #5232 — `onlyChaptersWithTakes` narrows the overlay to the takes the cache already
    holds (see `RebuildCacheOptions`).
 
-   Plan 290 (#3837) — `refreshCacheFromEdits` is the entry point the four
-   callers use: while state.json carries the stale-evidence marker
+   Plan 290 (#3837) — `refreshCacheFromEdits` is the entry point every caller
+   uses: while state.json carries the stale-evidence marker
    (`sentencesPredateChapters`), the edits are keyed to an older chapter list,
    so a restructure (`'replace'`) clears the cache and the overlay callers leave
    it untouched rather than re-seed it with stale takes. */

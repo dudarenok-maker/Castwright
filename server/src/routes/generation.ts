@@ -25,7 +25,6 @@ import { mkdir } from 'node:fs/promises';
 import {
   audioDir,
   castJsonPath,
-  manuscriptEditsJsonPath,
   queueJsonPath,
   stateJsonPath,
 } from '../workspace/paths.js';
@@ -76,9 +75,8 @@ import {
   takeLandedDespiteFailure,
   type CommitAttempt,
 } from './take-commit.js';
-import { isNoTextChapter, loadAnalysisCache } from '../store/analysis-cache.js';
-import { honouredEmptiedChapterIds } from '../workspace/emptied-chapters-io.js';
-import { refreshCacheFromEdits } from '../store/analysis-cache-rebuild.js';
+import { isNoTextChapter } from '../store/analysis-cache.js';
+import { loadLinesForRender } from '../workspace/render-edits.js';
 import {
   canonicalModelKeyForEngine,
   engineForModelKey,
@@ -1658,24 +1656,16 @@ generationRouter.post('/:bookId/generation', async (req: Request, res: Response)
      Subsumes the post-merge auto-heal path from plan 70c (that path was
      a strict subset: "cache empty AND edits exist") and additionally
      covers the regenerate-after-speaker-edit case that 70c missed. */
-  const editsPath = manuscriptEditsJsonPath(bookDir);
-  const editsSnapshot = await readJson<{ sentences?: unknown[] }>(editsPath);
-  const hasEdits = Array.isArray(editsSnapshot?.sentences) && editsSnapshot.sentences.length > 0;
-  if (hasEdits) {
-    /* Plan 287 — overlay: keeps a `[]` take and an excluded chapter's take.
-       Plan 290 — skipped while the edits predate the chapter list. */
-    await refreshCacheFromEdits(state, editsPath, {
-      excludedChapterIds: state.chapters.filter((c) => c.excluded).map((c) => c.id),
-    }).catch((e) => {
-      console.error('[generation] rebuild cache from edits failed', e);
-    });
-  }
-  const analysis = await loadAnalysisCache(state.manuscriptId);
   /* #5319 — owner decision: a chapter the user emptied in the manuscript editor has no
      cache key, and is complete with no audio like a no-text chapter (#3507). A mark
      that cannot be read is treated as none, so the chapter fails visibly instead.
-     Before Confirm the mark does not speak: the chapter is re-attributed. */
-  const emptiedIds = await honouredEmptiedChapterIds(state, analysis, bookDir, (e) =>
+     Before Confirm the mark does not speak: the chapter is re-attributed.
+     #6933 — the lines and the mark come from one read of the edits. */
+  const lines = await loadLinesForRender(bookDir, state, {
+    onCopyError: (e) => console.error('[generation] rebuild cache from edits failed', e),
+  });
+  const { analysis } = lines;
+  const emptiedIds = await lines.emptiedIds((e) =>
     console.error('[generation] read of the emptied-chapter mark failed', e),
   );
   const isNoText = (chapterId: number): boolean =>
