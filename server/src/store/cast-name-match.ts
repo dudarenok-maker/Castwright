@@ -118,6 +118,7 @@ export const SERIES_VOICE_FIELDS = [
   'ttsEngine',
   'voiceStyle',
   'overrideTtsVoices',
+  'overrideTtsVoice',
 ] as const;
 
 /** #6853 — `target` takes `from`'s series link and voice, whole. */
@@ -145,20 +146,22 @@ export function refusesLink(r: Rec, from: Rec): boolean {
 }
 
 /** #6889 — a voice somebody picked for the row. An engine, a persona or `voiceState` alone is
-    none: every profile save writes `voiceState: 'tuned'`. */
+    none: every profile save writes `voiceState: 'tuned'`. Nor is a `voiceId` that is the row's own
+    id (#7033), on a row without a series link: the app leaves that behind when it removes one. On a
+    linked row it is the earlier character's id, often the same one. */
 export function hasPickedVoice(r: Rec): boolean {
   return (
-    !!(r.voiceId || r.voiceUuid || r.overrideTtsVoice) ||
+    !!((r.voiceId && (r.voiceId !== r.id || r.matchedFrom)) || r.voiceUuid || r.overrideTtsVoice) ||
     Object.keys((r.overrideTtsVoices as object | null | undefined) ?? {}).length > 0
   );
 }
 
 /** #6889 — an entry a user may have edited takes the series link and voice of its namesake `from`,
-    unless it has a link or a picked voice, or it (or one of `also`) refuses that earlier entry.
+    unless it has a link or a picked voice, or refuses that earlier entry.
     An engine, a persona and a lock it holds stay. */
-export function giveSeriesVoice(target: Rec, from: Rec, also: ReadonlyArray<Rec> = []): void {
+export function giveSeriesVoice(target: Rec, from: Rec): void {
   if (target.matchedFrom != null || hasPickedVoice(target)) return;
-  if ([target, ...also].some((r) => refusesLink(r, from))) return;
+  if (refusesLink(target, from)) return;
   const { ttsEngine, voiceStyle, voiceState } = target;
   takeSeriesVoice(target, from);
   if (ttsEngine) target.ttsEngine = ttsEngine;

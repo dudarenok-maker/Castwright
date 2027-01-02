@@ -215,7 +215,8 @@ async function seedBook(
         .map((c: { id: number }) => c.id),
     });
   };
-  /* What the open page does with a finished re-analysis, by its own reducer; then its next save. */
+  /* What an open page of an earlier version does with a finished re-analysis (#7125), by the same
+     reducer; then its next save. */
   const merge = async (result: unknown) => {
     const { manuscriptSlice: slice, manuscriptActions: actions } = await pageSlice();
     const held = slice.reducer(
