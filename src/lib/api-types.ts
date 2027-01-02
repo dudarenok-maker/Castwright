@@ -1389,6 +1389,11 @@ export interface paths {
          *     the pair from the suggestions file. Unlike
          *     `POST /cast/merge-suggestions/dismiss`, it records no "not the same
          *     person" decision.
+         *
+         *     Both this route and `POST /cast/merge` first finish a chapter change
+         *     that stopped half-way (#7048). When the finished change renumbered
+         *     lines (a reorder, or a merge or split of chapters), every later answer
+         *     of the request carries `sentencesRenumbered: true`, a refusal too.
          */
         post: operations["acceptCastMergeSuggestion"];
         delete?: never;
@@ -11581,6 +11586,8 @@ export interface operations {
                     "application/json": {
                         characters: components["schemas"]["Character"][];
                         mergeRevisions: components["schemas"]["MergeRevisions"];
+                        /** @description Present, and `true`, only as described above. */
+                        sentencesRenumbered?: boolean;
                     };
                 };
             };
@@ -11601,13 +11608,24 @@ export interface operations {
             /**
              * @description Book has no cast yet; or `{ error, code: book_busy }` while an analysis
              *     job is registered for the book (R55, #4031): a merge waits until the
-             *     analysis finishes. Nothing was written.
+             *     analysis finishes; or `{ error, code: restructure_pending }` (#7048)
+             *     when a stopped chapter change cannot be finished (a file it needs is
+             *     held or hidden, or another job is registered for the book). The merge
+             *     wrote nothing and the suggestion stays. `error` is a fixed, path-free
+             *     sentence to show as is.
              */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        error: string;
+                        /** @enum {string} */
+                        code?: "book_busy" | "restructure_pending";
+                        sentencesRenumbered?: boolean;
+                    };
+                };
             };
         };
     };

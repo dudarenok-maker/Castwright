@@ -18,12 +18,21 @@
    of what the analyzer saw; a resume applies the cached plan on top of them,
    and the plan is what this merge re-targets (`retargetPlanForMerge`). */
 
+import { existsSync } from 'node:fs';
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { bookStateLanguage } from '../workspace/scan.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import type { BookStateJson } from '../workspace/scan.js';
-import { castJsonPath, manuscriptEditsJsonPath } from '../workspace/paths.js';
+import {
+  castJsonPath,
+  manuscriptEditsJsonPath,
+  restructureEditsJournalPath,
+} from '../workspace/paths.js';
+import {
+  finishPendingRestructure,
+  PendingRestructureJournalError,
+} from '../workspace/restructure-edits-journal.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { withCastLock } from '../workspace/cast-lock.js';
 import { withBookLock } from '../workspace/book-lock.js';
@@ -577,8 +586,9 @@ castMergeRouter.post('/:bookId/cast/merge', async (req: Request, res: Response) 
        takes the curated-failure seam below, like every other lock timeout). */
     const result = await withBookOp(bookId, async ({ bookDir, state }) => {
       /* R55 — refused while an analysis runs, checked inside this book-op span. */
-      const busy = castIdentityBusyRefusal(bookId);
-      if (busy) return busy;
+      const refusal =
+        castIdentityBusyRefusal(bookId) ?? (await finishChangeBeforeMerge({ bookId, bookDir, state }, res));
+      if (refusal) return refusal;
       return performCastMerge({ bookId, bookDir, state, sourceId, targetId });
     });
     if (result === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
@@ -625,6 +635,33 @@ castMergeRouter.post('/:bookId/cast/merge', async (req: Request, res: Response) 
     return res.status(500).json({ error: requestFailureMessageFs(err, 'Internal server error.') });
   }
 });
+
+/** #7048 -- both merge routes call this before they touch the sentences: a merge's write would
+    make the replay of a stopped chapter change drop its journal, and chapters would keep each
+    other's text. Resolves to the refusal when the change cannot be finished, else null. When the
+    finished change renumbered lines, every later answer of this request says so, a refusal too.
+    The caller holds book-op and not the cast lock: the replay takes `book` and `state-json`. */
+export async function finishChangeBeforeMerge(
+  book: { bookId: string; bookDir: string; state: BookStateJson },
+  res: Response,
+): Promise<{ error: string; code: 'restructure_pending' } | null> {
+  try {
+    if (await finishPendingRestructure(book)) {
+      const send = res.json.bind(res);
+      res.json = (body) => send({ ...(body as object), sentencesRenumbered: true });
+    }
+    return null;
+  } catch (err) {
+    let refusal = err;
+    if (!(err instanceof PendingRestructureJournalError)) {
+      /* A write failure that leaves the journal is the same refusal, as in the sentence save. */
+      if (!existsSync(restructureEditsJournalPath(book.bookDir))) throw err;
+      console.warn('[cast-merge] the pending chapter change could not be finished', err);
+      refusal = new PendingRestructureJournalError();
+    }
+    return { error: (refusal as Error).message, code: 'restructure_pending' };
+  }
+}
 
 /* True when `entry` is a same-book decline naming one of `ids`. A bare string
    (a series link id) and an entry for another book are never same-book. */

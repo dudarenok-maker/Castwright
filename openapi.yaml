@@ -2263,6 +2263,11 @@ paths:
         the pair from the suggestions file. Unlike
         `POST /cast/merge-suggestions/dismiss`, it records no "not the same
         person" decision.
+
+        Both this route and `POST /cast/merge` first finish a chapter change
+        that stopped half-way (#7048). When the finished change renumbered
+        lines (a reorder, or a merge or split of chapters), every later answer
+        of the request carries `sentencesRenumbered: true`, a refusal too.
       parameters:
         - { in: path, name: bookId, required: true, schema: { type: string } }
       requestBody:
@@ -2295,6 +2300,9 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Character' }
                   mergeRevisions: { $ref: '#/components/schemas/MergeRevisions' }
+                  sentencesRenumbered:
+                    type: boolean
+                    description: Present, and `true`, only as described above.
         '400':
           description: Missing or equal sourceId/targetId
         '404':
@@ -2303,7 +2311,20 @@ paths:
           description: |
             Book has no cast yet; or `{ error, code: book_busy }` while an analysis
             job is registered for the book (R55, #4031): a merge waits until the
-            analysis finishes. Nothing was written.
+            analysis finishes; or `{ error, code: restructure_pending }` (#7048)
+            when a stopped chapter change cannot be finished (a file it needs is
+            held or hidden, or another job is registered for the book). The merge
+            wrote nothing and the suggestion stays. `error` is a fixed, path-free
+            sentence to show as is.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+                  code: { type: string, enum: [book_busy, restructure_pending] }
+                  sentencesRenumbered: { type: boolean }
 
   /api/books/{bookId}/cast/tier:
     post:

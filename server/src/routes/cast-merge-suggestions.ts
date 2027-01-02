@@ -31,7 +31,7 @@ import {
   LOCK_CONTENTION_REQUEST_ERROR,
   requestFailureMessageFs,
 } from '../workspace/file-lock.js';
-import { performCastMerge, didCastMergeApply } from './cast-merge.js';
+import { performCastMerge, didCastMergeApply, finishChangeBeforeMerge } from './cast-merge.js';
 import { castIdentityBusyRefusal } from './book-state.js';
 import { bookInUseHandler } from './book-in-use.js';
 
@@ -131,8 +131,10 @@ castMergeSuggestionsRouter.post(
     try {
       outcome = await withBookOp(bookId, async ({ bookDir, state }) => {
         /* R55 — refused while an analysis runs, checked inside this book-op span. */
-        const busy = castIdentityBusyRefusal(bookId);
-        if (busy) return res.status(409).json(busy);
+        const refusal =
+          castIdentityBusyRefusal(bookId) ??
+          (await finishChangeBeforeMerge({ bookId, bookDir, state }, res));
+        if (refusal) return res.status(409).json(refusal);
         let merged: Awaited<ReturnType<typeof performCastMerge>>;
         try {
           merged = await performCastMerge({ bookId, bookDir, state, sourceId, targetId });
