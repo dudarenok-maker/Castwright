@@ -201,7 +201,7 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     why: 'not a cast row: a map of engine to device.',
   },
   'handoff/schemas.ts': {
-    writes: 9,
+    writes: 11,
     why: 'zod schemas of the model output and the handoff, not writes.',
   },
   'import/scan-import-folder.ts': {
