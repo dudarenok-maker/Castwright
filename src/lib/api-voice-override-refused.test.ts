@@ -136,3 +136,43 @@ describe('api.setVoiceOverride — a deleted voice (#6891)', () => {
     expect(err).toMatchObject({ code: 'voice_deleted', message: error });
   });
 });
+
+/* #6391 — the question for a pick is answered, not thrown. */
+describe('api.setVoiceOverride — the question for a pick', () => {
+  const answer = (body: unknown, status: number) => {
+    const fetch = vi.fn((_url: string, _init: RequestInit) =>
+      Promise.resolve(new Response(JSON.stringify(body), { status })),
+    );
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  };
+  const seriesBooks = [{ bookId: 'b0', title: 'Book One', state: 'differs' }];
+
+  it('returns the 409 `confirm_needed` as a question', async () => {
+    answer(
+      { error: 'Choose.', code: 'confirm_needed', needs: ['series'], seriesBooks, seriesDigest: 'd' },
+      409,
+    );
+    await expect(
+      api.setVoiceOverride('wren', { engine: 'kokoro', name: 'af_heart' }),
+    ).resolves.toEqual({
+      question: { message: 'Choose.', seriesBooks, seriesDigest: 'd', listChanged: undefined },
+    });
+  });
+
+  it('sends the choice with the digest', async () => {
+    const fetch = answer({}, 200);
+    await api.setVoiceOverride(
+      'wren',
+      { engine: 'kokoro', name: 'af_heart' },
+      { scope: 'book', bookId: 'b1', series: 'all', seriesDigest: 'd' },
+    );
+    expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toEqual({
+      override: { engine: 'kokoro', name: 'af_heart' },
+      scope: 'book',
+      bookId: 'b1',
+      series: 'all',
+      seriesDigest: 'd',
+    });
+  });
+});

@@ -670,6 +670,9 @@ export interface VoiceOverrideScope {
   bookId?: string;
   /** The character of `bookId` the write starts at: more than one can be on the voice id (#6604). */
   characterId?: string;
+  /** #6391 — the answer to the question for a pick, with the `seriesDigest` it was asked with. */
+  series?: 'all' | 'book';
+  seriesDigest?: string;
   /** Series scope (#6609): the Qwen voice that character had before the first change that has not
       reached the series yet, null for none. */
   voiceBefore?: { voiceUuid?: string; libraryUuid?: string } | null;
@@ -916,6 +919,95 @@ async function mockGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
     write. */
 export interface SetVoiceOverrideResponse {
   castVoices?: CastVoice[];
+  /** #6391 — the pick was not made: answer with `series` and `seriesDigest`. */
+  question?: PickQuestion;
+}
+
+/** Plan 317 — "whole series or only this book", asked about a pick on a linked character. */
+export interface PickQuestion {
+  message: string;
+  seriesBooks: ApiComponents['schemas']['SeriesBookEntry'][];
+  seriesDigest: string;
+  /** The last answer was for a list that is out of date. */
+  listChanged?: boolean;
+}
+
+/** The rows above `row` in its link chain, nearest first, in the mock's books. */
+function mockLenders(row: Character): { book: BookStateResponse; row: Character }[] {
+  const found: { book: BookStateResponse; row: Character }[] = [];
+  const seen = new Set<Character>([row]);
+  let link = row.matchedFrom;
+  while (link?.bookId) {
+    const { bookId, characterId } = link;
+    const book = MOCK_BOOK_STATES.get(bookId);
+    const above = book?.cast?.characters.find((c) => c.id === characterId);
+    if (!book || !above || seen.has(above)) break;
+    seen.add(above);
+    found.push({ book, row: above });
+    link = above.matchedFrom;
+  }
+  return found;
+}
+
+const mockWithPick = (c: Character, { engine, name }: BaseVoice): Character => ({
+  ...c,
+  ttsEngine: engine,
+  overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } },
+});
+
+/* #6391 — the mock's mirror of server/src/routes/pick-question.ts: asks when a confirmed book
+   above her does not play the pick, and on `all` writes those books. Her own row is written by
+   the caller. Approximation: nobody is locked, kept apart or in another language. */
+function mockPickQuestion(
+  prev: BookStateResponse,
+  characterId: string,
+  pick: BaseVoice,
+  opts: VoiceOverrideScope,
+): PickQuestion | undefined {
+  const row = prev.cast?.characters.find((c) => c.id === characterId);
+  if (!row || opts.series === 'book') return undefined;
+  const above = mockLenders(row);
+  const plays = (c: Character) =>
+    c.ttsEngine === pick.engine && c.overrideTtsVoices?.[pick.engine]?.name === pick.name;
+  const differs = above.filter((a) => a.book.state.castConfirmed && !plays(a.row));
+  if (!opts.series && differs.length === 0) return undefined;
+  const seriesDigest = JSON.stringify(
+    [{ book: prev, row }, ...above].map((a) => [
+      a.book.state.bookId,
+      a.book.state.castConfirmed,
+      a.row.ttsEngine ?? null,
+      a.row.overrideTtsVoices ?? null,
+    ]),
+  );
+  if (opts.seriesDigest !== seriesDigest) {
+    return {
+      message: opts.series
+        ? `The books changed while you were choosing, so the voice of "${row.name}" was not changed yet. Check the list again.`
+        : `Choose "whole series" or "only this book" before the voice of "${row.name}" is changed.`,
+      seriesBooks: above.map((a) => ({
+        bookId: a.book.state.bookId,
+        title: a.book.state.title,
+        state: !a.book.state.castConfirmed ? 'not_confirmed' : plays(a.row) ? 'same' : 'differs',
+        replaces: !plays(a.row) && a.row.overrideTtsVoices?.qwen?.name ? 'designed' : null,
+        switchEngine: !!a.row.ttsEngine && a.row.ttsEngine !== pick.engine,
+        borrows: false,
+      })),
+      seriesDigest,
+      ...(opts.series ? { listChanged: true } : {}),
+    };
+  }
+  for (const { book, row: lender } of differs) {
+    MOCK_BOOK_STATES.set(book.state.bookId, {
+      ...book,
+      cast: {
+        ...book.cast,
+        characters: (book.cast?.characters ?? []).map((c) =>
+          c.id === lender.id ? mockWithPick(c, pick) : c,
+        ),
+      },
+    });
+  }
+  return undefined;
 }
 
 export async function mockSetVoiceOverride(
@@ -927,6 +1019,11 @@ export async function mockSetVoiceOverride(
   const prev = opts?.bookId ? MOCK_BOOK_STATES.get(opts.bookId) : undefined;
   if (!prev?.cast) return {};
   const { bookId } = prev.state;
+  /* #6391 — the question for a pick on a linked character, and its answers. */
+  if (override && opts?.scope === 'book') {
+    const asked = mockPickQuestion(prev, voiceId, override, opts);
+    if (asked) return { question: asked };
+  }
   const start = prev.cast.characters.find((c) => c.id === opts?.characterId);
   /* #6604 — "Not the same character" as the one the write starts at, on either row. */
   const apart = (a: Character, b: Character) =>
@@ -934,9 +1031,23 @@ export async function mockSetVoiceOverride(
   const characters = prev.cast.characters.map((c) => {
     if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
     if (start && (apart(start, c) || apart(c, start))) return c;
-    if (!override) return { ...c, overrideTtsVoices: undefined };
-    const { engine, name } = override;
-    return { ...c, ttsEngine: engine, overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } } };
+    if (!override) {
+      const { bookId: fromBook, characterId: fromId } = c.matchedFrom ?? {};
+      const linked = MOCK_BOOK_STATES.get(fromBook ?? '')?.cast?.characters.find(
+        (o) => o.id === fromId,
+      );
+      if (!linked) return { ...c, overrideTtsVoices: undefined };
+      /* Plan 317 -- a linked row is written only when the Auto starts at her, and then she takes
+         the linked voice again. Her persona stays. */
+      if (opts?.scope !== 'book' && c !== start) return c;
+      return {
+        ...c,
+        ttsEngine: linked.ttsEngine,
+        overrideTtsVoices: linked.overrideTtsVoices,
+        voiceUuid: linked.voiceUuid,
+      };
+    }
+    return mockWithPick(c, override);
   });
   MOCK_BOOK_STATES.set(prev.state.bookId, { ...prev, cast: { ...prev.cast, characters } });
   return { castVoices: characters };
@@ -2557,8 +2668,9 @@ async function realGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
 export interface VoiceOverrideRefusedError {
   error: string;
   /* #5426: `scan_blind` marks the transient "a library folder could not be
-     listed, retry" 409; absent on the consented-clone refusals. */
-  code?: 'scan_blind';
+     listed, retry" 409; absent on the consented-clone refusals. `confirm_needed` (#6391) is the
+     question for a pick, which is answered, not thrown. */
+  code?: 'scan_blind' | 'confirm_needed';
   skipped?: Array<{ bookDir: string; characterId: string; reason: string }>;
 }
 
@@ -2582,13 +2694,20 @@ async function realSetVoiceOverride(
   if (opts?.bookId) body.bookId = opts.bookId;
   if (opts?.characterId) body.characterId = opts.characterId;
   if (opts?.voiceBefore !== undefined) body.voiceBefore = opts.voiceBefore;
+  if (opts?.series) body.series = opts.series;
+  if (opts?.seriesDigest) body.seriesDigest = opts.seriesDigest;
   const res = await fetch(`/api/voices/${encodeURIComponent(voiceId)}/override`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (res.status === 409) {
-    const refused = (await res.json()) as VoiceOverrideRefusedError;
+    const refused = (await res.json()) as VoiceOverrideRefusedError &
+      Partial<Omit<PickQuestion, 'message'>>;
+    if (refused.code === 'confirm_needed') {
+      const { error: message, seriesBooks = [], seriesDigest = '', listChanged } = refused;
+      return { question: { message, seriesBooks, seriesDigest, listChanged } };
+    }
     throw new VoiceOverrideRefused(refused);
   }
   if (!res.ok) {

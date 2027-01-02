@@ -5382,6 +5382,56 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     expect(setCharacters).not.toHaveBeenCalled();
   });
 
+  /* #6391 */
+  const pickQuestion = {
+    message: 'Choose.',
+    seriesDigest: 'd1',
+    seriesBooks: [
+      {
+        bookId: 'b_prev',
+        title: 'Book One',
+        state: 'differs' as const,
+        replaces: null,
+        switchEngine: false,
+        borrows: false,
+      },
+    ],
+  };
+
+  it('#6391: a preset Assign on a linked character shows the question and sends the choice', async () => {
+    const saved = { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } } as const;
+    vi.mocked(api.setVoiceOverride)
+      .mockResolvedValueOnce({ question: pickQuestion })
+      .mockResolvedValueOnce({ castVoices: [{ id: 'marrow', ...saved }] });
+    const { store } = renderAssign(kokoroCard, 'kokoro-v1');
+    await tapAssign();
+    expect(screen.getByRole('dialog', { name: 'Use af_heart for Mr. Marrow' })).toBeTruthy();
+    expect(marrowRow(store)).toEqual(marrow);
+    fireEvent.click(screen.getByTestId('assign-series-all'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('pick-question-confirm'));
+    });
+    expect(vi.mocked(api.setVoiceOverride).mock.calls[1]).toEqual([
+      'marrow',
+      pinned[1],
+      { scope: 'book', bookId: 'b_current', series: 'all', seriesDigest: 'd1' },
+    ]);
+    expect(screen.queryByTestId('pick-question-dialog')).toBeNull();
+    expect(marrowRow(store)).toEqual({ ...marrow, ...saved });
+  });
+
+  it('#6391: cancelling that question sends nothing more', async () => {
+    vi.mocked(api.setVoiceOverride).mockResolvedValueOnce({ question: pickQuestion });
+    const { store } = renderAssign(kokoroCard, 'kokoro-v1');
+    await tapAssign();
+    fireEvent.click(
+      within(screen.getByTestId('pick-question-dialog')).getByRole('button', { name: 'Cancel' }),
+    );
+    expect(screen.queryByTestId('pick-question-dialog')).toBeNull();
+    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
+    expect(marrowRow(store)).toEqual(marrow);
+  });
+
   it('#6259: a second preset Assign during the first shows the info toast', async () => {
     let answer!: () => void;
     vi.mocked(api.setVoiceOverride).mockImplementationOnce(

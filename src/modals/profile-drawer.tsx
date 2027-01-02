@@ -11,7 +11,7 @@ import {
   IconSpinner,
   IconChevD,
 } from '../lib/icons';
-import type { SeriesRosterEntry } from '../lib/api';
+import type { PickQuestion, SeriesRosterEntry } from '../lib/api';
 import {
   ALL_TTS_ENGINES,
   TTS_MODEL_OPTIONS,
@@ -27,7 +27,13 @@ import {
   CarriedBadge,
   VariantsBadge,
 } from '../components/primitives';
-import { borrowsVoiceLink, hasDesignedVoice, hasOwnDesign, resolveVoiceStatus } from '../lib/voice-status';
+import {
+  autoNamesOwnRow,
+  borrowsVoiceLink,
+  hasDesignedVoice,
+  hasOwnDesign,
+  resolveVoiceStatus,
+} from '../lib/voice-status';
 import { CHAR_COLORS } from '../lib/colors';
 import { sampleScopeFor } from '../lib/sample-scope';
 import type { Character, Voice, CharColor } from '../lib/types';
@@ -44,6 +50,8 @@ import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { flushBookPersistence, type BookFlushOutcome } from '../store/persistence-middleware';
 import { refreshVoiceCards, saveVoiceOverride } from '../store/assign-voice-shared';
+import { PickQuestionDialog } from '../components/pick-question-dialog';
+import type { Series } from '../components/series-choice';
 import { takeCastVoices } from '../store/take-cast-voices';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { voicesActions } from '../store/voices-slice';
@@ -322,6 +330,9 @@ export function ProfileDrawer({
   const sliceDesigning = singleDesign?.state === 'running';
   const slicePhase: DesignPhase = singleDesign?.phase ?? 'designing';
   const [overrideError, setOverrideError] = useState<string | null>(null);
+  /* #6391 — a pick the server asks about first. Nothing is written or shown until the answer. */
+  const [pickAsk, setPickAsk] = useState<{ pick: BaseVoice; question: PickQuestion } | null>(null);
+  const [pickBusy, setPickBusy] = useState(false);
   const [sampleStatus, setSampleStatus] = useState<SampleStatus | 'idle'>('idle');
   const [sampleError, setSampleError] = useState<string | null>(null);
   /* Surfaces the auto-evict banner inline above the sample row when the
@@ -330,6 +341,29 @@ export function ProfileDrawer({
      user has time to read it. Cleared on the next click. */
   const [evictionBanner, setEvictionBanner] = useState<string | null>(null);
   const sampleLoading = sampleStatus !== 'idle';
+
+  /* A pick or Auto for this row alone, by her own id. A pick on a linked character can come back
+     as a question (#6391), which the dialog answers through this same function. */
+  async function writeOwnRow(
+    book: string,
+    next: BaseVoice | null,
+    answer?: { series: Series; seriesDigest: string },
+  ) {
+    try {
+      const { question } = await dispatch(
+        saveVoiceOverride(character.id, next, { scope: 'book', bookId: book, ...answer }),
+      );
+      if (question && next) {
+        setPickAsk({ pick: next, question });
+        return;
+      }
+      setPickAsk(null);
+      void dispatch(refreshVoiceCards(book, ttsEngine));
+    } catch (err) {
+      setPickAsk(null);
+      setOverrideError((err as Error).message);
+    }
+  }
 
   /* ── Plan 108 per-character engine + bespoke-voice state ──────────────
      `engineChoice` mirrors Character.ttsEngine ('default' = use the
@@ -433,6 +467,16 @@ export function ProfileDrawer({
     voice.voiceOwner.characterId !== character.id;
   const ownCardVoice =
     !borrowsLink && !cardIsAnothers && hasDesignedVoice(character, voice) ? voice : undefined;
+  /* Plan 317 -- the voice cards say whose id her `voiceId` is, so they are read first if the app
+     has none yet. */
+  async function namesHerRow(book: string): Promise<boolean> {
+    const { cast, voices } = store.getState();
+    const opts = { bookId: book, borrowsLink, cast: cast.characters, cards: voices.voices };
+    if (autoNamesOwnRow(character, opts)) return true;
+    if (voices.loaded) return false;
+    const res = await api.getVoices({ currentBookId: book, engine: ttsEngine });
+    return autoNamesOwnRow(character, { ...opts, cards: res.voices });
+  }
   /* Designed voiceId staged this session — set by Design & preview, read
      by Save to write overrideTtsVoices.qwen.name. Seeds from the existing
      assignment so a re-open of an already-Qwen character can Save without
@@ -1822,16 +1866,26 @@ export function ProfileDrawer({
                      knows which tab a "next === null" (Auto) pick came from.
                      A next?.engine check here couldn't cover Auto at all. */
                   setOverrideError(null);
-                  if (borrowsLink) {
-                    /* #6243 — the card and its id belong to the source: write to this
-                       row by its own id. */
+                  let ownRow = borrowsLink;
+                  /* Plan 317 -- an Auto changes only the open character, and so does a pick, which
+                     the server asks about when linked books would change. By voice id it would
+                     write the series without asking. */
+                  if (!ownRow && bookId) {
                     try {
-                      if (!bookId) throw new Error('Open the book of this character to change its voice.');
-                      await dispatch(saveVoiceOverride(character.id, next, { scope: 'book', bookId }));
-                      void dispatch(refreshVoiceCards(bookId, ttsEngine));
+                      ownRow = await namesHerRow(bookId);
                     } catch (err) {
                       setOverrideError((err as Error).message);
+                      return;
                     }
+                  }
+                  if (ownRow) {
+                    /* #6243 — the card and its id can be another character's: write to this
+                       row by its own id, and leave the card to the answer. */
+                    if (!bookId) {
+                      setOverrideError('Open the book of this character to change its voice.');
+                      return;
+                    }
+                    await writeOwnRow(bookId, next);
                     return;
                   }
                   const voiceIdForApi = voice?.id ?? character.voiceId ?? character.id;
@@ -1850,6 +1904,7 @@ export function ProfileDrawer({
                       );
                       void dispatch(refreshVoiceCards(bookId, ttsEngine));
                     } else {
+                      /* No question (#6391): only a request with `scope: 'book'` is asked. */
                       await api.setVoiceOverride(voiceIdForApi, next);
                     }
                   } catch (err) {
@@ -2537,6 +2592,8 @@ export function ProfileDrawer({
                 if (ownRowOnly) next.sharedVoiceId = undefined; // #6283
                 const voiceBefore = voiceBeforeOf(beforeKey, openedVoice);
                 if (!ownRowOnly) noteVoiceChange(beforeKey, openedVoice, qwenVoiceId);
+                /* No question (#6391): the server asks about a ready-made pick only, and this
+                   saves a Qwen voice. */
                 void api
                   .setVoiceOverride(
                     ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
@@ -2620,6 +2677,26 @@ export function ProfileDrawer({
         </div>
       </div>
       {personaGuardModal}
+      {pickAsk && bookId && (
+        <PickQuestionDialog
+          characterName={character.name}
+          voiceName={pickAsk.pick.name}
+          engineName={capitalise(pickAsk.pick.engine)}
+          question={pickAsk.question}
+          busy={pickBusy}
+          onCancel={() => setPickAsk(null)}
+          onAnswer={(series) => {
+            setPickBusy(true);
+            void writeOwnRow(bookId, pickAsk.pick, {
+              series,
+              seriesDigest: pickAsk.question.seriesDigest,
+            }).finally(() => setPickBusy(false));
+          }}
+          returnFocus={() =>
+            document.querySelector<HTMLElement>('[aria-label^="Model voice override"]')
+          }
+        />
+      )}
       {unlinkDialogAlias && onUnlinkAlias && (
         <UnlinkAliasDialog
           aliasName={unlinkDialogAlias}

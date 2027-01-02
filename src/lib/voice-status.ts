@@ -125,6 +125,42 @@ export function borrowsVoiceLink(c: Character, cast: Character[]): boolean {
   );
 }
 
+/** A character who is not `c` and has `id`, in the open cast (`c`'s book) or on the voice cards. A
+    card names a character as the owner of its voice, and by its key when the row has no `voiceId`. */
+const namesAnotherCharacter = (
+  id: string,
+  c: Character,
+  bookId: string,
+  cast: Character[],
+  cards: Voice[],
+): boolean =>
+  cast.some((o) => o.id === id && o.id !== c.id) ||
+  cards.some((card) => {
+    const owner = card.voiceOwner;
+    if (owner?.characterId === id) return !(owner.bookId === bookId && owner.characterId === c.id);
+    return card.id === id && card.familyKey === `${card.bookId}::${id}` && id !== c.id;
+  });
+
+/** Plan 317 -- must an Auto name her own row (`scope: 'book'`) and not go by voice id? It must when
+    the id can be somebody else's, or when the server gives her, alone, another voice back. An id that
+    names no other character (old casts with `v_wren` in every book) is a shared id: such a row keeps
+    the series write. `borrowsLink` is the drawer's, which also remembers the row as it opened. */
+export function autoNamesOwnRow(
+  c: Character,
+  opts: { bookId: string; borrowsLink: boolean; cast: Character[]; cards: Voice[] },
+): boolean {
+  if (opts.borrowsLink || c.matchedFrom?.bookId) return true;
+  /* A kept voice. With no voice left on the row the mark is spent, and she goes with the series. */
+  const old = (c as { overrideTtsVoice?: { name?: string } | null }).overrideTtsVoice;
+  const onRow =
+    !!c.voiceUuid ||
+    !!old?.name ||
+    Object.values(c.overrideTtsVoices ?? {}).some((s) => !!(s?.name || s?.libraryUuid));
+  if (c.ownVoiceId && c.ownVoiceId === c.voiceId && onRow) return true;
+  if (!c.voiceId || c.voiceId === c.id || c.sharedVoiceId === c.voiceId) return false;
+  return namesAnotherCharacter(c.voiceId, c, opts.bookId, opts.cast, opts.cards);
+}
+
 /** A designed slot with no uuid: the row renders from the file under `voiceId`. */
 const slotOnLinkFile = (c: Character): boolean => {
   const slot = c.overrideTtsVoices?.qwen;
