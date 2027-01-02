@@ -325,10 +325,10 @@ export interface paths {
          *     UserSettings.backupCadence / backupRetention) and by an explicit
          *     "Back up now" request. Empty array when no snapshots exist yet.
          *
-         *     For a damaged library row (`state.json` and its rolling copies are there
-         *     and none parses) send `idFromFolder=1`. The snapshots are then found by
-         *     the book's `manuscriptId`, and the list is empty when it is not certain
-         *     that they are this book's.
+         *     For a damaged library row (it has state files and none parses) send
+         *     `idFromFolder=1`. The snapshots are then found by the book's
+         *     `manuscriptId`; when it is not certain that they are this book's, the
+         *     answer is 409.
          */
         get: operations["listBookBackups"];
         put?: never;
@@ -9388,6 +9388,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Only with `idFromFolder=1`: it is not certain which snapshots are this book's. Body: `{ error, code: snapshots_uncertain }`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description A file that has to be read is held by another program. Retry. Body: `{ error }`. */
             503: {
                 headers: {
@@ -9479,28 +9486,28 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Book or snapshot not found. With `idFromFolder=1`, also a snapshot that is not certainly this book's. */
+            /** @description Book or snapshot not found. With `idFromFolder=1`, also a snapshot that is not this book's. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Snapshot is corrupt / unparseable (`{ error }`). Also `{ error, code: book_busy }` (PR #3966) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: a curated sentence naming what is running; stop it or wait for it to finish, then restore the backup. Checked first, before the snapshot is read; nothing was written. Also `{ error, code: take_repair_pending }` (#4320): before the restore replaces `state.json` it finishes the book's pending chapter-take journals, and one of them has audio files that cannot be moved into place. A fixed, path-free sentence; the snapshot was not restored. Close any program using the book's folder, check free disk space and the folder's permissions, and retry. With `idFromFolder=1`, also `{ error, code: book_changed }`: the book is no longer the damaged one; reload the library. Nothing was written. */
+            /** @description Snapshot is corrupt / unparseable (`{ error }`). Also `{ error, code: book_busy }` (PR #3966) when ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book: a curated sentence naming what is running; stop it or wait for it to finish, then restore the backup. Checked first, before the snapshot is read; nothing was written. Also `{ error, code: take_repair_pending }` (#4320): before the restore replaces `state.json` it finishes the book's pending chapter-take journals, and one of them has audio files that cannot be moved into place. A fixed, path-free sentence; the snapshot was not restored. Close any program using the book's folder, check free disk space and the folder's permissions, and retry. With `idFromFolder=1`, also `{ error, code: book_changed }`: the book is no longer the damaged one; reload the library. And `{ error, code: snapshots_uncertain }`: it is not certain whose the snapshots are. Nothing was written in either case. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description A fixed, path-free `{ error }`. With `idFromFolder=1`, a damaged file that could not be copied aside: nothing was changed. */
+            /** @description A fixed, path-free `{ error }`: a full disk or a refused permission. With `idFromFolder=1`, also a damaged file that could not be copied aside: nothing was changed. */
             500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description A file that has to be read is held by another program. Retry. Nothing was written. Body: `{ error }`. */
+            /** @description A file that has to be read or moved is held by another program. Retry. No damaged file is lost. Body: `{ error }`. */
             503: {
                 headers: {
                     [name: string]: unknown;
