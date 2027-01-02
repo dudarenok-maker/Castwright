@@ -1872,6 +1872,23 @@ describe('step 6a: who a save of a designed voice reaches', () => {
     }
   });
 
+  /* The follow step puts a follower's engine back after a save, so the rows above stay green when
+     the save sets it on every row. It moves no locked row: only here is that seen. */
+  it('a save at a lent follower of Bob leaves the engine of her locked sibling with a Kokoro voice', async () => {
+    const sibling = lentBy(BOB, both('bob-uuid', 'kokoro'), { voiceState: 'locked' });
+    sibling.linkedVoice = {
+      from: markFrom(BOB),
+      voiceUuid: 'bob-uuid',
+      slots: { qwen: { name: 'qwen-bob-uuid' } },
+    };
+    await namesakes(lentBy(BOB, both('bob-uuid', 'qwen')), otherRow(), sibling);
+
+    await designAndSave(WREN);
+
+    expect(readRow(LATER, 'wren').ttsEngine).toBe('kokoro');
+    expect(await plays(LATER, 'wren')).toBe('af_heart');
+  });
+
   it.each([WREN, LATER])('a filled gap: a save of her design at %s leaves Bob', async (at) => {
     await gap('kokoro', 'bob-uuid', kokoroSpeaker());
     const bob = rowBytes(BOB);
