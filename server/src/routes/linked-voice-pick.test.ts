@@ -23,7 +23,8 @@ import {
   lockFault,
   type Row,
 } from './__test-helpers__/own-voice-write-paths.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -514,9 +515,10 @@ describe('a ready-made voice picked', () => {
     return res;
   }
 
-  /** The drawer's pick on a linked row: that row, by its own id. */
-  async function pickOnRow(book: string, id: string, override: Row) {
-    const res = await put(id, { override, scope: 'book', bookId: bookId(book) });
+  /** The drawer's pick on a linked row: that row, by its own id. `series`: the answer to the
+      question a confirmed character above her brings. */
+  async function pickOnRow(book: string, id: string, override: Row, series?: 'book') {
+    const res = await put(id, { override, scope: 'book', bookId: bookId(book), series });
     expect(res.status).toBeLessThan(300);
     return res;
   }
@@ -637,6 +639,8 @@ describe('a ready-made voice picked', () => {
       writeBook(LATER, 3, [
         { ...later, matchedFrom: from(WREN, 'bob'), ...lentMark('bob-uuid', WREN, 'bob') },
       ]);
+      /* Row 19 holds where no question is asked: a confirmed Bob above her would bring one. */
+      stateOf(BOB, { castConfirmed: false });
       const bobBefore = JSON.stringify(readRows(BOB));
 
       await pickOnRow(WREN, 'bob', P);
@@ -649,7 +653,7 @@ describe('a ready-made voice picked', () => {
     it('her other lent values stay lent, and only the picked engine and the choice are hers', async () => {
       books(bobDesigned(), lentWren());
 
-      await pickOnRow(WREN, 'wren', HERS);
+      await pickOnRow(WREN, 'wren', HERS, 'book');
 
       const { linkedVoice } = readRow(WREN, 'wren');
       expect(linkedVoice.slots).toEqual({ qwen: { name: 'qwen-bob-uuid' } });
@@ -682,7 +686,7 @@ describe('a ready-made voice picked', () => {
     it('a row with no mark gets one, as a link made by hand', async () => {
       books(bobDesigned(), linked(qwen('bob-uuid')));
 
-      await pickOnRow(WREN, 'wren', HERS);
+      await pickOnRow(WREN, 'wren', HERS, 'book');
 
       const wren = readRow(WREN, 'wren');
       expect(wren.linkedVoice.slots).toEqual({ qwen: { name: 'qwen-bob-uuid' } });
@@ -735,7 +739,7 @@ describe('a ready-made voice picked', () => {
 
     it('row 26: a Kokoro pick of her own stays, and her Qwen voice stays lent', async () => {
       books(bobDesigned(), lentWren());
-      await pickOnRow(WREN, 'wren', HERS);
+      await pickOnRow(WREN, 'wren', HERS, 'book');
 
       await pickForSeries();
 
@@ -834,7 +838,7 @@ describe('a ready-made voice picked', () => {
         expect(readRow(title, 'wren').linkedVoice.ttsEngine).toBe('kokoro');
       }
 
-      await pickOnRow(LATER, 'wren', HERS);
+      await pickOnRow(LATER, 'wren', HERS, 'book');
 
       const { linkedVoice } = readRow(LATER, 'wren');
       expect(linkedVoice.slots.kokoro).toBeUndefined();
@@ -1456,5 +1460,178 @@ describe('a Keep without a Save', () => {
       expect(res.body.followers.failed).toMatchObject([{ bookId: bookId(THREE), characterId: 'wren' }]);
       expect(await sounds(TWO)).toBe(NEW);
     });
+  });
+});
+
+/* ---- Rows 65 to 68: the question for a pick, "whole series or only this book". ---- */
+
+describe('the question for a pick', () => {
+  const P = { engine: 'kokoro', name: 'bm_george' };
+  const TITLES = [ONE, TWO, THREE, FOUR];
+
+  const onP = (extra: Row = {}): Row => ({
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: { qwen: slot('a-uuid'), kokoro: { name: P.name } },
+    ...extra,
+  });
+
+  /* Three follows Two and One, Four follows Three. */
+  function chainBooks() {
+    writeBook(ONE, 1, [designed('wren', 'a-uuid', { name: 'Wren' })]);
+    writeBook(TWO, 2, [lent('wren', ONE, 'wren', 'a-uuid')]);
+    writeBook(THREE, 3, [lent('wren', TWO, 'wren', 'a-uuid')]);
+    writeBook(FOUR, 4, [lent('wren', THREE, 'wren', 'a-uuid')]);
+  }
+
+  const pick = (extra: Row = {}, override: Row | null = P, title = THREE) =>
+    request(app)
+      .put('/api/voices/wren/override')
+      .send({ override, scope: 'book', bookId: bookId(title), ...extra });
+  const casts = () => TITLES.map(castBytes);
+  const playsAll = () => Promise.all(TITLES.map((title) => plays(title)));
+  const ask = async () => {
+    const res = await pick();
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    return res.body;
+  };
+
+  beforeEach(chainBooks);
+
+  it('row 65: "whole series" writes the linked group, lent below the topmost', async () => {
+    const { seriesDigest } = await ask();
+
+    const res = await pick({ series: 'all', seriesDigest });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await playsAll()).toEqual([P.name, P.name, P.name, P.name]);
+    for (const title of [TWO, THREE]) {
+      expect(readRow(title, 'wren').linkedVoice.slots.kokoro).toEqual({ name: P.name });
+      expect(readRow(title, 'wren').linkedVoice.ttsEngine).toBe('kokoro');
+    }
+    expect(readRow(ONE, 'wren').linkedVoice).toBeUndefined();
+  });
+
+  it('row 66: "only this book" is her own, and every other row keeps its voice', async () => {
+    const above = [ONE, TWO].map(castBytes);
+
+    const res = await pick({ series: 'book' });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await playsAll()).toEqual(['A-VOICE', 'A-VOICE', P.name, 'A-VOICE']);
+    expect([ONE, TWO].map(castBytes)).toEqual(above);
+    expect(readRow(THREE, 'wren').linkedVoice.slots.kokoro).toBeUndefined();
+    const four = readRow(FOUR, 'wren');
+    expect(four.linkedVoice.slots?.qwen).toBeUndefined();
+    expect(four.ownVoiceId).toBe('wren');
+    expect(res.body.followers.kept.map((f: Row) => f.bookId)).toEqual([bookId(FOUR)]);
+  });
+
+  it('row 67: the question writes nothing and lists the books', async () => {
+    const before = casts();
+
+    const body = await ask();
+
+    expect(casts()).toEqual(before);
+    expect(body).toMatchObject({ code: 'confirm_needed', needs: ['series'], engine: 'qwen' });
+    expect(body.listChanged).toBeUndefined();
+    expect(body.seriesBooks.map((b: Row) => [b.bookId, b.state])).toEqual(
+      [ONE, TWO, FOUR].map((title) => [bookId(title), 'differs']),
+    );
+  });
+
+  it.each([
+    ['One and Two already play the pick', () => {
+      writeBook(ONE, 1, [designed('wren', 'a-uuid', { name: 'Wren', ...onP() })]);
+      writeBook(TWO, 2, [lent('wren', ONE, 'wren', 'a-uuid', onP())]);
+    }],
+    ['she follows nobody', () => {
+      writeBook(THREE, 3, [designed('wren', 'a-uuid', { name: 'Wren' })]);
+    }],
+    ['the books above are not confirmed', () => {
+      unconfirmed(ONE);
+      unconfirmed(TWO);
+    }],
+  ])('row 68: no question when %s', async (_what, arrange) => {
+    arrange();
+
+    const res = await pick();
+
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    expect(await plays(THREE)).toBe(P.name);
+  });
+
+  it('no question when a book above cannot be read: the pick is her own', async () => {
+    writeFileSync(join(bookDir(TWO), '.audiobook', 'cast.json'), '{ not json');
+
+    const res = await pick();
+
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    expect(await plays(THREE)).toBe(P.name);
+    expect(readRow(THREE, 'wren').linkedVoice.slots.kokoro).toBeUndefined();
+  });
+
+  it('Auto is not asked about', async () => {
+    const res = await pick({}, null);
+
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+  });
+
+  it('a pick without a scope is written to the series as before, unasked', async () => {
+    const res = await pick({ scope: undefined, characterId: 'wren' });
+
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+    expect(await plays(THREE)).toBe(P.name);
+    expect(await plays(ONE)).toBe(P.name);
+  });
+
+  it('under a confirmed Bob, "only this book" leaves him, his id and her follower alone', async () => {
+    writeBook(ONE, 1, [
+      designed('bob', 'b-uuid', { name: 'Bob' }),
+      { ...row('carol', { name: 'Carol' }), voiceId: 'bob' },
+    ]);
+    writeBook(TWO, 2, [lent('wren', ONE, 'bob', 'b-uuid', { voiceId: 'bob' })]);
+    writeBook(THREE, 3, [lent('wren', TWO, 'wren', 'b-uuid', { voiceId: 'bob' })]);
+    writeBook(FOUR, 4, []);
+    const bob = castBytes(ONE);
+    const asked = await pick({}, P, TWO);
+    expect(asked.status, JSON.stringify(asked.body)).toBe(409);
+
+    const res = await pick({ series: 'book' }, P, TWO);
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await plays(TWO)).toBe(P.name);
+    expect(await plays(THREE)).toBe('B-VOICE');
+    expect(castBytes(ONE)).toBe(bob);
+  });
+
+  it('a changed list asks again, and Bob on the same link id is neither listed nor written', async () => {
+    const FIVE = 'Book Five';
+    writeBook(FIVE, 5, [designed('bob', 'b-uuid', { name: 'Bob', voiceId: 'wren' })]);
+    const bob = castBytes(FIVE);
+    const first = await ask();
+    expect(first.seriesBooks.map((b: Row) => b.bookId)).not.toContain(bookId(FIVE));
+    writeBook('Book Six', 6, [lent('wren', ONE, 'wren', 'a-uuid')]);
+    const before = casts();
+
+    const again = await pick({ series: 'all', seriesDigest: first.seriesDigest });
+
+    expect(again.status, JSON.stringify(again.body)).toBe(409);
+    expect(again.body).toMatchObject({ code: 'confirm_needed', listChanged: true });
+    expect(casts()).toEqual(before);
+
+    const res = await pick({ series: 'all', seriesDigest: again.body.seriesDigest });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await plays('Book Six')).toBe(P.name);
+    expect(castBytes(FIVE)).toBe(bob);
+  });
+
+  it('refuses an unknown answer', async () => {
+    const before = casts();
+
+    const res = await pick({ series: 'everything' });
+
+    expect(res.status).toBe(400);
+    expect(casts()).toEqual(before);
   });
 });

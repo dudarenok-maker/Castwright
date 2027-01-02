@@ -324,6 +324,10 @@ const ALLOWED: Record<string, { writes: number; why: string }> = {
     writes: 1,
     why: 'the input of the persona generator; it saves through cast-design.ts.',
   },
+  'routes/pick-question.ts': {
+    writes: 3,
+    why: 'a ready-made voice picked for the whole series: the slot and the engine of each row of the group, as PUT /override writes them; the mark of a linked row comes from markWritten (the pick steps of voices-auto.ts).',
+  },
   'routes/voices-auto.ts': {
     writes: 6,
     why: 'an Auto on a linked row gives up her own slots, uuid and engine, then takes the linked voice through takeFromLink and sets byHand on a first mark; a follower who keeps her voice for good leaves the mark through ownValue.',

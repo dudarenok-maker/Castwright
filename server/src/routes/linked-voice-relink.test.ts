@@ -499,7 +499,7 @@ describe('an untouched "Don\'t reuse" copy', () => {
   };
   const record = (uuid: string) => JSON.parse(readFileSync(separatedVoicePath(uuid), 'utf8'));
   const pickOnHer = (override: Row | null) =>
-    save('wren', THREE, override, { scope: 'book', characterId: 'wren' });
+    save('wren', THREE, override, { scope: 'book', characterId: 'wren', series: 'book' });
   const lentWith = (extra: Record<string, { name: string; libraryUuid?: string }>) => () => {
     const slots = { qwen: slot('a-uuid'), ...extra };
     return lentA({
@@ -1124,7 +1124,7 @@ describe('the automatic match moves the link, not the voice', () => {
       expect([await plays(ONE, 'wren'), await plays(TWO, 'bob')]).toEqual(before);
       for (const [title, id] of Object.values(OTHERS)) {
         /* For that row alone: a series write by voice id passes over a row with a mark. */
-        const onRow = { scope: 'book' };
+        const onRow = { scope: 'book', series: 'book' };
         await save(id, title, { engine: 'kokoro', name: 'bm_george' }, onRow);
         expect(readRow(title, id).overrideTtsVoices.kokoro.name).toBe('bm_george');
         expect(await plays(THREE, 'wren'), `pick on ${title}`).toBe(NEW);
@@ -1360,7 +1360,7 @@ describe('the first link of the automatic match', () => {
   const AFTER: Record<string, () => Promise<void>> = {
     'a design of Bob': () => designAndSave(TWO, 'wren'),
     'a Kokoro pick on Bob': () =>
-      save('wren', TWO, { engine: 'kokoro', name: 'bm_george' }, { scope: 'book' }),
+      save('wren', TWO, { engine: 'kokoro', name: 'bm_george' }, { scope: 'book', series: 'book' }),
     'Auto on Bob': () => save('wren', TWO, null, { scope: 'book' }),
     'a design of her old source': () => designAndSave(ONE, 'wren'),
   };

@@ -23,6 +23,7 @@ import { bookStateLanguage, collectBooks, findBookByBookId } from '../workspace/
 import { readStateJsonWithRecovery } from '../workspace/state-migrate.js';
 import { readJson, writeJsonAtomic } from '../workspace/state-io.js';
 import { CharacterGoneError, readBookCastConfirmed } from '../workspace/voice-uuid-fork.js';
+import { askAboutPick } from './pick-question.js';
 import { prepareLink, type Row } from './prepare-link.js';
 import {
   dropPreviews,
@@ -330,7 +331,11 @@ async function marker(rows: RowRef[], engine: TtsEngine) {
     const stored = (await rowsIn(ref.bookDir)).find((c) => c.id === ref.characterId);
     if (!stored?.matchedFrom?.bookId) continue;
     const row: Row = normaliseCastCharacter(stored);
-    const src = await source(row);
+    /* A book above her that cannot be read does not stop the write: the voice is then her own. */
+    const src = await source(row).catch((e: unknown) => {
+      console.warn('[voices-auto] the linked character could not be read', e);
+      return undefined;
+    });
     const book = src && (await findBookByBookId(row.matchedFrom!.bookId!));
     /* With nothing to compare with, a row with no mark is left without one. */
     if (!src || !book) {
@@ -362,8 +367,8 @@ const steps: AutoSteps = { lenders, rowKey, relink, before };
 const pickSteps: PickSteps = { marker, before: beforePick };
 
 export const voicesAutoRouter = Router();
-voicesAutoRouter.put('/:voiceId/override', (_req, res, next) => {
+voicesAutoRouter.put('/:voiceId/override', async (req, res, next) => {
   res.locals.autoSteps = steps;
   res.locals.pickSteps = pickSteps;
-  next();
+  await askAboutPick(req, res, next, { lenders, rowKey, pickSteps });
 });

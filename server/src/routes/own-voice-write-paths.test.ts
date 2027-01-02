@@ -235,11 +235,16 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
   });
 
   /* The same history made by the routes alone, then one more step. */
-  const override = (t: string, value: Row) =>
-    request(app)
-      .put(`/api/voices/${SPARROW}/override`)
-      .send({ override: value, scope: 'book', bookId: bookId(t) })
-      .then((res) => expect(res.status).toBe(200));
+  const override = async (t: string, value: Row) => {
+    const put = (series?: 'book') =>
+      request(app)
+        .put(`/api/voices/${SPARROW}/override`)
+        .send({ override: value, scope: 'book', bookId: bookId(t), series });
+    let res = await put();
+    /* #6391 -- with a confirmed character above her that would change, the pick is asked about. */
+    if (res.body?.code === 'confirm_needed') res = await put('book');
+    expect(res.status).toBe(200);
+  };
   async function presetThenBack(t: string) {
     const name = readRow(t, SPARROW).overrideTtsVoices.qwen.name;
     await override(t, { engine: 'kokoro', name: 'bm_george' });

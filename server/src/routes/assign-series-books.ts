@@ -95,6 +95,26 @@ async function voiceFacts(
   return { plays, switchEngine, engine, held, replaces };
 }
 
+/* The same for the pick of a ready-made voice (plan 317). Every engine slot is part of `held`, so a
+   voice changed since the question is seen. */
+async function pickFacts(
+  row: Row,
+  pick: { engine: TtsEngine; name: string },
+  defaultEngine: TtsEngine,
+): Promise<Facts> {
+  const routed = resolveCharacterEngine(row, defaultEngine);
+  const slots = row.overrideTtsVoices;
+  const copy = await resolveVoiceForCopy(row);
+  const held = [...heldVoices(row, copy), routed, Object.entries(slots ?? {}).map(([engine, s]) => [engine, s?.name ?? null]).sort()];
+  const plays = playsPick(row, pick, defaultEngine);
+  const qwen = slots?.qwen;
+  const replaces = plays || !qwen ? null : qwen.provenance === 'cloned' ? 'clone' : qwen.libraryUuid ? 'my_voice' : 'designed';
+  return { plays, switchEngine: routed !== pick.engine, engine: pick.engine, held, replaces };
+}
+
+export const playsPick = (row: CastCharacter, pick: { engine: TtsEngine; name: string }, defaultEngine: TtsEngine): boolean =>
+  resolveCharacterEngine(row, defaultEngine) === pick.engine && row.overrideTtsVoices?.[pick.engine]?.name === pick.name;
+
 export async function findSeriesBooks(a: {
   bookDir: string;
   bookId: string;
@@ -102,8 +122,10 @@ export async function findSeriesBooks(a: {
   /** The picked book's rows, as read inside its cast lock. */
   rows: unknown[];
   characterId: string;
-  voiceUuid: string;
-  writesCoqui: boolean;
+  /* The My voice being assigned, or the ready-made voice being picked. */
+  voiceUuid?: string;
+  writesCoqui?: boolean;
+  pick?: { engine: TtsEngine; name: string };
   defaultEngine: TtsEngine;
 }): Promise<SeriesBooks> {
   const none: SeriesBooks = { seriesBooks: [], declineBooks: [], books: [] };
@@ -146,12 +168,10 @@ export async function findSeriesBooks(a: {
     const live = (await withoutDeadSlots(book.group.rows)) as Row[];
     const judged = await Promise.all(
       matched.map(async ({ row, i, membership }) => {
-        const facts = await voiceFacts(
-          normaliseCastCharacter(live[i]) as Row,
-          a.voiceUuid,
-          a.writesCoqui,
-          a.defaultEngine,
-        );
+        const shown = normaliseCastCharacter(live[i]) as Row;
+        const facts = a.pick
+          ? await pickFacts(shown, a.pick, a.defaultEngine)
+          : await voiceFacts(shown, a.voiceUuid!, !!a.writesCoqui, a.defaultEngine);
         const state: SeriesBookEntry['state'] =
           bookState ??
           (person.keepsItselfApart(row)

@@ -2332,6 +2332,16 @@ export interface paths {
          *     when the request starts at her. Her followers then move as after any
          *     change, and the answer names them in `followers`.
          *
+         *     A pick of a ready-made voice with `scope: 'book'` on a character who
+         *     follows others is asked about first (#6391): when a confirmed book
+         *     above her in the chain would change, the answer is a 409
+         *     `confirm_needed` with `needs: ['series']`, and nothing is written.
+         *     Send the request again with `series: 'all'` (and the `seriesDigest`)
+         *     to write the linked group, or `series: 'book'` for her alone, which
+         *     first lets her direct followers keep what they play. No question, and
+         *     the voice is her own, when no such book would change. A request
+         *     without `scope` is never asked.
+         *
          *     When a repaired book (#3713) is in scope (the series for `scope:
          *     'series'`, any gated book for the workspace-wide walk), whether or
          *     not a voice match would write it, and the request lacks the current
@@ -4195,6 +4205,16 @@ export interface components {
             title: string;
             characterId: string;
             name: string;
+        };
+        SeriesBookEntry: {
+            bookId: string;
+            title: string;
+            /** @enum {string} */
+            state: "not_confirmed" | "other_language" | "kept_different" | "same" | "differs";
+            /** @enum {string|null} */
+            replaces: "designed" | "my_voice" | "clone" | null;
+            switchEngine: boolean;
+            borrows: boolean;
         };
         /** @description What happened to the linked characters after a voice change was saved. A follower in an unconfirmed book is in no list. */
         VoiceFollowers: {
@@ -13381,6 +13401,21 @@ export interface operations {
                      */
                     bookId?: string;
                     /**
+                     * @description With `scope: 'book'` and a ready-made voice: the answer to
+                     *     the `confirm_needed` question (#6391). `all` is the whole
+                     *     series, `book` is only this book.
+                     * @enum {string}
+                     */
+                    series?: "all" | "book";
+                    /**
+                     * @description The `seriesDigest` of the question being answered. Required
+                     *     with `series: 'all'`; when it is left out or out of date,
+                     *     the question is asked again.
+                     */
+                    seriesDigest?: string;
+                    /** @description The engine choice the question judges rows without one by. */
+                    modelKey?: string;
+                    /**
                      * @description The character of `bookId` the write starts at (#6604).
                      *     Two characters of a book can be on one voice id, and a
                      *     character marked "Not the same character" as this one, or
@@ -13431,7 +13466,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Body is missing or malformed (override must be a BaseVoice or null) */
+            /** @description Body is missing or malformed (override must be a BaseVoice or null), or `series` is neither `all` nor `book` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13451,19 +13486,25 @@ export interface operations {
                     };
                 };
             };
-            /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not see every book and refused the write. `error` is a fixed sentence that carries no path. The failure is transient and the request is safe to repeat: there is nothing to do but retry. For a fan-out the write may have been partly applied only if the failure came mid-walk, and repeating it finishes it. */
+            /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not see every book and refused the write. `error` is a fixed sentence that carries no path. The failure is transient and the request is safe to repeat: there is nothing to do but retry. For a fan-out the write may have been partly applied only if the failure came mid-walk, and repeating it finishes it. Or (#6391) `code: confirm_needed`: the question for a pick, with `needs`, `engine`, `seriesBooks`, `seriesDigest` and, when the digest sent is out of date, `listChanged`. Nothing was written. Or, with no `code`, a follower of `series: 'book'` could not be saved, or a book of `series: 'all'` is gone or has no book id. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        needs?: "series"[];
+                        /** @enum {string} */
+                        engine?: "kokoro" | "qwen" | "coqui" | "gemini" | "piper";
+                        seriesDigest?: string;
+                        listChanged?: boolean;
+                        seriesBooks?: components["schemas"]["SeriesBookEntry"][];
                         error: string;
                         /**
-                         * @description Present only on the scan-blind refusal (#5426).
+                         * @description Names the refusal (#5426,
                          * @enum {string}
                          */
-                        code?: "scan_blind";
+                        code?: "scan_blind" | "confirm_needed" | "book_repaired_reload";
                         skipped?: {
                             /** @description Book folder that was skipped. Non-loopback requests receive the home directory collapsed to `~`; a path not under the home directory is unchanged. */
                             bookDir: string;
@@ -14240,16 +14281,7 @@ export interface operations {
                             overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
                         };
                         /** @description The other books of the series that hold the same person, one entry per book. */
-                        seriesBooks?: {
-                            bookId: string;
-                            title: string;
-                            /** @enum {string} */
-                            state: "not_confirmed" | "other_language" | "kept_different" | "same" | "differs";
-                            /** @enum {string|null} */
-                            replaces: "designed" | "my_voice" | "clone" | null;
-                            switchEngine: boolean;
-                            borrows: boolean;
-                        }[];
+                        seriesBooks?: components["schemas"]["SeriesBookEntry"][];
                     };
                 };
             };
