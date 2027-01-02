@@ -15,6 +15,7 @@
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { scriptReviewLedgerJsonPath } from './paths.js';
 import { withKeyLock } from './file-lock.js';
+import { extractInlineEmotion } from '../handoff/emotion-from-tags.js';
 import type { RestructureSentence, SentenceRemap } from './restructure.js';
 
 export interface LedgerEntry {
@@ -113,6 +114,90 @@ async function loadForCarry(bookDir: string): Promise<LedgerFile | null> {
     if (err instanceof SyntaxError) return null;
     throw err;
   }
+}
+
+interface StoredLine {
+  chapterId: number;
+  id?: number;
+  text?: string;
+  characterId?: string;
+}
+
+/** #7130 -- the chapters of `after` whose lines are not the ones in `before` (line number and
+    text, in order; the speaker too for a chapter in `withSpeaker`). A chapter `before` lacks
+    counts: nothing says which lines its suggestions were made on. Texts are compared as the
+    analysis cache holds them: a run carries the chapters it did not analyse through that cache,
+    which trims their white space and takes their audio tags out. */
+export function chaptersWithOtherLines(
+  before: unknown,
+  after: readonly StoredLine[],
+  withSpeaker: ReadonlySet<number> = new Set(),
+): number[] {
+  const byChapter = (lines: readonly StoredLine[]) => {
+    const out = new Map<number, unknown[]>();
+    for (const s of lines) {
+      if (!s) continue; // a saved file can hold an empty entry (#5437)
+      const text = typeof s.text === 'string' ? extractInlineEmotion(s.text).text : s.text;
+      const line = [s.id, text, withSpeaker.has(s.chapterId) ? s.characterId : null];
+      const list = out.get(s.chapterId);
+      if (list) list.push(line);
+      else out.set(s.chapterId, [line]);
+    }
+    return out;
+  };
+  const was = byChapter(Array.isArray(before) ? (before as StoredLine[]) : []);
+  return [...byChapter(after)]
+    .filter(([id, lines]) => JSON.stringify(lines) !== JSON.stringify(was.get(id)))
+    .map(([id]) => id);
+}
+
+/** #7130 -- an analysis is about to store other lines for these chapters: take their saved
+    suggestions out FIRST, so no failure leaves one on a line it was not made for. Throws when the
+    ledger cannot be read or written; the caller must then not store the lines. Taken inside `book`.
+    Returns how many suggestions went. A book with none for these chapters takes no lock: a review
+    never runs during an analysis, so none can appear. */
+export async function dropSuggestionsOf(
+  bookDir: string,
+  bookId: string | undefined,
+  chapterIds: readonly number[],
+): Promise<number> {
+  const keys = chapterIds.map(String);
+  const hasAny = (ledger: LedgerFile | null): ledger is LedgerFile =>
+    !!ledger && keys.some((key) => Object.hasOwn(ledger.entries, key));
+  if (keys.length === 0 || !hasAny(await loadForCarry(bookDir))) return 0;
+  const drop = async (): Promise<number> => {
+    const ledger = await loadForCarry(bookDir);
+    if (!hasAny(ledger)) return 0;
+    const gone = new Set(keys);
+    const entries = Object.entries(ledger.entries);
+    await writeJsonAtomic(scriptReviewLedgerJsonPath(bookDir), {
+      nextVersion: ledger.nextVersion,
+      entries: Object.fromEntries(entries.filter(([key]) => !gone.has(key))),
+    });
+    return entries
+      .filter(([key]) => gone.has(key))
+      .reduce((n, [, entry]) => n + (Array.isArray(entry.ops) ? entry.ops.length : 0), 0);
+  };
+  return bookId ? withLedgerLock(bookId, drop) : drop();
+}
+
+/** #7130 -- the lines are stored: look once more, without waiting. A ledger the first look did
+    not find may only have been hidden, and must not keep suggestions for the old lines. Costs one
+    read where chapters changed. A failure here is logged: the lines cannot be taken back. */
+export async function dropSuggestionsMissed(
+  ...args: Parameters<typeof dropSuggestionsOf>
+): Promise<number> {
+  try {
+    return await dropSuggestionsOf(...args);
+  } catch (e) {
+    console.error('[script-review] the saved suggestions could not be read again', e);
+    return 0;
+  }
+}
+
+/** The run-log line for `dropSuggestionsOf`'s count. */
+export function suggestionsRemovedMessage(n: number): string {
+  return `Removed ${n} saved script-review suggestion${n === 1 ? '' : 's'}: the analysis stored new lines for ${n === 1 ? 'its chapter' : 'those chapters'}.`;
 }
 
 /** How the saved suggestions follow a chapter change: `null` when none is in a changed chapter,

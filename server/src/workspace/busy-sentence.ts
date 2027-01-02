@@ -18,7 +18,7 @@ const BUSY_PHRASE: Record<BookJobKind, string> = {
 
 export function busySentence(
   kinds: BookJobKind[],
-  action: 'rename' | 'delete' | 'reparse' | 'replace' | 'restructure' | 'exclude' | 'include' | 'render' | 'analyse' | 'restore' | 'restore-take' | 'cast-save' | 'manuscript-save',
+  action: 'rename' | 'delete' | 'reparse' | 'replace' | 'restructure' | 'exclude' | 'include' | 'render' | 'analyse' | 'review' | 'restore' | 'restore-take' | 'cast-save' | 'manuscript-save',
 ): string {
   if (action === 'rename' && kinds.every((k) => k === 'analysis')) {
     return 'Analysis is running for this book. Wait for it to finish before renaming it — a rename mid-analysis would split the book across two folders.';
@@ -54,7 +54,15 @@ export function busySentence(
      (generation, splice re-record, non-dry-run QA repair), so those and analysis on one book are
      mutually exclusive. */
   if (action === 'analyse') {
+    /* #7130 -- a script review names lines by number, and an analysis replaces them. */
+    if (!kinds.includes('render') && kinds.includes('script-review')) {
+      return `This book is busy (${what}). Analysis would replace the lines being reviewed, so it was not started. Cancel the review or wait for it to finish, then try again.`;
+    }
     return `This book is busy (${what}). Analysis is refused while it is rendering audio, so it was not started. Wait for the render to finish, then try again.`;
+  }
+  /* #7130 -- the other direction. */
+  if (action === 'review') {
+    return `This book is busy (${what}). Its lines are being replaced, so the review was not started. Wait for the analysis to finish, then try again.`;
   }
   /* PR #3966 review pass 2 -- a backup restore rewrites state.json and can clear
      the analysis cache under a job that may still be saving it. */

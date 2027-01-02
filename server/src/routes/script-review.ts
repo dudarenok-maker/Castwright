@@ -47,6 +47,7 @@ import { analyzerSelectionErrorEvent } from './failure-taxonomy.js';
 import { upsertChapterEntry, readLedger, discardChapters, resolveOps, patchSelection } from '../workspace/script-review-ledger.js';
 import { itemFailureReason, requestFailureMessage, requestFailureMessageFs } from '../workspace/file-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
+import { busySentence } from '../workspace/busy-sentence.js';
 import { BOOK_GONE, withBookOp } from '../workspace/book-op-lock.js';
 import {
   chunkSentencesByBudget,
@@ -324,6 +325,9 @@ scriptReviewRouter.post(
       typeof req.body?.chapterId === 'number' ? req.body.chapterId : undefined;
     const requestedModel: string | undefined =
       typeof req.body?.model === 'string' ? req.body.model : undefined;
+    const discardChapterIds: number[] = Array.isArray(req.body?.discardChapterIds)
+      ? req.body.discardChapterIds.filter((id: unknown) => typeof id === 'number')
+      : [];
 
     /* #3711 — the review run is a registered `script-review` job (it makes LLM calls with
        no few-second bound and checkpoints into the book): a folder move/delete is refused
@@ -452,7 +456,7 @@ scriptReviewRouter.post(
         clearInterval(sub.keepAlive);
       });
 
-      await runScriptReviewJob(registeredJob, { located, manuscriptId, allChapterIds, excludedChapterIds, chapterIds, byChapter, roster, model: requestedModel })
+      await runScriptReviewJob(registeredJob, { located, manuscriptId, allChapterIds, excludedChapterIds, chapterIds, byChapter, roster, model: requestedModel, discardChapterIds })
         .catch((err) => {
           // Finding 5 (PR review round 3): a synchronous throw inside
           // runScriptReviewJob (e.g. selectAnalyzerForPhase throwing on a
@@ -465,10 +469,11 @@ scriptReviewRouter.post(
             code: 'internal_error',
             // #3174 — curated: a LockAcquisitionTimeoutError's own message
             // embeds the lock key, which embeds an absolute workspace path,
-            // and this app is served over LAN HTTPS. requestFailureMessage
-            // is the same whole-request seam cast-design.ts/single-design.ts
+            // and this app is served over LAN HTTPS. An fs error (a discard
+            // that cannot be written, #7130) names a path too.
+            // requestFailureMessageFs is the same whole-request seam cast-design.ts/single-design.ts
             // use for their own endJob error paths.
-            message: requestFailureMessage(err, err instanceof Error ? err.message : 'Script review failed to start.'),
+            message: requestFailureMessageFs(err, err instanceof Error ? err.message : 'Script review failed to start.'),
           });
           // #3174 — mirror the sibling endJob guards (cast-design.ts,
           // single-design.ts): a throw from one subscriber's res.end()
@@ -491,7 +496,7 @@ scriptReviewRouter.post(
       if (targetMap.get(registeredKey) === registeredJob) targetMap.delete(registeredKey);
       throw err;
     }
-      });
+      }, { refuseIfLive: 'analysis' });
     } catch (e) {
       console.error('[script-review] job registration failed', e);
       res.status(500).json({ error: requestFailureMessage(e, 'Could not start the script review.') });
@@ -499,6 +504,12 @@ scriptReviewRouter.post(
     }
     if (registered === BOOK_GONE) {
       res.status(404).json({ error: 'Book not found.' });
+      return;
+    }
+    /* #7130 -- an analysis replaces the lines a review reads and names by number. The other
+       direction is in the analysis routes. */
+    if ('busy' in registered) {
+      res.status(409).json({ error: busySentence(registered.busy, 'review'), code: 'book_busy' });
       return;
     }
     registered.done.catch((e) => {
@@ -728,9 +739,11 @@ async function runScriptReviewJob(
         detached job runner must keep doing so, or every review silently
         falls back to the default model regardless of what was requested. */
     model: string | undefined;
+    /** "Discard and start new" (#7130). */
+    discardChapterIds: number[];
   },
 ): Promise<void> {
-  const { located, manuscriptId, allChapterIds, excludedChapterIds, chapterIds, byChapter, roster, model } = ctx;
+  const { located, manuscriptId, allChapterIds, excludedChapterIds, chapterIds, byChapter, roster, model, discardChapterIds } = ctx;
   const send = (payload: unknown): void => {
     const record = payload as Record<string, unknown>;
     if (record.kind === 'ops') job.replay.opsEvents.push(record as ScriptReviewReplayState['opsEvents'][number]);
@@ -903,6 +916,12 @@ async function runScriptReviewJob(
         const unset = new BookLanguageUnsetError();
         send({ kind: 'chapter-failed', chapterId, message: unset.message, code: 'language_unset' });
         continue;
+      }
+      /* #7130 -- "Discard and start new": the model is ready and a chapter is about to be reviewed,
+         so a review that cannot begin costs no saved suggestion. The page drops its copy at the
+         event below, the first with a `chapterIndex`; a discard that fails ends the job before it. */
+      if (i === 0 && discardChapterIds.length > 0) {
+        await discardChapters(located.bookDir, job.bookId, discardChapterIds);
       }
       lastEmittedProgress = i / chapterIds.length;
       send({
