@@ -227,12 +227,6 @@ _Full detail + acceptance:_ [#484](https://github.com/dudarenok-maker/Castwright
 - _Benefit:_ A community library — the most ambitious expression of voice sharing. _The only item here that publishes data externally — treat as its own initiative AFTER fs-28 + side-13 (and ideally fs-29/30) land. Owes a regression plan + a privacy/licensing/abuse design._ _Net-new from the 2026-06-02 backlog brainstorm (Listener / Reliability / Distribution / Net-new / Sharing lenses). MoSCoW `should` is a placeholder — to be re-bucketed in the upcoming whole-backlog priority pass._
 _Full detail + acceptance:_ [#486](https://github.com/dudarenok-maker/Castwright/issues/486).
 
-#### `side-12` — Load Qwen voice `.pt` prompts with `weights_only=True` (or a safe format) ([#428](https://github.com/dudarenok-maker/Castwright/issues/428))
-
-- _What:_ switch the voice-prompt load to `weights_only=True`; if the saved payload isn't a pure tensor/state-dict, migrate the design-time save (`design_voice`) to a safe container (safetensors, or JSON sidecar + tensors) so the load no longer needs arbitrary unpickling. One-time read-compat shim for already-cached `.pt` files (re-derive or one-shot re-save).
-- _Benefit:_ removes a local RCE-on-untrusted-file footgun; aligns with torch's `weights_only` default direction.
-_Full detail + acceptance:_ [#428](https://github.com/dudarenok-maker/Castwright/issues/428).
-
 #### `fs-42` — Advanced Settings: export/import config as JSON + env-diff view ([#668](https://github.com/dudarenok-maker/Castwright/issues/668))
 
 - _What:_ The `#/advanced` config surface (plan 199) is shipped, but two power-user follow-ups remain: 1. **Export config as JSON** — a "Download config.json" button that lets a user back up or share their knob overrides. 2. **Import config from JSON** — a complementary "Import" flow that validates the payload against the live descriptor list before applying. 3. **Env-diff view** — a side-by-side "what your .env says vs. what the UI override says" diff panel so users can decide whether to move their .env override into the UI or vice versa.
@@ -280,12 +274,6 @@ _Full detail + acceptance:_ [#4876](https://github.com/dudarenok-maker/Castwrigh
 - _What:_ Add **AI-generated cover artwork** as another cover option alongside the found, embedded, uploaded and designed covers from #4013. Likely extends the free Gemini path the analyzer already uses (image generation from title/author, optionally a short description once analysis has read the book). Split out of #4013 by owner decision (2026-12-15): #4013 ships the server-rendered **designed** cover (title/author typeset over a brand gradient); AI artwork is tackled separately here.
 - _Benefit:_ a finished, illustrated cover for books with no findable cover art, beyond the typographic fallback.
 _Full detail + acceptance:_ [#5958](https://github.com/dudarenok-maker/Castwright/issues/5958).
-
-#### `srv-103` — Server refuses queue-driven renders while the queue is paused (follow-up to #6420) ([#6598](https://github.com/dudarenok-maker/Castwright/issues/6598))
-
-- _What:_ When the queue is paused, the server should refuse to start a queue-driven chapter render. Today the client alone decides not to claim the next chapter. On a recycle storm there is still one narrow window: a second chapter's frames can reach the page before `queue_paused` does, and the page then claims one more chapter.
-- _Benefit:_ a paused queue really stays paused. A render the queue would start while paused is refused by the server itself, not only held back by the open browser tab, so another open tab or a reload cannot start one behind your back.
-_Full detail + acceptance:_ [#6598](https://github.com/dudarenok-maker/Castwright/issues/6598).
 
 ## Won't (this round) — explicitly parked
 
