@@ -3473,6 +3473,22 @@ describe('RebaselineModal — what an approve over two languages says (#7053)', 
     expect(screen.getByText('Already on Qwen — kept')).toBeInTheDocument();
   });
 
+  it('says the link goes to another language when only a later row plays that design', async () => {
+    const [holder, third] = heldIn('ru');
+    await open({ ...approveStates()[0], opened: 0, carried: undefined }, [
+      { ...third, language: 'en' },
+      linkedTo('en', 'qwen', 'book-3'),
+      holder,
+    ]);
+
+    expect(designQwenVoice).not.toHaveBeenCalled();
+    const said = screen.getByTestId('rebaseline-no-offer-wren');
+    expect(said).toHaveTextContent(
+      "This character's voice comes through a link to a book in another language, so it can't be used for this one.",
+    );
+    expect(said).not.toHaveTextContent('not listed here');
+  });
+
   it('still says so when the book of the linked voice is not listed', async () => {
     const [, third] = heldIn('ru');
     await open({ ...approveStates()[0], opened: 1, carried: undefined }, [

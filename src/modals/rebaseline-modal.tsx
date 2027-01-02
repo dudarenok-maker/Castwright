@@ -1372,7 +1372,9 @@ function ProposeStep({
                       >
                         {character.clonedNoneHere && cloneRow
                           ? `This character has a cloned voice in ${inBookOf(cloneRow)}. Re-voicing does not copy a cloned voice to other books.`
-                          : "This character's voice comes through a link to a book that is not listed here, so it can't be used for the series."}
+                          : character.linkedOtherLanguage
+                            ? "This character's voice comes through a link to a book in another language, so it can't be used for this one."
+                            : "This character's voice comes through a link to a book that is not listed here, so it can't be used for the series."}
                       </p>
                     )}
                     {voiceFrom && (

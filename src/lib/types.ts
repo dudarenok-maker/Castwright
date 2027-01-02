@@ -16,6 +16,8 @@ export type Character = components['schemas']['Character'] & {
   voicesDifferNoneHere?: true;
   clonedNoneHere?: true;
   linkedVoiceOnly?: true;
+  /** #7100 - with `linkedVoiceOnly`: the voice's book is listed, but is of another language. */
+  linkedOtherLanguage?: true;
   keepsClone?: true;
   /* #6604 — also from mergeSeriesCast: the characters a merged row stands for, its first one
      first, and the ones on other rows whose voice an approve of it changes too, or already a

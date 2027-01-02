@@ -28,9 +28,10 @@
      - `clonedNoneHere`: the voice is a clone of a book that is not the opened
        one. A clone is never offered: a designed voice is carried instead, if any.
      - `linkedVoiceOnly`: the only voice reaches a row through its link, from a
-       row that is not here, so the server would refuse it. #7100 - a design of another language that
-       is here and only a link brings to the first row, which does not play it, is no voice of hers:
-       the row is treated as one without a Qwen voice (`lentForeignDesign`).
+       row that does not hold it, so the server would refuse it. #7100 - a design of another language
+       that a member only reads through its link, and does not play, is no voice of that member: it
+       counts as one without a Qwen voice (`lentForeignDesign`).
+     - `linkedOtherLanguage`: with `linkedVoiceOnly`, the voice's book is listed, in another language.
      - `keepsClone`: the opened book has a clone for the character, which no
        approve replaces.
      - `alsoReaches`: characters on other rows whose voice the approve would change too.
@@ -134,20 +135,25 @@ function languagesOf(n: Node, all: Node[]): string[] {
   );
 }
 
-/* #7100 - the design `first` only reads through its link and may not have: every row that holds it is
-   of another language. One that plays it (`qwen`) keeps it. */
-function lentForeignDesign(first: Node, all: Node[]): string | undefined {
-  if (hasSlot(first.row) || first.c.ttsEngine === 'qwen' || !isDesigned(first.c)) return;
-  const name = qwenVoiceName(first.c);
+/* Does `n` have a design that no book of `language` may use: every row that holds it is of another? */
+function heldInOtherLanguages(n: Node, language: string | undefined, all: Node[]): boolean {
+  const name = qwenVoiceName(n.c);
   const holders = all.filter((n) => hasSlot(n.row) && qwenVoiceName(n.row) === name);
   const apart = holders.every((h) => {
     const languages = languagesOf(h, all);
-    return (
-      languages.length > 0 &&
-      !languages.some((l) => voiceAllowedInBook(first.c, l, first.language))
-    );
+    return languages.length > 0 && !languages.some((l) => voiceAllowedInBook(n.c, l, language));
   });
-  return holders.length > 0 && apart ? name : undefined;
+  return holders.length > 0 && apart;
+}
+
+/* #7100 - does `n` only read its Qwen voice through its link? One that plays it (`qwen`) keeps it,
+   as one that holds it does. */
+const onlyReads = (n: Node): boolean => !hasSlot(n.row) && n.c.ttsEngine !== 'qwen';
+
+/* #7100 - the design `n` only reads through its link and may not have. */
+function lentForeignDesign(n: Node, all: Node[]): string | undefined {
+  if (!onlyReads(n) || !isDesigned(n.c)) return;
+  return heldInOtherLanguages(n, n.language, all) ? qwenVoiceName(n.c) : undefined;
 }
 
 /* A copy of `c` without its Qwen voice. */
@@ -175,19 +181,17 @@ function carryVoice(
   }
   /* #7100 - the rows that only read that design count as rows without a voice. */
   const without = new Set<Node>();
-  const foreign = lentForeignDesign(first, all);
-  if (foreign) {
-    nodes = nodes.map((n) => {
-      /* Another row that plays it keeps it; the first one is decided above. */
-      const plays = n !== members[0] && n.c.ttsEngine === 'qwen';
-      if (hasSlot(n.row) || plays || qwenVoiceName(n.c) !== foreign) return n;
-      const bare = { ...n, c: withoutQwen(n.c) };
-      without.add(bare);
-      return bare;
-    });
-    [first] = nodes;
-    Object.assign(rep, withoutQwen(rep));
-  }
+  const firstForeign = lentForeignDesign(first, all);
+  nodes = nodes.map((n) => {
+    /* Who reads the first one's foreign design goes without it too. */
+    const foreign = lentForeignDesign(n, all) ?? firstForeign;
+    if (!foreign || !onlyReads(n) || qwenVoiceName(n.c) !== foreign) return n;
+    const bare = { ...n, c: withoutQwen(n.c) };
+    without.add(bare);
+    return bare;
+  });
+  [first] = nodes;
+  if (firstForeign) Object.assign(rep, withoutQwen(rep));
   const speaks = (n: Node) => !without.has(n) && hasVoice(n);
 
   /* #7053 - the voices this row may be given. */
@@ -209,6 +213,11 @@ function carryVoice(
     return !!name && !cloned.has(name) && !hasClone(n.row);
   });
   const noneHere = !speaks(first);
+  const linkOnly = () => {
+    rep.linkedVoiceOnly = true;
+    const reader = nodes.find((n) => qwenVoiceName(n.c) === qwenVoiceName(rep));
+    if (reader && heldInOtherLanguages(reader, first.language, all)) rep.linkedOtherLanguage = true;
+  };
 
   if (!hasSlot(rep)) {
     const from = offerable[0] ?? allowed.find((n) => qwenVoiceName(n.c))!;
@@ -220,11 +229,11 @@ function carryVoice(
   if (!carried) return;
   if (noneHere && offerable.length === 0) {
     if (nodes.some((n) => hasClone(n.c))) rep.clonedNoneHere = true;
-    else rep.linkedVoiceOnly = true;
+    else linkOnly();
     return;
   }
   if (!hasSlot(first.row) && !offerable.some((n) => qwenVoiceName(n.row) === carried)) {
-    if (rep.ttsEngine !== 'qwen') rep.linkedVoiceOnly = true;
+    if (rep.ttsEngine !== 'qwen') linkOnly();
     return;
   }
   /* #7053 - the save of a design writes no book of another language: that of the row it takes the
