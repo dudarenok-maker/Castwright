@@ -25,9 +25,10 @@ export const IMPORT_FULL_BACKUP =
   'If you have a full backup (.zip) of this book, choose "Import portable bundle" in the library: the ' +
   'book comes back beside this one, with the voices in the backup.';
 export const OR_DELETE_IF_IMPORTED = 'or delete it if you have imported a full backup (.zip) of it';
-/** With a damaged state.json the app can neither parse the book again nor restore a snapshot. */
+/** With a damaged state.json the app can't parse the book again, but it can restore a snapshot
+ *  of it (#7012). */
 export const REPLACE_DAMAGED_BOOK =
-  'Import a full backup (.zip) of that book, or its manuscript, then delete the damaged book in the library and try again.';
+  'Restore a snapshot of that book in the library. If it has none, import a full backup (.zip) of it, or its manuscript, then delete the damaged book. Then try again.';
 
 export const FAILURE_REMEDIATIONS = {
   'synth-timeout': {
