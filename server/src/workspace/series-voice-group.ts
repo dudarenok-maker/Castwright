@@ -647,15 +647,55 @@ function voiceHead(
   });
 }
 
-/* The head of the row a design starts at. */
+/* The head of the row a design starts at. `before`: the file of her Qwen voice before the action,
+   for the save of a design. A Keep has given her the new voice by then, which nobody above her has
+   when the old one was a My voice: her head is the character whose own voice the old one is. */
 async function designHead(
   linkedOwn: LinkedOwn,
   path: Link[],
   language: string,
   book: ChainRow[],
+  before?: string | null,
 ): Promise<Link> {
   const { shown, engine } = await playedVoice(path, language, book);
-  return voiceHead(linkedOwn, path, shown, engine);
+  const head = voiceHead(linkedOwn, path, shown, engine);
+  if (!before || engine !== 'qwen' || fileOf(head.row) === fileOf(path[0].row)) return head;
+  const had = path.find(
+    (l, i) =>
+      i > 0 &&
+      fileOf(l.row) === before &&
+      (!l.row.matchedFrom?.bookId || linkedOwn(l, path[i + 1], 'qwen')),
+  );
+  return had ?? head;
+}
+
+const fileOf = (row: ChainRow): string | undefined =>
+  hasSlot(row) ? qwenVariantBaseKey(row as unknown as CastCharacter) : undefined;
+
+/** Plan 317, decision 13: the characters above the row a save starts at, up to the one whose voice
+    she had, who are still on that voice. They change with her, also on another voice id, which a
+    save by voice id does not reach. None when the design moved them along already. */
+export async function lendersOfOldVoice(origin: WriteOrigin | undefined): Promise<ApartTest> {
+  const before = origin?.voiceBefore !== undefined ? origin.voiceBefore : origin?.qwenBefore;
+  if (!origin || origin.guessed || !before) return () => false;
+  const { home, all, pathOf, linkedOwn } = await linkWorld(resolve(origin.bookDir), {
+    before: { characterId: origin.characterId, qwen: before },
+    design: true,
+    save: true,
+  });
+  const start = home?.rows.find((r) => r.id === origin.characterId);
+  if (!home || !start?.matchedFrom?.bookId || fileOf(start) === before) return () => false;
+  const path = pathOf(start, home.dir);
+  const head = await designHead(linkedOwn, path, home.language ?? 'en', home.rows, before);
+  if (fileOf(head.row) !== before) return () => false;
+  const dirOf = new Map(all.map((b) => [b.bookId, b.dir]));
+  const theirs = new Set(
+    path
+      .slice(1, path.indexOf(head) + 1)
+      .filter((l) => fileOf(l.row) === before)
+      .map((l) => `${dirOf.get(l.bookId)}|${l.row.id}`),
+  );
+  return (row, bookDir) => theirs.has(`${resolve(bookDir)}|${(row as ChainRow).id}`);
 }
 
 /* Every readable book, the one in `originDir` first and as it is on disk now, and the walk up a
@@ -819,7 +859,7 @@ async function strangerTests(
   let head: Link | undefined;
   if (design) {
     const language = (await readBookState(home.dir))?.language ?? 'en';
-    head = await designHead(linkedOwn, startPath, language, home.rows);
+    head = await designHead(linkedOwn, startPath, language, home.rows, save ? qwen : undefined);
     const above = startPath[startPath.findIndex((l) => sameLinkRow(l, head!)) + 1];
     mine = { at: head, own: voiceOfOwn(linkedOwn, head, above) };
   }
