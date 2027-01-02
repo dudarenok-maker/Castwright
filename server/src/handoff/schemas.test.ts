@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import {
   stage1Schema,
@@ -22,6 +22,8 @@ import {
   stage1ChapterReplySchema,
   APP_OWNED_CHARACTER_FIELDS,
 } from './schemas.js';
+import { TransportAnalyzer } from '../analyzer/runner/transport-analyzer.js';
+import type { StageRunner } from '../analyzer/runner/stage-runner.js';
 
 /* The Ollama analyzer (server/src/analyzer/ollama.ts) feeds these per-stage
    schemas through `z.toJSONSchema(schema, { target: 'draft-07', reused: 'inline' })`
@@ -691,6 +693,17 @@ describe('app-owned character fields in the analyzer schemas (#7116)', () => {
     const characters = [{ ...asked, voiceId: 'v1', nickname: 'W' }];
     expect(stage1ChapterReplySchema.safeParse({ characters }).success).toBe(false);
     expect(stage1ReplySchema.safeParse({ characters, chapters }).success).toBe(false);
+  });
+
+  it('the whole-book call checks its reply with the app-owned fields dropped', async () => {
+    const runStage = vi.fn().mockResolvedValue({});
+    await new TransportAnalyzer({ runStage } as unknown as StageRunner).runStage1('m', '# p', {});
+    const reply = { characters: [{ ...asked, voiceStyle: 'made up' }], chapters };
+    expect(runStage.mock.calls[0][0].validationSchema.parse(reply).characters).toEqual([asked]);
+  });
+
+  it('a whole-book reply without chapters is refused', () => {
+    expect(stage1ReplySchema.safeParse({ characters: [asked] }).success).toBe(false);
   });
 
   it('a reply is otherwise held to the same shape as before', () => {
