@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **Re-analysing or including one chapter no longer shows some of its lines twice.** If the new analysis had more lines than the old one, the page showed the end of the chapter twice until it had read the book again. It now goes straight from the old lines to the new ones. If the book cannot be read at that moment, the page keeps the old lines, does not save them, and tries again. (#7125)
 - **A line you split now keeps its place.** The new part was spoken at the end of the chapter, and merging, reordering or splitting chapters then moved it there for good, or into the wrong chapter. Re-analysing a chapter could also lose such a part; it no longer does. A chapter you rendered after splitting one of its lines needs generating again. A part that an earlier version already moved for good stays where it is. (#7092)
 - **If a reorder, merge, split or exclude of chapters is interrupted, editing a line on that page afterwards no longer mixes up the chapters.** While Castwright cannot finish the change yet, it keeps your edit, tells you why and tries again. If the change has since been finished, it says your edit was not saved and reads the book again. (#7044)
 - **A line you split no longer vanishes after a reload.** In a book where lines had been joined, the new half could be missing after reloading the page, and the next change wrote the book without it.
