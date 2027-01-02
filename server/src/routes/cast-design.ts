@@ -33,6 +33,7 @@
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { withGeneratedPersona } from '../workspace/linked-voice.js';
+import { designedKeyOf } from '../workspace/series-voice-group.js';
 import { requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
 import { BOOK_GONE } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
@@ -541,6 +542,9 @@ async function runDesignJob(
       continue;
     }
 
+    /* Plan 317 -- her Qwen voice before this design, for the save after it. */
+    const qwenBefore = designedKeyOf(character);
+
     if (!emotion) {
       /* Base voice — freshness-skip: someone designed this character (or a
          linked duplicate) since the list was captured — never clobber it. */
@@ -813,7 +817,7 @@ async function runDesignJob(
               seriesShared ? seriesFilter : undefined,
               job.bookDir,
               { bookDir: job.bookDir, characterId },
-              { bookDir: job.bookDir, characterId },
+              { bookDir: job.bookDir, characterId, qwenBefore },
             );
             /* #4031 -- a voice picked after the landing released its lock: the
                override declined this row under the book's lock. */

@@ -23,6 +23,7 @@ import { withCastLock } from '../workspace/cast-lock.js';
 import {
   hasAnyVoice,
   holdsOwnVoice,
+  lentByPlay,
   lentOf,
   markedForItsLink,
   markFilled,
@@ -217,7 +218,17 @@ function visit(
       const unmarked: Row = { ...row };
       delete unmarked.linkedVoice; // a mark for an earlier link must not stop `oldLent`
       const [seen, lender] = await labelled([unmarked, linked]);
-      const mark = oldLent(seen, lender);
+      const state = await readBookState(bookDir);
+      /* Before X's write an equal voice is the link's too, so that she goes along. Not for a locked
+         row, and not for "Only this book". */
+      const mark =
+        x.only || row.voiceState === 'locked' || !state
+          ? oldLent(seen, lender)
+          : lentByPlay(seen, await rendered(linked), {
+              engine: engineForModelKey(getResolvedTtsModelKey()),
+              language: bookStateLanguage(state),
+              shown: await rendered(unmarked),
+            });
       if (mark) {
         row = { ...row, linkedVoice: mark };
         changed = true;

@@ -1352,10 +1352,23 @@ describe.each(Object.entries(PICKS))('%s by voice id', (_pick, override) => {
     expect(await plays(WREN, 'wren')).toBe('af_heart');
   });
 
-  it('writes a linked row without a mark as before', async () => {
+  /* Step 24b: the character she is linked to has no Kokoro voice, so hers did not come from him. */
+  it('leaves a linked row without a mark that plays a voice he has not', async () => {
     await namesakes(
       wrenRow({ matchedFrom: from(BOB, 'wren'), voiceState: 'reused', ...kokoro('af_heart') }),
       otherRow(),
+    );
+    const before = readRow(WREN, 'wren');
+
+    await byId(BOB, override);
+
+    expect(readRow(WREN, 'wren')).toEqual(before);
+  });
+
+  it('writes a linked row without a mark that plays the voice he has', async () => {
+    await namesakes(
+      wrenRow({ matchedFrom: from(BOB, 'wren'), voiceState: 'reused', ...kokoro('af_heart') }),
+      wrenRow(kokoro('af_heart')),
     );
 
     await byId(BOB, override);
@@ -1550,14 +1563,15 @@ describe('the rule for strangers', () => {
     await is([BOB, 'bob'], [Y, 'y'], false, false);
   });
 
-  it.each([false, true])('rows with no mark of either kind are not strangers (design %s)', async (design) => {
+  /* Step 24b: a linked row without a mark goes by the voice she plays. */
+  it.each([false, true])('a row with no mark is a stranger only by a voice he has not (design %s)', async (design) => {
     write(
       [BOB, [bob()]],
       [X, [row('x', { ...link(BOB, 'bob'), ...kokoro('af_heart') })]],
       [Y, [row('y', { ...kokoro('af_bella') })]],
     );
-    await is([BOB, 'bob'], [X, 'x'], design, false);
-    await is([X, 'x'], [BOB, 'bob'], design, false);
+    await is([BOB, 'bob'], [X, 'x'], design, true);
+    await is([X, 'x'], [BOB, 'bob'], design, true);
     await is([BOB, 'bob'], [Y, 'y'], design, false);
     await is([Y, 'y'], [BOB, 'bob'], design, false);
   });

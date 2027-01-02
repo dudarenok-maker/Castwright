@@ -12,6 +12,7 @@ import {
   playingEngine,
   lentOf,
   markFilled,
+  lentByPlay,
   oldLent,
   ownValue,
   takeFromLink,
@@ -745,5 +746,63 @@ describe('markFilled', () => {
     const same = row({ overrideTtsVoices: { qwen: A } });
 
     expect(markFilled(same as never, same as never)).toBe(same);
+  });
+});
+
+describe('lentByPlay (a linked row with no mark, plan 317 step 24b)', () => {
+  const link = { id: 'wren', voiceId: 'bob', matchedFrom: BOB };
+  const preset = (name: string) => ({ ttsEngine: 'kokoro' as const, overrideTtsVoices: { kokoro: { name } } });
+  const coqui = (name: string) => ({ ttsEngine: 'coqui' as const, overrideTtsVoices: { coqui: { name } } });
+  const mine = (uuid: string) => ({
+    ttsEngine: 'qwen' as const,
+    overrideTtsVoices: { qwen: { name: `qwen-${uuid}`, libraryUuid: uuid } },
+  });
+  const file = (uuid: string) => ({
+    voiceUuid: uuid,
+    ttsEngine: 'qwen' as const,
+    overrideTtsVoices: { qwen: { name: `qwen-${uuid}` } },
+  });
+  const ask = (hers: object, his: object, slot?: TtsEngine) => {
+    const row = { ...link, ...hers } as Row;
+    return lentByPlay(row, { id: 'bob', ...his } as Row, { engine: 'qwen', language: 'en', shown: row, slot });
+  };
+
+  it.each([
+    ['a ready-made voice', preset('af_heart'), preset('am_adam'), 'kokoro'],
+    ['a Coqui voice', coqui('one'), coqui('two'), 'coqui'],
+    ['a My voice', mine('lib-1'), mine('lib-2'), 'qwen'],
+    ['a designed voice', file('a'), file('b'), 'qwen'],
+  ])('%s: lent when he has the same, her own when his differs', (_kind, hers, theirs, engine) => {
+    expect(Object.keys(ask(hers, hers)!.slots!)).toEqual([engine]);
+    expect(ask(hers, theirs)).toBeUndefined();
+  });
+
+  it('names every other equal value beside the one she plays, and no differing one', () => {
+    const slots = { kokoro: { name: 'af_heart' }, coqui: { name: 'one' } };
+    const mark = ask(
+      { ttsEngine: 'kokoro', overrideTtsVoices: slots, voiceStyle: 'warm' },
+      { ttsEngine: 'kokoro', overrideTtsVoices: { ...slots, coqui: { name: 'two' } }, voiceStyle: 'warm' },
+    );
+    expect(mark).toEqual({ from: BOB, ttsEngine: 'kokoro', voiceStyle: 'warm', slots: { kokoro: slots.kokoro } });
+  });
+
+  it('asks about the engine it is given, not the one she plays', () => {
+    const hers = { voiceUuid: 'a', ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'x' }, ...file('a').overrideTtsVoices } };
+    expect(ask(hers, file('a'), 'qwen')?.slots).toHaveProperty('qwen');
+    expect(ask(hers, file('b'), 'qwen')).toBeUndefined();
+  });
+
+  it('is nothing when he has no voice for that engine, or she plays no stored voice', () => {
+    expect(ask(preset('af_heart'), coqui('one'))).toBeUndefined();
+    expect(ask({}, preset('af_heart'))).toBeUndefined();
+  });
+
+  it('is nothing for a row with a valid own-voice mark, and for a clone', () => {
+    expect(ask({ ...preset('af_heart'), ownVoiceId: 'bob' }, preset('af_heart'))).toBeUndefined();
+    const clone = {
+      ttsEngine: 'coqui',
+      overrideTtsVoices: { coqui: { name: 'c', libraryUuid: 'lib-9', provenance: 'cloned' } },
+    };
+    expect(ask(clone, clone)).toBeUndefined();
   });
 });

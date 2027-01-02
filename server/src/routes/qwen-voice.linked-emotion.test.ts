@@ -358,6 +358,21 @@ describe('an emotion for a character who speaks through her link (#6821)', () =>
     expect(readRow('Book Two').overrideTtsVoices.coqui).toEqual(coqui);
   });
 
+  it('a Coqui voice of her own, judged by the mark: an emotion lands as without one (#6391)', async () => {
+    writePt('qwen-wren', 'OLD-VOICE');
+    writeBook('Book One', 1, [designed('k')]);
+    const coqui = { name: 'Own', libraryUuid: 'own', provenance: 'designed' };
+    const linkedVoice = { from: linkTo('Book One').matchedFrom };
+    writeBook('Book Two', 2, [
+      row({ ...linkTo('Book One'), ttsEngine: 'coqui', overrideTtsVoices: { coqui }, linkedVoice }),
+    ]);
+
+    const res = await angry('Book Two');
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(readRow('Book Two').overrideTtsVoices.coqui).toEqual(coqui);
+  });
+
   /* A row whose link lends no Qwen voice, so the route looks the linked book up once more. */
   const noVoiceToLend = () => {
     writeBook('Book One', 1, [{ id: 'wren', name: 'Wren', role: 'character', color: 'violet' }]);

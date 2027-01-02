@@ -1108,6 +1108,8 @@ async function splitUnheardQwen(
 ): Promise<{ key: string; undo: () => Promise<void> } | undefined> {
   const plan = await unheardQwenDesign(writer);
   if (!plan) return undefined;
+  /* An emotion version needs a base voice, and a render finds no Qwen voice on her to copy. */
+  if (emotion && !normaliseCastCharacter(plan.shown).overrideTtsVoices?.qwen) return undefined;
   const confirmed = async (dir: string) => !!(await readBookState(dir))?.castConfirmed;
   /* A book that is not confirmed changes nothing but the designing row, which is then her own. */
   const shared = (await bookCastConfirmedOrRetry(writer.bookDir)) && (await confirmed(plan.head.dir));
@@ -1149,7 +1151,7 @@ async function splitUnheardQwen(
       ).overrideTtsVoices!.qwen!;
     }
     const next = { ...held, voiceUuid, overrideTtsVoices: { ...held.overrideTtsVoices, qwen: slot } };
-    return isHead ? ownValue(next, 'qwen') : lendDesign(keepLent(row, next), voiceUuid);
+    return isHead ? ownValue(next, 'qwen') : lendDesign(keepLent(row, next), voiceUuid, plan.shown);
   };
 
   const dirs = [...new Set(targets.map((t) => t.dir))];
@@ -2929,7 +2931,7 @@ async function lendFollowedUuid(followers: StampedFollower[], uuid: string): Pro
         if (normaliseCastCharacter(row).overrideTtsVoices?.qwen) return;
         const followed = (await load(bookId))?.find((c) => c.id === characterId);
         if (followed?.voiceUuid !== uuid) return;
-        cast.characters[at] = lendDesign(row, uuid);
+        cast.characters[at] = lendDesign(row, uuid, followed);
         await writeJsonAtomic(castJsonPath(dir), cast);
       });
     } catch (e) {
@@ -3915,8 +3917,11 @@ async function shareFirstDesign(
         : {}),
     };
     /* #6391 -- a linked row that is given this design has it as lent. */
-    return lendDesign(keepLent(c, next), share.uuid);
+    return lendDesign(keepLent(c, next), share.uuid, followed.get(c));
   };
+  const load = createWorkspaceCastLoader();
+  /* The row each linked row follows, read before the stamp. */
+  const followed = new Map<CastCharacter, CastCharacter>();
   let shared = false;
   const books = [
     { dir: p.bookDir, otherBook: false },
@@ -3934,6 +3939,11 @@ async function shareFirstDesign(
     try {
       const cast = await readJson<CastFile>(castJsonPath(dir));
       if (!cast?.characters) continue;
+      for (const c of cast.characters as FollowerRow[]) {
+        const { bookId, characterId } = c.matchedFrom ?? {};
+        const linked = bookId ? (await load(bookId))?.find((r) => r.id === characterId) : undefined;
+        if (linked) followed.set(c, linked);
+      }
       let changed = false;
       const characters = cast.characters.map((c) => {
         if (!takes(c as MarkedCharacter, otherBook) || borrowsVoiceLink(c, cast.characters)) return c;

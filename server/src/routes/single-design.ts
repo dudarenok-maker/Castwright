@@ -23,6 +23,7 @@
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
 import { requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
+import { designedKeyOf } from '../workspace/series-voice-group.js';
 import { BOOK_GONE } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
 import { refuseGatedSeriesFanOut } from '../workspace/repaired-series-refusal.js';
@@ -132,6 +133,8 @@ async function runSingleDesign(
       endJob(job, { type: 'error', code: 'not_found', message: 'Character no longer exists.' });
       return;
     }
+    /* Plan 317 -- her Qwen voice before this design, for the save below. */
+    const qwenBefore = designedKeyOf(character);
     /* srv-43 — the core mints/persists voiceUuid for the design, matching the
        bulk-job and REST-endpoint paths so every design entry point produces the
        same uuid-keyed cache key. #4028: it lands on the row's key as it stands
@@ -197,7 +200,7 @@ async function runSingleDesign(
       seriesShared ? seriesFilter : undefined,
       job.bookDir,
       undefined,
-      { bookDir: job.bookDir, characterId: job.characterId },
+      { bookDir: job.bookDir, characterId: job.characterId, qwenBefore },
     );
     if (updated === 0 && skipped.length > 0) {
       endJob(job, {

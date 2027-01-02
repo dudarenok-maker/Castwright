@@ -162,9 +162,9 @@ describe('a follower saved before the mark', () => {
         old({ voiceUuid: 'own-uuid', overrideTtsVoices: { qwen: { name: 'qwen-own-uuid' } } }),
     ],
     [
-      'only an equal preset',
+      'another preset',
       (): Row =>
-        follower({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } }),
+        follower({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'am_adam' } } }),
     ],
     [
       'a mark already',
@@ -187,6 +187,32 @@ describe('a follower saved before the mark', () => {
     await find();
 
     expect(readRow(Y_BOOK, 'wren')).toEqual(before);
+  });
+});
+
+describe('a follower saved before the mark, on an equal ready-made voice', () => {
+  /* Step 24b turns step 19a's expectation round: she goes along, so she gets the mark. */
+  it('gets her mark and the flag', async () => {
+    writeBook(X_BOOK, 2, [
+      xRow({
+        ttsEngine: 'kokoro',
+        overrideTtsVoices: { qwen: { name: 'qwen-wren-uuid' }, kokoro: { name: 'af_heart' } },
+      }),
+    ]);
+    writeBook(Y_BOOK, 3, [
+      follower({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } }),
+    ]);
+
+    await find();
+
+    const after = readRow(Y_BOOK, 'wren');
+    expect(after.linkedVoice).toEqual({
+      from: { bookId: bookId(X_BOOK), characterId: 'wren' },
+      ttsEngine: 'kokoro',
+      voiceStyle: 'a bright voice',
+      slots: { kokoro: { name: 'af_heart' } },
+    });
+    expect(after.matchedFrom.byHand).toBe(true);
   });
 });
 

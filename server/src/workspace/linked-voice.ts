@@ -317,14 +317,20 @@ export function carryLent<T extends Row>(before: Row, next: T): T {
 /** `row`, a linked row that was given the designed voice `uuid` together with the character she
     follows, or with another row: the uuid and the Qwen slot are lent. The slot is named even when it
     is not on the row yet, because the drawer's Save puts it there. A link's first mark also sets the
-    link as made by hand. A row with no link is returned as it is. */
-export function lendDesign<T extends Row>(row: T, uuid: string): T {
+    link as made by hand. A row with no link is returned as it is. `source`: the row she is linked
+    to. A first mark then also names every ready-made or My voice she has equal to that one: a mark
+    without it would make it her own (plan 317 step 24b). */
+export function lendDesign<T extends Row>(row: T, uuid: string, source?: Row): T {
   const { bookId, characterId } = row.matchedFrom ?? {};
   if (!bookId || !characterId) return row;
   const present = markedForItsLink(row);
   const mark: LinkedVoice = present
     ? structuredClone(row.linkedVoice!)
     : { from: { bookId, characterId } };
+  if (!present && source && !(row.ownVoiceId && row.ownVoiceId === row.voiceId)) {
+    const { qwen: _, ...equal } = markOfEqual(row, source, mark.from).slots ?? {};
+    mark.slots = equal;
+  }
   mark.voiceUuid = uuid;
   (mark.slots ??= {}).qwen = { name: `qwen-${uuid}` };
   if (present) return { ...row, linkedVoice: mark };
@@ -415,34 +421,78 @@ export function oldLent(row: Row, source: Row): LinkedVoice | undefined {
   }
   const held = normaliseCastCharacter(row);
   const lender = normaliseCastCharacter(source);
-  const qwen = designedQwen(held);
-  if (!qwen || !designedQwen(lender)) return undefined;
+  if (!designedQwen(held) || !designedQwen(lender)) return undefined;
   if (qwenStorageKey(row, row.id) !== qwenStorageKey(source, source.id)) return undefined;
+  return markOfEqual(row, source, { bookId, characterId });
+}
 
-  const slots: Partial<Record<TtsEngine, SlotMark>> = { qwen: slotMark(qwen) };
+/** The file a row's Qwen slot plays. */
+export const qwenSlotFile = (row: Row): string => {
+  const entry = row.overrideTtsVoices?.qwen?.libraryUuid;
+  return entry ? `qwen-${entry}` : qwenStorageKey(row, row.id);
+};
+
+/** `row` with the Qwen voice it had before an action: the file `key`, or none. For judging only:
+    nothing the caller saves is taken from it. */
+export function withQwenBefore<T extends Row>(row: T, key: string | null): T {
+  const held = normaliseCastCharacter(row);
+  const slots = { ...held.overrideTtsVoices };
+  if (key) slots.qwen = { name: key };
+  else delete slots.qwen;
+  return { ...held, voiceUuid: key?.slice('qwen-'.length), overrideTtsVoices: slots } as T;
+}
+
+/* Does `row` hold, for `engine`, the voice `source` has: the same Qwen file, or the same name and
+   `libraryUuid`? Never a clone. Both rows normalised. */
+function sameSlot(row: Row, source: Row, engine: TtsEngine): boolean {
+  const slot = row.overrideTtsVoices?.[engine];
+  const theirs = source.overrideTtsVoices?.[engine];
+  if (!hasVoice(slot) || !hasVoice(theirs)) return false;
+  if (hasClonedProvenance(row, engine) || hasClonedProvenance(source, engine)) return false;
+  if (engine === 'qwen') return qwenSlotFile(row) === qwenSlotFile(source);
+  return slot.name === theirs.name && slot.libraryUuid === theirs.libraryUuid;
+}
+
+/* The mark that names every value on `row` that is equal on `source`. */
+function markOfEqual(row: Row, source: Row, from: Source): LinkedVoice {
+  const held = normaliseCastCharacter(row);
+  const lender = normaliseCastCharacter(source);
+  const slots: Partial<Record<TtsEngine, SlotMark>> = {};
   for (const engine of Object.keys(held.overrideTtsVoices ?? {}) as TtsEngine[]) {
-    const slot = held.overrideTtsVoices?.[engine];
-    const theirs = lender.overrideTtsVoices?.[engine];
-    if (
-      engine !== 'qwen' &&
-      hasVoice(slot) &&
-      slot.name === theirs?.name &&
-      slot.libraryUuid === theirs?.libraryUuid &&
-      !hasClonedProvenance(held, engine) &&
-      !hasClonedProvenance(lender, engine)
-    ) {
-      slots[engine] = slotMark(slot);
-    }
+    if (sameSlot(held, lender, engine)) slots[engine] = slotMark(held.overrideTtsVoices![engine]!);
   }
+  const uuidLent = !!row.voiceUuid && (!!slots.qwen || row.voiceUuid === source.voiceUuid);
   return {
-    from: { bookId, characterId },
-    ...(row.voiceUuid ? { voiceUuid: row.voiceUuid } : {}),
+    from,
+    ...(uuidLent ? { voiceUuid: row.voiceUuid! } : {}),
     ...(row.ttsEngine && row.ttsEngine === source.ttsEngine ? { ttsEngine: row.ttsEngine } : {}),
     ...(row.voiceStyle && row.voiceStyle === source.voiceStyle
       ? { voiceStyle: row.voiceStyle }
       : {}),
     slots,
   };
+}
+
+/** `oldLent`, and beyond it for the reach of a write and the follow step: is the voice a linked row
+    with no mark plays lent, or her own? `source` is the row she is linked to, as it was before the
+    action. Lent when `oldLent` proves it, or when `source` has the same voice for that engine; the
+    mark then also names every other equal value. Nothing answered: what she has is her own, and a
+    row that plays no stored voice has none. `slot`: ask about this engine's voice, not the one she
+    plays. Not for a hand link, a cast save or the match, where an equal voice proves nothing. */
+export function lentByPlay(
+  row: Row,
+  source: Row,
+  context: RenderContext & { slot?: TtsEngine },
+): LinkedVoice | undefined {
+  const proven = oldLent(row, source);
+  if (proven) return proven;
+  const { bookId, characterId } = row.matchedFrom ?? {};
+  if (markOf(row) || !bookId || !characterId) return undefined;
+  if (row.ownVoiceId && row.ownVoiceId === row.voiceId) return undefined;
+  const engine = context.slot ?? playingEngine(context.shown, context);
+  const held = normaliseCastCharacter(row);
+  if (!engine || !sameSlot(held, normaliseCastCharacter(source), engine)) return undefined;
+  return markOfEqual(row, source, { bookId, characterId });
 }
 
 /** Does the row hold a voice that did not come through its link (plan 317, "a voice of her own")?
