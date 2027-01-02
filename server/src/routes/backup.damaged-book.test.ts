@@ -402,6 +402,25 @@ describe('GET /:bookId/backups?idFromFolder=1 — the snapshots of a damaged boo
     ]);
   });
 
+  it('two imports named, none of them by state.json: both are marked', async () => {
+    await importBook('Book');
+    const other = await snapshot(dirOf('Book'));
+    const old = readFileSync(paths.stateJsonPath(dirOf('Book')), 'utf8');
+    expect((await request(app).delete(`/api/books/${ROW_ID}`)).status).toBe(204);
+    await importBook('Book');
+    const own = await snapshot(dirOf('Book'));
+    analysed(dirOf('Book'));
+    zero(dirOf('Book'));
+    writeFileSync(`${paths.stateJsonPath(dirOf('Book'))}.bak.2`, old.slice(0, old.indexOf('"chapters"')));
+
+    const res = await list(ROW_ID, { idFromFolder: '1' });
+
+    expect(res.body.backups).toEqual([
+      expect.objectContaining({ file: own, otherImport: true }),
+      expect.objectContaining({ file: other, otherImport: true }),
+    ]);
+  });
+
   it('a missing state.json is not a damaged row', async () => {
     await importBook('Book');
     await snapshot(dirOf('Book'));

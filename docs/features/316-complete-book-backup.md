@@ -136,11 +136,11 @@ Holding the two locks one after the other keeps the documented lock order. A fai
 
 Damaged, as in the library scan: there are state files (`state.json` or its rolling copies) and none parses, also when `state.json` itself is missing. A file another program holds is not damaged (503).
 
-- Snapshots are found by `manuscriptId`, read from the damaged files and their neighbours, never by title or folder. None is offered when that is not certain: no id, two book ids, a readable book with that id, or another damaged folder with it. The answer is then 409 `snapshots_uncertain`, not an empty list. A snapshot of another import is marked and asked about as in the normal list (#7018); the book's own id is the one the newest state file still names.
+- Snapshots are found by `manuscriptId`, read from the damaged files and their neighbours, never by title or folder. None is offered when that is not certain: no id, two book ids, a readable book with that id, or another damaged folder with it. The answer is then 409 `snapshots_uncertain`, not an empty list. A snapshot of another import is marked and asked about as in the normal list (#7018); the book's own id is the one `state.json` still names. When it names none and the other files name two, every snapshot is marked.
 - A damaged row is named by `idFromFolder=1` and `folder`, because its id can be a healthy book's too.
 - The damaged files are copied to `<name>.damaged-<stamp>`, the snapshot takes their place, and the normal restore runs under the snapshot's book id. The book is marked for a new analysis unless its saved sentences fit the snapshot's chapters. A second try keeps no second copy of a damaged file.
 - "Fit" means all of this; anything unclear marks the book, because a wrong "fits" would mix chapters up:
-  - The chapters are known. A book whose chapters were ever changed has a `manuscript-hints.json`; its **newest** entry has to match the snapshot. Without that file they are the manuscript as parsed.
+  - The chapters are known. A book whose chapters were ever changed has a `manuscript-hints.json`; its **newest** entry has to match the snapshot. Without that file they are the manuscript as parsed, and its titles have to agree with the snapshot's (except one the user gave): a re-parse or a new manuscript deletes the file, and the snapshot can be from before it.
   - `judgeParsePairing` pairs the sentences with these chapters, no sentence is of a chapter the snapshot does not have, and a chapter with short lines only holds at least four fifths of them.
   - The text extraction is the same (#4217). When the damaged `state.json` no longer names its version, the snapshot's version and the current one have to give the same chapters.
   - No damaged state file says that its sentences are already outdated.
@@ -153,6 +153,8 @@ Limits:
 - Files that are all zeros in a book never analysed leave no id: no snapshot is offered.
 - If the same book was imported again and took the id, nothing is offered until that copy is deleted.
 - A snapshot from before the chapters got their `uuid` (a book never opened since its import) matches no hints entry: if the chapters were changed later, even only renamed, the book is marked.
+- A book imported before v1.16 has no extraction version in its snapshots. If its text reads differently today and the damaged `state.json` names no version, it is marked, even if nothing was changed.
+- When `state.json` names no import and the other files name only one, that one is taken as the book's own. If it is an older import's, its snapshot is listed without a mark.
 - The search and the check of the sentences run under `book-path-claim`, because the rule has to hold until the write. On a slow disk with many snapshots an import, rename or delete can wait for its 10 s limit and is then refused.
 - A snapshot is at most as new as the last backup. Later changes to details and chapters are lost; sentences, cast and audio are separate files and stay.
 - The `.damaged-…` files stay in the book folder. Nothing cleans them up.

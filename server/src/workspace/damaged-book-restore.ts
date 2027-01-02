@@ -109,7 +109,10 @@ async function readState(
   }
 }
 
-/** Every manuscriptId the folder's files still name, damaged or not, the newest state file's first. */
+const idsNamedIn = (text: string | null) =>
+  [...(text ?? '').matchAll(MANUSCRIPT_ID_RE)].map((m) => m[1]);
+
+/** Every manuscriptId the folder's files still name, damaged or not. */
 async function manuscriptIdsIn(dir: string): Promise<string[]> {
   /* Raw text on purpose: the recovering read has nothing to give for these. */
   const files = [
@@ -121,7 +124,7 @@ async function manuscriptIdsIn(dir: string): Promise<string[]> {
     scriptReviewLedgerJsonPath(dir),
   ];
   const texts = await Promise.all(files.map(readOrNull));
-  return texts.flatMap((t) => [...(t ?? '').matchAll(MANUSCRIPT_ID_RE)].map((m) => m[1]));
+  return texts.flatMap(idsNamedIn);
 }
 
 /** The folder of the damaged library row `rowId`, or null when there is not exactly
@@ -232,7 +235,12 @@ export async function findSnapshotsOfDamagedBook(
 
   const files = new Set(matches.map((m) => m.file));
   const snapshots = (await listBackups(bookId)).filter((s) => files.has(s.file));
-  return { bookId, snapshots: await markOtherImports(bookId, named[0], snapshots) };
+  /* Two imports named and none by state.json itself: neither is surely the book's own. */
+  const [own] = idsNamedIn(await readOrNull(stateFilesOf(dir)[0]));
+  if (!own && ids.size > 1) {
+    return { bookId, snapshots: snapshots.map((s) => ({ ...s, otherImport: true })) };
+  }
+  return { bookId, snapshots: await markOtherImports(bookId, own ?? named[0], snapshots) };
 }
 
 /** The book is no longer the damaged one that was asked for. */
@@ -303,7 +311,8 @@ async function sameExtraction(
    when they are not certain. A book whose chapters were ever changed has a hints file: its
    newest entry holds the chapters the sentences are keyed to, so the snapshot has to match
    that one. Without the file it is the manuscript as parsed, under the conditions of the
-   analysis start check (`parseHintsStartCheck`). */
+   analysis start check (`parseHintsStartCheck`), and the titles have to agree too: a
+   re-parse deletes the file, and the snapshot can be from before it. */
 async function chaptersAfterRestore(
   dir: string,
   snapshot: BookStateJson,
@@ -317,7 +326,7 @@ async function chaptersAfterRestore(
     return newest.ok ? newest.hints : null;
   }
   const { chapterHints, parseTitles } = record;
-  assertHintsPairWithState(snapshot, chapterHints);
+  assertHintsPairWithState(snapshot, chapterHints, parseTitles);
   const pure =
     parseTitles !== undefined &&
     chapterHints.length === parseTitles.length &&

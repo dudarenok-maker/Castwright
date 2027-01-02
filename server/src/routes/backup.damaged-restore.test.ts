@@ -694,6 +694,55 @@ describe('POST /:bookId/backups/restore?idFromFolder=1 — restoring a damaged b
       saveSentences(dirOf('Book'), [ONE, TWO, THREE]);
       expect(await restoredMarked(id, file)).toBe(true);
     });
+
+    /* A re-parse or a new manuscript deletes the hints file, so only the titles tell that
+       the snapshot's chapters are not those of the manuscript. */
+    describe('a snapshot from before a re-parse or a new manuscript', () => {
+      const hintsFile = () => dot(dirOf('Book'), 'manuscript-hints.json');
+      async function reparse(): Promise<void> {
+        expect((await request(app).post(`/api/books/${ROW_ID}/reparse`)).status).toBe(200);
+        expect(existsSync(hintsFile())).toBe(false);
+        saveSentences(dirOf('Book'), [ONE, TWO, THREE]);
+      }
+
+      it.each([
+        ['reordered', [reorder]],
+        ['merged and split to the same count', [merge, () => change('split', { chapterId: 2, afterSentenceId: 5 })]],
+      ])('%s, then re-parsed and analysed: marked', async (_what, acts) => {
+        const id = await analysedBook();
+        for (const act of acts) await act();
+        expect(stateOf(dirOf('Book')).chapters).toHaveLength(3);
+        const file = await snapshot(dirOf('Book'));
+        await reparse();
+        expect(await restoredMarked(id, file)).toBe(true);
+      });
+
+      it('the manuscript replaced by one with as many chapters: marked', async () => {
+        const id = await analysedBook();
+        const file = await snapshot(dirOf('Book'));
+        const text = [CHAPTERS[0], { title: 'Chapter Four', lines: THREE }, { title: 'Chapter Five', lines: TWO }]
+          .map((c) => `# ${c.title}\n\n${c.lines.join('\n\n')}\n`)
+          .join('\n');
+        const res = await request(app)
+          .post(`/api/books/${ROW_ID}/replace-manuscript`)
+          .attach('file', Buffer.from(text), stateOf(dirOf('Book')).manuscriptFile);
+        expect(res.status).toBe(200);
+        expect(existsSync(hintsFile())).toBe(false);
+        saveSentences(dirOf('Book'), [ONE, THREE, TWO]);
+        expect(await restoredMarked(id, file)).toBe(true);
+      });
+
+      it.each([
+        ['unchanged', []],
+        ['only renamed', [rename]],
+      ])('%s, then re-parsed and analysed: no mark', async (_what, acts) => {
+        const id = await analysedBook();
+        for (const act of acts) await act();
+        const file = await snapshot(dirOf('Book'));
+        await reparse();
+        expect(await restoredMarked(id, file)).toBe(false);
+      });
+    });
   });
 
   /* #4217 — the two extractions of one file give different sentences. */
