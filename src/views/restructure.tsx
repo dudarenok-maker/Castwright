@@ -37,6 +37,8 @@ import {
 import { api, type ChapterRestructureResponse } from '../lib/api';
 import { BOOK_READ_TIMEOUT_MS, within } from '../lib/book-read';
 import { mismatchedChapterGap } from '../lib/mismatched-chapter-gap';
+import { scriptReviewActions } from '../store/script-review-slice';
+import { hydrateScriptReview } from '../store/script-review-thunk';
 import { RestructureChaptersPanel } from '../components/restructure-chapters-panel';
 import { EditChapterTitleModal } from '../modals/edit-chapter-title';
 import type { Chapter } from '../lib/types';
@@ -122,6 +124,13 @@ export function RestructureView({ bookId }: Props) {
       if (store.getState().ui.restructureEpochs[bookId] === epoch) {
         dispatch(uiActions.clearRestructuringBook(bookId));
       }
+      /* #7120 — read the saved script-review suggestions again, now that the slices hold the
+         lines their numbers are checked against. */
+      void hydrateScriptReview(bookId, {
+        dispatch,
+        getState: store.getState,
+        subscribe: store.subscribe,
+      }).catch((e) => console.error('[script-review] could not re-read after a chapter change', e));
     };
     /* #3967 — `holdForRead`: the slices did not take the response, so they still hold
        the old chapter ids and an edit now would save them over the route's rewrite.
@@ -129,6 +138,8 @@ export function RestructureView({ bookId }: Props) {
        marks). It is keyed to the mark, not to the book staying open: leaving and reopening
        the book before the read lands must find it still locked. */
     return (holdForRead = false) => {
+      /* #7120 — the change may have moved them, finished or not. */
+      dispatch(scriptReviewActions.forgetSuggestions({ bookId }));
       if (!holdForRead) return lower();
       const done = () => (store.getState().bookMeta.needsFullRead?.[bookId] ?? 0) === 0;
       if (done()) return lower();

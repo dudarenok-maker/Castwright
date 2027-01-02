@@ -11499,7 +11499,7 @@ components:
         warnings:
           type: array
           items: { type: string }
-          description: 'Non-fatal advisories (orphan recovery, empty-chapter prune and generic-title renumber counts). Empty on a clean operation.'
+          description: 'Non-fatal advisories (orphan recovery, empty-chapter prune and generic-title renumber counts, and saved script-review suggestions that could not follow the change). Empty on a clean operation.'
 
     # --- Audiobook export ------------------------------------------
     BookExportRequest:

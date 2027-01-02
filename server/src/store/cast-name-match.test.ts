@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { giveSeriesVoice, sameSeriesEntry, takeSeriesVoice, takesKnownGender } from './cast-name-match.js';
+import { giveSeriesVoice, hasPickedVoice, sameSeriesEntry, takeSeriesVoice, takesKnownGender } from './cast-name-match.js';
 
 describe('sameSeriesEntry (#6853)', () => {
   const link = (bookId: string, characterId: string, confidence = 1) => ({ bookId, characterId, confidence });
@@ -13,6 +13,18 @@ describe('sameSeriesEntry (#6853)', () => {
     ['a link and no link', undefined, link('A', 'x'), false],
   ])('%s', (_label, a, b, same) => {
     expect(sameSeriesEntry(a, b)).toBe(same);
+  });
+});
+
+describe('hasPickedVoice', () => {
+  /* #7033 - the app writes the row's own id as its `voiceId` when it removes a series link. */
+  it.each([
+    [{ id: 'n', voiceId: 'n' }, false],
+    /* The series linker writes the earlier character's id, usually the same one. */
+    [{ id: 'n', voiceId: 'n', matchedFrom: { bookId: 'A', characterId: 'n' } }, true],
+    [{ id: 'n', voiceId: 'lib-1' }, true],
+  ])('%j: %s', (row, picked) => {
+    expect(hasPickedVoice(row)).toBe(picked);
   });
 });
 
@@ -42,9 +54,9 @@ describe('giveSeriesVoice (#6889)', () => {
     voiceStyle: 'soft',
     overrideTtsVoices: { qwen: { name: 'q' } },
   };
-  const given = (over: Record<string, unknown>, also: Array<Record<string, unknown>> = []) => {
+  const given = (over: Record<string, unknown>) => {
     const target: Record<string, unknown> = { id: 'n', ...over };
-    giveSeriesVoice(target, from, also);
+    giveSeriesVoice(target, from);
     return target;
   };
 
@@ -75,10 +87,6 @@ describe('giveSeriesVoice (#6889)', () => {
     ['"not the same person"', { notLinkedTo: [{ bookId: 'A', characterId: 'x' }] }],
   ])('a row that holds %s takes nothing', (_label, over) => {
     expect(given(over)).toEqual({ id: 'n', ...over });
-  });
-
-  it('takes nothing when another merged row refuses the earlier entry', () => {
-    expect(given({}, [{ declinedVoiceFrom: ['A'] }])).toEqual({ id: 'n' });
   });
 });
 

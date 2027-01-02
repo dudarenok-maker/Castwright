@@ -7609,7 +7609,7 @@ export interface components {
              *     instead. Absent on a mock.
              */
             editsRevisionBefore?: components["schemas"]["SliceRevision"];
-            /** @description Non-fatal advisories (orphan recovery, empty-chapter prune and generic-title renumber counts). Empty on a clean operation. */
+            /** @description Non-fatal advisories (orphan recovery, empty-chapter prune and generic-title renumber counts, and saved script-review suggestions that could not follow the change). Empty on a clean operation. */
             warnings?: string[];
         };
         BookExportRequest: {

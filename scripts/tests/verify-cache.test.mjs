@@ -853,6 +853,11 @@ test('stepTouchedByDiff: a shared attribution-eval fixture diff matches the fron
   }
 });
 
+test('stepTouchedByDiff: the restructure script-review fixture matches the frontend test step (#7120)', () => {
+  const diff = ['server/src/routes/__fixtures__/script-review-restructure.json'];
+  assert.equal(stepTouchedByDiff(stepByName['test'], diff), true);
+});
+
 test('stepTouchedByDiff: server/src/tts/clone-engines.ts matches the frontend test step', () => {
   assert.equal(stepTouchedByDiff(stepByName['test'], ['server/src/tts/clone-engines.ts']), true);
 });

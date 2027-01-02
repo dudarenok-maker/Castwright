@@ -534,6 +534,8 @@ snapshot.
     - The era's post-run re-read (`rehydrateCastAfterAnalysis`) also hydrates the manuscript from
       the same read. No new query: no manuscript save can land between its flush and its read
       while the era stands.
+    - Since #7125 that read is the only way a one-chapter result's lines reach the open page; the
+      Generate view no longer merges them by number first.
     - No banner and no disabled manuscript controls; the toast only.
     - Consequence: the #4098 manuscript window (a mid-run edit to an untouched chapter reverted
       by the persist) is unreachable for a registered job.
@@ -627,7 +629,7 @@ server, jsdom on the frontend), Playwright (mock mode), Express, Redux Toolkit, 
     #6889, but when the linked row has another name, short against full, it takes nothing); the namesake row must be untouched or still hold the same link and voice on disk. A
     gender the user corrected (it differs from the ledger's `gender`) on one of the merged rows of one name also reaches the row with the lines, while
     there is no audio and exactly two entries have that name (rows on disk, plus analyzer rows of that
-    name that are not on disk), and while the clean-up would then lose no voice, engine or persona by joining them (`joinLosesVoice`) (#6889). No voice field is filled from a link the row does not end up with. Two rows
+    name that are not on disk), and while the clean-up would then join them without a question (`joinLosesVoice`) (#6889, #7033). No voice field is filled from a link the row does not end up with. Two rows
     that collapse into one keep the known gender too. Never the narrator.
   - At persist, `lines` / `scenes` are then recounted from the final sentences for every row,
     carried rows included (item 29, #4101).
@@ -961,7 +963,9 @@ restores that pair's edges.
 - the two members share a dismissal record;
 - a member is in `skipIds`;
 - the group holds both a `male` and a `female` row (added by #6853; `neutral` alone does not refuse);
-- the rows are linked to different earlier entries (added by #6889; it then returns a question for them).
+- the voices, engines or personas of the rows differ, or one has "Don't reuse" for the series voice of the other (#7033; it then returns a question for them).
+  Since #6889 that held for links to different earlier entries only. Details in
+  [plan 221](../221-multilingual-attribution-gemma-and-cast-merge.md), Wave C.
 
 Call sites `:4823` and `:8491` pass empty `skipIds` until Task 15.
 
