@@ -2010,10 +2010,10 @@ describe('ManuscriptView — promote first sentence to title (2026-07-01)', () =
     );
   }
 
-  it('promotes the minimum-id sentence even when it is not first in the array (finding 1 regression)', () => {
+  it('promotes the line shown first, whatever its number (#7092)', () => {
     renderPromote(2, [
+      { id: 9, chapterId: 2, characterId: 'narrator', text: 'PUPPY TRAINING.' } as never,
       { id: 2, chapterId: 2, characterId: 'narrator', text: 'It was a quiet morning.' } as never,
-      { id: 1, chapterId: 2, characterId: 'narrator', text: 'PUPPY TRAINING.' } as never,
     ]);
     fireEvent.click(screen.getByTestId('promote-first-sentence-button'));
     expect(screen.getByRole('dialog', { name: 'Use first line as title' })).toHaveTextContent(

@@ -875,17 +875,41 @@ describe('manuscriptSlice — applyChapterRestructure', () => {
       manuscriptActions.applyChapterRestructure({
         sentenceRemap: [
           // Swap chapters: old 1 → new 2, old 2 → new 1; sentence ids unchanged.
+          { oldChapterId: 2, oldSentenceId: 1, newChapterId: 1, newSentenceId: 1 },
           { oldChapterId: 1, oldSentenceId: 1, newChapterId: 2, newSentenceId: 1 },
           { oldChapterId: 1, oldSentenceId: 2, newChapterId: 2, newSentenceId: 2 },
-          { oldChapterId: 2, oldSentenceId: 1, newChapterId: 1, newSentenceId: 1 },
         ],
       }),
     );
-    // Sorted by (chapterId, id): old (2,1) → (1,1) first; old (1,1)/(1,2) → (2,1)/(2,2)
+    // In the remap's order, which is the order on disk.
     expect(next.sentences.map((s) => ({ id: s.id, chapterId: s.chapterId, text: s.text }))).toEqual([
       { id: 1, chapterId: 1, text: 'B1' },
       { id: 1, chapterId: 2, text: 'A1' },
       { id: 2, chapterId: 2, text: 'A2' },
+    ]);
+  });
+
+  it('keeps the later piece of a split line in its place when its id stays (#7092)', () => {
+    const start = baseState([
+      { id: 1, chapterId: 1, characterId: 'a', text: 'A1 head,' } as Sentence,
+      { id: 9, chapterId: 1, characterId: 'b', text: 'A1 tail.' } as Sentence,
+      { id: 2, chapterId: 1, characterId: 'a', text: 'A2' } as Sentence,
+    ]);
+    const next = manuscriptSlice.reducer(
+      start,
+      manuscriptActions.applyChapterRestructure({
+        sentenceRemap: [1, 9, 2].map((id) => ({
+          oldChapterId: 1,
+          oldSentenceId: id,
+          newChapterId: 2,
+          newSentenceId: id,
+        })),
+      }),
+    );
+    expect(next.sentences.map((s) => [s.chapterId, s.id, s.text])).toEqual([
+      [2, 1, 'A1 head,'],
+      [2, 9, 'A1 tail.'],
+      [2, 2, 'A2'],
     ]);
   });
 
@@ -1002,6 +1026,19 @@ describe('mergeSentences', () => {
     const ch3 = reanalysed.sentences.filter((x) => x.chapterId === 3);
     expect(ch3.map((x) => x.id)).toEqual([5]); // 6 stays dead
     expect(ch3[0].text).toBe('The hall was dark. Dust hung in the air.');
+  });
+
+  it('joins the texts as they stand, not by id (#7092)', () => {
+    const s = start([
+      { id: 2, chapterId: 3, characterId: 'narrator', text: 'He waited,' },
+      { id: 11, chapterId: 3, characterId: 'narrator', text: 'then left.' },
+      { id: 3, chapterId: 3, characterId: 'narrator', text: 'Rain fell.' },
+    ]);
+    const next = reducer(s, manuscriptActions.mergeSentences({ chapterId: 3, sentenceIds: [3, 11] }));
+    expect(next.sentences.map((x) => [x.id, x.text])).toEqual([
+      [2, 'He waited,'],
+      [3, 'then left. Rain fell.'],
+    ]);
   });
 
   it('rejects a merge naming a missing id, and a single-id merge', () => {
@@ -1552,7 +1589,7 @@ describe('#1676(c) — bulk line-reassign reducer + one-level undo slot', () => 
       const s1 = bulkFirst(bulkBaseState([sent(1, 1, 'alice'), sent(1, 2, 'bob')]));
       const s2 = reducer(
         s1,
-        manuscriptActions.applyChapterRestructure({ sentenceRemap: [remap(1, 2), remap(2, 1)] }),
+        manuscriptActions.applyChapterRestructure({ sentenceRemap: [remap(2, 1), remap(1, 2)] }),
       );
       const s3 = reducer(s2, manuscriptActions.undoBulkReassign());
       expect(s3.sentences.map((x) => `${x.chapterId}:${x.id}:${x.characterId}`)).toEqual([
@@ -1571,8 +1608,8 @@ describe('#1676(c) — bulk line-reassign reducer + one-level undo slot', () => 
         }),
       );
       const swap = [
-        { oldChapterId: 1, oldSentenceId: 1, newChapterId: 2, newSentenceId: 1 },
         { oldChapterId: 2, oldSentenceId: 1, newChapterId: 1, newSentenceId: 1 },
+        { oldChapterId: 1, oldSentenceId: 1, newChapterId: 2, newSentenceId: 1 },
       ];
       const s2 = reducer(s1, manuscriptActions.applyChapterRestructure({ sentenceRemap: swap }));
       expect(s2.lastBulkReassign!.moves.map((m) => `${m.chapterId}:${m.sentenceId}`)).toEqual(['1:1']);

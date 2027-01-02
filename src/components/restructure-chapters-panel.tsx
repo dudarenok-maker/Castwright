@@ -284,7 +284,7 @@ export function RestructureChaptersPanel({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  // Group sentences by chapter for excerpt + count + split lookup.
+  // Group sentences by chapter for excerpt + count + split lookup, in the stored order (#7092).
   const sentencesByChapter = useMemo(() => {
     const map = new Map<number, Sentence[]>();
     for (const s of sentences) {
@@ -295,7 +295,6 @@ export function RestructureChaptersPanel({
       }
       bucket.push(s);
     }
-    for (const bucket of map.values()) bucket.sort((a, b) => a.id - b.id);
     return map;
   }, [sentences]);
 
