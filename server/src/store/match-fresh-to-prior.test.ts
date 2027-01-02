@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { matchFreshToPrior, extendPlan, buildReservedIds, mintId } from './match-fresh-to-prior.js';
+import { pairKey } from './cast-merge-suggestions.js';
 import { applyMatchPlan } from './plan-overlay.js';
 import type {
   FreshRow,
@@ -941,6 +942,142 @@ describe('#7110: a known gender counts at the open-question entry too', () => {
       landed: new Set(['q']),
     });
     expect(brief(ext)).toEqual({ x1: 'q', x2: { x2: ['m1', 'm2', 'q'] } });
+  });
+});
+
+describe('#7141: a known gender counts at the only entry with exactly that name, while it has an open question', () => {
+  const g = (id: string, gender?: string, name = 'Pell'): FreshRow => ({ id, name, gender });
+  const e = (id: string, gender?: string, name = 'Pell', extra = {}) => p(id, name, { gender, ...extra });
+  const asks = (newRow: string, ...candidates: string[]): StoredSuggestion[] =>
+    candidates.map((candidate) => ({
+      sourceId: newRow, targetId: candidate, ...pairKey(newRow, candidate), reason: 'r', origin: 'plan', newRow, candidate,
+    }));
+  const [ARDEN, MARSH] = [e('arden', 'male', 'Pell Arden'), e('marsh', 'female', 'Pell Marsh')];
+  /* raw id -> the entry it joined, or the id of its new entry and the entries it asks about. */
+  const brief = (pl: MatchPlan) =>
+    Object.fromEntries(
+      Object.entries(pl.decisions).map(([raw, d]) => [raw, d.kind === 'join' ? d.priorId : { [d.id]: d.suggest }]),
+    );
+
+  it.each([['male', 'female'], ['female', 'male']])('a %s entry does not take a %s row, which asks about it and every longer name', (own, other) => {
+    const rows = [e('q', own), ARDEN, MARSH];
+    for (const openSuggestions of [asks('q', 'arden', 'marsh'), asks('arden', 'q')]) {
+      for (const prior of [rows, [...rows].reverse()]) {
+        expect(brief(plan([g('x', other)], prior, { openSuggestions }))).toEqual({ x: { x: ['arden', 'marsh', 'q'] } });
+        expect(brief(plan([g('x', own)], prior, { openSuggestions }))).toEqual({ x: 'q' });
+      }
+    }
+  });
+
+  it.each(['neutral', undefined, null, '', 'unknown'])('with gender %j on either side the row joins as before', (none) => {
+    for (const openSuggestions of [asks('q', 'arden'), asks('arden', 'q')]) {
+      expect(brief(plan([g('x', none as string)], [e('q', 'male'), ARDEN], { openSuggestions }))).toEqual({ x: 'q' });
+      for (const known of ['male', 'female', none as string]) {
+        expect(brief(plan([g('x', known)], [e('q', none as string), ARDEN], { openSuggestions }))).toEqual({ x: 'q' });
+      }
+    }
+  });
+
+  it('without an open question the entry takes either gender', () => {
+    const q = e('q', 'male');
+    const join = (prior: PriorRow[], openSuggestions: StoredSuggestion[], history = OK) =>
+      expect(brief(plan([g('x', 'female')], prior, { openSuggestions, history }))).toEqual({ x: 'q' });
+    join([q], []);
+    join([q, ARDEN, MARSH], asks('arden', 'marsh')); // a question between two others
+    join([q, ARDEN], asks('q', 'gone')); // the other side is no longer in the cast
+    join([q, ARDEN], asks('gone', 'q'));
+    /* Answered "not the same person", though still stored. */
+    for (const openSuggestions of [asks('q', 'arden'), asks('arden', 'q')]) {
+      join([q, ARDEN], openSuggestions, hist({ notSamePerson: [{ a: 'arden', b: 'q', at: 't' }] }));
+      join([{ ...q, notLinkedTo: ['arden'] }, ARDEN], openSuggestions);
+      join([q, { ...ARDEN, notLinkedTo: [{ bookId: 'book-1', characterId: 'q' }] }], openSuggestions);
+    }
+  });
+
+  it('one answered question and one open: the entry still has an open question', () => {
+    const history = hist({ notSamePerson: [{ a: 'arden', b: 'q', at: 't' }] });
+    const openSuggestions = asks('q', 'arden', 'marsh');
+    expect(brief(plan([g('x', 'female')], [e('q', 'male'), ARDEN, MARSH], { openSuggestions, history }))).toEqual({
+      x: { x: ['arden', 'marsh', 'q'] },
+    });
+  });
+
+  it('a question stored before the entry that asks was recorded counts too', () => {
+    const legacy = { ...asks('arden', 'q')[0], newRow: undefined, candidate: undefined };
+    expect(brief(plan([g('x', 'female')], [e('q', 'male'), ARDEN], { openSuggestions: [legacy] }))).toEqual({
+      x: { x: ['arden', 'q'] },
+    });
+  });
+
+  it('two rows of one analysis it turns away share one new entry, also when nobody has a longer name', () => {
+    const openSuggestions = asks('zed', 'q');
+    const zed = e('zed', 'male', 'Zed');
+    const fresh = [g('x1', 'female'), g('x2', 'male'), g('x3', 'female'), g('x4', 'neutral')];
+    for (const rows of [fresh, [...fresh].reverse()]) {
+      expect(brief(plan(rows, [e('q', 'male'), zed], { openSuggestions }))).toEqual({
+        x1: { x1: ['q'] },
+        x2: 'q',
+        x3: { x1: ['q'] },
+        x4: 'q',
+      });
+    }
+  });
+
+  it('the next analysis finds that new entry again, one or two rows of its gender', () => {
+    const rows = [e('q', 'male'), ARDEN, MARSH, e('w', 'female')];
+    const openSuggestions = [...asks('q', 'arden', 'marsh'), ...asks('w', 'arden', 'marsh', 'q')];
+    expect(brief(plan([g('x1', 'female'), g('x2', 'male')], rows, { openSuggestions }))).toEqual({ x1: 'w', x2: 'q' });
+    expect(brief(plan([g('x1', 'female'), g('x2', 'female')], rows, { openSuggestions }))).toEqual({ x1: 'w', x2: 'w' });
+  });
+
+  it('an open entry of its own gender with a longer name takes the row, if it asks about everyone', () => {
+    const rows = [e('q', 'male'), ARDEN, MARSH];
+    expect(brief(plan([g('x', 'female')], rows, { openSuggestions: asks('marsh', 'q', 'arden') }))).toEqual({ x: 'marsh' });
+    expect(brief(plan([g('x', 'female')], rows, { openSuggestions: asks('marsh', 'q') }))).toEqual({
+      x: { x: ['arden', 'marsh', 'q'] },
+    });
+  });
+
+  it('an open `neutral` entry with a longer name does not take the row', () => {
+    const rows = [e('q', 'male'), ARDEN, { ...MARSH, gender: 'neutral' }];
+    expect(brief(plan([g('x', 'female')], rows, { openSuggestions: asks('marsh', 'q', 'arden') }))).toEqual({
+      x: { x: ['arden', 'marsh', 'q'] },
+    });
+  });
+
+  it('a longer name the row was told apart from is not asked about', () => {
+    const rows = [e('q', 'male'), { ...ARDEN, notLinkedTo: ['x'] }, MARSH];
+    expect(brief(plan([g('x', 'female')], rows, { openSuggestions: asks('q', 'arden') }))).toEqual({ x: { x: ['marsh', 'q'] } });
+  });
+
+  it('only exact names: a single surname match, a live id and a merge the user made join as before', () => {
+    const openSuggestions = asks('zed', 'q');
+    const zed = e('zed', 'male', 'Zed');
+    const full = e('q', 'male', 'Pell Arden');
+    expect(brief(plan([g('x', 'female')], [full, zed], { openSuggestions }))).toEqual({ x: 'q' });
+    expect(brief(plan([g('q', 'female')], [e('q', 'male'), zed], { openSuggestions }))).toEqual({ q: 'q' });
+    const history = hist({ supersededBy: { x: 'q' }, supersededByKind: { x: 'user' } });
+    expect(brief(plan([g('x', 'female')], [e('q', 'male'), zed], { openSuggestions, history }))).toEqual({ x: 'q' });
+  });
+
+  it('a row without a name joins nobody by name', () => {
+    expect(brief(plan([g('x', 'female', '')], [e('q', 'male', ''), ARDEN], { openSuggestions: asks('q', 'arden') }))).toEqual({ x: { x: [] } });
+  });
+
+  it('extendPlan: a row found later follows the same rule', () => {
+    const prior = [e('q', 'male'), ARDEN];
+    const openSuggestions = asks('q', 'arden');
+    const first = plan([g('x1', 'male')], prior, { openSuggestions });
+    const ext = extendPlan(first, {
+      fresh: [g('x2', 'female')],
+      prior,
+      history: OK,
+      openSuggestions,
+      reservedIds: buildReservedIds({ prior, history: OK, plan: first }),
+      runToken: 'two',
+      landed: new Set(['q']),
+    });
+    expect(brief(ext)).toEqual({ x1: 'q', x2: { x2: ['arden', 'q'] } });
   });
 });
 

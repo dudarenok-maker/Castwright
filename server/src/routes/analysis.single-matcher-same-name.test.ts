@@ -1518,5 +1518,102 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         expect(readSuggestions(b.bookDir)).toHaveLength(6);
       });
     });
+
+    /* #7141 - nor is the only entry of that very name a woman's while it has an open question. */
+    describe('#7141: the only entry called "Pell" has an open question', () => {
+      const QUIET = 'The hall was quiet.\n\nNothing moved.';
+      const pell = (id: string, gender: string) => ({ ...found(id, gender), name: 'Pell' });
+      const lines = (b: HarnessBook) => entries(b).map((e) => [e[0], e[1], e[3]]);
+      const questions = (b: HarnessBook) => readSuggestions(b.bookDir).map((x) => [x.sourceId, x.targetId]);
+      const cast = (...rows: Row[]) => seed([NARR as unknown as Row, ...rows], undefined, QUIET);
+      /* "Pell Arden" and "Pell Marsh" on disk; a man "Pell" under a new id may be either. */
+      const open = async () => {
+        const b = cast(entry('arden', 'male', 'v1'), { ...entry('marsh', 'female', 'v2'), name: 'Pell Marsh' });
+        await analyse(b, pell('man-0', 'male'));
+        expect(lines(b)).toEqual([['arden', 'male', 0], ['marsh', 'female', 0], ['man-0', 'male', 9]]);
+        expect(questions(b)).toEqual([['man-0', 'arden'], ['man-0', 'marsh']]);
+        return b;
+      };
+
+      it('a woman "Pell" gets her own entry with questions, and four more analyses add nothing', async () => {
+        const b = await open();
+        for (let i = 1; i <= 5; i++) {
+          const rows = [pell(`man-${i}`, 'male'), pell(`woman-${i}`, 'female')];
+          await analyse(b, ...(i % 2 ? rows : rows.reverse()));
+          expect(lines(b)).toEqual([
+            ['arden', 'male', 0], ['marsh', 'female', 0], ['man-0', 'male', i % 2 ? 5 : 4], ['woman-1', 'female', i % 2 ? 4 : 5],
+          ]);
+          expect(questions(b).slice(2)).toEqual([['woman-1', 'arden'], ['woman-1', 'man-0'], ['woman-1', 'marsh']]);
+        }
+      });
+
+      it('two women "Pell" in every analysis: one entry for both, and then no more', async () => {
+        const b = await open();
+        for (let i = 1; i <= 5; i++) {
+          await analyse(b, pell(`w-${i}a`, 'female'), pell(`m-${i}`, 'male'), pell(`w-${i}b`, 'female'));
+          expect(lines(b).slice(2)).toEqual([['man-0', 'male', 3], ['w-1a', 'female', 6]]);
+          expect(questions(b)).toHaveLength(5);
+        }
+      });
+
+      it('a woman "Pell" who was turned away from a man "Pell Arden": a later man "Pell" does not get her entry', async () => {
+        const b = cast(entry('pell-1', 'male', 'v1'), entry('pell-2', 'male', 'v2'));
+        await analyse(b, found('man-0', 'male'));
+        await analyse(b, pell('woman-1', 'female'));
+        for (let i = 2; i <= 5; i++) {
+          await analyse(b, pell(`man-${i}`, 'male'), pell(`woman-${i}`, 'female'));
+          expect(lines(b)).toEqual([
+            ['pell-1', 'male', 0], ['pell-2', 'male', 0], ['man-0', 'male', 0], ['woman-1', 'female', 4], ['man-2', 'male', 5],
+          ]);
+          expect(questions(b)).toHaveLength(3 + 3 + 4);
+        }
+      });
+
+      it('"not the same person" to both questions: none is open, so the entry takes the woman too and nobody is asked again', async () => {
+        const b = await open();
+        for (const targetId of ['arden', 'marsh']) {
+          const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge-suggestions/dismiss`).send({ sourceId: 'man-0', targetId });
+          expect(res.status).toBe(200);
+        }
+        for (let i = 1; i <= 3; i++) {
+          await analyse(b, pell(`woman-${i}`, 'female'));
+          expect(lines(b).slice(2)).toEqual([['man-0', 'male', 9]]);
+          expect(questions(b)).toEqual([]);
+        }
+      });
+
+      it('without a question one entry stays one, whatever gender each analysis finds', async () => {
+        const b = cast({ ...entry('pell', 'male', 'v1'), name: 'Pell' });
+        for (const [i, gender] of ['female', 'male', 'neutral', 'female', 'female', 'male'].entries()) {
+          await analyse(b, pell(`x-${i}`, gender));
+          expect(entries(b)).toEqual([['pell', 'male', 'v1', 9]]);
+          expect(questions(b)).toEqual([]);
+        }
+      });
+
+      it('one chapter analysed again, in which "Pell" is now a woman', async () => {
+        const b = await open();
+        for (const id of ['woman-1', 'woman-2']) {
+          await run(b.manuscriptId, b.bookDir, 'subset', undefined, {
+            seedCache: false,
+            chapters: [2],
+            phase0: { ...phase0([]), runStage1Chapter: async () => ({ characters: [NARR, pell(id, 'female')] }) },
+            phase1: phase1Script(() => [0, 1, 2].map(() => given(b, id))),
+          });
+          expect(lines(b).slice(2)).toEqual([['man-0', 'male', 6], ['woman-1', 'female', 3]]);
+        }
+      });
+
+      it('a stopped run, then its retry', async () => {
+        const b = await open();
+        const rows = [pell('man-1', 'male'), pell('woman-1', 'female')];
+        setPhase1Hook(abortAtFirstPhase1());
+        await analyse(b, ...rows);
+        setPhase1Hook(undefined as never);
+        await runSubsetRetry(b, { roster: [NARR, ...rows], speakerId: [] }, inTurn(b, rows));
+        expect(lines(b).slice(2)).toEqual([['man-0', 'male', 5], ['woman-1', 'female', 4]]);
+        expect(questions(b)).toHaveLength(5);
+      });
+    });
   });
 });

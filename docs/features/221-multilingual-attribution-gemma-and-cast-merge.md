@@ -343,14 +343,12 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > - The one-name rule looks at the entries, not at the name found. With two men "Pell" and an open man and woman
 >   "Pell" from one analysis, a man "Pell Arden" and a man "Pell Marsh" found together both go to the open man,
 >   without a question. Before #7110 that happened only when the open entry asked about everyone.
-> - Only the open-question entry is checked. An entry that is the only one with exactly the name still takes a character of
->   either gender, also when it has an open question: a new "Pell" beside "Pell Arden" and "Pell Marsh".
->   Since #7110 this also happens when a woman "Pell" is turned away from a man "Pell Arden" and gets
->   an entry "Pell": a later man "Pell" joins it. Before, both went to the man's entry.
+> - A woman "Pell" who is turned away from a man "Pell Arden" gets an entry "Pell". Since #7141 a later
+>   man "Pell" does not join it while it has an open question: he gets an entry too.
 > - When only the surname matches and the entries have different names, an open entry must have a
 >   question against every one of them, whatever their gender. If both a man and a woman have an open
 >   entry, a "Pell" beside "Pell Arden" and "Pell Marsh" can therefore get one more entry "Pell".
->   Later ones of that name go there.
+>   Later ones of that name and gender go there; one of the other gender gets an entry too (#7141).
 > - Some casts now grow with every analysis that gives new ids, until the user merges entries. New
 >   entries of one analysis have no question against each other, so several women (or men) added
 >   together can leave their gender without an entry that asks about all the others. Before, a man
@@ -363,6 +361,30 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 >   - all 109,744 sequences with one name: 538 grow before and after, 318 only before, 104 only now;
 >   - 41,154 that find the short name from the third analysis on: 146, 68 and 18;
 >   - 60,000 random ones with several names: 178, 20 and 1.
+> **A known gender also counts at the only entry with exactly that name, as of #7141 (owner decision,
+> 2027-01-02):** while that entry has an open merge question, a `male` character does not join it when
+> it is `female`, nor the other way round. The question may have been asked about either of its two
+> characters; an answered one, or one about a character that is gone, does not count. The
+> turned-away character goes to an open entry of its own gender that asks about every entry its name
+> fits ("Pell", "Pell Arden", "Pell Marsh"), or gets a new entry with a question against each of them.
+> Without an open question the entry takes either gender, so an ordinary character with one entry is
+> not split when the analyzer changes its gender. Known limits:
+> - It usually costs one more entry, which later analyses use. Counted over nine analyses, the last
+>   eight with the same characters, all 157,464 sequences with one or two entries on disk, one or two
+>   characters per analysis and the names of the example: 149,162 casts have as many entries as before,
+>   7,924 one more, 378 two more. No cast grows in each of the last three analyses only now.
+> - After "not the same person" answers a cast can grow with every analysis where it did not before:
+>   a man "Pell" and a woman "Pell" told apart, then two women "Pell" under new ids each time, 4, 6, 8,
+>   10 entries (before: 3, because both women went to the man's entry). A man and a woman on disk
+>   without a question already grew like that. With one woman nothing is added.
+> - An old entry that a question asks about has an open question too. If the analyzer then gives that
+>   character the other gender, it gets one more entry.
+> - Two characters with different names can share the open entry without a question: a woman "Pell
+>   Marsh" turned away from a man "Pell Marsh" goes to the open woman "Pell", also when that analysis
+>   finds a woman "Pell" too.
+> - Only exact names: a woman "Pell" still joins a man "Pell Arden" when he is the only entry her name
+>   fits, also while he has a question.
+>
 > The run-start heal of the prior cast (`dedupePriorCastByName`) follows the same split: a group
 > holding both `male` and `female` is left alone (before #6853 it was merged, losing one person).
 > A `neutral` and a known-gender row are still merged there, unless their voices, engines or personas
