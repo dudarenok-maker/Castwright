@@ -15,7 +15,6 @@
 import { readJson, writeJsonAtomic } from './state-io.js';
 import { scriptReviewLedgerJsonPath } from './paths.js';
 import { withKeyLock } from './file-lock.js';
-import { onRecheck } from './rename-optional.js';
 import type { RestructureSentence, SentenceRemap } from './restructure.js';
 
 export interface LedgerEntry {
@@ -108,7 +107,7 @@ interface SavedOp {
    the old numbers once it can be read again. A file that does not parse is empty everywhere. */
 async function loadForCarry(bookDir: string): Promise<LedgerFile | null> {
   try {
-    const raw = await onRecheck(() => readJson<LedgerFile>(scriptReviewLedgerJsonPath(bookDir)));
+    const raw = await readJson<LedgerFile>(scriptReviewLedgerJsonPath(bookDir));
     return raw && typeof raw === 'object' && raw.entries ? raw : null;
   } catch (err) {
     if (err instanceof SyntaxError) return null;
