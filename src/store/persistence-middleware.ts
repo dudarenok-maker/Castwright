@@ -544,8 +544,8 @@ export const noteDroppedMerge = (
   bookId: string,
   answer: 'unanswered' | 'mayHaveMerged' | 'notMerged',
 ) => ({ type: DROPPED_MERGE, payload: { bookId, answer } });
-/* #7044 — a chapter change of the book failed on this page, or a save was answered
-   `restructure_pending`. The server may still finish it (its
+/* #7044 — a chapter change of the book failed on this page, a save was answered
+   `restructure_pending`, or a merge met or finished a stopped change (#6933). The server may still finish it (its
    next start, an export, another change), and then the page's chapter numbers are old. While
    marked, every manuscript send carries the tokens the page read, the first one included. Ends
    only with a read that replaces the sentences on screen, stamped after the failure: Layout's
@@ -1065,6 +1065,8 @@ export const persistenceMiddleware: Middleware = (store) => {
     if (type === LEARN_MERGE) {
       const { bookId: merged, revisions } = a.payload as ReturnType<typeof learnMergeRevisions>['payload'];
       for (const slice of ['cast', 'manuscript'] as const) {
+        /* #6933 — nor may a merge's own answer hand a marked book's save a newer base. */
+        if (slice === 'manuscript' && failedChange.has(merged)) continue;
         const key = flushKey(merged, slice);
         const kn = { ...known.get(key) };
         for (const [f, token] of Object.entries(revisions?.after[slice] ?? {})) {

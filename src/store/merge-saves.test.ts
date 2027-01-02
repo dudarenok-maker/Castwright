@@ -715,3 +715,106 @@ describe('a merge that answers after it was given up on (#6866)', () => {
     merge.answer();
   });
 });
+
+/* #6933 rule 4 — a held line edit, over every way a merge can end. */
+describe('mergeKeepingSaves after a refused or renumbering merge (#6933)', () => {
+  type Test = ReturnType<typeof setup>;
+  const refusal = (code: string, sentencesRenumbered?: boolean) =>
+    Object.assign(new Error(`the server's ${code} sentence`), { code, sentencesRenumbered });
+  /* What finishing a stopped chapter change does: the lines get new numbers. */
+  const renumber = (t: Test) =>
+    t.disk.write('b', 'manuscript', { sentences: t.onDisk().map((s) => ({ ...s, id: s.id + 10 })) });
+  const toasts = (t: Test) =>
+    (t.store.getState() as unknown as { notifications: { toasts: { message: string }[] } })
+      .notifications.toasts.map((n) => n.message);
+
+  /* A line edit made while the request is out, so it is held until the merge is over. */
+  async function mergeWithHeldEdit(t: Test, answer: () => unknown) {
+    const merging = t
+      .merge(async () => {
+        t.emote(3);
+        return answer() as { characters: never[] };
+      })
+      .catch((e: unknown) => e);
+    await advance(0);
+    await merging;
+    await advance(10_000);
+  }
+
+  const saved = (t: Test, base: boolean) => {
+    expect(sent(t)).toEqual([[base, 'ok']]);
+    expect(t.onDisk().map((s) => (s as { emotion?: string }).emotion)).toContain('angry');
+  };
+  const refusedWithMessage = (t: Test) => {
+    expect(sent(t)).toEqual([[true, '409']]);
+    expect(toasts(t)).toEqual([expect.stringContaining('weren\'t saved')]);
+    expect(t.onDisk().map((s) => s.id)).toEqual([11, 12, 13]);
+  };
+
+  it('success: the held edit is saved and the book is not marked', async () => {
+    const t = setup();
+    await mergeWithHeldEdit(t, () => {
+      t.mergeOnDisk();
+      return { characters: [] };
+    });
+
+    saved(t, false);
+    expect(t.marks()).toBeUndefined();
+  });
+
+  it('success with sentencesRenumbered: the held edit keeps the old revision and the book is read again', async () => {
+    const t = setup();
+    await mergeWithHeldEdit(t, () => {
+      const before = t.disk.revisions('b');
+      renumber(t);
+      t.mergeOnDisk();
+      return {
+        characters: [],
+        sentencesRenumbered: true,
+        mergeRevisions: { before, after: t.disk.revisions('b') },
+      };
+    });
+
+    refusedWithMessage(t);
+    expect(t.marks()).toBeGreaterThan(0);
+  });
+
+  it('restructure_pending: the held edit and later ones carry their base and the book is marked', async () => {
+    const t = setup();
+    await mergeWithHeldEdit(t, () => {
+      throw refusal('restructure_pending');
+    });
+
+    saved(t, true);
+    expect(t.marks()).toBeGreaterThan(0);
+
+    /* The server may still finish the change at any time, so the next save says what it read. */
+    t.move(1);
+    await advance(10_000);
+    expect(sent(t)).toEqual([
+      [true, 'ok'],
+      [true, 'ok'],
+    ]);
+  });
+
+  it('sentences_unreadable: the held edit is saved as usual and the book is not marked', async () => {
+    const t = setup();
+    await mergeWithHeldEdit(t, () => {
+      throw refusal('sentences_unreadable');
+    });
+
+    saved(t, false);
+    expect(t.marks()).toBeUndefined();
+  });
+
+  it('sentences_unreadable with sentencesRenumbered: the held edit keeps the old revision and the book is marked', async () => {
+    const t = setup();
+    await mergeWithHeldEdit(t, () => {
+      renumber(t);
+      throw refusal('sentences_unreadable', true);
+    });
+
+    refusedWithMessage(t);
+    expect(t.marks()).toBeGreaterThan(0);
+  });
+});

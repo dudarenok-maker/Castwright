@@ -48,6 +48,7 @@ import {
   flushBookPersistence,
   releaseMergeSaves,
   noteDroppedMerge,
+  noteFailedChapterChange,
   noteSentencesReread,
   learnSliceRevisions,
   learnMergeRevisions,
@@ -265,8 +266,32 @@ export const MERGE_TIMEOUT_MS = 60_000;
 export const MERGE_TIMED_OUT =
   'The merge got no answer. It may still have gone through, so the book is being read again.';
 
-/* A busy server refused the merge; after any other error it may still have merged. */
-const saysNothingMerged = (err: unknown) => (err as { code?: unknown } | null)?.code === 'book_busy';
+/* #6933 — what an answer or a refusal of a merge route says about the book's sentences. */
+const readMergeAnswer = (answer: unknown) =>
+  (answer ?? {}) as { code?: unknown; sentencesRenumbered?: unknown };
+/* A chapter change is still stopped, or was finished on the way and renumbered lines: the
+   page's line numbers may be old. */
+const linesMayHaveMoved = (answer: unknown) => {
+  const { code, sentencesRenumbered } = readMergeAnswer(answer);
+  return code === 'restructure_pending' || sentencesRenumbered === true;
+};
+/** #6933 — the merge was refused with nothing merged and nothing moved: no re-read. */
+export const mergeRefusedUntouched = (err: unknown) => {
+  const { code, sentencesRenumbered } = readMergeAnswer(err);
+  return code === 'sentences_unreadable' && sentencesRenumbered !== true;
+};
+/** #6933 — the server's own sentence for a refusal the user can act on, else null. */
+export const mergeRefusalSentence = (err: unknown): string | null => {
+  const { code } = readMergeAnswer(err);
+  return code === 'restructure_pending' || code === 'sentences_unreadable'
+    ? (err as Error).message
+    : null;
+};
+
+/* A busy server, or one that cannot read the sentences, refused the merge; after any other
+   error it may still have merged. */
+const saysNothingMerged = (err: unknown) =>
+  readMergeAnswer(err).code === 'book_busy' || mergeRefusedUntouched(err);
 
 /* Key order is not a difference: a save writes the same book either way. */
 const asSaved = (value: unknown) =>
@@ -337,7 +362,8 @@ function learnMergedSlices(bookId: string): GateThunk<Promise<void>> {
 /** #5609 — run a merge request. Queued saves are sent first (one sent afterwards would
     write the merged-away id back), and a save that fails stops the merge, as Restructure
     does. `apply` mirrors the answer while the book is still held. A request answered with
-    an error may still have merged, so the book is marked for a full read.
+    an error may still have merged, so the book is marked for a full read, unless the refusal
+    says nothing was merged (`saysNothingMerged`).
     #6866 — the page is blocked from here until the answer is applied, and one merge runs
     at a time. Cast and manuscript saves made meanwhile by work already running are built
     afterwards (persistence-middleware.ts). No answer in time is an error like any other, except
@@ -357,6 +383,13 @@ export function mergeKeepingSaves<R>(
     });
     let unsure = false;
     let merged = false;
+    /* #6933 — before the held saves are let go: mark the book, so a kept edit goes out with the
+       revision it was made on and the page reads the book again. */
+    const noteMovedLines = (answer: unknown) => {
+      if (!linesMayHaveMoved(answer)) return;
+      dispatch(noteFailedChapterChange(bookId));
+      dispatch(bookMetaActions.markNeedsFullRead({ bookId }));
+    };
     try {
       const writes = dispatch(flushBookPersistence(bookId)) as unknown;
       /* After the blur: what a blurred field commits is saved as typed, before the merge. */
@@ -393,8 +426,10 @@ export function mergeKeepingSaves<R>(
             (e: unknown) => late(!saysNothingMerged(e)),
           );
         }
+        noteMovedLines(err);
         throw err;
       }
+      noteMovedLines(res);
       /* #7083 — before the answer changes the page: the address it writes then replaces the
          entry the page is on. */
       await backToEntry();

@@ -5791,3 +5791,63 @@ describe('CastView keyboard open and assign', () => {
     expect(onOpenProfile).toHaveBeenCalledWith('narrator');
   });
 });
+
+/* #6933 — a refused accept says why, keeps the card, and reads the cast again unless the
+   refusal says nothing was changed. */
+describe('CastView — a refused merge-suggestion accept (#6933)', () => {
+  const SENTENCE = 'Castwright could not read this book\'s sentences, so nothing was changed.';
+  it.each([
+    ['restructure_pending', undefined, SENTENCE, true],
+    ['sentences_unreadable', undefined, SENTENCE, false],
+    ['sentences_unreadable', true, SENTENCE, true],
+    ['merge_failed', undefined, 'Couldn’t merge those characters. Try again.', true],
+  ])('%s (renumbered: %s)', async (code, sentencesRenumbered, message, reread) => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.listMergeSuggestions).mockResolvedValueOnce([
+      { sourceId: 'marrow', targetId: 'narrator', reason: 'alias' } as never,
+    ]);
+    vi.mocked(api.acceptMergeSuggestion).mockRejectedValueOnce(
+      Object.assign(new Error(SENTENCE), { code, sentencesRenumbered }),
+    );
+    vi.mocked(api.getBookState).mockClear();
+    const { manuscriptSlice } = await import('../store/manuscript-slice');
+    const store = configureStore({
+      reducer: {
+        ui: uiSlice.reducer,
+        cast: castSlice.reducer,
+        castDesign: castDesignSlice.reducer,
+        manuscript: manuscriptSlice.reducer,
+        loadedBook: loadedBookSlice.reducer,
+        notifications: notificationsSlice.reducer,
+      },
+    });
+    store.dispatch(uiSlice.actions.openBook({ id: 'b_current', status: 'voices_pending' }));
+    store.dispatch(manuscriptSlice.actions.resetForBook('b_current'));
+    store.dispatch(castSlice.actions.hydrateCharacters([narrator, marrow]));
+    render(
+      <Provider store={store}>
+        <CastView
+          characters={[narrator, marrow]}
+          setCharacters={() => {}}
+          library={library}
+          title="The Northern Star"
+          onOpenProfile={() => {}}
+          onShowMatchDetail={() => {}}
+          driftEvents={[]}
+          onShowDrift={() => {}}
+          onContinueToManuscript={() => {}}
+        />
+      </Provider>,
+    );
+    fireEvent.click(await screen.findByTestId('merge-suggestion-merge'));
+    await waitFor(() =>
+      expect(store.getState().notifications.toasts.map((t) => t.message)).toEqual([message]),
+    );
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByTestId('merge-suggestion-card')).toBeInTheDocument();
+    expect(vi.mocked(api.getBookState).mock.calls.length > 0).toBe(reread);
+    err.mockRestore();
+  });
+});
