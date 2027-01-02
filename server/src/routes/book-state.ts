@@ -540,7 +540,7 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
     /* #6933 -- waited for when hidden: a miss would serve the cache's older lines, and the page's
        next save would write those over the file. A held or damaged file goes to readJson, which
        throws for it. */
-    type Edits = { sentences?: unknown[]; mergedAwayKeys?: string[] };
+    type Edits = { sentences?: unknown[]; mergedAwayKeys?: string[]; emptiedChapterIds?: unknown };
     const editsRead = await readEditsPatiently(bookDir, state);
     let edits =
       editsRead.kind === 'ok'
@@ -705,8 +705,13 @@ bookStateRouter.get('/:bookId/state', async (req: Request, res: Response) => {
          like a no-text chapter: no analysis gap, no Re-analyse affordance. Only once the
          book has reached Confirm: before it the chapter is re-attributed, as
          resumeRequired above already counts its missing key. */
-      const emptiedActive = await honouredEmptiedChapterIds(state, cache, bookDir, (e) =>
-        console.error('[book-state] read of the emptied-chapter mark failed', e),
+      /* #6933 -- the mark comes from the edits read above: a file hidden since cannot lose it. */
+      const emptiedActive = await honouredEmptiedChapterIds(
+        state,
+        cache,
+        bookDir,
+        (e) => console.error('[book-state] read of the emptied-chapter mark failed', e),
+        edits,
       );
       if (emptiedActive.size > 0) {
         unattributed = unattributed.filter((id) => !emptiedActive.has(id));

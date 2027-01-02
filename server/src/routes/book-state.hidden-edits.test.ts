@@ -157,6 +157,22 @@ describe('opening a book over a hidden sentences file (#6933)', () => {
     expect(res.body.manuscriptEdits).toEqual({ sentences: EDITED, mergedAwayKeys: MARKS });
   });
 
+  /* Red when: the emptied-chapter mark is read from the file a second time. */
+  it('hidden for 75 ms from the second read on, an emptied chapter stays complete', async () => {
+    writeFileSync(
+      editsPath(),
+      JSON.stringify({ sentences: EDITED, mergedAwayKeys: MARKS, emptiedChapterIds: [2] }),
+    );
+    const state = JSON.parse(readFileSync(inBook('state.json'), 'utf8')) as { chapters: unknown[] };
+    state.chapters.push({ id: 2, uuid: 'u-2', title: 'Chapter Two', slug: '02-chapter-two' });
+    writeFileSync(inBook('state.json'), JSON.stringify(state));
+    spy.hideAt = 2;
+    const { res } = await open();
+    expect(res.status).toBe(200);
+    expect(res.body.analysis.noTextChapterIds).toEqual([2]);
+    expect(res.body.analysis.unattributedChapterIds).toEqual([]);
+  });
+
   it('a file that is really gone gives the cached lines after about a second', async () => {
     rmSync(editsPath());
     const { res, ms } = await open();
