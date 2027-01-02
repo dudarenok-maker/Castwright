@@ -20,6 +20,7 @@ import {
   bookDir,
   fetchMock,
   okAudio,
+  lockFault,
   type Row,
 } from './__test-helpers__/own-voice-write-paths.js';
 import { readFileSync } from 'node:fs';
@@ -1259,5 +1260,201 @@ describe('a save after a design goes by the voice’s owner', () => {
     await confirm(TWO);
 
     expect(await sounds(THREE)).toBe(await sounds(TWO));
+  });
+});
+
+/* ---- Step 29: after a Keep every character plays the right voice, also without a Save. ---- */
+
+describe('a Keep without a Save', () => {
+  const NEW = 'NEW-VOICE';
+  const kokoro = { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } };
+
+  /** What a render of the book plays for the row: the bytes of the Qwen file, or the voice's name. */
+  async function sounds(title: string, id = 'wren'): Promise<string> {
+    const { castAsRendered } = await import('../tts/cast-as-rendered.js');
+    const { qwenStorageKey } = await import('../tts/voice-mapping.js');
+    const r = (await castAsRendered(readRows(title) as never)).find((c) => c.id === id) as Row;
+    const s = r.overrideTtsVoices?.[r.ttsEngine ?? 'qwen'];
+    if (!s?.name) return 'automatic';
+    if ((r.ttsEngine ?? 'qwen') !== 'qwen') return s.name;
+    return readPt(s.libraryUuid ? `qwen-${s.libraryUuid}` : qwenStorageKey(r as never, r.id));
+  }
+
+  /* Design and compare, then Keep. No Save. */
+  async function designKeep(title: string, extra: Row = {}, id = 'wren') {
+    fetchMock.mockImplementation(async (_url: unknown, init?: { body?: unknown }) => {
+      const name = /"(?:voiceId|voice_id|name)":"(qwen-[^"]+)"/.exec(String(init?.body ?? ''))?.[1];
+      if (name) writePt(name, NEW);
+      return okAudio();
+    });
+    const preview = await post(title, `${id}/design-voice`, {
+      modelKey: QWEN_KEY,
+      sampleVoiceId: id,
+      persona: 'a bright voice',
+      preview: true,
+    });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    const res = await post(title, `${id}/promote-voice`, {
+      previewVoiceId: preview.body.voiceId,
+      sampleVoiceId: id,
+      modelKey: QWEN_KEY,
+      ...extra,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res;
+  }
+
+  /* The engine a render of the book plays the row on, under the project's default engine. */
+  async function engineOf(title: string, id = 'wren') {
+    const { castAsRendered } = await import('../tts/cast-as-rendered.js');
+    const { playingEngine } = await import('../workspace/linked-voice.js');
+    const { engineForModelKey } = await import('../tts/model-keys.js');
+    const { getResolvedTtsModelKey } = await import('../workspace/user-settings.js');
+    const shown = (await castAsRendered(readRows(title) as never)).find((c) => c.id === id)!;
+    return playingEngine(shown, { engine: engineForModelKey(getResolvedTtsModelKey()), language: 'en' });
+  }
+
+  const castSave = async (title: string) => {
+    const res = await request(app)
+      .put(`/api/books/${bookId(title)}/state`)
+      .send({ slice: 'cast', patch: { characters: readRows(title) } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+
+  /* Before and after a cast save of every book. */
+  async function expectSounds(want: Record<string, string>) {
+    for (const round of ['after the Keep', 'after a cast save of every book']) {
+      for (const [title, sound] of Object.entries(want)) {
+        expect(await sounds(title), `${title} ${round}`).toBe(sound);
+      }
+      for (const title of Object.keys(want)) await castSave(title);
+    }
+  }
+
+  it('a lent voice: every row on it plays the new one', async () => {
+    writeBook(TWO, 2, [designed('wren', 'b-uuid', { name: 'Wren' })]);
+    writeBook(THREE, 3, [lent('wren', TWO, 'wren', 'b-uuid')]);
+    writeBook(FOUR, 4, [lent('wren', THREE, 'wren', 'b-uuid')]);
+
+    await designKeep(THREE);
+
+    await expectSounds({ [TWO]: NEW, [THREE]: NEW, [FOUR]: NEW });
+  });
+
+  it('a voice of her own: she and her follower play the new one, the other keeps his', async () => {
+    writeBook(TWO, 2, [designed('wren', 'b-uuid', { name: 'Wren' })]);
+    writeBook(THREE, 3, [designed('wren', 't-uuid', { name: 'Wren', ...linkTo(TWO), ...markOf(TWO, 'wren') })]);
+    writeBook(FOUR, 4, [lent('wren', THREE, 'wren', 't-uuid')]);
+
+    await designKeep(THREE);
+
+    await expectSounds({ [TWO]: 'B-VOICE', [THREE]: NEW, [FOUR]: NEW });
+  });
+
+  it.each([
+    ['on the character the others follow', TWO],
+    ['on a linked character whose linked one has no voice', THREE],
+  ])('a first design %s: every row plays it', async (_name, on) => {
+    writeBook(TWO, 2, [row('wren', { name: 'Wren' })]);
+    writeBook(THREE, 3, [row('wren', { name: 'Wren', ...linkTo(TWO) })]);
+    writeBook(FOUR, 4, [row('wren', { name: 'Wren', ...linkTo(THREE) })]);
+
+    await designKeep(on);
+
+    await expectSounds({ [TWO]: NEW, [THREE]: NEW, [FOUR]: NEW });
+  });
+
+  it('a first design reaches a follower with another voice id', async () => {
+    writeBook(TWO, 2, [row('wren', { name: 'Wren' })]);
+    writeBook(THREE, 3, [row('wren', { name: 'Wren', voiceId: 'other', ...linkTo(TWO) })]);
+
+    await designKeep(TWO);
+
+    await expectSounds({ [TWO]: NEW, [THREE]: NEW });
+  });
+
+  it('in an unconfirmed book: she plays the new voice, the linked one keeps his', async () => {
+    writeBook(TWO, 2, [designed('wren', 'b-uuid', { name: 'Wren' })]);
+    writeBook(THREE, 3, [lent('wren', TWO, 'wren', 'b-uuid')]);
+    unconfirmed(THREE);
+
+    await designKeep(THREE);
+
+    await expectSounds({ [TWO]: 'B-VOICE', [THREE]: NEW });
+  });
+
+  it('a first design in an unconfirmed book: she plays it', async () => {
+    writeBook(TWO, 2, [row('wren', { name: 'Wren' })]);
+    writeBook(THREE, 3, [row('wren', { name: 'Wren', ...linkTo(TWO) })]);
+    unconfirmed(THREE);
+
+    await designKeep(THREE);
+
+    await expectSounds({ [THREE]: NEW });
+    expect(await sounds(TWO)).toBe('automatic');
+  });
+
+  it.each([
+    ['with the engine stored', kokoro],
+    ['with no engine stored', { overrideTtsVoices: kokoro.overrideTtsVoices }],
+  ])('a row on a Kokoro voice %s goes on playing it until the Save', async (_name, voice) => {
+    writeBook(TWO, 2, [row('wren', { name: 'Wren', ...structuredClone(voice) })]);
+    writeBook(THREE, 3, [row('wren', { name: 'Wren', ...structuredClone(voice) })]);
+    expect([await engineOf(TWO), await engineOf(THREE)]).toEqual(['kokoro', 'kokoro']);
+
+    await designKeep(TWO);
+
+    expect([await engineOf(TWO), await engineOf(THREE)]).toEqual(['kokoro', 'kokoro']);
+  });
+
+  describe('over a clone', () => {
+    const clone = { name: 'qwen-lib-1', libraryUuid: 'lib-1', provenance: 'cloned' };
+    beforeEach(() => {
+      writePt('qwen-lib-1', 'CLONE-VOICE');
+      writeBook(TWO, 2, [row('wren', { name: 'Wren', ttsEngine: 'qwen', overrideTtsVoices: { qwen: clone } })]);
+      writeBook(THREE, 3, [lent('wren', TWO, 'wren', 'a-uuid')]);
+      writeBook(FOUR, 4, [designed('wren', 't-uuid', { name: 'Wren', ...linkTo(TWO), ...markOf(TWO, 'wren') })]);
+    });
+
+    it('a lent follower takes the design, one with her own keeps it, and the Save changes nothing', async () => {
+      const res = await designKeep(TWO, { replacesClone: 'lib-1' });
+
+      expect(await sounds(THREE)).toBe(NEW);
+      expect(await sounds(TWO)).toBe(NEW);
+      expect(res.body.followers.failed).toEqual([]);
+      expect(res.body.followers.moved).toMatchObject([{ bookId: bookId(THREE) }]);
+      expect(await sounds(FOUR)).toBe('T-VOICE');
+      expect(readPt('qwen-lib-1')).toBe('CLONE-VOICE');
+
+      const rows = [TWO, THREE, FOUR].map(castBytes);
+      const save = await request(app)
+        .put('/api/voices/wren/override')
+        .send({
+          override: { engine: 'qwen', name: res.body.voiceId },
+          scope: 'series',
+          bookId: bookId(TWO),
+          characterId: 'wren',
+          voiceBefore: { libraryUuid: 'lib-1' },
+        });
+      expect(save.status, JSON.stringify(save.body)).toBeLessThan(300);
+      expect([TWO, THREE, FOUR].map((t) => readRows(t)[0].overrideTtsVoices)).toEqual(
+        rows.map((r) => JSON.parse(r)[0].overrideTtsVoices),
+      );
+      expect(await sounds(TWO)).toBe(NEW);
+      expect(await sounds(THREE)).toBe(NEW);
+      expect(await sounds(FOUR)).toBe('T-VOICE');
+    });
+
+    it('a follower who cannot be written is named, and the Keep stands', async () => {
+      writeBook(FOUR, 4, [row('zed', { name: 'Zed' })]);
+      /* The first cast lock the follow step takes after the Keep. */
+      lockFault.when = () => new Error().stack!.includes('moveOne');
+      lockFault.armed = true;
+
+      const res = await designKeep(TWO, { replacesClone: 'lib-1' });
+
+      expect(res.body.followers.failed).toMatchObject([{ bookId: bookId(THREE), characterId: 'wren' }]);
+      expect(await sounds(TWO)).toBe(NEW);
+    });
   });
 });

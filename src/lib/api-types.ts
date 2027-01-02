@@ -12135,6 +12135,7 @@ export interface operations {
                     "application/json": {
                         /** @description #6429 — the voices of the book's rows after Keep, which may have moved other rows. Absent when they could not be read back. */
                         castVoices?: components["schemas"]["CastVoice"][];
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };

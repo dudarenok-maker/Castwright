@@ -5291,6 +5291,17 @@ describe('ProfileDrawer - Save names the character and her earlier voice (#6609)
       expect(drawer.save().overrideTtsVoices?.qwen).toEqual(kept);
     });
 
+    it('over a designed voice leaves the engine list on the Kokoro the user set it to', async () => {
+      const drawer = open({ ...ordinary, ttsEngine: 'qwen', ...slot('u-old') });
+      const list = screen.getByLabelText('Voice engine for this character');
+      fireEvent.change(list, { target: { value: 'kokoro' } });
+
+      await keep(drawer, 'qwen-u-new', 'u-new');
+
+      expect(list).toHaveValue('kokoro');
+      expect(drawer.save().ttsEngine).toBe('kokoro');
+    });
+
     it('takes the marks of a My voice off a slot that already has the name', async () => {
       const { qwen } = library('designed').overrideTtsVoices;
       const drawer = open({ ...ordinary, ...slot('u-new'), overrideTtsVoices: { qwen: { ...qwen, ...kept } } });

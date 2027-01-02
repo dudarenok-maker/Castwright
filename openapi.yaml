@@ -2733,6 +2733,7 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/CastVoice' }
                     description: "#6429 — the voices of the book's rows after Keep, which may have moved other rows. Absent when they could not be read back."
+                  followers: { $ref: '#/components/schemas/VoiceFollowers' }
         '400':
           description: previewVoiceId, sampleVoiceId or modelKey missing/invalid
         '404':

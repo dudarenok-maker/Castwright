@@ -54,6 +54,7 @@ import {
   dropStagedPreviews,
   mintVoiceCopy,
   onCopy,
+  setKeepFollowStep,
   VoiceFilesMissingError,
   type VoiceCopy,
 } from './qwen-voice.js';
@@ -816,3 +817,10 @@ export async function followConfirm(bookId: string): Promise<FollowAnswer> {
     failed: [...failed.values()].map((who) => ({ ...who, canRetry: false })),
   };
 }
+
+/* The Keep of a design (qwen-voice.ts, promote-voice): it can change X's voice by itself. */
+setKeepFollowStep(async ({ bookId, characterId, bookDir, rows }) => {
+  if (!(await followedRows(bookId, rows, bookDir)).has(characterId)) return undefined;
+  const followers = await findFollowers({ bookId, characterId });
+  return () => followChange({ bookId, characterId, followers, design: true });
+});
