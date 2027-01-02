@@ -399,10 +399,15 @@ export function dedupePriorCastByName<T extends CastRecord>(
       for (const k of SERIES_VOICE_FIELDS) if (full[k] != null) survivor[k] = full[k];
       /* Not an own id that is no voice: of the dropped row, or beside the link it takes. */
       survivor.voiceId = voiceOf(full).voiceId;
+      /* "Left the voice of `best`" is untrue once joined. Beside a link the id is an earlier character's. */
+      if (!full.matchedFrom && full.ownVoiceId === best.id) survivor.ownVoiceId = best.ownVoiceId;
       if (voiceSize(best) > 0 || ['locked', 'tuned'].includes(String(best.voiceState))) survivor.voiceState = best.voiceState;
     }
     /* The rows that hold an engine, or a persona, hold the same one. */
     for (const k of ['ttsEngine', 'voiceStyle']) survivor[k] ||= group.find((c) => c[k])?.[k];
+    if ((survivor.ttsEngine || 'qwen') === 'qwen') survivor.ttsModelKey ||= group.find((c) => c.ttsModelKey)?.ttsModelKey;
+    /* A row cannot share its own voice (`onSharedVoice`). */
+    if (survivor.sharedVoiceId === best.id) delete survivor.sharedVoiceId;
     const known = group.find((c) => c.gender === 'male' || c.gender === 'female')?.gender;
     const takes = takesKnownGender(best, known, group.map((c) => c.id), opts.hasAudio ?? (() => true));
     if (takes && !opts.userGender?.(best)) survivor.gender = known;

@@ -1068,6 +1068,21 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       expect(readSuggestions(b.bookDir)).toEqual([]);
     });
 
+    /* #7117 - as the re-voice window leaves them: `pell-f` is on the voice of `pell-m`. */
+    it('one entry on the voice of the other: joined, without a mark that it shares its own voice, and with the quality tier', async () => {
+      const shared = { voiceId: 'pell-m', voiceUuid: 'u-mv' };
+      const tier = { ttsModelKey: 'qwen3-tts-1.7b' };
+      const b = book(
+        { ...entry('pell-m', 'male', 'mv'), ...shared },
+        { ...entry('pell-f', 'neutral', 'mv'), ...shared, ...tier, sharedVoiceId: 'pell-m', lines: 1 },
+      );
+      await analyse(b);
+      const [pell, ...others] = readCast(b.bookDir).filter((c) => c.id !== 'narrator' && c.voiceUuid);
+      expect(others).toEqual([]);
+      expect(pell).toMatchObject({ id: 'pell-m', ...shared, ...tier });
+      expect(pell).not.toHaveProperty('sharedVoiceId');
+    });
+
     it('the same voice, on one entry with its series link: one entry with link and voice, and no question', async () => {
       const siblings: string[] = [];
       const b = book();

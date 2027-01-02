@@ -664,6 +664,46 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     expect(cast[0].voiceId).toBeUndefined();
   });
 
+  /* #7117 - `p2` was on the voice of `p1`, or had left it. Joined, it is `p1`. */
+  it.each([
+    ['"shares a voice", taken from the dropped row', { voiceId: 'p1' }, { voiceId: 'p1', sharedVoiceId: 'p1' }],
+    ['"shares a voice", on the row that stays', { voiceId: 'p1', sharedVoiceId: 'p1' }, {}],
+    ['"left a shared voice", taken from the dropped row', {}, { voiceId: 'p1', ownVoiceId: 'p1' }],
+  ])('%s: no mark that names the row that stays', (_label, a, b) => {
+    const rows = [row('p1', { ...slot('v1'), voiceUuid: 'u', lines: 4, ...a }), row('p2', { ...slot('v1'), voiceUuid: 'u', ...b })];
+    for (const { cast } of [heal(rows), heal([...rows].reverse())]) {
+      expect(cast).toMatchObject([{ id: 'p1', ...slot('v1') }]);
+      expect([cast[0].sharedVoiceId, cast[0].ownVoiceId]).toEqual([undefined, undefined]);
+    }
+  });
+
+  it.each([
+    ['its own', { voiceId: 'p1', ownVoiceId: 'p1' }, { voiceId: 'p1' }],
+    ['its own, and the other row has the mark too', { voiceId: 'p1', ownVoiceId: 'p1' }, { voiceId: 'p1', ownVoiceId: 'p1' }],
+    ['that came with a link: it names the earlier character', {}, { ...link('p1'), voiceId: 'p1', ownVoiceId: 'p1' }],
+  ])('the row that stays keeps "left a shared voice" under its own id, %s', (_label, a, b) => {
+    const rows = [row('p1', { ...slot('v1'), voiceState: 'tuned', ...a }), row('p2', { ...slot('v1'), ...b })];
+    expect(heal(rows).cast).toMatchObject([{ id: 'p1', ownVoiceId: 'p1' }]);
+  });
+
+  it('"left a shared voice" of a third character goes to the row that stays', () => {
+    const rows = [row('p1', { ...slot('v1'), lines: 9 }), row('p2', { ...slot('v1'), voiceId: 'w', ownVoiceId: 'w' })];
+    expect(heal(rows).cast).toMatchObject([{ id: 'p1', voiceId: 'w', ownVoiceId: 'w' }]);
+  });
+
+  it.each([
+    ['only the dropped row has one', {}, { ttsModelKey: 'big' }, 'big'],
+    ['both have one', { ttsModelKey: 'small' }, { ttsModelKey: 'big' }, 'small'],
+    ['the row that stays speaks with another engine', { ttsEngine: 'kokoro' }, { ttsModelKey: 'big' }, undefined],
+    ['the row that stays speaks with Qwen', { ttsEngine: 'qwen' }, { ttsModelKey: 'big' }, 'big'],
+  ])('the Qwen quality tier when %s: joined without a question', (_label, a, b, tier) => {
+    const rows = [row('p1', { ...a, lines: 9 }), row('p2', b)];
+    for (const r of [heal(rows), heal([...rows].reverse())]) {
+      expect(r).toMatchObject({ cast: [{ id: 'p1' }], questions: [] });
+      expect(r.cast[0].ttsModelKey).toBe(tier);
+    }
+  });
+
   it('the row that stays keeps a mark of its voice which the fuller row lacks', () => {
     const rows = [row('p1', { ...slot('v1'), voiceId: 'w', sharedVoiceId: 'w', voiceState: 'tuned' }), row('p2', { ...slot('v1'), voiceId: 'w', voiceUuid: 'u' })];
     expect(heal(rows).cast).toMatchObject([{ id: 'p1', voiceId: 'w', sharedVoiceId: 'w', voiceUuid: 'u' }]);

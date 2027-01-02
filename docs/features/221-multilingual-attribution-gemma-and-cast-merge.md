@@ -285,7 +285,8 @@ Also note the residency landscape changed: **plan 222 / #840** shipped a GPU-res
 > An engine does differ from an unlinked voice that is for other engines only.
 > - Joined rows lose none of it. The row that stays is the one it was before #7033: `locked`, then `tuned`, then a
 >   designed voice, then a link, and at a tie more lines. It takes the link, the voice, the engine and the persona
->   it lacks from the other rows, and keeps its id, its lock and its profile. One exception: a voice that
+>   it lacks from the other rows, and the Qwen quality tier (`ttsModelKey`) when it speaks with Qwen. It keeps
+>   its id, its lock and its profile. Different tiers are no difference: it keeps its own. One exception: a voice that
 >   did not come with a link stays on a row that has it. Known limit: when only one row has such a voice,
 >   a lock or a profile edit on the other one is lost.
 > - A series voice for which the unlinked row has "Don't reuse" is a difference too. Before, it was dropped
