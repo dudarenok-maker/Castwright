@@ -125,7 +125,7 @@ function followersOf(
       const ticked = p.include && (p.status === 'ready' || p.status === 'applied');
       if (!ticked || !other || keyOf(other) === keyOf(row)) return [];
       const languages = approvedFor(other, p.proposedVoiceId, languageOf);
-      return (other.members ?? [])
+      return [...(other.members ?? []), ...(other.alsoReaches ?? [])]
         .filter((m) => !hasClone(m) && inLanguages(languageOf(m), languages))
         .map(characterIn);
     }),
