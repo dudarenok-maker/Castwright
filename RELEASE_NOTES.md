@@ -2,6 +2,7 @@
 
 **What's new in 1.19.0**
 
+- **A new reply from the analysis model can no longer give a character a voice that you or Castwright did not set.** A voice setting it makes up is now ignored, so it is not saved and cannot make two entries of one name look like two different voices. An analysis left unfinished by an earlier version can still hold one. (#7116)
 - **A damaged book can be restored from its own snapshots.** When Castwright can't read a book's main file, choose “Restore a snapshot” on the book in your library, or pick it under “Restore from backup” in Account. The damaged files are kept in the book's folder. If your saved lines may not fit the snapshot's chapters, the book needs a new analysis. (#7012)
 - **Re-analysing or including one chapter no longer shows some of its lines twice.** If the new analysis had more lines than the old one, the page showed the end of the chapter twice until it had read the book again. It now goes straight from the old lines to the new ones. If the book cannot be read at that moment, the page keeps the old lines, does not save them, and tries again. (#7125)
 - **A line you split now keeps its place.** The new part was spoken at the end of the chapter, and merging, reordering or splitting chapters then moved it there for good, or into the wrong chapter. Re-analysing a chapter could also lose such a part; it no longer does. A chapter you rendered after splitting one of its lines needs generating again. A part that an earlier version already moved for good stays where it is. (#7092)

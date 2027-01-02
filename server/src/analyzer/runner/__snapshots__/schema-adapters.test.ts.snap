@@ -22,8 +22,6 @@ exports[`dropped keywords per stage schema per provider (snapshot, #3084 spec Te
   "properties.characters.items.properties.color.minLength",
   "properties.characters.items.properties.id.minLength",
   "properties.characters.items.properties.name.minLength",
-  "properties.characters.items.properties.notLinkedTo.items.properties.bookId.minLength",
-  "properties.characters.items.properties.notLinkedTo.items.properties.characterId.minLength",
   "properties.characters.items.properties.role.minLength",
 ]
 `;
@@ -33,8 +31,6 @@ exports[`dropped keywords per stage schema per provider (snapshot, #3084 spec Te
   "properties.characters.items.properties.color.minLength",
   "properties.characters.items.properties.id.minLength",
   "properties.characters.items.properties.name.minLength",
-  "properties.characters.items.properties.notLinkedTo.items.properties.bookId.minLength",
-  "properties.characters.items.properties.notLinkedTo.items.properties.characterId.minLength",
   "properties.characters.items.properties.role.minLength",
 ]
 `;

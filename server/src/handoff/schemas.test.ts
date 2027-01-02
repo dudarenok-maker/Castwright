@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import {
   stage1Schema,
@@ -18,7 +18,12 @@ import {
   stage2UnitsSchema,
   stage2UnitsGrammarSchema,
   stage2UnitsWordGrammarSchema,
+  stage1ReplySchema,
+  stage1ChapterReplySchema,
+  APP_OWNED_CHARACTER_FIELDS,
 } from './schemas.js';
+import { TransportAnalyzer } from '../analyzer/runner/transport-analyzer.js';
+import type { StageRunner } from '../analyzer/runner/stage-runner.js';
 
 /* The Ollama analyzer (server/src/analyzer/ollama.ts) feeds these per-stage
    schemas through `z.toJSONSchema(schema, { target: 'draft-07', reused: 'inline' })`
@@ -162,11 +167,8 @@ describe('analyzer grammar schemas — required tone (Task 6)', () => {
   it('keeps the server-owned declinedVoiceFrom (#3992) out of the analyzer grammar', () => {
     expect('declinedVoiceFrom' in characterSchema.shape).toBe(true);
     expect('declinedVoiceFrom' in analyzerCharacterSchema.shape).toBe(false);
-    /* The grammar schema is strict, so it rejects the key if asked. That is all this
-       proves: analyzer output is validated against characterSchema (the grammar one
-       is never used for validation), which accepts the field, so what keeps a model
-       from emitting it is that the grammar omits it, and nothing downstream rejects
-       it if it does. */
+    /* The grammar schema is strict, so it rejects the key if asked. It never checks a reply: the
+       stage-1 reply schemas drop the field there (#7116). */
     expect(
       analyzerCharacterSchema.safeParse({ ...charWithToneAndGender, declinedVoiceFrom: ['b'] }).success,
     ).toBe(false);
@@ -635,5 +637,105 @@ describe('stage2UnitsWordGrammarSchema', () => {
 
   it.each(['Именно!', 'narrator', 'дядя-яник', "It's", '42', 'Miss Smith'])('accepts %j', (text) => {
     expect(new RegExp(stringMember().pattern!, 'u').test(text)).toBe(true);
+  });
+});
+
+/* #7116 - one row per field only the user or the app sets: a value of the right type, then of a
+   wrong one. Written out here, not read from the list, so a field taken off the list fails its row. */
+const APP_OWNED_ROWS: Array<[string, unknown, unknown]> = [
+  ['voiceId', 'v1', 7],
+  ['voiceUuid', 'u1', 7],
+  ['ttsEngine', 'qwen', 7],
+  ['ttsModelKey', 'qwen3-tts', 7],
+  ['voiceStyle', 'warm', 7],
+  ['overrideTtsVoice', { engine: 'qwen', name: 'x' }, 'x'],
+  ['overrideTtsVoices', { qwen: { name: 'x' } }, 'x'],
+  ['voiceState', 'locked', 'made-up'],
+  ['matchedFrom', { bookTitle: 'B', confidence: 1 }, 'B'],
+  ['matchFactors', ['name'], 7],
+  ['notLinkedTo', [{ bookId: 'b', characterId: 'c' }], 'b'],
+  ['declinedVoiceFrom', ['b'], 'b'],
+  ['declinedVoiceUuids', ['u'], 'u'],
+  ['sharedVoiceId', 'v1', 7],
+  ['ownVoiceId', 'v1', 7],
+  ['linkedVoice', { from: { bookId: 'b', characterId: 'c' } }, 'b'],
+];
+
+describe('app-owned character fields in the analyzer schemas (#7116)', () => {
+  const asked = {
+    id: 'wren',
+    name: 'Wren',
+    role: 'lead',
+    color: '#111111',
+    gender: 'female' as const,
+    tone: { warmth: 50, pace: 60, authority: 70, emotion: 40 },
+  };
+  const chapters = [{ id: 1, title: 'One' }];
+
+  it.each(APP_OWNED_ROWS)('%s is not in either grammar sent to the model', (field) => {
+    for (const schema of [stage1GrammarSchema, stage1ChapterGrammarSchema]) {
+      const json = z.toJSONSchema(schema, JSON_SCHEMA_OPTS) as Record<string, any>;
+      const properties = Object.keys(json.properties.characters.items.properties);
+      expect(properties).toContain('name');
+      expect(properties).not.toContain(field);
+    }
+  });
+
+  it.each(APP_OWNED_ROWS)('a reply with %s is accepted and the field dropped', (field, right, wrong) => {
+    for (const value of [right, wrong]) {
+      const characters = [{ ...asked, [field]: value }];
+      expect(stage1ChapterReplySchema.parse({ characters }).characters).toEqual([asked]);
+      expect(stage1ReplySchema.parse({ characters, chapters }).characters).toEqual([asked]);
+    }
+  });
+
+  it('a reply with an unknown field that is not on the list is still refused', () => {
+    const characters = [{ ...asked, voiceId: 'v1', nickname: 'W' }];
+    expect(stage1ChapterReplySchema.safeParse({ characters }).success).toBe(false);
+    expect(stage1ReplySchema.safeParse({ characters, chapters }).success).toBe(false);
+  });
+
+  it('the whole-book call checks its reply with the app-owned fields dropped', async () => {
+    const runStage = vi.fn().mockResolvedValue({});
+    await new TransportAnalyzer({ runStage } as unknown as StageRunner).runStage1('m', '# p', {});
+    const reply = { characters: [{ ...asked, voiceStyle: 'made up' }], chapters };
+    expect(runStage.mock.calls[0][0].validationSchema.parse(reply).characters).toEqual([asked]);
+  });
+
+  it('a whole-book reply without chapters is refused', () => {
+    expect(stage1ReplySchema.safeParse({ characters: [asked] }).success).toBe(false);
+  });
+
+  it('a reply is otherwise held to the same shape as before', () => {
+    expect(stage1ReplySchema.safeParse({ characters: [], chapters }).success).toBe(false);
+    expect(stage1ChapterReplySchema.safeParse({ characters: [], extra: 1 }).success).toBe(false);
+    expect(stage1ChapterReplySchema.safeParse({ characters: ['wren'] }).success).toBe(false);
+  });
+
+  it('every characterSchema field is either asked of the model or on the app-owned list', () => {
+    /* A new field fails here until it is put on one of the two lists: one that only the user or
+       the app sets goes on APP_OWNED_CHARACTER_FIELDS in schemas.ts. */
+    const ASKED_OF_THE_MODEL = [
+      'id',
+      'name',
+      'role',
+      'color',
+      'lines',
+      'scenes',
+      'attributes',
+      'aliases',
+      'tone',
+      'gender',
+      'ageRange',
+      'description',
+      'evidence',
+      'detectionSource',
+    ];
+    const appOwned = new Set<string>(APP_OWNED_CHARACTER_FIELDS);
+    const unsorted = Object.keys(characterSchema.shape).filter(
+      (field) => !appOwned.has(field) && !ASKED_OF_THE_MODEL.includes(field),
+    );
+    expect(unsorted).toEqual([]);
+    expect(Object.keys(analyzerCharacterSchema.shape).sort()).toEqual([...ASKED_OF_THE_MODEL].sort());
   });
 });
