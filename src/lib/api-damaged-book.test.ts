@@ -45,6 +45,9 @@ describe('the snapshot calls of a damaged row', () => {
     const { api, fetchMock } = await loadApi(false);
     fetchMock.mockResolvedValueOnce(new Response('{"error":"The book is in use. Try again."}', { status: 503 }));
     await expect(api.listBookBackups('b', true, 'A/S/B')).rejects.toThrow(/^The book is in use\. Try again\.$/);
+    /* The screens tell "no longer there" (404) from "in use" by it. */
+    fetchMock.mockResolvedValueOnce(new Response('{"error":"book not found"}', { status: 404 }));
+    await expect(api.listBookBackups('b', true, 'A/S/B')).rejects.toMatchObject({ status: 404 });
   });
 
   it('the mock library has one damaged book with two snapshots, healthy after a restore', async () => {

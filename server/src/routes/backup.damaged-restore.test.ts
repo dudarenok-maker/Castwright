@@ -543,6 +543,8 @@ describe('POST /:bookId/backups/restore?idFromFolder=1 — restoring a damaged b
     ['reordered', [TWO, ONE, THREE]],
     ['merged', [[...ONE, ...TWO], THREE]],
     ['split', [[ONE[0]], [ONE[1]], TWO, THREE]],
+    /* `judgeParsePairing` ignores the lines of a chapter the snapshot does not have. */
+    ['split at the end', [ONE, TWO, [THREE[0]], [THREE[1]]]],
   ])('chapters %s since the snapshot: marked, the cache cleared', async (_what, groups) => {
     await importBook('Book');
     const file = await snapshot(dirOf('Book'));
@@ -639,12 +641,21 @@ describe('POST /:bookId/backups/restore?idFromFolder=1 — restoring a damaged b
       ['reordered', reorder],
       ['merged', merge],
       ['merged at the end', mergeLast],
-      /* The judge ignores the lines of a chapter the snapshot does not have. */
       ['split at the end', splitLast],
     ])('%s after the snapshot: marked, the cache cleared', async (_what, act) => {
       const id = await analysedBook();
       const file = await snapshot(dirOf('Book'));
       await act();
+      expect(await restoredMarked(id, file)).toBe(true);
+    });
+
+    it('a short chapter merged away after the snapshot: marked, though the older hints match it', async () => {
+      const id = await analysedBook();
+      /* One line among seven does not move the judge. */
+      saveSentences(dirOf('Book'), [ONE, [...TWO, ...TWO, ...TWO], [THREE[0]]]);
+      await rename();
+      const file = await snapshot(dirOf('Book'));
+      await mergeLast();
       expect(await restoredMarked(id, file)).toBe(true);
     });
 
