@@ -383,3 +383,51 @@ describe('mock Auto on a linked character (#6391)', () => {
     expect(castVoices![1]).toEqual(wren);
   });
 });
+
+/* #6391 — the mock asks about a pick on a linked character, for the browser test. */
+describe('mock pick question', () => {
+  const pick = { engine: 'kokoro' as const, name: 'af_heart' };
+  const book = { scope: 'book' as const, bookId: 'book-b' };
+  const seed = async () => {
+    const wren = { id: 'wren', name: 'Wren', ttsEngine: 'kokoro' };
+    const put = (bookId: string, row: object) =>
+      mockPutBookState(bookId, { slice: 'cast', patch: { characters: [row as Character] } });
+    await mockPutBookState('book-a', { slice: 'state', patch: { castConfirmed: true } });
+    await put('book-a', wren);
+    await put('book-b', { ...wren, matchedFrom: { bookId: 'book-a', characterId: 'wren' } });
+  };
+  const voiceIn = async (bookId: string) =>
+    (await mockGetBookState(bookId))!.cast!.characters[0].overrideTtsVoices?.kokoro?.name;
+
+  it('asks, and writes nothing', async () => {
+    await seed();
+    const { question } = await mockSetVoiceOverride('wren', pick, book);
+    expect(question?.seriesBooks.map((b) => b.state)).toEqual(['differs']);
+    expect([await voiceIn('book-a'), await voiceIn('book-b')]).toEqual([undefined, undefined]);
+  });
+
+  it.each([
+    ['all', 'af_heart'],
+    ['book', undefined],
+  ] as const)('"%s" writes what it says', async (series, above) => {
+    await seed();
+    const { question } = await mockSetVoiceOverride('wren', pick, book);
+    const done = await mockSetVoiceOverride('wren', pick, {
+      ...book,
+      series,
+      seriesDigest: question!.seriesDigest,
+    });
+    expect(done.question).toBeUndefined();
+    expect([await voiceIn('book-a'), await voiceIn('book-b')]).toEqual([above, 'af_heart']);
+  });
+
+  it('asks again when the digest is out of date', async () => {
+    await seed();
+    const { question } = await mockSetVoiceOverride('wren', pick, {
+      ...book,
+      series: 'all',
+      seriesDigest: 'old',
+    });
+    expect(question?.listChanged).toBe(true);
+  });
+});

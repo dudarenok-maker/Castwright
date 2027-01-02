@@ -5801,11 +5801,8 @@ describe('ProfileDrawer — Auto names her own row when her voice id can be some
     },
   ];
 
-  /* A pick sends what it did before this step: by voice id, whatever the row is. */
-  const pickArgs = ({ row, card: c, noBook }: State): unknown[] => {
-    const voiceId = c?.id ?? row.voiceId ?? row.id;
-    return noBook ? [voiceId, pick] : [voiceId, pick, { bookId: 'book-1', characterId: 'wren' }];
-  };
+  /* A pick names the same row as an Auto does (#6391). */
+  const pickArgs = ({ auto: [voiceId, , ...opts] }: State): unknown[] => [voiceId, pick, ...opts];
 
   const open = (state: State, extra: Parameters<typeof renderDrawer>[1] = {}) => {
     setVoiceOverride.mockClear();
@@ -5835,13 +5832,143 @@ describe('ProfileDrawer — Auto names her own row when her voice id can be some
     expect(await chooseAuto()).toStrictEqual(state.auto);
   });
 
-  it.each(states)('a pick for a character $name is sent as before', async (state) => {
+  it.each(states)('the first request of a pick for a character $name', async (state) => {
     open(state);
     fireEvent.click(await trigger());
     /* Anchored: the Auto row can name the same voice. */
     fireEvent.click(screen.getByRole('option', { name: /^Asya Anara/ }));
     await waitFor(() => expect(setVoiceOverride).toHaveBeenCalledTimes(1));
     expect(setVoiceOverride.mock.calls[0]).toStrictEqual(pickArgs(state));
+  });
+
+  /* #6391 — "whole series or only this book". */
+  describe('the question for a pick', () => {
+    const question = {
+      message: 'Choose "whole series" or "only this book".',
+      seriesDigest: 'd1',
+      seriesBooks: [
+        {
+          bookId: 'book-0',
+          title: 'Book One',
+          state: 'differs' as const,
+          replaces: null,
+          switchEngine: false,
+          borrows: false,
+        },
+      ],
+    };
+    const answered = {
+      castVoices: [
+        { id: 'wren', voiceId: 'bob', ttsEngine: 'coqui', overrideTtsVoices: slot('Asya Anara') },
+      ],
+    } as unknown as SetVoiceOverrideResponse;
+    const first = ['wren', pick, { scope: 'book', bookId: 'book-1' }];
+    const lentRow = states[0];
+
+    const ask = async (state: State = lentRow) => {
+      const utils = open(state);
+      setVoiceOverride.mockResolvedValueOnce({ question });
+      const before = {
+        cast: utils.store.getState().cast.characters,
+        voices: utils.store.getState().voices.voices,
+        label: (await trigger()).textContent,
+      };
+      fireEvent.click(await trigger());
+      fireEvent.click(screen.getByRole('option', { name: /^Asya Anara/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Use Asya Anara for Wren' });
+      return { ...utils, before, dialog };
+    };
+    const confirm = () => fireEvent.click(screen.getByTestId('pick-question-confirm'));
+    const gone = () =>
+      waitFor(() => expect(screen.queryByTestId('pick-question-dialog')).toBeNull());
+
+    it('asks with the books, takes the focus and changes nothing', async () => {
+      const { store, before, dialog } = await ask();
+      expect(dialog).toHaveTextContent('Wren is also in Book One');
+      expect(screen.getByTestId('pick-question-dialog')).toHaveFocus();
+      expect(store.getState().cast.characters).toEqual(before.cast);
+      expect(store.getState().voices.voices).toEqual(before.voices);
+      /* No choice yet: the button does nothing. */
+      confirm();
+      expect(setVoiceOverride.mock.calls).toStrictEqual([first]);
+    });
+
+    it.each(['all', 'book'])('"%s" sends the choice and takes the answer', async (series) => {
+      const { store } = await ask();
+      setVoiceOverride.mockResolvedValueOnce(answered);
+      fireEvent.click(screen.getByTestId(`assign-series-${series}`));
+      confirm();
+      await gone();
+      expect(setVoiceOverride.mock.calls).toStrictEqual([
+        first,
+        ['wren', pick, { scope: 'book', bookId: 'book-1', series, seriesDigest: 'd1' }],
+      ]);
+      const row = store.getState().cast.characters.find((c) => c.id === 'wren')!;
+      expect(row.overrideTtsVoices).toEqual(slot('Asya Anara'));
+    });
+
+    it.each([
+      ['Cancel', () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
+      ['Escape', () => fireEvent.keyDown(window, { key: 'Escape' })],
+    ])('%s sends nothing more and leaves the store and the picker', async (_, cancel) => {
+      const { store, before } = await ask();
+      fireEvent.click(screen.getByTestId('assign-series-all'));
+      cancel();
+      await gone();
+      expect(setVoiceOverride.mock.calls).toStrictEqual([first]);
+      expect(store.getState().cast.characters).toEqual(before.cast);
+      expect(store.getState().voices.voices).toEqual(before.voices);
+      expect((await trigger()).textContent).toBe(before.label);
+      expect(await trigger()).toHaveFocus();
+    });
+
+    it('asks again, with no choice made, when the list changed', async () => {
+      await ask();
+      setVoiceOverride.mockResolvedValueOnce({
+        question: {
+          ...question,
+          message: 'The books changed.',
+          seriesDigest: 'd2',
+          listChanged: true,
+        },
+      });
+      fireEvent.click(screen.getByTestId('assign-series-all'));
+      confirm();
+      expect(await screen.findByText('The books changed.')).toBeTruthy();
+      expect(screen.getByTestId('assign-series-all')).not.toBeChecked();
+      setVoiceOverride.mockResolvedValueOnce(answered);
+      fireEvent.click(screen.getByTestId('assign-series-book'));
+      confirm();
+      await gone();
+      expect(setVoiceOverride.mock.calls[2]).toStrictEqual([
+        'wren',
+        pick,
+        { scope: 'book', bookId: 'book-1', series: 'book', seriesDigest: 'd2' },
+      ]);
+    });
+
+    it('a refused answer closes the question, says why and changes nothing', async () => {
+      const { store, before } = await ask();
+      setVoiceOverride.mockRejectedValueOnce(new Error('That book could not be saved.'));
+      fireEvent.click(screen.getByTestId('assign-series-all'));
+      confirm();
+      await gone();
+      expect(await screen.findByText(/That book could not be saved\./)).toBeTruthy();
+      expect(store.getState().cast.characters).toEqual(before.cast);
+      expect(store.getState().voices.voices).toEqual(before.voices);
+    });
+
+    it.each([
+      ['a pick', () => fireEvent.click(screen.getByRole('option', { name: /^Asya Anara/ }))],
+      ['an Auto', () => fireEvent.click(screen.getByRole('option', { name: /Auto — currently/i }))],
+    ])('%s for a character with no link is one request and no question', async (_, choose) => {
+      open(onBobsId);
+      fireEvent.click(await trigger());
+      choose();
+      await waitFor(() => expect(getVoices).toHaveBeenCalled());
+      expect(setVoiceOverride).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('pick-question-dialog')).toBeNull();
+    });
   });
 
   it('loads the voice cards before it decides, when they are not loaded yet', async () => {

@@ -1,7 +1,7 @@
 /* #6243 / #6259 — the steps both Assign flows (copy a designed voice, pin a
    preset voice) run around their one route call. */
 
-import { api } from '../lib/api';
+import { api, type PickQuestion, type VoiceOverrideScope } from '../lib/api';
 import { renderedChaptersForCharacter } from '../lib/stale-chapters';
 import type { BaseVoice, TtsEngine } from '../lib/types';
 import type { AppDispatch, RootState } from '.';
@@ -35,23 +35,35 @@ export function saveCastBeforeAssign(
 
 /** #6259 — write a pick (null: Auto) and take the rows' voices from the answer: which rows the
     write reached, and what each now renders with, only the server knows. Rejects when the route
-    refuses. False when the tab holds another book by then (#3519). */
+    refuses. `held` is false when the tab holds another book by then (#3519). `question` (#6391):
+    nothing was written; send the request again with `series` and `seriesDigest`. */
 export function saveVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
-  opts: { bookId: string; scope?: 'book'; characterId?: string },
-): (dispatch: AppDispatch, getState: () => RootState) => Promise<boolean> {
+  opts: Pick<VoiceOverrideScope, 'series' | 'seriesDigest'> & {
+    bookId: string;
+    scope?: 'book';
+    characterId?: string;
+  },
+): (
+  dispatch: AppDispatch,
+  getState: () => RootState,
+) => Promise<{ held: boolean; question?: PickQuestion }> {
   return async (dispatch, getState) => {
     if (!(await dispatch(saveCastBeforeAssign(opts.bookId)))) {
       throw new Error(SAVE_FAILED_BEFORE_ASSIGN);
     }
     const before = getState().cast.characters;
-    const { castVoices } = await api.setVoiceOverride(voiceId, override, opts);
-    if (!selectHoldsBook(getState(), opts.bookId)) return false;
-    /* #6283 — `scope: 'book'` writes one row, named by its own id, and takes it off a share. */
-    if (opts.scope === 'book') dispatch(castActions.markOwnVoice({ characterId: voiceId }));
+    const { castVoices, question } = await api.setVoiceOverride(voiceId, override, opts);
+    if (!selectHoldsBook(getState(), opts.bookId)) return { held: false };
+    if (question) return { held: true, question };
+    /* #6283 — `scope: 'book'` writes one row, named by its own id, and takes it off a share.
+       Not "whole series" (#6391): that writes the linked group. */
+    if (opts.scope === 'book' && opts.series !== 'all') {
+      dispatch(castActions.markOwnVoice({ characterId: voiceId }));
+    }
     dispatch(takeCastVoices(before, castVoices));
-    return true;
+    return { held: true };
   };
 }
 

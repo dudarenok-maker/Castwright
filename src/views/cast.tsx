@@ -58,7 +58,9 @@ import {
   SAVE_FAILED_BEFORE_MERGE,
 } from '../store/cast-gate';
 import { copyVoiceFlow } from '../store/copy-voice-flow';
-import { assignPresetFlow, cardRefusal } from '../store/assign-preset-flow';
+import { assignPresetFlow, cardRefusal, type PresetQuestion } from '../store/assign-preset-flow';
+import { PickQuestionDialog } from '../components/pick-question-dialog';
+import type { Series } from '../components/series-choice';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { sampleScopeFor } from '../lib/sample-scope';
@@ -499,6 +501,11 @@ export function CastView({
      by tapping the same Assign pill again, or by completing the assignment. */
   const [assigningVoice, setAssigningVoice] = useState<Voice | null>(null);
   /* #6243 — the Assign waiting on "replace this voice?", and the one-copy-at-a-time guard. */
+  /* #6391 — an Assign of a preset voice that the server asks about first. */
+  const [pickAsk, setPickAsk] = useState<
+    (PresetQuestion & { bookId: string; charId: string; voice: Voice }) | null
+  >(null);
+  const [pickBusy, setPickBusy] = useState(false);
   const [replaceAsk, setReplaceAsk] = useState<{
     bookId: string;
     charId: string;
@@ -1280,20 +1287,27 @@ export function CastView({
     }
   }
 
-  /* #6259 — between two presets, Assign pins the voice named on the card. */
-  async function assignPreset(charId: string, voice: Voice) {
+  /* #6259 — between two presets, Assign pins the voice named on the card. A linked character
+     can come back as a question (#6391); `answer` is the reply to it. */
+  async function assignPreset(
+    charId: string,
+    voice: Voice,
+    answer?: { series: Series; seriesDigest: string },
+  ) {
     if (!bookId) return;
-    await oneAssignAtATime(() =>
-      dispatch(
+    await oneAssignAtATime(async () => {
+      const asked = await dispatch(
         assignPresetFlow({
           bookId,
           characterId: charId,
           card: voice,
           projectEngine: ttsEngine,
           eligibleTtsEngines,
+          answer,
         }),
-      ),
-    );
+      );
+      setPickAsk(asked ? { ...asked, bookId, charId, voice } : null);
+    });
   }
 
   /* #6243 — when either engine is Qwen, Assign copies the voice on the server. */
@@ -2648,6 +2662,25 @@ export function CastView({
         onConfirm={() => { void onConfirmReset(); }}
         onClose={() => setResetDialogOpen(false)}
       />
+
+      {pickAsk && pickAsk.bookId === bookId && (
+        <PickQuestionDialog
+          characterName={characters.find((c) => c.id === pickAsk.charId)?.name ?? pickAsk.charId}
+          voiceName={pickAsk.pick.name}
+          engineName={pickAsk.pick.engine.charAt(0).toUpperCase() + pickAsk.pick.engine.slice(1)}
+          question={pickAsk.question}
+          busy={pickBusy}
+          onCancel={() => setPickAsk(null)}
+          onAnswer={(series) => {
+            setPickBusy(true);
+            void assignPreset(pickAsk.charId, pickAsk.voice, {
+              series,
+              seriesDigest: pickAsk.question.seriesDigest,
+            }).finally(() => setPickBusy(false));
+          }}
+          returnFocus={() => assignOpener.current}
+        />
+      )}
 
       {/* #6243 — Assign onto a character that already has a designed voice. */}
       <ConfirmDialog
