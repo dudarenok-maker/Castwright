@@ -211,19 +211,40 @@ describe('the page after an analysis gave chapter 2 other lines (#7130)', () => 
     expect(toasts(store)).toEqual([]);
   }, 30_000);
 
-  it('the new-speaker question closes when an analysis begins, and no answer of it lands later', async () => {
+  /** Chapter 1 keeps a suggestion, not ticked, so the window itself stays open. */
+  const askNewSpeaker = async () => {
+    saved[1] = { version: 1, ops: [strip(1)], selected: { '1:1:strip_tag': false } };
     saved[2] = {
       version: 2,
       ops: [{ id: 1, op: 'reattribute', proposed: { name: 'Ferra' }, rationale: 'voice' }],
       selected: { '2:1:reattribute': true },
     };
-    delete saved[1];
     const store = await page();
     fireEvent.click(screen.getByTestId('apply-button'));
     expect(screen.getByTestId('confirm-reattribute')).toBeInTheDocument();
+    return store;
+  };
+  const speakers = (store: Store) => store.getState().manuscript.sentences.map((s) => s.characterId);
+
+  it('the new-speaker question closes when an analysis begins', async () => {
+    const store = await askNewSpeaker();
     await reanalyse(store);
+    expect(offered(store)).toEqual([1]);
+    expect(screen.getByTestId('apply-button')).toBeInTheDocument();
     expect(screen.queryByTestId('confirm-reattribute')).toBeNull();
-    expect(store.getState().manuscript.sentences.map((s) => s.characterId)).toEqual(['narr', 'narr']);
+    expect(speakers(store)).toEqual(['narr', 'narr']);
+  }, 30_000);
+
+  it('a speaker created while an analysis came and went is not given the new line', async () => {
+    const store = await askNewSpeaker();
+    let created!: (v: never) => void;
+    vi.mocked(api.createCharacter).mockReturnValue(new Promise((r) => (created = r)) as never);
+    fireEvent.click(screen.getByRole('button', { name: /^create/i }));
+    await waitFor(() => expect(api.createCharacter).toHaveBeenCalled());
+    await reanalyse(store);
+    await act(async () => created({ character: { id: 'ferra', name: 'Ferra' } } as never));
+    expect(speakers(store)).toEqual(['narr', 'narr']);
+    expect(api.resolveScriptReviewOps).not.toHaveBeenCalled();
   }, 30_000);
 });
 
