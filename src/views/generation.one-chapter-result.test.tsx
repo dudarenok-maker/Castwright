@@ -100,14 +100,14 @@ const gated = () => selectCastReadOnly(store.getState(), bookId);
 const puts = () => disk.log.filter((p) => p.slice === 'manuscript');
 
 /* What Layout's full read does. */
-function open(excluded: boolean) {
+function open(excluded: boolean, old: Sentence[]) {
   const rows = chapterRows(excluded);
   const state = { bookId, manuscriptId: `m-${bookId}`, title: 'Book', castConfirmed: true, chapters: rows };
   disk.seed(bookId, {
     state,
     cast: { characters: cast },
     /* A joined line: its number must not come back. */
-    manuscript: { sentences: [...OLD, ...OTHER], mergedAwayKeys: ['1:6'] },
+    manuscript: { sentences: [...old, ...OTHER], mergedAwayKeys: ['1:6'] },
   });
   store.dispatch(
     uiActions.hydrateFromUrl({
@@ -179,9 +179,9 @@ function Hosted({ excluded }: { excluded: boolean }) {
 type Start = 'Re-analyse' | 'Include';
 
 /* Open the book on the Generate view and start the one-chapter analysis there. */
-async function start(how: Start) {
+async function start(how: Start, old = OLD) {
   const excluded = how === 'Include';
-  open(excluded);
+  open(excluded, old);
   held = [ofChapter(page(), 1)];
   stop = store.subscribe(() => {
     const now = ofChapter(page(), 1);
@@ -293,6 +293,15 @@ it.each(shapes)('%s lines after %s: the page is the saved book and saves no old 
     ...fresh.map((s) => (s.id === 2 ? { ...s, characterId: 'moss' } : s)),
     ...OTHER,
   ]);
+});
+
+it('a chapter with no lines yet, excluded at import, gets all its lines with the read after Include', async () => {
+  await start('Include', []);
+  const fresh = take(1, 8, 'New line', 'wren');
+  await end(fresh);
+  await settled();
+  expect(held).toEqual([[], fresh]);
+  expect(page()).toEqual([...fresh, ...OTHER]);
 });
 
 const notSaved = () =>
