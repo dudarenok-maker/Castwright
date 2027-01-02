@@ -64,6 +64,8 @@ import {
   type DuplicateResolution,
 } from '../modals/duplicate-review-modal';
 import { BulkDuplicateReviewModal } from '../modals/bulk-duplicate-review';
+import { useLastVoiceAsk } from '../components/use-last-voice-ask';
+import type { LastVoice } from '../lib/last-voice-text';
 import {
   detectDuplicateCandidates,
   detectIgnoredDuplicatePairs,
@@ -173,6 +175,8 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
      mergeCharacters POST while the first response is still in flight.
      Mirrors profile-drawer.tsx's mergeBusy state. */
   const [mergeBusy, setMergeBusy] = useState(false);
+  /* #6391 -- a merge that takes a last voice asks first. */
+  const { askingLastVoice, lastVoiceDialog } = useLastVoiceAsk();
   /* Plan 60 — foreign-book casts resolve via on-demand
      `api.getBookState(bookId)`; cached per-component-mount so re-opens
      within the same view-mount are instant. `globalCastFailed` records
@@ -1031,20 +1035,39 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
     if (mergeBusy) return;
     setMergeBusy(true);
     try {
-      await dispatch(
-        mergeKeepingSaves(
-          bookId,
-          () => api.mergeCharacters({ bookId, sourceId: source.id, targetId: target.id }),
-          (res) =>
-            dispatch(
-              castActions.applyMerge({
-                characters: res.characters,
-                sourceId: source.id,
-                targetId: target.id,
-              }),
+      const merged = await askingLastVoice(
+        { title: 'Merge these characters?', confirmLabel: 'Merge' },
+        async (confirmLastVoice) => {
+          let lastVoice: LastVoice | undefined;
+          await dispatch(
+            mergeKeepingSaves(
+              bookId,
+              () =>
+                api.mergeCharacters({
+                  bookId,
+                  sourceId: source.id,
+                  targetId: target.id,
+                  ...(confirmLastVoice ? { confirmLastVoice } : {}),
+                }),
+              (res) => {
+                if ('lastVoice' in res) {
+                  lastVoice = res.lastVoice;
+                  return;
+                }
+                dispatch(
+                  castActions.applyMerge({
+                    characters: res.characters,
+                    sourceId: source.id,
+                    targetId: target.id,
+                  }),
+                );
+              },
             ),
-        ),
+          );
+          return lastVoice;
+        },
       );
+      if (!merged) return;
       setSelectedVoiceIds([]);
       dispatch(
         notificationsActions.pushToast({
@@ -1693,6 +1716,7 @@ export function LibraryView({ library, onOpenCharacter }: Props) {
 
       {/* Plan 101 — duplicate-review modal. Opens from family-card ⚠
           pill OR from the Review duplicate ↗ pill button. */}
+      {lastVoiceDialog}
       <DuplicateReviewModal
         open={duplicateReviewKey !== null}
         pair={duplicateReviewState.pair}

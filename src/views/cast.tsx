@@ -59,6 +59,7 @@ import {
 } from '../store/cast-gate';
 import { copyVoiceFlow } from '../store/copy-voice-flow';
 import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
+import { useLastVoiceAsk } from '../components/use-last-voice-ask';
 import { assignPresetFlow, cardRefusal, type PresetQuestion } from '../store/assign-preset-flow';
 import { PickQuestionDialog } from '../components/pick-question-dialog';
 import type { Series } from '../components/series-choice';
@@ -1352,6 +1353,7 @@ export function CastView({
      into the target via the accept route (merge + dismiss in one call),
      then removes the card and mirrors the route's merged cast. Dismiss drops
      the card without merging. */
+  const { askingLastVoice, lastVoiceDialog } = useLastVoiceAsk();
   async function handleMergeSuggestion(sourceId: string, targetId: string) {
     /* R57 — the server refuses an accept while an analysis runs (R55). */
     if (!bookId || readOnly || mergeBusy) return;
@@ -1362,20 +1364,40 @@ export function CastView({
          `setCharacters` from the pre-request roster sent a stale whole-slice PUT that
          lacked the merge's aliases and `notLinkedTo` union. Mock mode has no cast to
          return, so it falls back to dropping the source locally (still unpersisted). */
-      await dispatch(
-        mergeKeepingSaves(
-          bookId,
-          () => api.acceptMergeSuggestion(bookId, sourceId, targetId),
-          (res) =>
-            dispatch(
-              castActions.applyMerge({
-                characters: res?.characters ?? characters.filter((c) => c.id !== sourceId),
-                sourceId,
-                targetId,
-              }),
+      const accepted = await askingLastVoice(
+        { title: 'Merge these characters?', confirmLabel: 'Merge' },
+        async (confirmLastVoice) => {
+          let lastVoice: LastVoice | undefined;
+          await dispatch(
+            mergeKeepingSaves(
+              bookId,
+              () =>
+                api.acceptMergeSuggestion(
+                  bookId,
+                  sourceId,
+                  targetId,
+                  ...(confirmLastVoice ? ([{ confirmLastVoice }] as const) : ([] as const)),
+                ),
+              (res) => {
+                if (res && 'lastVoice' in res) {
+                  lastVoice = res.lastVoice;
+                  return;
+                }
+                dispatch(
+                  castActions.applyMerge({
+                    characters: res?.characters ?? characters.filter((c) => c.id !== sourceId),
+                    sourceId,
+                    targetId,
+                  }),
+                );
+              },
             ),
-        ),
+          );
+          return lastVoice;
+        },
       );
+      /* #6391 — "Cancel" to the question: nothing was merged, and the card stays. */
+      if (!accepted) return;
     } catch (err) {
       /* R55 — refused while an analysis runs: the read-only path, and keep the card. */
       if (dispatch(handleCastIdentityBusy(bookId, err))) return;
@@ -2685,6 +2707,8 @@ export function CastView({
           returnFocus={() => assignOpener.current}
         />
       )}
+
+      {lastVoiceDialog}
 
       {/* #6243 — Assign onto a character that already has a designed voice. */}
       <ConfirmDialog

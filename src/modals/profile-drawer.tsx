@@ -53,6 +53,7 @@ import { refreshVoiceCards, saveVoiceOverride } from '../store/assign-voice-shar
 import { PickQuestionDialog } from '../components/pick-question-dialog';
 import { ConfirmDialog } from './confirm-dialog';
 import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
+import { useLastVoiceAsk } from '../components/use-last-voice-ask';
 import type { Series } from '../components/series-choice';
 import { takeCastVoices } from '../store/take-cast-voices';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
@@ -346,15 +347,32 @@ export function ProfileDrawer({
 
   /* A pick or Auto for this row alone, by her own id. A pick on a linked character can come back
      as a question (#6391), which the dialog answers through this same function. */
+  /* #6391 -- an Auto that takes a last voice is asked about. */
+  const { askingLastVoice, lastVoiceDialog } = useLastVoiceAsk();
+  const autoQuestion = {
+    title: `Use the automatic voice for ${character.name}?`,
+    confirmLabel: 'Change voice',
+  };
   async function writeOwnRow(
     book: string,
     next: BaseVoice | null,
     answer?: { series: Series; seriesDigest: string },
   ) {
     try {
-      const { question } = await dispatch(
-        saveVoiceOverride(character.id, next, { scope: 'book', bookId: book, ...answer }),
-      );
+      let question: PickQuestion | undefined;
+      const written = await askingLastVoice(autoQuestion, async (confirmLastVoice) => {
+        const res = await dispatch(
+          saveVoiceOverride(character.id, next, {
+            scope: 'book',
+            bookId: book,
+            ...answer,
+            ...(confirmLastVoice ? { confirmLastVoice } : {}),
+          }),
+        );
+        question = res.question;
+        return res.lastVoice;
+      });
+      if (!written) return;
       if (question && next) {
         setPickAsk({ pick: next, question });
         return;
@@ -1898,6 +1916,34 @@ export function ProfileDrawer({
                     return;
                   }
                   const voiceIdForApi = voice?.id ?? character.voiceId ?? character.id;
+                  /* On failure, or a question, revert by re-dispatching the prior state.
+                     For per-engine overrides this is a coarse revert — we restore the full
+                     prior map. The next hydrate corrects any drift. */
+                  const revert = () => {
+                    if (!voice?.id) return;
+                    const prior = voice.overrideTtsVoices ?? null;
+                    if (!prior) {
+                      dispatch(
+                        voicesActions.setOverride({ voiceId: voiceIdForApi, override: null }),
+                      );
+                      return;
+                    }
+                    for (const [engine, slot] of Object.entries(prior)) {
+                      if (slot?.name) {
+                        /* Restore the slot verbatim (not just its name) — a bare
+                           {engine,name} revert through setOverride would drop
+                           libraryUuid/provenance; see restoreOverride's own comment. */
+                        dispatch(
+                          voicesActions.restoreOverride({
+                            voiceId: voiceIdForApi,
+                            engine: engine as TtsEngine,
+                            slot,
+                          }),
+                        );
+                      }
+                    }
+                  };
+                  const send = async (confirmLastVoice?: true) => {
                   /* Optimistic local update — slice mutation only takes effect
                    when the targeted Voice exists in the library payload. For
                    unmatched characters (no library Voice yet) the reducer
@@ -1905,47 +1951,35 @@ export function ProfileDrawer({
                   if (voice?.id) {
                     dispatch(voicesActions.setOverride({ voiceId: voiceIdForApi, override: next }));
                   }
+                  const yes = confirmLastVoice ? ({ confirmLastVoice } as const) : undefined;
+                  if (bookId) {
+                    /* #6604 — another row of the book can be on that voice id: name this one. */
+                    const { lastVoice } = await dispatch(
+                      saveVoiceOverride(voiceIdForApi, next, {
+                        bookId,
+                        characterId: character.id,
+                        ...yes,
+                      }),
+                    );
+                    if (lastVoice) revert();
+                    else void dispatch(refreshVoiceCards(bookId, ttsEngine));
+                    return lastVoice;
+                  }
+                  /* A pick asks only with `scope: 'book'`; an Auto can take a last voice (#6391). */
+                  const { lastVoice } =
+                    (await api.setVoiceOverride(
+                      voiceIdForApi,
+                      next,
+                      ...(yes ? ([yes] as const) : ([] as const)),
+                    )) ?? {};
+                  if (lastVoice) revert();
+                  return lastVoice;
+                  };
                   try {
-                    if (bookId) {
-                      /* #6604 — another row of the book can be on that voice id: name this one. */
-                      await dispatch(
-                        saveVoiceOverride(voiceIdForApi, next, { bookId, characterId: character.id }),
-                      );
-                      void dispatch(refreshVoiceCards(bookId, ttsEngine));
-                    } else {
-                      /* No question (#6391): only a request with `scope: 'book'` is asked. */
-                      await api.setVoiceOverride(voiceIdForApi, next);
-                    }
+                    await askingLastVoice(autoQuestion, send);
                   } catch (err) {
                     setOverrideError((err as Error).message);
-                    /* On failure, revert by re-dispatching the prior state.
-                     For per-engine overrides this is a coarse revert — we
-                     restore the full prior map. The next hydrate corrects
-                     any drift. */
-                    if (voice?.id) {
-                      const prior = voice.overrideTtsVoices ?? null;
-                      if (prior) {
-                        for (const [engine, slot] of Object.entries(prior)) {
-                          if (slot?.name) {
-                            /* Restore the slot verbatim (not just its name) —
-                               a bare {engine,name} revert through setOverride
-                               would drop libraryUuid/provenance; see
-                               restoreOverride's own comment. */
-                            dispatch(
-                              voicesActions.restoreOverride({
-                                voiceId: voiceIdForApi,
-                                engine: engine as TtsEngine,
-                                slot,
-                              }),
-                            );
-                          }
-                        }
-                      } else {
-                        dispatch(
-                          voicesActions.setOverride({ voiceId: voiceIdForApi, override: null }),
-                        );
-                      }
-                    }
+                    revert();
                   }
                 }}
               />
@@ -2686,6 +2720,7 @@ export function ProfileDrawer({
         </div>
       </div>
       {personaGuardModal}
+      {lastVoiceDialog}
       {lastVoiceAsk && (
         <ConfirmDialog
           open

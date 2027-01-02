@@ -400,6 +400,8 @@ export function mergeKeepingSaves<R>(
       await backToEntry();
       if (!selectHoldsBook(getState(), bookId)) return; // #3519
       apply(res);
+      /* #6391 — a `last_voice` question: the server wrote nothing. */
+      if ((res as { lastVoice?: unknown } | null)?.lastVoice) return;
       merged = true;
       dispatch(learnMergeRevisions(bookId, (res as { mergeRevisions?: MergeRevisions })?.mergeRevisions));
       void dispatch(learnMergedSlices(bookId));

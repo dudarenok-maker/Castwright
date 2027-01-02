@@ -33,6 +33,7 @@ import { castActions } from '../store/cast-slice';
 import { CAST_EDITS_PAUSED_TOOLTIP, useCastReadOnly } from '../components/cast-edits-paused-banner';
 import { notificationsActions } from '../store/notifications-slice';
 import { pickMergeSurvivor } from '../lib/voice-character-link';
+import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
 import type { Character, Voice } from '../lib/types';
 
 export interface DuplicateReviewPair {
@@ -90,6 +91,7 @@ export function DuplicateReviewModal({
   const readOnly = useCastReadOnly();
   const [busy, setBusy] = useState<'link' | 'variant' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [asked, setAsked] = useState<{ linkKey: string; lastVoice: LastVoice } | null>(null);
   /* Which side survives a "link" action. Default = the side
      pickMergeSurvivor picks (longer-named / substring-containing).
      'a' or 'b'. */
@@ -126,6 +128,11 @@ export function DuplicateReviewModal({
   const linkDisabled = !canLink || loading || busy !== null;
   const variantDisabled = !canLink || loading || busy !== null;
 
+  /* #6391 — the question belongs to the link it was asked about: another survivor or pair
+     is another link. */
+  const linkKey = [loser.voice.bookId, loser.character?.id, winner.voice.bookId, winner.character?.id].join('|');
+  const lastVoice = asked?.linkKey === linkKey ? asked.lastVoice : undefined;
+
   async function handleLink() {
     if (!canLink || !sideA.character || !sideB.character) return;
     setError(null);
@@ -142,7 +149,13 @@ export function DuplicateReviewModal({
         sourceCharacterId: loserChar.id,
         targetBookId: winnerBookId,
         targetCharacterId: winnerChar.id,
+        /* The second press of the button is the yes. */
+        ...(lastVoice ? { confirmLastVoice: true as const } : {}),
       });
+      if ('lastVoice' in res) {
+        setAsked({ linkKey, lastVoice: res.lastVoice });
+        return;
+      }
       /* Review pass 1 — the cast slice holds ONE book: mirror the link only into the
          book it was made in (the loser's), never into a same-id row of another
          open book, which the next autosave would then write. */
@@ -286,6 +299,11 @@ export function DuplicateReviewModal({
                   'Couldn’t load one book’s cast — it may have no confirmed cast. Use Cancel.'}
               </p>
             )}
+            {lastVoice && (
+              <p role="alert" className="mb-3 text-sm font-medium text-ink">
+                {lastVoiceQuestion(lastVoice)}
+              </p>
+            )}
             {error && (
               <div className="mb-3 px-3 py-2 rounded-md bg-red-50 text-red-700 text-xs font-medium">
                 {error}
@@ -322,7 +340,9 @@ export function DuplicateReviewModal({
                 ? 'Linking…'
                 : loading
                   ? 'Loading casts…'
-                  : 'Same character — link them'}
+                  : lastVoice
+                    ? 'Link'
+                    : 'Same character — link them'}
             </PrimaryButton>
           </div>
         </div>

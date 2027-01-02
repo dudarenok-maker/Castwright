@@ -4363,6 +4363,47 @@ describe('CastView — suggestions that name an entry which is gone (#7033)', ()
     expect(api.listMergeSuggestions).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    [{ books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      { books: 2, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 2 books. Change it anyway?',
+    ],
+  ])('an accept that takes a last voice asks once with %o, and "Merge" repeats it (#6391)', async (lastVoice, text) => {
+    const store = await mount();
+    const rows = store.getState().cast.characters.filter((c) => c.id !== 'marrow');
+    vi.mocked(api.acceptMergeSuggestion).mockClear();
+    vi.mocked(api.acceptMergeSuggestion)
+      .mockResolvedValueOnce({ lastVoice } as never)
+      .mockResolvedValueOnce({ characters: rows } as never);
+    fireEvent.click(screen.getAllByTestId('merge-suggestion-merge')[0]);
+    const dialog = await screen.findByRole('dialog', { name: /Merge these/ });
+    expect(within(dialog).getByText(text)).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog', { name: /these characters/ })).toHaveLength(1);
+    expect(cards()).toHaveLength(3);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    const [first, second] = vi.mocked(api.acceptMergeSuggestion).mock.calls;
+    expect(first).toEqual(['b_current', 'marrow', 'sable']);
+    expect(second).toEqual(['b_current', 'marrow', 'sable', { confirmLastVoice: true }]);
+    expect(screen.queryByRole('dialog', { name: /Merge these/ })).toBeNull();
+  });
+
+  it('a cancelled last-voice question sends nothing more and keeps the cast and the cards (#6391)', async () => {
+    const store = await mount();
+    const before = store.getState().cast.characters;
+    vi.mocked(api.acceptMergeSuggestion).mockClear();
+    vi.mocked(api.acceptMergeSuggestion).mockResolvedValueOnce({ lastVoice: { books: 1 } } as never);
+    fireEvent.click(screen.getAllByTestId('merge-suggestion-merge')[0]);
+    const dialog = await screen.findByRole('dialog', { name: /Merge these/ });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Merge these/ })).toBeNull());
+    expect(api.acceptMergeSuggestion).toHaveBeenCalledTimes(1);
+    expect(store.getState().cast.characters).toBe(before);
+    expect(cards()).toHaveLength(3);
+  });
+
   it('a manual merge removes the cards of the merged entry too', async () => {
     const store = await mount();
     const rows = store.getState().cast.characters.filter((c) => c.id !== 'marrow');

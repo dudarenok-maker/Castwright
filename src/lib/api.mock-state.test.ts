@@ -14,6 +14,7 @@ import {
   mockReparseBook,
   mockReplaceManuscript,
   mockLinkPriorCharacter,
+  type LinkPriorCharacterResponse,
   mockSetVoiceOverride,
   mockStreamGeneration,
   _resetMockBookStates,
@@ -231,8 +232,11 @@ describe('mock book-state revision tokens (plan 289)', () => {
 });
 
 describe('mockLinkPriorCharacter voiceId echo (#3842)', () => {
+  /* None of these rows holds a designed voice, so no `last_voice` question (#6391). */
+  const linked = async (args: Parameters<typeof mockLinkPriorCharacter>[0]) =>
+    (await mockLinkPriorCharacter(args)) as LinkPriorCharacterResponse;
   const link = (sourceCharacterId: string) =>
-    mockLinkPriorCharacter({
+    linked({
       bookId: 'book-x',
       sourceCharacterId,
       targetBookId: 'sb',
@@ -261,10 +265,10 @@ describe('mockLinkPriorCharacter voiceId echo (#3842)', () => {
       { id: 'hart', voiceId: 'v_hart', ttsEngine: 'qwen', voiceUuid: 'u', overrideTtsVoices: { qwen: { name: 'qwen-u' } } },
     ]);
     const args = { bookId: 'book-x', sourceCharacterId: 'd', targetBookId: 'book-y', targetCharacterId: 'hart' };
-    const res = await mockLinkPriorCharacter(args);
+    const res = await linked(args);
     const voice = { voiceId: 'v_hart', voiceUuid: 'u', overrideTtsVoices: { qwen: { name: 'qwen-u' } } };
     expect(res.castVoices?.[0]).toMatchObject(voice);
-    expect((await mockLinkPriorCharacter(args)).castVoices?.[0]).toMatchObject({ ...voice, matchedFrom: res.matchedFrom });
+    expect((await linked(args)).castVoices?.[0]).toMatchObject({ ...voice, matchedFrom: res.matchedFrom });
   });
 
   it("echoes the target's voiceId for an unlocked source", async () => {

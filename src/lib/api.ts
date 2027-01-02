@@ -361,6 +361,8 @@ export interface MergeCharactersArgs {
   bookId: string;
   sourceId: string;
   targetId: string;
+  /** #6391 — the yes to `last_voice`. */
+  confirmLastVoice?: true;
 }
 export interface MergeCharactersResponse {
   characters: Character[];
@@ -438,6 +440,8 @@ export interface LinkPriorCharacterArgs {
   sourceCharacterId: string;
   targetBookId: string;
   targetCharacterId: string;
+  /** #6391 — the yes to `last_voice`. */
+  confirmLastVoice?: true;
 }
 /* POST /api/books/:bookId/cast/link-prior — generated from openapi.yaml.
    `castVoices` is the voice of the book's rows after the link (takeCastVoices);
@@ -677,6 +681,8 @@ export interface VoiceOverrideScope {
   /** Series scope (#6609): the Qwen voice that character had before the first change that has not
       reached the series yet, null for none. */
   voiceBefore?: { voiceUuid?: string; libraryUuid?: string } | null;
+  /** #6391 — the yes to `last_voice`. */
+  confirmLastVoice?: true;
 }
 export interface StreamArgs {
   bookId: string;
@@ -922,6 +928,24 @@ export interface SetVoiceOverrideResponse {
   castVoices?: CastVoice[];
   /** #6391 — the pick was not made: answer with `series` and `seriesDigest`. */
   question?: PickQuestion;
+  /** #6391 — nothing was written: ask, then send again with `confirmLastVoice`. */
+  lastVoice?: LastVoice;
+}
+
+/** #6391 — the 409 `last_voice` as a result: nothing was written. Ask, then send the same
+    request with `confirmLastVoice: true`. */
+export interface LastVoiceAnswer {
+  lastVoice: LastVoice;
+}
+
+function lastVoiceAnswer(body: {
+  code?: string;
+  books?: number;
+  unreadable?: boolean;
+}): LastVoiceAnswer | undefined {
+  const { code, books, unreadable } = body;
+  if (code !== 'last_voice' || books === undefined) return undefined;
+  return { lastVoice: { books, ...(unreadable ? { unreadable } : {}) } };
 }
 
 /** Plan 317 — "whole series or only this book", asked about a pick on a linked character. */
@@ -1029,9 +1053,17 @@ export async function mockSetVoiceOverride(
   /* #6604 — "Not the same character" as the one the write starts at, on either row. */
   const apart = (a: Character, b: Character) =>
     !!a.notLinkedTo?.some((p) => p.bookId === bookId && p.characterId === b.id);
+  const written = (c: Character) =>
+    (opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) === voiceId &&
+    !(start && (apart(start, c) || apart(c, start)));
+  /* #6391 -- an Auto that takes a last voice asks first. */
+  if (!override && !opts?.confirmLastVoice) {
+    const leaving = prev.cast.characters.filter(written);
+    const lastVoice = mockLastVoice(leaving.map((c) => ({ bookId, characterId: c.id })));
+    if (lastVoice) return { lastVoice };
+  }
   const characters = prev.cast.characters.map((c) => {
-    if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
-    if (start && (apart(start, c) || apart(c, start))) return c;
+    if (!written(c)) return c;
     if (!override) {
       const { bookId: fromBook, characterId: fromId } = c.matchedFrom ?? {};
       const linked = MOCK_BOOK_STATES.get(fromBook ?? '')?.cast?.characters.find(
@@ -2698,6 +2730,7 @@ async function realSetVoiceOverride(
   if (opts?.voiceBefore !== undefined) body.voiceBefore = opts.voiceBefore;
   if (opts?.series) body.series = opts.series;
   if (opts?.seriesDigest) body.seriesDigest = opts.seriesDigest;
+  if (opts?.confirmLastVoice) body.confirmLastVoice = true;
   const res = await fetch(`/api/voices/${encodeURIComponent(voiceId)}/override`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -2706,6 +2739,8 @@ async function realSetVoiceOverride(
   if (res.status === 409) {
     const refused = (await res.json()) as VoiceOverrideRefusedError &
       Partial<Omit<PickQuestion, 'message'>>;
+    const asks = lastVoiceAnswer(refused as Parameters<typeof lastVoiceAnswer>[0]);
+    if (asks) return asks;
     if (refused.code === 'confirm_needed') {
       const { error: message, seriesBooks = [], seriesDigest = '', listChanged } = refused;
       return { question: { message, seriesBooks, seriesDigest, listChanged } };
@@ -5130,17 +5165,25 @@ async function realMergeCharacters({
   bookId,
   sourceId,
   targetId,
-}: MergeCharactersArgs): Promise<MergeCharactersResponse> {
+  confirmLastVoice,
+}: MergeCharactersArgs): Promise<MergeCharactersResponse | LastVoiceAnswer> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cast/merge`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sourceId, targetId }),
+    body: JSON.stringify({ sourceId, targetId, confirmLastVoice }),
   });
   if (!res.ok) {
     let detail = '';
     let code: string | undefined;
     try {
-      const body = (await res.json()) as { error?: string; code?: string };
+      const body = (await res.json()) as {
+        error?: string;
+        code?: string;
+        books?: number;
+        unreadable?: boolean;
+      };
+      const asks = lastVoiceAnswer(body);
+      if (asks) return asks;
       detail = body.error ?? '';
       code = body.code;
     } catch {
@@ -5152,10 +5195,12 @@ async function realMergeCharacters({
   return res.json();
 }
 
-async function mockMergeCharacters({
+export async function mockMergeCharacters({
+  bookId,
   sourceId,
   targetId,
-}: MergeCharactersArgs): Promise<MergeCharactersResponse> {
+  confirmLastVoice,
+}: MergeCharactersArgs): Promise<MergeCharactersResponse | LastVoiceAnswer> {
   /* Mock mode has no persisted cast — return an empty list so callers in a
      mocked environment can wire the call without crashing. Real merging is
      only meaningful against the workspace backend. */
@@ -5164,7 +5209,10 @@ async function mockMergeCharacters({
      `window.__mockQaReportOverride` idiom. */
   if (typeof window !== 'undefined')
     await (window as unknown as { __mockMergeHold?: Promise<void> }).__mockMergeHold;
-  void sourceId;
+  const lastVoice = confirmLastVoice
+    ? undefined
+    : mockLastVoice([{ bookId, characterId: sourceId }]);
+  if (lastVoice) return { lastVoice };
   void targetId;
   return { characters: [] };
 }
@@ -5202,20 +5250,28 @@ async function realAcceptMergeSuggestion(
   bookId: string,
   sourceId: string,
   targetId: string,
-): Promise<AcceptMergeSuggestionResponse> {
+  opts?: { confirmLastVoice: true },
+): Promise<AcceptMergeSuggestionResponse | LastVoiceAnswer> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/merge-suggestions/accept`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sourceId, targetId }),
+      body: JSON.stringify({ sourceId, targetId, ...opts }),
     },
   );
   if (!res.ok) {
     let detail = '';
     let code: string | undefined;
     try {
-      const body = (await res.json()) as { error?: string; code?: string };
+      const body = (await res.json()) as {
+        error?: string;
+        code?: string;
+        books?: number;
+        unreadable?: boolean;
+      };
+      const asks = lastVoiceAnswer(body);
+      if (asks) return asks;
       detail = body.error ?? '';
       code = body.code;
     } catch {
@@ -5227,12 +5283,17 @@ async function realAcceptMergeSuggestion(
   return res.json();
 }
 
-async function mockAcceptMergeSuggestion(
-  _bookId: string,
+export async function mockAcceptMergeSuggestion(
+  bookId: string,
   sourceId: string,
   targetId: string,
-): Promise<AcceptMergeSuggestionResponse> {
+  opts?: { confirmLastVoice: true },
+): Promise<AcceptMergeSuggestionResponse | LastVoiceAnswer> {
   await wait(60);
+  const lastVoice = opts?.confirmLastVoice
+    ? undefined
+    : mockLastVoice([{ bookId, characterId: sourceId }]);
+  if (lastVoice) return { lastVoice };
   mockMergeSuggestions = mockMergeSuggestions.filter(
     (s) => !(s.sourceId === sourceId && s.targetId === targetId),
   );
@@ -5631,7 +5692,7 @@ async function mockGetSeriesCast(bookId: string): Promise<SeriesCastResponse> {
 
 async function realLinkPriorCharacter(
   args: LinkPriorCharacterArgs,
-): Promise<LinkPriorCharacterResponse> {
+): Promise<LinkPriorCharacterResponse | LastVoiceAnswer> {
   const { bookId, ...body } = args;
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cast/link-prior`, {
     method: 'POST',
@@ -5641,7 +5702,15 @@ async function realLinkPriorCharacter(
   if (!res.ok) {
     let detail = '';
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      const refused = (await res.json()) as {
+        error?: string;
+        code?: string;
+        books?: number;
+        unreadable?: boolean;
+      };
+      const asks = lastVoiceAnswer(refused);
+      if (asks) return asks;
+      detail = refused.error ?? '';
     } catch {
       /* not json */
     }
@@ -6291,7 +6360,7 @@ export async function mockCreateCharacter(
 
 export async function mockLinkPriorCharacter(
   args: LinkPriorCharacterArgs,
-): Promise<LinkPriorCharacterResponse> {
+): Promise<LinkPriorCharacterResponse | LastVoiceAnswer> {
   /* Echo the canonical prior-roster entry so the drawer can dispatch a
      valid applyManualMatch and the "Continuity preserved" footer surfaces
      in the design environment. Like the real route, a locked source is not
@@ -6307,6 +6376,13 @@ export async function mockLinkPriorCharacter(
     (c) => c.id === args.targetCharacterId,
   );
   const locked = source?.voiceState === 'locked';
+  /* #6391 -- a link that takes a last voice asks first. A locked row keeps its voice. */
+  if (source && !locked && !args.confirmLastVoice) {
+    const lastVoice = mockLastVoice([
+      { bookId: args.bookId, characterId: args.sourceCharacterId },
+    ]);
+    if (lastVoice) return { lastVoice };
+  }
   const matchedFrom = {
     bookId: args.targetBookId,
     characterId: args.targetCharacterId,

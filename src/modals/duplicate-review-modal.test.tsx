@@ -437,3 +437,61 @@ describe('DuplicateReviewModal — read-only cast (plan 291)', () => {
     expect(variant).toBeEnabled();
   });
 });
+
+describe('DuplicateReviewModal -- a link that takes a last voice is asked about (#6391)', () => {
+  const linked = {
+    matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1 },
+    voiceId: 'v_eliza',
+  };
+  const request = {
+    bookId: 'sb',
+    sourceCharacterId: 'v_eliza_sb',
+    targetBookId: 'ns',
+    targetCharacterId: 'v_eliza',
+  };
+
+  it.each([
+    [{ books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    [{ books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      { books: 2, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 2 books. Change it anyway?',
+    ],
+  ])('says %o in the same dialog, and "Link" repeats the request', async (lastVoice, text) => {
+    linkSpy.mockResolvedValueOnce({ lastVoice }).mockResolvedValueOnce(linked);
+    const onClose = vi.fn();
+    const { store } = renderModal(buildPair(), onClose);
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(store.getState().notifications.toasts).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(linkSpy.mock.calls).toEqual([[request], [{ ...request, confirmLastVoice: true }]]);
+  });
+
+  it('cancel sends nothing more and leaves the store as it was', async () => {
+    linkSpy.mockResolvedValueOnce({ lastVoice: { books: 1 } });
+    const onClose = vi.fn();
+    const pair = buildPair();
+    const { store } = renderModal(pair, onClose, { openBookId: 'sb', castCharacters: [pair.b.character as Character] });
+    const before = store.getState().cast;
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await screen.findByText(/No other character uses this voice/);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(linkSpy).toHaveBeenCalledTimes(1);
+    expect(store.getState().cast).toBe(before);
+  });
+
+  it('drops the question when the other side is picked as survivor', async () => {
+    linkSpy.mockResolvedValueOnce({ lastVoice: { books: 1 } });
+    renderModal();
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await screen.findByText(/No other character uses this voice/);
+    fireEvent.click(screen.getByRole('button', { name: /Solway Bay/ }));
+    expect(screen.queryByText(/No other character uses this voice/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Same character — link them/i })).toBeEnabled();
+  });
+});

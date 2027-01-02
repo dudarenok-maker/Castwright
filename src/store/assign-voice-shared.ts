@@ -1,6 +1,7 @@
 /* #6243 / #6259 — the steps both Assign flows (copy a designed voice, pin a
    preset voice) run around their one route call. */
 
+import type { LastVoice } from '../lib/last-voice-text';
 import { api, type PickQuestion, type VoiceOverrideScope } from '../lib/api';
 import { renderedChaptersForCharacter } from '../lib/stale-chapters';
 import type { BaseVoice, TtsEngine } from '../lib/types';
@@ -40,7 +41,7 @@ export function saveCastBeforeAssign(
 export function saveVoiceOverride(
   voiceId: string,
   override: BaseVoice | null,
-  opts: Pick<VoiceOverrideScope, 'series' | 'seriesDigest'> & {
+  opts: Pick<VoiceOverrideScope, 'series' | 'seriesDigest' | 'confirmLastVoice'> & {
     bookId: string;
     scope?: 'book';
     characterId?: string;
@@ -48,15 +49,16 @@ export function saveVoiceOverride(
 ): (
   dispatch: AppDispatch,
   getState: () => RootState,
-) => Promise<{ held: boolean; question?: PickQuestion }> {
+) => Promise<{ held: boolean; question?: PickQuestion; lastVoice?: LastVoice }> {
   return async (dispatch, getState) => {
     if (!(await dispatch(saveCastBeforeAssign(opts.bookId)))) {
       throw new Error(SAVE_FAILED_BEFORE_ASSIGN);
     }
     const before = getState().cast.characters;
-    const { castVoices, question } = await api.setVoiceOverride(voiceId, override, opts);
+    const { castVoices, question, lastVoice } = await api.setVoiceOverride(voiceId, override, opts);
     if (!selectHoldsBook(getState(), opts.bookId)) return { held: false };
     if (question) return { held: true, question };
+    if (lastVoice) return { held: true, lastVoice };
     /* #6283 — `scope: 'book'` writes one row, named by its own id, and takes it off a share.
        Not "whole series" (#6391): that writes the linked group. */
     if (opts.scope === 'book' && opts.series !== 'all') {

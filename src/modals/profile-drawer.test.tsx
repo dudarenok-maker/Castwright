@@ -6035,3 +6035,98 @@ describe('ProfileDrawer — Auto names her own row when her voice id can be some
     expect(getVoices).toHaveBeenCalled();
   });
 });
+
+describe('ProfileDrawer -- Auto, link and merge ask before a last voice goes (#6391)', () => {
+  const QUESTIONS = [
+    [{ books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    [{ books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      { books: 2, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 2 books. Change it anyway?',
+    ],
+  ] as const;
+  const card: Voice = {
+    id: 'v_brann',
+    character: 'Brann',
+    bookTitle: 'Book One',
+    bookId: 'b1',
+    attributes: [],
+    gradient: ['#3C194F', '#0F0E0D'],
+    usedIn: 1,
+    source: 'current',
+    ttsVoice: { provider: 'coqui', name: 'Aaron Dreschner', description: 'Mid' },
+    overrideTtsVoices: { coqui: { name: 'Asya Anara' } },
+  };
+  const row: Character = {
+    ...baseChar,
+    ttsEngine: 'coqui',
+    overrideTtsVoices: card.overrideTtsVoices ?? undefined,
+  };
+  const catalog: BaseVoice[] = [{ engine: 'coqui', name: 'Asya Anara' }];
+
+  async function pickAuto() {
+    fireEvent.click(await screen.findByRole('button', { name: /Model voice override/i }));
+    fireEvent.click(screen.getByRole('option', { name: /Auto — currently/i }));
+  }
+  function openDrawer(extra: { bookId?: string; character?: Character } = {}) {
+    return renderDrawer(extra.character ?? row, {
+      voice: card,
+      voices: [card],
+      baseVoices: catalog,
+      bookId: extra.bookId,
+    });
+  }
+  const slot = (store: ReturnType<typeof openDrawer>['store']) =>
+    store.getState().voices.voices.find((v) => v.id === 'v_brann')?.overrideTtsVoices;
+  const questions = () => screen.queryAllByRole('dialog', { name: /automatic voice/i });
+
+  beforeEach(() => {
+    setVoiceOverride.mockReset();
+    setVoiceOverride.mockResolvedValue({});
+  });
+
+  it.each(QUESTIONS)('Auto asks with %o, and the yes repeats the request', async (lastVoice, text) => {
+    setVoiceOverride.mockResolvedValueOnce({ lastVoice });
+    openDrawer();
+    await pickAuto();
+    const dialog = await screen.findByRole('dialog', { name: /automatic voice/i });
+    expect(within(dialog).getByText(text)).toBeInTheDocument();
+    expect(questions()).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change voice' }));
+    await waitFor(() =>
+      expect(setVoiceOverride).toHaveBeenLastCalledWith('v_brann', null, { confirmLastVoice: true }),
+    );
+    expect(setVoiceOverride).toHaveBeenCalledTimes(2);
+    expect(questions()).toHaveLength(0);
+  });
+
+  it('cancel sends nothing more and keeps the voice', async () => {
+    setVoiceOverride.mockResolvedValueOnce({ lastVoice: { books: 1 } });
+    const { store } = openDrawer();
+    await pickAuto();
+    const dialog = await screen.findByRole('dialog', { name: /automatic voice/i });
+    expect(slot(store)).toEqual({ coqui: { name: 'Asya Anara' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(questions()).toHaveLength(0));
+    expect(setVoiceOverride).toHaveBeenCalledTimes(1);
+    expect(slot(store)).toEqual({ coqui: { name: 'Asya Anara' } });
+  });
+
+  it('asks for a linked row of the open book too, and repeats that request', async () => {
+    setVoiceOverride.mockResolvedValueOnce({ lastVoice: { books: 3 } });
+    openDrawer({
+      bookId: 'book-1',
+      character: { ...row, matchedFrom: { bookId: 'book-0', characterId: 'brann', confidence: 1 } },
+    });
+    await pickAuto();
+    const dialog = await screen.findByRole('dialog', { name: /automatic voice/i });
+    expect(questions()).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Change voice' }));
+    await waitFor(() => expect(setVoiceOverride).toHaveBeenCalledTimes(2));
+    expect(setVoiceOverride).toHaveBeenLastCalledWith(row.id, null, {
+      scope: 'book',
+      bookId: 'book-1',
+      confirmLastVoice: true,
+    });
+  });
+});
