@@ -534,6 +534,8 @@ snapshot.
     - The era's post-run re-read (`rehydrateCastAfterAnalysis`) also hydrates the manuscript from
       the same read. No new query: no manuscript save can land between its flush and its read
       while the era stands.
+    - Since #7125 that read is the only way a one-chapter result's lines reach the open page; the
+      Generate view no longer merges them by number first.
     - No banner and no disabled manuscript controls; the toast only.
     - Consequence: the #4098 manuscript window (a mid-run edit to an untouched chapter reverted
       by the persist) is unreachable for a registered job.

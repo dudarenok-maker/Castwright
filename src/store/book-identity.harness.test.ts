@@ -1400,20 +1400,27 @@ const analysingView = (h: H, book: string) =>
 const liveWren = (book: string) => [{ ...bookCast(book)[1], name: 'Live Wren' }];
 
 /* A run's answer for `book`: a new cast member and a new line. */
-const analysisPayload = (book: string) => ({
+const analysisPayload = (book: string, chapterId = 2) => ({
   bookId: book,
   manuscriptId: manuscriptIdOf(book),
   title: `Book ${book}`,
   phaseTimings: [],
   characters: [...bookCast(book), newRow('newcomer')],
   chapters: bookChapters(book).map((c) => ({ ...c, characters: {} })),
-  sentences: [{ id: 50, chapterId: 2, characterId: 'newcomer', text: `Late line of ${book}.` }],
+  sentences: [{ id: 50, chapterId, characterId: 'newcomer', text: `Late line of ${book}.` }],
   libraryMatches: [],
 });
 
 const merged = (h: H) => {
   expect(h.store.getState().cast.characters.map((c) => c.id)).toContain('newcomer');
   expect(h.store.getState().manuscript.sentences.map((s) => s.id)).toContain(50);
+};
+
+/* #7125 — a one-chapter result's lines come with the cast gate's read, not from the result. */
+const mergedOneChapter = (h: H, id: number) => {
+  expect(h.store.getState().cast.characters.map((c) => c.id)).toContain('newcomer');
+  expect(Object.keys(chapter(h, id).characters ?? {})).toContain('newcomer');
+  expect(h.store.getState().manuscript.sentences.map((s) => s.id)).not.toContain(50);
 };
 
 type LiveOpts = { onCastUpdate: (u: unknown) => void };
@@ -1610,7 +1617,7 @@ const routeRows: Row[] = [
     lands: merged,
   },
   {
-    writer: '[view] views/generation.tsx Include a chapter (cast + chapters + manuscript)',
+    writer: '[view] views/generation.tsx Include a chapter (cast + chapters)',
     stage: (b) => ready(b, 'generate'),
     start: async (h, book) => {
       const include = pend('setChapterExcluded');
@@ -1626,11 +1633,11 @@ const routeRows: Row[] = [
     },
     lands: (h) => {
       expect(chapter(h, 2).excluded).not.toBe(true);
-      merged(h);
+      mergedOneChapter(h, 2);
     },
   },
   {
-    writer: '[view] views/generation.tsx Re-analyse a chapter (cast + chapters + manuscript)',
+    writer: '[view] views/generation.tsx Re-analyse a chapter (cast + chapters)',
     stage: (b) => ready(b, 'generate'),
     start: async (h, book) => {
       const run = pend('runAnalysisForChapters');
@@ -1638,9 +1645,9 @@ const routeRows: Row[] = [
       click('chapter-row-1-reanalyse');
       fireEvent.click(await screen.findByRole('button', { name: /Re-analyse chapter/i }));
       await called('runAnalysisForChapters');
-      return () => run(analysisPayload(book));
+      return () => run(analysisPayload(book, 1));
     },
-    lands: merged,
+    lands: (h) => mergedOneChapter(h, 1),
   },
   {
     writer: '[view] views/generation.tsx Exclude a chapter (chapters)',
