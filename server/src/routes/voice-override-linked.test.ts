@@ -133,7 +133,7 @@ function callLinked(bookId: string, characterId: string, body: object) {
   return request(app)
     .post(`/api/books/${bookId}/cast/${characterId}/voice-override-linked`)
     .set('Content-Type', 'application/json')
-    .send(body);
+    .send({ confirmLastVoice: true, ...body });
 }
 
 describe('POST /api/books/:bookId/cast/:characterId/voice-override-linked', () => {
@@ -829,7 +829,8 @@ describe('voice-override-linked — borrowed voice links (#6243)', () => {
     writeBookOnDisk(AUTHOR, SERIES, BOOK_C, bookC, [row('lady-w', 'Lady W', linked)]);
     const res = await callLinked(bookA, 'wren', { override: { engine: 'qwen', name: 'wren-new' } });
     expect(written(res.body)).toEqual(['A/wren', 'B/the-bird', 'C/lady-w']);
-    expect(findChar(BOOK_B, 'the-bird')?.matchedFrom).toEqual(linked.matchedFrom);
+    /* The link gets its first mark here, so it counts as made by hand (plan 317 part 2). */
+    expect(findChar(BOOK_B, 'the-bird')?.matchedFrom).toEqual({ ...linked.matchedFrom, byHand: true });
 
     /* And from the linked end: its link names a book, so it is not borrowed. */
     const back = await callLinked(bookB, 'the-bird', { override: { engine: 'qwen', name: 'wren-2' } });

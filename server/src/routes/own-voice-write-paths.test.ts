@@ -235,11 +235,16 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
   });
 
   /* The same history made by the routes alone, then one more step. */
-  const override = (t: string, value: Row) =>
-    request(app)
-      .put(`/api/voices/${SPARROW}/override`)
-      .send({ override: value, scope: 'book', bookId: bookId(t) })
-      .then((res) => expect(res.status).toBe(200));
+  const override = async (t: string, value: Row) => {
+    const put = (series?: 'book') =>
+      request(app)
+        .put(`/api/voices/${SPARROW}/override`)
+        .send({ confirmLastVoice: true, override: value, scope: 'book', bookId: bookId(t), series });
+    let res = await put();
+    /* #6391 -- with a confirmed character above her that would change, the pick is asked about. */
+    if (res.body?.code === 'confirm_needed') res = await put('book');
+    expect(res.status).toBe(200);
+  };
   async function presetThenBack(t: string) {
     const name = readRow(t, SPARROW).overrideTtsVoices.qwen.name;
     await override(t, { engine: 'kokoro', name: 'bm_george' });
@@ -279,6 +284,26 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     rows.forEach(([who, t, id], i) => {
       if (who !== by) expect([who, bytesOf(t, id)]).toEqual([who, before[i]]);
     });
+  });
+
+  /* Plan 317, decision 1. Nothing here is a mood, so only the move to a copy can tell. */
+  it.each([
+    ['alone', false],
+    ['with a follower of her own', true],
+  ])('a voice designed for a linked row that left the share is hers, %s', async (_name, followed) => {
+    await start({ here: false, confirmed: true, marks: [], by: 'Three' });
+    for (const t of ['Book Two', 'Book Three'])
+      patch(t, SPARROW, { voiceId: 'wren', ownVoiceId: undefined, sharedVoiceId: 'wren' });
+    if (!followed) rmSync(bookDir('Book Four'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await presetThenBack('Book Three');
+    await routes['the JSON design']('Book Three', SPARROW);
+    tag('Book Three', SPARROW, 'THREE');
+    const hers = readRow('Book Three', SPARROW);
+    await override('Book Two', { engine: 'kokoro', name: 'am_adam' });
+    const after = readRow('Book Three', SPARROW);
+    expect(after.voiceUuid).toBe(hers.voiceUuid);
+    expect(ptOf(after)).toBe('THREE');
+    expect(ptOf(readRow('Book Two', SPARROW))).toBe('WREN-VOICE');
   });
 
   it('two linked rows each given a voice of their own on one file both change with either', async () => {
@@ -756,9 +781,15 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
     const rebaseline = async () => {
       const name = `qwen-${readRow('Book One', 'wren').voiceUuid}`;
       const res = await post('Book One', 'wren/voice-override-linked', {
-        override: { engine: 'qwen', name },
+        confirmLastVoice: true, override: { engine: 'qwen', name },
       });
       expect(res.status).toBe(200);
+    };
+    /* Book Three is under review for it, so its character is left behind on the file she is on. */
+    const rebaselineWithoutThree = async () => {
+      setConfirmed('Book Three', false);
+      await rebaseline();
+      setConfirmed('Book Three', true);
     };
     async function designWren(label: string) {
       await routes['the JSON design']('Book One', 'wren');
@@ -784,6 +815,12 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       patch('Book Three', three, { matchedFrom: res.body.matchedFrom });
       if (together) await rebaseline();
     }
+    /* Book Three's character plays a voice of her own, on the file she is on now. With a lent one she
+       goes along when Book Two's character gets another voice (plan 317). */
+    const makeHers = (three: string) => {
+      const { from } = readRow('Book Three', three).linkedVoice;
+      patch('Book Three', three, { ttsEngine: 'qwen', linkedVoice: { from } });
+    };
     /* Stop the next move of the group after the follower landed. */
     async function stoppedWrenDesign(three: string) {
       const was = readRow('Book Three', three).voiceUuid;
@@ -805,7 +842,8 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await begin(three, 'Captain Sparrow');
           await presetThenBack('Book Two');
           await designWren('WREN-V1');
-          await rebaseline();
+          await rebaselineWithoutThree();
+          makeHers(three);
           await presetThenBack('Book Two');
         },
       ],
@@ -816,9 +854,8 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await begin(three, 'Wren Sparrow', true);
           await presetThenBack('Book Two');
           await designWren('WREN-V1');
-          setConfirmed('Book Three', false);
-          await rebaseline();
-          setConfirmed('Book Three', true);
+          await rebaselineWithoutThree();
+          makeHers(three);
           await presetThenBack('Book Two');
         },
       ],
@@ -830,7 +867,8 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await presetThenBack('Book Two');
           await routes['a variant']('Book Two', SPARROW);
           tag('Book Two', SPARROW, 'V0');
-          await rebaseline();
+          await rebaselineWithoutThree();
+          makeHers(three);
           await presetThenBack('Book Two');
         },
       ],
@@ -841,8 +879,9 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
           await begin(three, 'Captain Sparrow');
           await presetThenBack('Book Two');
           await stoppedWrenDesign(three);
-          await rebaseline();
+          await rebaselineWithoutThree();
           await designWren('WREN-V2');
+          makeHers(three);
           await presetThenBack('Book Two');
         },
       ],
@@ -882,6 +921,37 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       const before = others.map(sounds);
       await routes[route](by, byId);
       expect(others.map(sounds)).toEqual(before);
+    });
+
+    /* Plan 317, decision 2: nobody chose a voice for her, so a copy she was left behind on is no
+       voice of her own. */
+    it('a follower left behind with a lent voice goes along with the next pick in Book Two', async () => {
+      await begin(CAPTAIN, 'Captain Sparrow');
+      await presetThenBack('Book Two');
+      await designWren('WREN-V1');
+      await rebaselineWithoutThree();
+      expect(ptOf(readRow('Book Three', CAPTAIN))).toBe('V0');
+      await override('Book Two', { engine: 'kokoro', name: 'bm_george' });
+      const [two, captain] = [readRow('Book Two', SPARROW), readRow('Book Three', CAPTAIN)];
+      expect(captain.ttsEngine).toBe('kokoro');
+      expect(captain.overrideTtsVoices.kokoro.name).toBe('bm_george');
+      expect(captain.voiceUuid).toBe(two.voiceUuid);
+      expect(ptOf(captain)).toBe('WREN-V1');
+    });
+
+    it('a mood designed for a follower who was left behind makes the voice her own', async () => {
+      await begin(CAPTAIN, 'Captain Sparrow');
+      await presetThenBack('Book Two');
+      await designWren('WREN-V1');
+      await rebaselineWithoutThree();
+      await routes['a variant']('Book Three', CAPTAIN);
+      const hers = readRow('Book Three', CAPTAIN);
+      expect(hers.linkedVoice.slots?.qwen).toBeUndefined();
+      expect(hers.linkedVoice.voiceUuid).toBeUndefined();
+      await override('Book Two', { engine: 'kokoro', name: 'am_adam' });
+      const after = readRow('Book Three', CAPTAIN);
+      expect(after.voiceUuid).toBe(hers.voiceUuid);
+      expect(after.overrideTtsVoices.qwen).toEqual(hers.overrideTtsVoices.qwen);
     });
 
     it.each([
@@ -957,7 +1027,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
         await begin(CAPTAIN, 'Captain Sparrow');
         await presetThenBack('Book Two');
         await leftOpen('stopped', () => design('Book One', 'wren', { emotion: 'angry' }));
-        await rebaseline();
+        await rebaselineWithoutThree();
         await routes['a variant']('Book Three', CAPTAIN);
         writePt(`qwen-${readRow('Book Three', CAPTAIN).voiceUuid}__angry`, 'HERS-ANGRY');
         await presetThenBack('Book Two');
@@ -979,6 +1049,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
       await leftOpen('not closed', () => design('Book Two', SPARROW, { emotion: 'angry' }));
       writePt(`qwen-${readRow('Book Three', CAPTAIN).voiceUuid}__angry`, 'MOOD-1');
       await rebaseline();
+      makeHers(CAPTAIN);
       await presetThenBack('Book Two');
       await nobodyElseChanges(['Book Two', SPARROW], () => routes['a variant']('Book Two', SPARROW));
     });
@@ -1013,6 +1084,7 @@ describe('a group, unrelated "Don\'t reuse" marks and an unconfirmed book (#6429
         /* What a new design of Wren leaves when its `.pt` lands and its json does not: new
            bytes under the old `rev`. */
         writePt(KEY, 'WREN-V2');
+        makeHers(CAPTAIN);
         await presetThenBack('Book Two');
         await nobodyElseChanges(['Book Two', SPARROW], () => routes[route]('Book Two', SPARROW));
       },
@@ -1134,7 +1206,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
   const slotName = (t: string, id: string): string => readRow(t, id).overrideTtsVoices.qwen.name;
   const rebaseline = async (from = 'wren', name: string | null = slotName('Book One', from)) => {
     const res = await post('Book One', `${from}/voice-override-linked`, {
-      override: name === null ? null : { engine: 'qwen', name },
+      confirmLastVoice: true, override: name === null ? null : { engine: 'qwen', name },
     });
     expect([res.status, res.body.failed ?? res.text]).toEqual([200, []]);
     expect(res.status).toBe(200);
@@ -1266,7 +1338,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
     mkdirSync(blocked, { recursive: true });
     const before = readRows('Book One');
     const res = await post('Book One', 'wren/voice-override-linked', {
-      override: { engine: 'qwen', name: 'qwen-bob-uuid' },
+      confirmLastVoice: true, override: { engine: 'qwen', name: 'qwen-bob-uuid' },
     });
     expect(res.status).toBe(207);
     expect(res.body.updated).toEqual([]);
@@ -1335,7 +1407,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
     const linked = { matchedFrom: { bookId: bookId('Book One'), characterId: 'wren', confidence: 1 } };
     writeBook('Book Two', 2, [row('wren', { voiceUuid: 'bob-uuid', ttsEngine: 'kokoro', ...linked })]);
     const res = await post('Book Two', 'wren/voice-override-linked', {
-      override: { engine: 'qwen', name: 'qwen-bob-uuid' },
+      confirmLastVoice: true, override: { engine: 'qwen', name: 'qwen-bob-uuid' },
     });
     expect([res.status, res.body.failed]).toEqual([200, []]);
     for (const t of ['Book One', 'Book Two']) {
@@ -1359,7 +1431,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
   const refused = async (words: string) => {
     const before = readRows('Book One');
     const res = await post('Book One', 'wren/voice-override-linked', {
-      override: { engine: 'qwen', name: slotName('Book One', 'wren') },
+      confirmLastVoice: true, override: { engine: 'qwen', name: slotName('Book One', 'wren') },
     });
     expect(res.status).toBe(207);
     expect(res.body.updated).toEqual([]);
@@ -1493,7 +1565,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
   };
   const rebaselineFrom = async (t: string) => {
     const res = await post(t, 'wren/voice-override-linked', {
-      override: { engine: 'qwen', name: slotName(t, 'wren') },
+      confirmLastVoice: true, override: { engine: 'qwen', name: slotName(t, 'wren') },
     });
     expect([res.status, res.body.failed ?? res.text]).toEqual([200, []]);
   };
@@ -1543,7 +1615,7 @@ describe('a series write from a row that borrows its link and holds a slot on th
     renameSync(folder, `${folder}-away`);
     try {
       const res = await post('Book Two', 'wren/voice-override-linked', {
-        override: { engine: 'qwen', name: 'qwen-wren-uuid' },
+        confirmLastVoice: true, override: { engine: 'qwen', name: 'qwen-wren-uuid' },
       });
       expect(res.status).toBe(207);
       expect(res.body.failed[0].error).toContain('voices folder');
@@ -1684,7 +1756,7 @@ describe('the save after a design leaves other people\'s rows alone (#6609)', ()
     const res = await request(app)
       .put(`/api/voices/${voiceId ?? 'wren'}/override`)
       .send({
-        override: { engine: 'qwen', name },
+        confirmLastVoice: true, override: { engine: 'qwen', name },
         scope: 'series',
         bookId: bookId('Book Two'),
         characterId: 'wren',
@@ -1765,4 +1837,177 @@ describe('the save after a design leaves other people\'s rows alone (#6609)', ()
     expect(there.voiceUuid).toBe(here.voiceUuid);
     expect(there.overrideTtsVoices.qwen.name).toBe(here.overrideTtsVoices.qwen.name);
   });
+});
+
+/* Plan 317, step 10: "Don't reuse" keeps the voice a character only had through her link. */
+describe('"Don\'t reuse" keeps the voice that came through the link (#6391)', () => {
+  const linked = (t: string) => ({
+    voiceState: 'reused',
+    matchedFrom: { bookId: bookId(t), characterId: 'wren', bookTitle: t, confidence: 1 },
+  });
+  const wren = (extra: Row = {}) =>
+    row('wren', { name: 'Wren', voiceId: 'wren', voiceStyle: undefined, ...extra });
+  const source = (extra: Row = {}) =>
+    designed('wren', 'src-uuid', { name: 'Wren', voiceId: 'wren', voiceStyle: 'a hoarse voice', ...extra });
+  /* Book One has the linked character, Book Two the row, Book Three its follower. */
+  function chain(one: Row, two: Row = wren(linked('Book One'))) {
+    writeBook('Book One', 1, [one]);
+    writeBook('Book Two', 2, [two]);
+    writeBook('Book Three', 3, [wren(linked('Book Two'))]);
+  }
+  const decline = async () => {
+    const res = await post('Book Two', 'wren/decline-voice-link', { fromBookId: bookId('Book One') });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res;
+  };
+  const rendered = async (t: string): Promise<Row> => {
+    const { castAsRendered } = await import('../tts/cast-as-rendered.js');
+    return ((await castAsRendered(readRows(t) as never)) as Row[]).find((r) => r.id === 'wren')!;
+  };
+  /* The bytes of the file a render reads: a My voices slot goes by its entry. */
+  const plays = async (t: string): Promise<string> => {
+    const { qwenStorageKey } = await import('../tts/voice-mapping.js');
+    const r = await rendered(t);
+    const entry = r.overrideTtsVoices?.qwen?.libraryUuid;
+    return readPt(entry ? `qwen-${entry}` : qwenStorageKey(r, r.id));
+  };
+  const redesignSource = async () => {
+    const res = await post('Book One', 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+  };
+
+  it.each(['with a uuid', 'with no uuid'])(
+    'she and her follower play the same bytes from a file of her own: a source %s',
+    async (kind) => {
+      const uuid = kind === 'with a uuid';
+      const key = uuid ? 'qwen-src-uuid' : 'qwen-wren';
+      writePt(key, 'SOURCE-VOICE');
+      chain(source(uuid ? {} : { voiceUuid: undefined, overrideTtsVoices: { qwen: { name: key } } }));
+      expect([await plays('Book Two'), await plays('Book Three')]).toEqual(['SOURCE-VOICE', 'SOURCE-VOICE']);
+      const res = await decline();
+      const two = readRow('Book Two', 'wren');
+      expect(two.matchedFrom).toBeUndefined();
+      expect(two.voiceUuid).toBeTruthy();
+      expect(two.voiceUuid).not.toBe('src-uuid');
+      expect(two.overrideTtsVoices.qwen.name).toBe(`qwen-${two.voiceUuid}`);
+      expect(two.ttsEngine).toBe('qwen');
+      expect(two.voiceStyle).toBe('a hoarse voice');
+      expect(res.body.castVoices.find((r: Row) => r.id === 'wren').overrideTtsVoices.qwen.name).toBe(
+        `qwen-${two.voiceUuid}`,
+      );
+      expect([await plays('Book Two'), await plays('Book Three')]).toEqual(['SOURCE-VOICE', 'SOURCE-VOICE']);
+      await redesignSource();
+      expect(await plays('Book One')).not.toBe('SOURCE-VOICE');
+      expect([await plays('Book Two'), await plays('Book Three')]).toEqual(['SOURCE-VOICE', 'SOURCE-VOICE']);
+    },
+  );
+
+  const myVoice = () => ({
+    voiceUuid: 'lib-1',
+    ttsEngine: 'qwen',
+    overrideTtsVoices: { qwen: { name: 'qwen-lib-1', libraryUuid: 'lib-1', provenance: 'designed' } },
+  });
+  const kokoro = { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } };
+  /* Her row as a cast save leaves it: the preset stored, and the mark naming it as lent. */
+  const lentKokoro = () =>
+    wren({
+      ...linked('Book One'),
+      ...kokoro,
+      linkedVoice: {
+        from: { bookId: bookId('Book One'), characterId: 'wren' },
+        ttsEngine: 'kokoro',
+        slots: { kokoro: { name: 'af_heart' } },
+      },
+    });
+
+  it('a lent My voice: the whole slot, no file of its own, and a redesign of it reaches her', async () => {
+    await libraryEntry();
+    writePt('qwen-lib-1', 'MY-VOICE');
+    chain(source(myVoice()));
+    await decline();
+    const two = readRow('Book Two', 'wren');
+    expect(two.overrideTtsVoices.qwen).toEqual(myVoice().overrideTtsVoices.qwen);
+    expect(existsSync(qwenVoicePtPath(`qwen-${two.voiceUuid}`))).toBe(false);
+    expect([await plays('Book Two'), await plays('Book Three')]).toEqual(['MY-VOICE', 'MY-VOICE']);
+    writePt('qwen-lib-1', 'MY-VOICE-2');
+    expect([await plays('Book Two'), await plays('Book Three')]).toEqual(['MY-VOICE-2', 'MY-VOICE-2']);
+  });
+
+  it('a lent Kokoro voice stays on her row as her own', async () => {
+    chain(wren(kokoro), lentKokoro());
+    const res = await decline();
+    const two = readRow('Book Two', 'wren');
+    expect(two).toMatchObject({ ...kokoro, voiceId: 'wren', ownVoiceId: 'wren' });
+    expect(two.matchedFrom).toBeUndefined();
+    expect(two.linkedVoice).toBeUndefined();
+    expect(res.body.castVoices.find((r: Row) => r.id === 'wren').overrideTtsVoices).toEqual(
+      kokoro.overrideTtsVoices,
+    );
+  });
+
+  it.each([
+    ['a clone', { name: 'qwen-clone-1', libraryUuid: 'clone-1', provenance: 'cloned' }],
+    ['a clone with no library id', { name: 'qwen-clone-1', provenance: 'cloned' }],
+  ])('%s is not copied to her', async (_name, qwen) => {
+    writePt('qwen-clone-1', 'CLONE-VOICE');
+    chain(source({ voiceUuid: 'clone-1', overrideTtsVoices: { qwen } }));
+    const res = await decline();
+    const two = readRow('Book Two', 'wren');
+    expect(two.overrideTtsVoices).toBeUndefined();
+    expect(two.ownVoiceId).toBeUndefined();
+    expect(res.body.castVoices.find((r: Row) => r.id === 'wren').overrideTtsVoices?.qwen).toBeUndefined();
+  });
+
+  /* Acceptance 4: a character of a third book with her id and name, on the same link id. */
+  const put = (override: Row | null) =>
+    request(app)
+      .put('/api/voices/wren/override')
+      .send({ confirmLastVoice: true, override, scope: 'series', bookId: bookId('Book Five'), characterId: 'wren' })
+      .then((res) => expect(res.status, JSON.stringify(res.body)).toBeLessThan(300));
+  const fromThirdBook: Record<string, () => Promise<unknown>> = {
+    'a pick': () => put({ engine: 'kokoro', name: 'bm_george' }),
+    Auto: () => put(null),
+    'a design and its Save': async () => {
+      const res = await post('Book Five', 'wren/design-voice', {
+        modelKey: QWEN_KEY,
+        sampleVoiceId: 'wren',
+        persona: 'a bright voice',
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const name = `qwen-${res.body.voiceUuid ?? readRow('Book Five', 'wren').voiceUuid}`;
+      await put({ engine: 'qwen', name });
+    },
+  };
+  const KEPT = ['My voice', 'Kokoro voice'].flatMap((voice) =>
+    Object.keys(fromThirdBook).map((action) => [voice, action] as const),
+  );
+  it.each(KEPT)('her kept %s stays through %s in a third book', async (voice, action) => {
+    await libraryEntry();
+    writePt('qwen-lib-1', 'MY-VOICE');
+    if (voice === 'My voice') chain(source(myVoice()));
+    else chain(wren(kokoro), lentKokoro());
+    writeBook('Book Five', 5, [wren({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bf_emma' } } })]);
+    await decline();
+    const before = readRow('Book Two', 'wren');
+    await fromThirdBook[action]();
+    expect(readRow('Book Two', 'wren')).toEqual(before);
+  });
+
+  /* A My voice stored on her row, on no other book's row: she is not moved, so no new file keeps
+     her apart from a character who is given the same My voice later. */
+  it.each(Object.keys(fromThirdBook))(
+    'her stored My voice stays through %s of a third character on the same My voice',
+    async (action) => {
+      await libraryEntry();
+      writePt('qwen-lib-1', 'MY-VOICE');
+      writePt('qwen-src-uuid', 'SOURCE-VOICE');
+      chain(source(), wren({ ...linked('Book One'), ...myVoice() }));
+      await decline();
+      writeBook('Book Five', 5, [wren(myVoice())]);
+      const before = readRow('Book Two', 'wren');
+      expect(before.voiceUuid).toBe('lib-1');
+      await fromThirdBook[action]();
+      expect(readRow('Book Two', 'wren')).toEqual(before);
+    },
+  );
 });

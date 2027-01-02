@@ -57,6 +57,10 @@ test.describe('cast view → diminutive merge-suggestion cards', () => {
 
     /* ── Merge: click the Merge button on the first card ── */
     await firstCard.getByTestId('merge-suggestion-merge').click();
+    /* #6391 — Eliza is the only one on her designed voice, so the merge asks first. */
+    const question = page.getByRole('dialog', { name: /Merge these characters/i });
+    await expect(question).toContainText('No other character uses this voice');
+    await question.getByRole('button', { name: /^Merge$/ }).click();
     /* Card is removed from local state — count drops by one. */
     await expect(cards).toHaveCount(totalBefore - 1, { timeout: 5_000 });
 

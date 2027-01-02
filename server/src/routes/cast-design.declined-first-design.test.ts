@@ -177,8 +177,18 @@ describe("bulk design of a decliner's row leaves the declined book alone (#4067,
       .post(`/api/books/${bookTwoId}/cast/design`)
       .send({ characterIds: ['wren'], modelKey: QWEN_KEY });
     expect(res.status).toBe(200);
-    expect(res.text).toContain('character_designed');
+    /* Plan 317: she keeps the My voice she played through the link, so there is nothing to design. */
+    expect(res.text).toContain('character_skipped');
+    expect(readRow('Book Two').overrideTtsVoices.qwen).toMatchObject({ name: 'qwen-L1', libraryUuid: 'L1' });
+    expect(readRow('Book One')).toEqual(before);
 
+    /* Without that voice she is designed, on her own uuid. */
+    const { overrideTtsVoices: _gone, ...bare } = readRow('Book Two');
+    writeBook('Book Two', 2, bookTwoId, bare);
+    const again = await request(app)
+      .post(`/api/books/${bookTwoId}/cast/design`)
+      .send({ characterIds: ['wren'], modelKey: QWEN_KEY });
+    expect(again.text).toContain('character_designed');
     expect(readRow('Book Two').overrideTtsVoices.qwen.name).toBe(`qwen-${u}`);
     expect(readRow('Book One')).toEqual(before);
     expect(readRow('Book One').overrideTtsVoices.qwen.libraryUuid).toBe('L1');

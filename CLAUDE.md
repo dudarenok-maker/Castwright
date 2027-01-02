@@ -752,7 +752,7 @@ Design rationale:
   error's own message use (#3711) —
   `git grep -cE 'requestFailureMessage(Fs)?\(' -- server/src ':!*.test.ts'` (summed, minus the 2 definitions in
   `workspace/file-lock.ts`) matches both and enumerates all
-  one hundred and eighty-seven call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×11,
+  one hundred and ninety call sites (`voice-library` ×17, `book-state` ×13, `queue` ×11, `cover` ×11,
   `chapters-restructure` ×6, `cast-design` ×10
   (the two could-not-start 500s, the job's three terminal `error` frames, and four per-item
   reasons: the design failure's, the cloned-voice gate's, the persona fallback's and the
@@ -781,7 +781,7 @@ Design rationale:
   (`bookTakeFailure` and `runWithRecordStepBudget`), `scan-import-folder` (the
   overwrite's pre-claim replay refusal), `take-entry-refusal` (Accept's,
   Reject's, restore-unrecorded's and exclude's take-journal record step) (#4320),
-  `cast-decline-voice-link` ×2, `cast-merge-suggestions` ×2 (dismiss and accept),
+  `cast-decline-voice-link` ×2, `cast-merge-suggestions` ×3 (dismiss, and the accept route's two catches, one of them around its follower look-up and last-voice question, #6391), `cast-link-prior` (the hand link's catch-all, #6391), `pick-question` (#6391),
   `cast-merge`, `cast-copy-voice`, `voice-match`, `setup-readiness` (`POST /setup/smoke`'s synth-stage
   catch, whose mkdir / writeFile / encode readFile errors embed a path, #4233),
   `failure-taxonomy` ×5 (the persist-failure

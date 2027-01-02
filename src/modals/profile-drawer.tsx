@@ -11,7 +11,7 @@ import {
   IconSpinner,
   IconChevD,
 } from '../lib/icons';
-import type { SeriesRosterEntry } from '../lib/api';
+import type { PickQuestion, SeriesRosterEntry } from '../lib/api';
 import {
   ALL_TTS_ENGINES,
   TTS_MODEL_OPTIONS,
@@ -27,7 +27,13 @@ import {
   CarriedBadge,
   VariantsBadge,
 } from '../components/primitives';
-import { borrowsVoiceLink, hasDesignedVoice, hasOwnDesign, resolveVoiceStatus } from '../lib/voice-status';
+import {
+  autoNamesOwnRow,
+  borrowsVoiceLink,
+  hasDesignedVoice,
+  hasOwnDesign,
+  resolveVoiceStatus,
+} from '../lib/voice-status';
 import { CHAR_COLORS } from '../lib/colors';
 import { sampleScopeFor } from '../lib/sample-scope';
 import type { Character, Voice, CharColor } from '../lib/types';
@@ -44,7 +50,13 @@ import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { flushBookPersistence, type BookFlushOutcome } from '../store/persistence-middleware';
 import { refreshVoiceCards, saveVoiceOverride } from '../store/assign-voice-shared';
+import { PickQuestionDialog } from '../components/pick-question-dialog';
+import { ConfirmDialog } from './confirm-dialog';
+import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
+import { useLastVoiceAsk } from '../components/use-last-voice-ask';
+import type { Series } from '../components/series-choice';
 import { takeCastVoices } from '../store/take-cast-voices';
+import { sayFollowers } from '../store/say-followers';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { voicesActions } from '../store/voices-slice';
 import { notificationsActions } from '../store/notifications-slice';
@@ -124,9 +136,9 @@ interface Props {
       Qwen design sub-flow is unavailable. */
   bookId?: string;
   onClose: () => void;
-  /** Meta carries the conflict flag so the change-log dispatch in layout.tsx
-      knows whether the save reset the library match. */
-  onSave: (next: Character, meta: { hadConflict: boolean }) => void;
+  /** Meta is for the change-log entry in layout.tsx. `hadConflict`: a gender or age edit made
+      this Save remove the row's link. `voiceStays`: and she keeps the voice. */
+  onSave: (next: Character, meta: { hadConflict: boolean; voiceStays?: boolean }) => void;
   onLock: (character: Character) => void;
   onShowMatchDetail?: (id: string) => void;
   onRegenerateCharacter?: (id: string) => void;
@@ -148,7 +160,8 @@ interface Props {
       gains `source.name` in its aliases list; all sentences source said are
       reattributed to target. Returns a promise so the UI can show progress
       / surface errors. Drawer closes on resolve. */
-  onMerge?: (sourceId: string, targetId: string) => Promise<void>;
+  /* `false`: the user said no to the last-voice question, so the picker stays as it is. */
+  onMerge?: (sourceId: string, targetId: string) => Promise<boolean | void>;
   /** Manual continuity link — declares "this character (source) is the
       same person as that one (target) from a prior book in the same
       series." Server appends source.name to target's aliases on disk and
@@ -158,7 +171,7 @@ interface Props {
     sourceId: string,
     targetBookId: string,
     targetCharacterId: string,
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   /** Split an alias chip back into its own standalone cast member. The
       auto-fold step (server/src/analyzer/fold-minor-cast.ts) and the
       manual merge route are append-only; this is the only reverse path.
@@ -322,6 +335,9 @@ export function ProfileDrawer({
   const sliceDesigning = singleDesign?.state === 'running';
   const slicePhase: DesignPhase = singleDesign?.phase ?? 'designing';
   const [overrideError, setOverrideError] = useState<string | null>(null);
+  /* #6391 — a pick the server asks about first. Nothing is written or shown until the answer. */
+  const [pickAsk, setPickAsk] = useState<{ pick: BaseVoice; question: PickQuestion } | null>(null);
+  const [pickBusy, setPickBusy] = useState(false);
   const [sampleStatus, setSampleStatus] = useState<SampleStatus | 'idle'>('idle');
   const [sampleError, setSampleError] = useState<string | null>(null);
   /* Surfaces the auto-evict banner inline above the sample row when the
@@ -330,6 +346,66 @@ export function ProfileDrawer({
      user has time to read it. Cleared on the next click. */
   const [evictionBanner, setEvictionBanner] = useState<string | null>(null);
   const sampleLoading = sampleStatus !== 'idle';
+
+  /* A pick or Auto for this row alone, by her own id. A pick on a linked character can come back
+     as a question (#6391), which the dialog answers through this same function. */
+  /* #6391 -- an Auto that takes a last voice is asked about. */
+  const { askingLastVoice, lastVoiceDialog } = useLastVoiceAsk();
+  const autoQuestion = {
+    title: `Use the automatic voice for ${character.name}?`,
+    confirmLabel: 'Change voice',
+  };
+  /* Plan 317 -- an Auto or a removed My voice can put the linked character's voice on the row, on
+     another engine. Take the engine and the designed voice over, or a Save writes the old ones. */
+  const storeRow = () => store.getState().cast.characters.find((c) => c.id === character.id);
+  function takeAnsweredVoice(was: Character | undefined, choiceThen: EngineChoice) {
+    const now = storeRow();
+    if (!character.matchedFrom || !was || !now) return;
+    const voiceOf = (c: Character) =>
+      JSON.stringify([c.ttsEngine ?? null, c.overrideTtsVoices?.qwen?.name ?? null]);
+    /* An engine the user chose since the request stands. */
+    if (voiceOf(was) === voiceOf(now) || engineChoiceRef.current !== choiceThen) return;
+    if (!lockedToQwen) {
+      const engine = now.ttsEngine;
+      setEngineChoice(engine && pickerEngines.includes(engine) ? engine : 'default');
+    }
+    setDesignedVoiceId(now.overrideTtsVoices?.qwen?.name ?? null);
+    setStagedVoiceUuid(now.voiceUuid);
+  }
+  async function writeOwnRow(
+    book: string,
+    next: BaseVoice | null,
+    answer?: { series: Series; seriesDigest: string },
+  ) {
+    const was = storeRow();
+    const choiceThen = engineChoiceRef.current;
+    try {
+      let question: PickQuestion | undefined;
+      const written = await askingLastVoice(autoQuestion, async (confirmLastVoice) => {
+        const res = await dispatch(
+          saveVoiceOverride(character.id, next, {
+            scope: 'book',
+            bookId: book,
+            ...answer,
+            ...(confirmLastVoice ? { confirmLastVoice } : {}),
+          }),
+        );
+        question = res.question;
+        return res.lastVoice;
+      });
+      if (!written) return;
+      if (question && next) {
+        setPickAsk({ pick: next, question });
+        return;
+      }
+      setPickAsk(null);
+      takeAnsweredVoice(was, choiceThen);
+      void dispatch(refreshVoiceCards(book, ttsEngine));
+    } catch (err) {
+      setPickAsk(null);
+      setOverrideError((err as Error).message);
+    }
+  }
 
   /* ── Plan 108 per-character engine + bespoke-voice state ──────────────
      `engineChoice` mirrors Character.ttsEngine ('default' = use the
@@ -375,6 +451,8 @@ export function ProfileDrawer({
         ? character.ttsEngine
         : 'default',
   );
+  const engineChoiceRef = useRef(engineChoice);
+  engineChoiceRef.current = engineChoice;
   /* #6283 — what the drawer opened with, for the Save of a row on a shared voice. */
   const [opened] = useState(() => ({
     engine: engineChoice,
@@ -433,6 +511,16 @@ export function ProfileDrawer({
     voice.voiceOwner.characterId !== character.id;
   const ownCardVoice =
     !borrowsLink && !cardIsAnothers && hasDesignedVoice(character, voice) ? voice : undefined;
+  /* Plan 317 -- the voice cards say whose id her `voiceId` is, so they are read first if the app
+     has none yet. */
+  async function namesHerRow(book: string): Promise<boolean> {
+    const { cast, voices } = store.getState();
+    const opts = { bookId: book, borrowsLink, cast: cast.characters, cards: voices.voices };
+    if (autoNamesOwnRow(character, opts)) return true;
+    if (voices.loaded) return false;
+    const res = await api.getVoices({ currentBookId: book, engine: ttsEngine });
+    return autoNamesOwnRow(character, { ...opts, cards: res.voices });
+  }
   /* Designed voiceId staged this session — set by Design & preview, read
      by Save to write overrideTtsVoices.qwen.name. Seeds from the existing
      assignment so a re-open of an already-Qwen character can Save without
@@ -527,7 +615,11 @@ export function ProfileDrawer({
      stream: "the server already persisted it — this is local-only, no
      persist rule") so Save/Play behave as if this character had been
      designed, without waiting on a full cast refetch. */
-  async function assignMyVoice(entry: VoiceLibraryEntry) {
+  const [lastVoiceAsk, setLastVoiceAsk] = useState<{
+    entry: VoiceLibraryEntry;
+    lastVoice: LastVoice;
+  } | null>(null);
+  async function assignMyVoice(entry: VoiceLibraryEntry, confirmLastVoice?: true) {
     if (!bookId) return;
     setLibraryActionError(null);
     setLibraryActionNotice(null);
@@ -545,14 +637,17 @@ export function ProfileDrawer({
          server judges the one the row renders with then. */
       const lentEngine = !lockedToQwen && engineChoice === character.borrowedVoice?.ttsEngine;
       const before = store.getState().cast.characters;
-      const { written, warning, castVoices } = await dispatch(
+      const answer = await dispatch(
         assignVoice({
           voiceUuid: entry.voiceUuid,
           bookId,
           characterId: character.id,
           modelKey: lentEngine ? ttsModelKey : intendedModelKey,
+          confirmLastVoice,
         }),
       ).unwrap();
+      if ('lastVoice' in answer) return setLastVoiceAsk({ entry, lastVoice: answer.lastVoice });
+      const { written, warning, castVoices } = answer;
       /* fs-38 Wave 3c Task 26 — target the engine this character is actually
          routed to (same PENDING-choice source as intendedModelKey above),
          not a hardcoded qwen slot: a coqui-routed character's "use a My
@@ -640,7 +735,10 @@ export function ProfileDrawer({
     setLibraryActionNotice(null);
     setLibraryActionBusy('unassign');
     try {
-      const { cleared } = await dispatch(
+      const before = store.getState().cast.characters;
+      const was = storeRow();
+      const choiceThen = engineChoiceRef.current;
+      const { cleared, castVoices } = await dispatch(
         unassignVoice({ voiceUuid, bookId, characterId: character.id }),
       ).unwrap();
       if (cleared.includes('qwen')) noteVoiceChange(beforeKey, openedVoice, null);
@@ -649,15 +747,19 @@ export function ProfileDrawer({
       if (cleared.length > 0) {
         dispatch(castActions.markOwnVoice({ characterId: character.id }));
       }
-      for (const engine of cleared) {
-        dispatch(
-          castActions.clearOverrideVoiceSlot({
-            characterId: character.id,
-            engine,
-            libraryUuid: voiceUuid,
-          }),
-        );
-      }
+      const mirror = () => {
+        for (const engine of cleared) {
+          dispatch(
+            castActions.clearOverrideVoiceSlot({
+              characterId: character.id,
+              engine,
+              libraryUuid: voiceUuid,
+            }),
+          );
+        }
+      };
+      /* A linked character has the other's voice now (plan 317): the answer carries it. */
+      dispatch(takeCastVoices(before, castVoices, mirror));
       /* Same Qwen-only derived state `assignMyVoice` seeds on assign — drop it
          when the qwen slot is the one that just went, or the drawer keeps
          offering Play/redesign against a voice this character no longer has.
@@ -667,6 +769,7 @@ export function ProfileDrawer({
         setDesignedVoiceId(null);
         setStagedVoiceUuid(undefined);
       }
+      takeAnsweredVoice(was, choiceThen);
     } catch (e) {
       setLibraryActionError((e as Error).message || 'Could not remove this voice.');
     } finally {
@@ -761,7 +864,7 @@ export function ProfileDrawer({
     setMergeBusy(true);
     setMergeError(null);
     try {
-      await onMerge(character.id, targetId);
+      if ((await onMerge(character.id, targetId)) === false) return;
       setShowMergePicker(false);
       setMergeTargetId('');
     } catch (e) {
@@ -874,7 +977,7 @@ export function ProfileDrawer({
     setMergeBusy(true);
     setMergeError(null);
     try {
-      await onLinkPrior(character.id, targetBookId, targetCharacterId);
+      if ((await onLinkPrior(character.id, targetBookId, targetCharacterId)) === false) return;
       setShowMergePicker(false);
       setMergeTargetId('');
     } catch (e) {
@@ -992,10 +1095,11 @@ export function ProfileDrawer({
   const cardTtsVoice = resolveTtsVoiceForCharacter(editedCharacter, effectiveEngine);
 
   /* Conflict detection: a matched library voice carries its own gender +
-     age attributes. When the user's edits disagree, keeping the match
-     would produce "UI says female teen, audio sounds male adult".
-     Saving in this state automatically clears the library voiceId so the
-     engine re-picks an appropriate prebuilt voice for the new identity.
+     age attributes. When the user's edits disagree and the row follows that
+     voice, saving removes the link (plan 317, decision 17): the server keeps
+     the voice on the row, except a clone (not passed on) and an automatic
+     voice (none is stored). No prebuilt voice is picked for a stored one. A
+     row with no link and no borrowed id has nothing to remove.
 
      Gender: hard binary; a Female edit on a Male voice has no recovery
        short of swapping voices.
@@ -1016,6 +1120,33 @@ export function ProfileDrawer({
     editedGender !== voiceGender;
   const hasAgeConflict = !!voice && !!voiceAge && !!editedAge && editedAge !== voiceAge;
   const hasConflict = hasGenderConflict || hasAgeConflict;
+  /* A marked id (#6283) is not a borrowed one: the server leaves it on the row. */
+  const removesLink =
+    hasConflict &&
+    (!!character.matchedFrom || (borrowsLink && character.ownVoiceId !== character.voiceId));
+  /* What she plays, for the sentence: a clone that came through the link is not passed on, and
+     with no stored voice an automatic one plays. */
+  const playedSlot =
+    effectiveEngine === 'qwen' && designedVoiceId
+      ? (character.overrideTtsVoices?.qwen ??
+        ownCardVoice?.overrideTtsVoices?.qwen ?? {
+          name: designedVoiceId,
+          provenance: undefined,
+          libraryUuid: undefined,
+        })
+      : (character.overrideTtsVoices?.[effectiveEngine === 'qwen' ? 'kokoro' : effectiveEngine] ??
+        ownCardVoice?.overrideTtsVoices?.[effectiveEngine]);
+  const playedEntry = playedSlot?.libraryUuid
+    ? myVoices.find((e) => e.voiceUuid === playedSlot.libraryUuid)
+    : undefined;
+  const losesClone =
+    (!character.overrideTtsVoices?.[effectiveEngine] ||
+      !!character.borrowedVoice?.overrideTtsVoices?.[effectiveEngine]) &&
+    (playedSlot?.provenance === 'cloned' ||
+      playedEntry?.provenance === 'cloned' ||
+      !!playedEntry?.consent ||
+      !!(playedEntry as { clonedFrom?: unknown } | undefined)?.clonedFrom);
+  const voiceStays = removesLink && !!playedSlot && !losesClone;
 
   async function playSample() {
     if (isPlayingThis) {
@@ -1789,19 +1920,57 @@ export function ProfileDrawer({
                      knows which tab a "next === null" (Auto) pick came from.
                      A next?.engine check here couldn't cover Auto at all. */
                   setOverrideError(null);
-                  if (borrowsLink) {
-                    /* #6243 — the card and its id belong to the source: write to this
-                       row by its own id. */
+                  let ownRow = borrowsLink;
+                  /* Plan 317 -- an Auto changes only the open character, and so does a pick, which
+                     the server asks about when linked books would change. By voice id it would
+                     write the series without asking. */
+                  if (!ownRow && bookId) {
                     try {
-                      if (!bookId) throw new Error('Open the book of this character to change its voice.');
-                      await dispatch(saveVoiceOverride(character.id, next, { scope: 'book', bookId }));
-                      void dispatch(refreshVoiceCards(bookId, ttsEngine));
+                      ownRow = await namesHerRow(bookId);
                     } catch (err) {
                       setOverrideError((err as Error).message);
+                      return;
                     }
+                  }
+                  if (ownRow) {
+                    /* #6243 — the card and its id can be another character's: write to this
+                       row by its own id, and leave the card to the answer. */
+                    if (!bookId) {
+                      setOverrideError('Open the book of this character to change its voice.');
+                      return;
+                    }
+                    await writeOwnRow(bookId, next);
                     return;
                   }
                   const voiceIdForApi = voice?.id ?? character.voiceId ?? character.id;
+                  /* On failure, or a question, revert by re-dispatching the prior state.
+                     For per-engine overrides this is a coarse revert — we restore the full
+                     prior map. The next hydrate corrects any drift. */
+                  const revert = () => {
+                    if (!voice?.id) return;
+                    const prior = voice.overrideTtsVoices ?? null;
+                    if (!prior) {
+                      dispatch(
+                        voicesActions.setOverride({ voiceId: voiceIdForApi, override: null }),
+                      );
+                      return;
+                    }
+                    for (const [engine, slot] of Object.entries(prior)) {
+                      if (slot?.name) {
+                        /* Restore the slot verbatim (not just its name) — a bare
+                           {engine,name} revert through setOverride would drop
+                           libraryUuid/provenance; see restoreOverride's own comment. */
+                        dispatch(
+                          voicesActions.restoreOverride({
+                            voiceId: voiceIdForApi,
+                            engine: engine as TtsEngine,
+                            slot,
+                          }),
+                        );
+                      }
+                    }
+                  };
+                  const send = async (confirmLastVoice?: true) => {
                   /* Optimistic local update — slice mutation only takes effect
                    when the targeted Voice exists in the library payload. For
                    unmatched characters (no library Voice yet) the reducer
@@ -1809,53 +1978,46 @@ export function ProfileDrawer({
                   if (voice?.id) {
                     dispatch(voicesActions.setOverride({ voiceId: voiceIdForApi, override: next }));
                   }
+                  const yes = confirmLastVoice ? ({ confirmLastVoice } as const) : undefined;
+                  if (bookId) {
+                    /* #6604 — another row of the book can be on that voice id: name this one. */
+                    const { lastVoice } = await dispatch(
+                      saveVoiceOverride(voiceIdForApi, next, {
+                        bookId,
+                        characterId: character.id,
+                        ...yes,
+                      }),
+                    );
+                    if (lastVoice) revert();
+                    else void dispatch(refreshVoiceCards(bookId, ttsEngine));
+                    return lastVoice;
+                  }
+                  /* A pick asks only with `scope: 'book'`; an Auto can take a last voice (#6391). */
+                  const { lastVoice, followers } =
+                    (await api.setVoiceOverride(
+                      voiceIdForApi,
+                      next,
+                      ...(yes ? ([yes] as const) : ([] as const)),
+                    )) ?? {};
+                  sayFollowers(dispatch, followers);
+                  if (lastVoice) revert();
+                  return lastVoice;
+                  };
                   try {
-                    if (bookId) {
-                      /* #6604 — another row of the book can be on that voice id: name this one. */
-                      await dispatch(
-                        saveVoiceOverride(voiceIdForApi, next, { bookId, characterId: character.id }),
-                      );
-                      void dispatch(refreshVoiceCards(bookId, ttsEngine));
-                    } else {
-                      await api.setVoiceOverride(voiceIdForApi, next);
-                    }
+                    await askingLastVoice(autoQuestion, send);
                   } catch (err) {
                     setOverrideError((err as Error).message);
-                    /* On failure, revert by re-dispatching the prior state.
-                     For per-engine overrides this is a coarse revert — we
-                     restore the full prior map. The next hydrate corrects
-                     any drift. */
-                    if (voice?.id) {
-                      const prior = voice.overrideTtsVoices ?? null;
-                      if (prior) {
-                        for (const [engine, slot] of Object.entries(prior)) {
-                          if (slot?.name) {
-                            /* Restore the slot verbatim (not just its name) —
-                               a bare {engine,name} revert through setOverride
-                               would drop libraryUuid/provenance; see
-                               restoreOverride's own comment. */
-                            dispatch(
-                              voicesActions.restoreOverride({
-                                voiceId: voiceIdForApi,
-                                engine: engine as TtsEngine,
-                                slot,
-                              }),
-                            );
-                          }
-                        }
-                      } else {
-                        dispatch(
-                          voicesActions.setOverride({ voiceId: voiceIdForApi, override: null }),
-                        );
-                      }
-                    }
+                    revert();
                   }
                 }}
               />
             )}
 
-            {hasConflict && (
-              <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-900">
+            {removesLink && (
+              <div
+                data-testid="voice-identity-mismatch"
+                className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-900"
+              >
                 <p className="font-semibold">⚠ Library voice / identity mismatch</p>
                 <p className="mt-1 leading-relaxed">
                   <span className="font-semibold">{voice?.character}</span> is{' '}
@@ -1872,9 +2034,12 @@ export function ProfileDrawer({
                   ]
                     .filter(Boolean)
                     .join(' · ')}
-                  . Saving will clear the library match and re-synthesise from {character.name}'s
-                  attributes — the prebuilt voice picker will pick the right slot for the new
-                  identity.
+                  .{' '}
+                  {losesClone
+                    ? `Saving removes the link. A cloned voice is not passed on, so ${character.name} will need a new voice.`
+                    : voiceStays
+                      ? `Saving removes the link. ${character.name} keeps this voice until you choose another.`
+                      : 'Saving removes the link. The automatic voice then follows the new gender and age.'}
                 </p>
               </div>
             )}
@@ -2464,18 +2629,17 @@ export function ProfileDrawer({
                   ownCardVoice?.voiceUuid ??
                   singleDesign?.preview?.voiceUuid;
               }
-              /* Conflict reset: drop the library voiceId + matchedFrom so the
-                 cast view falls back to the engine's prebuilt-voice pick. The
-                 ttsVoice line in the drawer already previewed what that will
-                 sound like for the new identity. Fires on either a gender or
-                 an age-bucket mismatch.
+              /* Conflict reset: drop the voiceId + matchedFrom of a linked row, on a
+                 gender or an age-bucket mismatch. The cast save then stores the voice
+                 she had through the link on her row (plan 317, decision 17); no
+                 prebuilt voice is picked for it.
                  #6243 — a borrowed link goes the same way once the row has a
                  voice to save under its own id. */
               const dropsBorrowedLink =
                 borrowsLink && !!qwenVoiceId && !(openedWithSlot && !next.voiceUuid);
-              if (hasConflict || dropsBorrowedLink) next.voiceId = undefined;
+              if (removesLink || dropsBorrowedLink) next.voiceId = undefined;
               /* #6283 — a link to an earlier book stays; only the shared id goes. */
-              if (hasConflict || (dropsBorrowedLink && !character.matchedFrom?.bookId)) {
+              if (removesLink || (dropsBorrowedLink && !character.matchedFrom?.bookId)) {
                 next.matchedFrom = undefined;
                 next.matchFactors = undefined;
               }
@@ -2499,6 +2663,8 @@ export function ProfileDrawer({
                 if (ownRowOnly) next.sharedVoiceId = undefined; // #6283
                 const voiceBefore = voiceBeforeOf(beforeKey, openedVoice);
                 if (!ownRowOnly) noteVoiceChange(beforeKey, openedVoice, qwenVoiceId);
+                /* No question (#6391): the server asks about a ready-made pick only, and this
+                   saves a Qwen voice. */
                 void api
                   .setVoiceOverride(
                     ownRowOnly ? character.id : (voice?.id ?? character.voiceId ?? character.id),
@@ -2507,7 +2673,8 @@ export function ProfileDrawer({
                       ? { scope: 'book', bookId }
                       : { scope: 'series', bookId, characterId: character.id, voiceBefore },
                   )
-                  .then(() => {
+                  .then((answer) => {
+                    sayFollowers(dispatch, answer?.followers);
                     if (!ownRowOnly) noteSeriesSaved(beforeKey, qwenVoiceId, next);
                   })
                   .catch(async (err: unknown) => {
@@ -2574,7 +2741,7 @@ export function ProfileDrawer({
                     );
                   });
               }
-              onSave(next, { hadConflict: hasConflict });
+              onSave(next, { hadConflict: removesLink, voiceStays });
             }}
           >
             Save changes
@@ -2582,6 +2749,41 @@ export function ProfileDrawer({
         </div>
       </div>
       {personaGuardModal}
+      {lastVoiceDialog}
+      {lastVoiceAsk && (
+        <ConfirmDialog
+          open
+          takesKeyboard
+          title={`Use ${lastVoiceAsk.entry.name} for ${character.name}?`}
+          body={lastVoiceQuestion(lastVoiceAsk.lastVoice)}
+          confirmLabel="Change voice"
+          onConfirm={() => {
+            setLastVoiceAsk(null);
+            void assignMyVoice(lastVoiceAsk.entry, true);
+          }}
+          onClose={() => setLastVoiceAsk(null)}
+        />
+      )}
+      {pickAsk && bookId && (
+        <PickQuestionDialog
+          characterName={character.name}
+          voiceName={pickAsk.pick.name}
+          engineName={capitalise(pickAsk.pick.engine)}
+          question={pickAsk.question}
+          busy={pickBusy}
+          onCancel={() => setPickAsk(null)}
+          onAnswer={(series) => {
+            setPickBusy(true);
+            void writeOwnRow(bookId, pickAsk.pick, {
+              series,
+              seriesDigest: pickAsk.question.seriesDigest,
+            }).finally(() => setPickBusy(false));
+          }}
+          returnFocus={() =>
+            document.querySelector<HTMLElement>('[aria-label^="Model voice override"]')
+          }
+        />
+      )}
       {unlinkDialogAlias && onUnlinkAlias && (
         <UnlinkAliasDialog
           aliasName={unlinkDialogAlias}

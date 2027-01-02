@@ -5,6 +5,8 @@ import { DelayedSpinner } from './delayed-spinner';
 import { BuildStamp } from './build-stamp';
 import { useAppDispatch, useAppSelector, useAppSelectorShallow, type RootState } from '../store';
 import { uiActions } from '../store/ui-slice';
+import { takeCastVoices } from '../store/take-cast-voices';
+import { sayFollowers } from '../store/say-followers';
 import { castActions } from '../store/cast-slice';
 import { declineMatchFlow } from '../store/decline-match-flow';
 import { resetBookSlices } from '../store/reset-book-slices';
@@ -141,6 +143,8 @@ import {
 } from '../lib/cross-book-duplicates';
 import { ReassignLinesModal, type ReassignSource } from '../modals/reassign-lines';
 import { ConfirmDialog } from '../modals/confirm-dialog';
+import { useLastVoiceAsk } from './use-last-voice-ask';
+import type { LastVoice } from '../lib/last-voice-text';
 import { QueueModalContainer } from '../modals/queue-modal';
 import { loadQueue, enqueueQueueEntries } from '../store/queue-thunks';
 import { selectGenerationActivityCount } from '../store/queue-slice';
@@ -270,6 +274,8 @@ const prosodyBookBlocked = (s: RootState, bookId: string): boolean =>
   selectBookHasForegroundWork(s, bookId) || selectCastReadOnly(s, bookId);
 
 export function Layout() {
+  /* #6391 -- the drawer's link and merge ask before a designed voice loses its last character. */
+  const { askingLastVoice, lastVoiceDialog } = useLastVoiceAsk();
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
   const stage = useAppSelector((s) => s.ui.stage);
@@ -3043,12 +3049,23 @@ export function Layout() {
               onMerge={
                 bookId
                   ? async (sourceId, targetId) => {
-                      try {
+                      const send = async (confirmLastVoice?: true) => {
+                        let lastVoice: LastVoice | undefined;
                         await dispatch(
                           mergeKeepingSaves(
                             bookId,
-                            () => api.mergeCharacters({ bookId, sourceId, targetId }),
+                            () =>
+                              api.mergeCharacters({
+                                bookId,
+                                sourceId,
+                                targetId,
+                                ...(confirmLastVoice ? { confirmLastVoice } : {}),
+                              }),
                             (res) => {
+                              if ('lastVoice' in res) {
+                                lastVoice = res.lastVoice;
+                                return;
+                              }
                               dispatch(
                                 castActions.applyMerge({
                                   characters: res.characters,
@@ -3062,6 +3079,13 @@ export function Layout() {
                               dispatch(uiActions.setOpenProfileId(null));
                             },
                           ),
+                        );
+                        return lastVoice;
+                      };
+                      try {
+                        return await askingLastVoice(
+                          { title: 'Merge these characters?', confirmLabel: 'Merge' },
+                          send,
                         );
                       } catch (err) {
                         /* #5609 — nothing was sent: the drawer shows why, and the kept
@@ -3081,27 +3105,34 @@ export function Layout() {
               onLinkPrior={
                 bookId
                   ? async (sourceId, targetBookId, targetCharacterId) => {
+                      const send = async (confirmLastVoice?: true) => {
                       const openBook = {
                         manuscriptId: selectLoadedBook(store.getState()).loadedManuscriptId as string,
                       };
+                      const before = store.getState().cast.characters;
                       const res = await api.linkPriorCharacter({
                         bookId,
                         sourceCharacterId: sourceId,
                         targetBookId,
                         targetCharacterId,
+                        ...(confirmLastVoice ? { confirmLastVoice } : {}),
                       });
+                      if ('lastVoice' in res) return res.lastVoice;
+                      sayFollowers(dispatch, res.followers);
                       /* Review pass 3 -- the cast slice holds ONE book: the link is
                          already saved on the server, so mirror it only if that book
                          is still the open one (else a same-id row of the book now
                          open would take it, and its next autosave would save it). */
                       if (!selectIsOpenBook(store.getState(), openBook)) return;
+                      /* The voices first: `takeCastVoices` leaves a row alone whose
+                         voice or link no longer is what the request was made from. */
+                      dispatch(takeCastVoices(before, res.castVoices));
                       dispatch(
                         castActions.applyManualMatch({
                           characterId: sourceId,
                           matchedFrom: res.matchedFrom,
                           voiceId: res.voiceId,
                           profile: res.profile,
-                          voice: res.voice,
                         }),
                       );
                       /* Close so the user lands back on the confirm card and can see
@@ -3109,6 +3140,11 @@ export function Layout() {
                that the new matchedFrom triggers (none on a locked or tuned
                row, which records no matchedFrom). Mirrors onMerge's close. */
                       dispatch(uiActions.setOpenProfileId(null));
+                      };
+                      return await askingLastVoice(
+                        { title: 'Link these characters?', confirmLabel: 'Link' },
+                        send,
+                      );
                     }
                   : undefined
               }
@@ -3244,6 +3280,7 @@ export function Layout() {
                       buildVoiceTuneEvent({
                         character: updated,
                         hadConflict: meta.hadConflict,
+                        voiceStays: meta.voiceStays,
                       }),
                     ),
                   );
@@ -3317,6 +3354,8 @@ export function Layout() {
           setForeignCast(null);
         }}
       />
+
+      {lastVoiceDialog}
 
       {reassignSource && !editsGated && (
         <ReassignLinesModal source={reassignSource} onClose={() => setReassignSource(null)} />

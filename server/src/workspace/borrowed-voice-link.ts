@@ -19,6 +19,8 @@ export interface BorrowableRow {
   voiceState?: string;
   matchedFrom?: { bookId?: string } | null;
   matchFactors?: unknown;
+  /** Plan 317: which values came through `matchedFrom`. It goes with the link. */
+  linkedVoice?: unknown;
   overrideTtsVoices?: { qwen?: { name?: string; libraryUuid?: string } } | null;
   overrideTtsVoice?: { engine: string; name?: string } | null;
 }
@@ -57,6 +59,7 @@ export function withoutVoiceLink<T extends BorrowableRow>(row: T): T {
   delete next.sharedVoiceId;
   delete next.ownVoiceId;
   delete next.matchedFrom;
+  delete next.linkedVoice;
   delete next.matchFactors;
   if (next.voiceState === 'reused') next.voiceState = 'generated';
   return next;
@@ -75,6 +78,22 @@ export function withOwnVoice<T extends BorrowableRow>(row: T): T {
   if (!row.sharedVoiceId || row.sharedVoiceId !== row.voiceId) return row;
   const next = { ...row, ownVoiceId: row.voiceId };
   delete next.sharedVoiceId;
+  return next;
+}
+
+/** The own-voice mark goes with the last voice: on a row with no link whose mark names her own id,
+    once no slot is left. Otherwise the next pick for the series puts a voice on her, which then
+    counts as chosen by her. Her uuid goes with it, or the next design's Save would pass her over as
+    a row on another voice. A mark on another id stays (a row that left a share, #6283). */
+export function withoutSpentOwnMark<T extends BorrowableRow>(row: T): T {
+  if (row.matchedFrom || row.ownVoiceId !== row.id || (row.voiceId ?? row.id) !== row.id) return row;
+  const slots: Array<{ name?: string; libraryUuid?: string } | undefined> = Object.values(
+    row.overrideTtsVoices ?? {},
+  );
+  if (slots.some((s) => s?.name || s?.libraryUuid) || row.overrideTtsVoice?.name) return row;
+  const next = { ...row };
+  delete next.ownVoiceId;
+  delete next.voiceUuid;
   return next;
 }
 

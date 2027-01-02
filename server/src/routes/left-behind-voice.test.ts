@@ -173,7 +173,7 @@ const analyse = (t: string) =>
   materialise({
     bookDir: bookDir(t),
     bookId: bookId(t),
-    staleLinkKeys: new Set(),
+    staleLinkKeys: new Map(),
     runOwnedIds: new Set(),
     ledger: {},
   });
@@ -389,7 +389,7 @@ describe('a row that waits for a new analysis (#6597)', () => {
       const before = await world(linked());
 
       const res = await post('Book One', 'cast/zed/voice-override-linked', {
-        override: { engine: 'qwen', name: 'qwen-k' },
+        confirmLastVoice: true, override: { engine: 'qwen', name: 'qwen-k' },
       });
 
       expect(res.status).toBe(200);
@@ -676,7 +676,7 @@ describe('a linked row whose source has another voice (#6597)', () => {
     const change = await request(app)
       .put('/api/voices/wren/override')
       .send({
-        override: { engine: 'kokoro', name: 'af_heart' },
+        confirmLastVoice: true, override: { engine: 'kokoro', name: 'af_heart' },
         scope: 'book',
         bookId: bookId('Book One'),
       });
@@ -868,6 +868,8 @@ describe('a linked row whose source has another voice (#6597)', () => {
     linkId?: string;
     before?: () => Promise<unknown>;
     lose: () => Promise<unknown>;
+    /** X stays on K, so Y still follows her and a design of Y changes both (decision 5). */
+    xStays?: true;
   }
   const LOSSES: Record<string, Loss> = {
     'row 32: X is deleted with her book': {
@@ -885,17 +887,21 @@ describe('a linked row whose source has another voice (#6597)', () => {
       },
     },
     'row 34: an analysis clears the stale link of X': {
+      xStays: true,
       x: () => wrenOn('k', undefined, { ...linkTo('Book Before', 'old'), voiceState: 'reused' }),
       lose: async () => {
+        const { staleReuseLinkKeys } = await import('../workspace/series-reuse-link.js');
         await materialise({
           bookDir: bookDir('Book One'),
           bookId: bookId('Book One'),
-          staleLinkKeys: new Set([`wren\u0000${bookId('Book Before')}`]),
+          staleLinkKeys: await staleReuseLinkKeys(bookId('Book One'), [wren('Book One') as never]),
           runOwnedIds: new Set(),
           ledger: {},
         });
         expect(wren('Book One').matchedFrom).toBeUndefined();
-        expect(wren('Book One').overrideTtsVoices).toBeUndefined();
+        /* Plan 317: a removed link takes no voice; she keeps K as her own. */
+        expect(wren('Book One').overrideTtsVoices.qwen.name).toBe('qwen-k');
+        expect(wren('Book One').ownVoiceId).toBe('wren');
       },
     },
     'row 35: an analysis folds X into another row (files written by hand)': {
@@ -960,7 +966,7 @@ describe('a linked row whose source has another voice (#6597)', () => {
 
         expect(sound(wren('Book Two'))).toBe('STAGED-BY-SIDECAR');
         expect(zedSounds()).toBe('K-VOICE');
-        expect(xSounds()).toEqual(xBefore);
+        expect(xSounds()).toEqual(loss.xStays ? ['STAGED-BY-SIDECAR'] : xBefore);
       });
 
       it('Y2, who follows Y, changes with her', async () => {
@@ -1624,7 +1630,7 @@ describe('rows that share a file (#6597)', () => {
     const first = await ask(t, id, { moveOffUnreadable: true });
     expect(first.status, JSON.stringify(first.body)).toBe(200);
     const res = await post(t, `cast/${id}/voice-override-linked`, {
-      override: { engine: 'qwen', name: first.body.voiceId },
+      confirmLastVoice: true, override: { engine: 'qwen', name: first.body.voiceId },
     });
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
   };
@@ -1809,6 +1815,36 @@ describe('rows that share a file (#6597)', () => {
         expect(file('Book Two', 'wrenna')).toBe(file('Book Two', 'wren'));
         expect(sound(readRow('Book One', 'wren'))).toBe('K-VOICE');
       }
+      /* Book One's voice stayed behind, so what they play is no longer lent by it. */
+      const { lentOf } = await import('../workspace/linked-voice.js');
+      for (const id of ['wren', 'wrenna']) {
+        expect(lentOf(readRow('Book Two', id) as Parameters<typeof lentOf>[0]).slots, id).not.toContain('qwen');
+      }
+    });
+
+    it.each(Object.keys(WAYS))('her voice is her own, another row has it from Book One: %s leaves that row on it', async (way) => {
+      oneBook();
+      const from = { bookId: makeBookId('Della Renwick', 'The Hollow Tide', 'Book One'), characterId: 'wren' };
+      writeBook(
+        'Book Two',
+        2,
+        [
+          on('wren', 'k', { voiceId: 'wren', ...link('Book One', 'wren'), linkedVoice: { from } }),
+          on('wrenna', 'k', {
+            voiceId: 'wren',
+            ...link('Book One', 'wren'),
+            linkedVoice: { from, voiceUuid: 'k', slots: { qwen: { name: 'qwen-k' } } },
+          }),
+        ],
+        unconfirmed,
+      );
+
+      const res = await WAYS[way]('Book Two', 'wren');
+
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expectNew('Book Two', 'wren', way);
+      expect(file('Book Two', 'wrenna')).toBe('qwen-k');
+      expect(sound(readRow('Book Two', 'wrenna'))).toBe('K-VOICE');
     });
 
     it('somebody of her book who arrives on her new file refuses the landing, and the next one lands', async () => {

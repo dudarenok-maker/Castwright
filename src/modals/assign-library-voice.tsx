@@ -14,15 +14,16 @@ import { engineForModelKey } from '../lib/tts-models';
 import type { Character, LibraryBook, LibraryBookStatus, TtsEngine } from '../lib/types';
 import { IconClose, IconSpinner } from '../lib/icons';
 import { borrowsVoiceLink } from '../lib/voice-status';
+import { listOf } from '../lib/list-of';
+import { lastVoiceQuestion } from '../lib/last-voice-text';
+import { SeriesChoice, type Series, type SeriesBook } from '../components/series-choice';
 
 interface Props {
   entry: VoiceLibraryEntry;
   onClose: () => void;
 }
 
-type SeriesBook = NonNullable<AssignLibraryVoiceRefusal['seriesBooks']>[number];
 type Need = NonNullable<AssignLibraryVoiceRefusal['needs']>[number];
-type Series = NonNullable<AssignLibraryVoiceConfirm['series']>;
 
 type Cast = { status: 'loading' } | { status: 'failed' } | { status: 'ready'; rows: Character[] };
 
@@ -35,6 +36,8 @@ interface Question {
   seriesDigest?: string;
   /** The picked row as the server read it for this question. */
   picked?: AssignLibraryVoiceRefusal['picked'];
+  lastVoice?: AssignLibraryVoiceRefusal['lastVoice'];
+  lastVoiceBySeries?: AssignLibraryVoiceRefusal['lastVoiceBySeries'];
   /** Set when the last answer was for a list that is out of date. */
   notice?: string;
 }
@@ -47,12 +50,6 @@ const BLOCKED_BOOK: Partial<Record<LibraryBookStatus, string>> = {
   orphaned: 'Its files are missing',
 };
 
-const LEFT_ALONE: Partial<Record<SeriesBook['state'], string>> = {
-  kept_different: 'kept different on purpose',
-  not_confirmed: 'cast not confirmed yet',
-  other_language: 'in another language',
-};
-
 const ROW_CLASS =
   'w-full min-h-[44px] flex items-center justify-between gap-3 px-3 py-2 rounded-xl border border-ink/10 text-left text-sm transition-colors';
 const PICKABLE = 'text-ink hover:bg-ink/6';
@@ -61,11 +58,6 @@ const CHAPTERS_NOTE =
   'Chapters already generated keep the old voice until you generate them again.';
 const PLAIN_BUTTON =
   'px-4 py-2 rounded-full border border-ink/10 bg-white text-sm font-medium text-ink/70 hover:text-ink min-h-[44px] fine-pointer:min-h-0';
-
-function listOf(words: string[]): string {
-  if (words.length < 2) return words.join('');
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
-}
 
 /** The voice a row holds that is not this one, in a listener's words. */
 function heldVoice(
@@ -243,6 +235,8 @@ export function AssignLibraryVoiceDialog({ entry, onClose }: Props) {
       answered: outcome.listChanged ? again : confirm,
       seriesDigest: outcome.seriesDigest,
       picked: outcome.picked,
+      lastVoice: outcome.lastVoice,
+      lastVoiceBySeries: outcome.lastVoiceBySeries,
       notice: outcome.listChanged ? outcome.message : undefined,
     });
   }
@@ -527,28 +521,15 @@ function QuestionBody({
   sharing: string[];
 }) {
   const { needs, seriesBooks, picked } = question;
+  /* While the series is asked, the count is the chosen one's. */
+  const lastVoice = question.lastVoiceBySeries
+    ? effective && question.lastVoiceBySeries[effective]
+    : question.lastVoice;
   const cloned = entry.provenance === 'cloned';
-  /* A later book that borrows a designed voice follows it, so "only this book"
-     does not make the character differ from it. */
-  const differing = seriesBooks
-    .filter((b) => (b.state === 'differs' && !b.borrows) || (cloned && b.borrows))
-    .map((b) => b.title);
   const rewrittenByAll = (b: SeriesBook) => b.state === 'differs' || b.state === 'same';
   const borrowers = seriesBooks
     .filter((b) => b.borrows && !(effective === 'all' && rewrittenByAll(b)))
     .map((b) => b.title);
-  const changes = seriesBooks.filter(
-    (b) => b.state === 'differs' && (b.replaces || b.switchEngine),
-  );
-  /* A book that borrows the voice follows it, so it is not left as it is. */
-  const leftAlone = seriesBooks.filter((b) => LEFT_ALONE[b.state] && !b.borrows);
-
-  const replacedIn = (b: SeriesBook) => {
-    if (b.replaces === 'clone') return `replaces ${cloneNames[b.bookId] ?? 'a cloned voice'}`;
-    if (b.replaces === 'designed') return 'replaces a designed voice';
-    return b.replaces ? 'replaces another of your voices' : null;
-  };
-
   return (
     <div data-testid="assign-question" className="space-y-3 text-sm text-ink/80">
       {question.notice && (
@@ -570,105 +551,44 @@ function QuestionBody({
           {row.name} to Qwen.
         </p>
       )}
-      {needs.includes('series') && (
-        <fieldset className="space-y-2">
-          <legend className="mb-2">
-            {row.name} is also in{' '}
-            {listOf(
-              seriesBooks.filter((b) => b.state === 'differs' || b.borrows).map((b) => b.title),
-            )}
-            , with a different or borrowed voice. Where should this voice apply?
-          </legend>
-          <Choice value="all" checked={choice === 'all'} onChoice={onChoice}>
-            <span className="block font-semibold text-ink">All books in the series</span>
-            <span className="block text-[12px]">
-              {sharing.length > 0
-                ? `${row.name} gets this voice in every book. ${listOf(sharing)} ${
-                    sharing.length > 1 ? 'share' : 'shares'
-                  } a voice with ${row.name} in ${book.title} and ${
-                    sharing.length > 1 ? 'keep' : 'keeps'
-                  } it.`
-                : `${row.name} keeps one voice everywhere.`}
-            </span>
-          </Choice>
-          <Choice value="book" checked={choice === 'book'} onChoice={onChoice}>
-            <span className="block font-semibold text-ink">Only this book</span>
-            <span className="block text-[12px]">
-              {differing.length > 0
-                ? `${row.name} will sound different here than in ${listOf(differing)}.`
-                : 'No other book’s cast is changed.'}
-            </span>
-          </Choice>
-        </fieldset>
-      )}
-      {effective === 'all' && changes.length > 0 && (
-        <div data-testid="assign-all-changes">
-          <p className="font-semibold text-ink">Also changes</p>
-          <ul className="list-disc pl-5">
-            {changes.map((b) => (
-              <li key={b.bookId}>
-                {b.title}:{' '}
-                {[replacedIn(b), b.switchEngine ? 'switches to Qwen' : null]
-                  .filter(Boolean)
-                  .join(', ')}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {effective === 'all' && leftAlone.length > 0 && (
-        <div data-testid="assign-left-alone">
-          <p className="font-semibold text-ink">Left as they are</p>
-          <ul className="list-disc pl-5">
-            {leftAlone.map((b) => (
-              <li key={b.bookId}>
-                {b.title}: {LEFT_ALONE[b.state]}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <SeriesChoice
+        name={row.name}
+        seriesBooks={seriesBooks}
+        asking={needs.includes('series')}
+        choice={choice}
+        effective={effective}
+        onChoice={onChoice}
+        switchTo="Qwen"
+        cloneNames={cloneNames}
+        allNote={
+          sharing.length > 0
+            ? `${row.name} gets this voice in every book. ${listOf(sharing)} ${
+                sharing.length > 1 ? 'share' : 'shares'
+              } a voice with ${row.name} in ${book.title} and ${
+                sharing.length > 1 ? 'keep' : 'keeps'
+              } it.`
+            : `${row.name} keeps one voice everywhere.`
+        }
+      />
       {borrowers.length > 0 && (
         <p data-testid="assign-borrowers">
           {listOf(borrowers)} {borrowers.length > 1 ? 'borrow' : 'borrows'} this character&rsquo;s
           voice.{' '}
           {cloned
-            ? 'After a cloned voice, the characters there will need a voice of their own.'
-            : 'The characters there will follow the new voice.'}
+            ? 'The characters there keep the voice they have. A cloned voice is never passed on.'
+            : effective === 'book'
+              ? `Characters linked to ${row.name} in other books keep the voice they have.`
+              : effective === 'all'
+                ? 'The characters there will follow the new voice.'
+                : null}
+        </p>
+      )}
+      {lastVoice && (
+        <p data-testid="assign-last-voice" role="alert" className="font-medium">
+          {lastVoiceQuestion(lastVoice)}
         </p>
       )}
       <p className="text-[12px] text-ink/60">{CHAPTERS_NOTE}</p>
     </div>
-  );
-}
-
-function Choice({
-  value,
-  checked,
-  onChoice,
-  children,
-}: {
-  value: Series;
-  checked: boolean;
-  onChoice: (series: Series) => void;
-  children: ReactNode;
-}) {
-  return (
-    <label
-      className={`flex items-start gap-3 px-3 py-2 min-h-[44px] rounded-xl border cursor-pointer ${
-        checked ? 'border-magenta bg-magenta/10' : 'border-ink/10 hover:bg-ink/6'
-      }`}
-    >
-      <input
-        type="radio"
-        name="assign-series"
-        value={value}
-        data-testid={`assign-series-${value}`}
-        checked={checked}
-        onChange={() => onChoice(value)}
-        className="mt-1 accent-magenta"
-      />
-      <span>{children}</span>
-    </label>
   );
 }

@@ -235,7 +235,7 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
   const save = (t: string, name = LIB, scope = 'series') =>
     request(app)
       .put('/api/voices/wren/override')
-      .send({ override: { engine: 'qwen', name }, scope, bookId: bookId(t) });
+      .send({ confirmLastVoice: true, override: { engine: 'qwen', name }, scope, bookId: bookId(t) });
   const design = (t: string, body: Row = {}) =>
     post(t, 'wren/design-voice', { modelKey: QWEN_KEY, sampleVoiceId: 'wren', ...body });
   const wrenIn = (t: string) => readRow(t, 'wren');
@@ -363,7 +363,7 @@ describe('a Save of a My voices name and the entry it names (#6456)', () => {
         name = made.body.voiceId;
       }
       const res = await post('Book One', 'wren/voice-override-linked', {
-        override: { engine: 'qwen', name },
+        confirmLastVoice: true, override: { engine: 'qwen', name },
       });
       expect(res.status).toBe(200);
       for (const t of ['Book One', 'Book Two', 'Book Three'])
@@ -1187,7 +1187,7 @@ describe('a design from the re-voice window beside a broken book (#6601)', () =>
       ...extra,
     });
   const approve = (name: string) =>
-    post('Book One', 'wren/voice-override-linked', { override: { engine: 'qwen', name } });
+    post('Book One', 'wren/voice-override-linked', { confirmLastVoice: true, override: { engine: 'qwen', name } });
   const breakThree = (file: string) =>
     writeFileSync(join(bookDir('Book Three'), '.audiobook', file), '{ not json');
   const wrenIn = (t: string) => readRow(t, 'wren');
@@ -2034,7 +2034,7 @@ describe('a book whose files are hidden together (#6795)', () => {
     else Object.assign(hide, { file: join('Book One', '.audiobook', hidden), from: 'castLeftProof', looks: 1 });
     const res = await request(app)
       .put('/api/voices/wren/override')
-      .send({ override: { engine: 'kokoro', name: 'af_heart' }, scope: 'series', bookId: bookId('Book One') });
+      .send({ confirmLastVoice: true, override: { engine: 'kokoro', name: 'af_heart' }, scope: 'series', bookId: bookId('Book One') });
     expect(res.status, JSON.stringify(res.body)).toBe(status);
     if (status === 500) expect(res.body.error).toBe('This book could not be read right now; try again.');
     expect(readRow('Book Three', 'wren').overrideTtsVoices?.kokoro?.name).toBe(status === 204 ? 'af_heart' : undefined);

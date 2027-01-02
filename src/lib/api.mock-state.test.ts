@@ -14,6 +14,8 @@ import {
   mockReparseBook,
   mockReplaceManuscript,
   mockLinkPriorCharacter,
+  type LinkPriorCharacterResponse,
+  mockSetVoiceOverride,
   mockStreamGeneration,
   _resetMockBookStates,
 } from './api';
@@ -230,22 +232,43 @@ describe('mock book-state revision tokens (plan 289)', () => {
 });
 
 describe('mockLinkPriorCharacter voiceId echo (#3842)', () => {
+  /* None of these rows holds a designed voice, so no `last_voice` question (#6391). */
+  const linked = async (args: Parameters<typeof mockLinkPriorCharacter>[0]) =>
+    (await mockLinkPriorCharacter(args)) as LinkPriorCharacterResponse;
   const link = (sourceCharacterId: string) =>
-    mockLinkPriorCharacter({
+    linked({
       bookId: 'book-x',
       sourceCharacterId,
       targetBookId: 'sb',
       targetCharacterId: 'old-halloran',
     });
 
-  it("echoes a locked or tuned source's own voiceId, like the real route", async () => {
+  it("echoes a locked source's own voiceId and links a tuned one, like the real route", async () => {
     const characters = [
       { id: 'a', voiceId: 'v_own_a', voiceState: 'locked' },
       { id: 'b', voiceId: 'v_own_b', voiceState: 'tuned' },
     ] as unknown as Character[];
     await mockPutBookState('book-x', { slice: 'cast', patch: { characters } });
-    expect((await link('a')).voiceId).toBe('v_own_a');
-    expect((await link('b')).voiceId).toBe('v_own_b');
+    const locked = await link('a');
+    expect(locked.voiceId).toBe('v_own_a');
+    expect(locked.matchedFrom.byHand).toBeUndefined();
+    const tuned = await link('b');
+    expect(tuned.voiceId).toBe('v_halloran_solway');
+    expect(tuned.matchedFrom.byHand).toBe(true);
+  });
+
+  it("gives the linked row the target's voice and keeps it for the next read", async () => {
+    const put = (bookId: string, rows: unknown[]) =>
+      mockPutBookState(bookId, { slice: 'cast', patch: { characters: rows as Character[] } });
+    await put('book-x', [{ id: 'd', voiceId: 'v_own_d', voiceState: 'generated' }]);
+    await put('book-y', [
+      { id: 'hart', voiceId: 'v_hart', ttsEngine: 'qwen', voiceUuid: 'u', overrideTtsVoices: { qwen: { name: 'qwen-u' } } },
+    ]);
+    const args = { bookId: 'book-x', sourceCharacterId: 'd', targetBookId: 'book-y', targetCharacterId: 'hart' };
+    const res = await linked(args);
+    const voice = { voiceId: 'v_hart', voiceUuid: 'u', overrideTtsVoices: { qwen: { name: 'qwen-u' } } };
+    expect(res.castVoices?.[0]).toMatchObject(voice);
+    expect((await linked(args)).castVoices?.[0]).toMatchObject({ ...voice, matchedFrom: res.matchedFrom });
   });
 
   it("echoes the target's voiceId for an unlocked source", async () => {
@@ -317,5 +340,98 @@ describe('mock generation and the book read (#5609)', () => {
       },
     } as never);
     expect((await mockGetBookState('cc'))!.chapterCharacters).toEqual({ 1: ['greene', 'eliza_cc'] });
+  });
+});
+
+/* Plan 317 -- the mock answers an Auto as the server does. */
+describe('mock Auto on a linked character (#6391)', () => {
+  const kokoro = (name: string) => ({ kokoro: { name } });
+  const link = { bookId: 'auto-one', characterId: 'bob', bookTitle: 'One', confidence: 1 };
+  const bob = { id: 'bob', voiceId: 'bob', ttsEngine: 'kokoro', overrideTtsVoices: kokoro('bm_george') };
+  const wren = {
+    id: 'wren',
+    voiceId: 'bob',
+    matchedFrom: link,
+    voiceStyle: 'hers',
+    ttsEngine: 'kokoro',
+    overrideTtsVoices: kokoro('af_sky'),
+  };
+  const put = (bookId: string, characters: object[]) =>
+    mockPutBookState(bookId, { slice: 'cast', patch: { characters: characters as Character[] } });
+
+  it('gives her the linked voice back', async () => {
+    await put('auto-one', [bob]);
+    await put('auto-two', [wren]);
+    const { castVoices } = await mockSetVoiceOverride('wren', null, { bookId: 'auto-two', scope: 'book' });
+    expect(castVoices).toEqual([{ ...wren, overrideTtsVoices: kokoro('bm_george') }]);
+  });
+
+  it('leaves her with no voice when the linked character has none', async () => {
+    await put('auto-one', [{ id: 'bob', voiceId: 'bob' }]);
+    await put('auto-two', [wren]);
+    const { castVoices } = await mockSetVoiceOverride('wren', null, { bookId: 'auto-two', scope: 'book' });
+    const row = castVoices![0] as Character;
+    expect(row.overrideTtsVoices).toBeUndefined();
+    expect(row.ttsEngine).toBeUndefined();
+    expect(row.voiceStyle).toBe('hers');
+  });
+
+  it('by voice id, leaves a linked row the Auto does not start at', async () => {
+    await put('auto-one', [bob]);
+    await put('auto-two', [{ id: 'other', voiceId: 'bob', overrideTtsVoices: kokoro('am_adam') }, wren]);
+    const { castVoices } = await mockSetVoiceOverride('bob', null, {
+      bookId: 'auto-two',
+      characterId: 'other',
+    });
+    expect((castVoices![0] as Character).overrideTtsVoices).toBeUndefined();
+    expect(castVoices![1]).toEqual(wren);
+  });
+});
+
+/* #6391 — the mock asks about a pick on a linked character, for the browser test. */
+describe('mock pick question', () => {
+  const pick = { engine: 'kokoro' as const, name: 'af_heart' };
+  const book = { scope: 'book' as const, bookId: 'book-b' };
+  const seed = async () => {
+    const wren = { id: 'wren', name: 'Wren', ttsEngine: 'kokoro' };
+    const put = (bookId: string, row: object) =>
+      mockPutBookState(bookId, { slice: 'cast', patch: { characters: [row as Character] } });
+    await mockPutBookState('book-a', { slice: 'state', patch: { castConfirmed: true } });
+    await put('book-a', wren);
+    await put('book-b', { ...wren, matchedFrom: { bookId: 'book-a', characterId: 'wren' } });
+  };
+  const voiceIn = async (bookId: string) =>
+    (await mockGetBookState(bookId))!.cast!.characters[0].overrideTtsVoices?.kokoro?.name;
+
+  it('asks, and writes nothing', async () => {
+    await seed();
+    const { question } = await mockSetVoiceOverride('wren', pick, book);
+    expect(question?.seriesBooks.map((b) => b.state)).toEqual(['differs']);
+    expect([await voiceIn('book-a'), await voiceIn('book-b')]).toEqual([undefined, undefined]);
+  });
+
+  it.each([
+    ['all', 'af_heart'],
+    ['book', undefined],
+  ] as const)('"%s" writes what it says', async (series, above) => {
+    await seed();
+    const { question } = await mockSetVoiceOverride('wren', pick, book);
+    const done = await mockSetVoiceOverride('wren', pick, {
+      ...book,
+      series,
+      seriesDigest: question!.seriesDigest,
+    });
+    expect(done.question).toBeUndefined();
+    expect([await voiceIn('book-a'), await voiceIn('book-b')]).toEqual([above, 'af_heart']);
+  });
+
+  it('asks again when the digest is out of date', async () => {
+    await seed();
+    const { question } = await mockSetVoiceOverride('wren', pick, {
+      ...book,
+      series: 'all',
+      seriesDigest: 'old',
+    });
+    expect(question?.listChanged).toBe(true);
   });
 });

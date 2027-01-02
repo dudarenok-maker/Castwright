@@ -213,11 +213,11 @@ const keep = (t: string, previewVoiceId: string) =>
 const drawerSave = (t: string, name: string, engine = 'qwen', id = 'wren') =>
   request(app)
     .put(`/api/voices/${readRow(t, id).voiceId ?? id}/override`)
-    .send({ override: { engine, name }, scope: 'series', bookId: bookId(t), characterId: id });
+    .send({ confirmLastVoice: true, override: { engine, name }, scope: 'series', bookId: bookId(t), characterId: id });
 const linkedSave = (t: string, name: string, engine = 'qwen') =>
   request(app)
     .post(`/api/books/${bookId(t)}/cast/wren/voice-override-linked`)
-    .send({ override: { engine, name } });
+    .send({ confirmLastVoice: true, override: { engine, name } });
 /** A design and the drawer's Save after it. Answers the voice's name. */
 async function designed(t: string, id = 'wren'): Promise<string> {
   const res = await design(t, {}, id);

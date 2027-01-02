@@ -237,6 +237,20 @@ describe('DuplicateReviewModal — link path', () => {
     expect(store.getState().notifications.toasts).toHaveLength(1);
   });
 
+  it('says which linked characters changed too', async () => {
+    const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+    linkSpy.mockResolvedValue({
+      matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1 },
+      voiceId: 'v_eliza',
+      followers,
+    });
+    const onClose = vi.fn();
+    const { store } = renderModal(buildPair(), onClose);
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(store.getState().notifications.toasts.map((t) => t.message)).toContain("Wren's voice also changed in Book Three.");
+  });
+
   it('reports a link resolution: loser name → winner aliases (default survivor)', async () => {
     linkSpy.mockResolvedValue({
       matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1 },
@@ -290,10 +304,33 @@ describe('DuplicateReviewModal — link path', () => {
 
 describe('DuplicateReviewModal — link mirror only into the book it was made in (review pass 1)', () => {
   const linked = {
-    matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1 },
+    matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1, byHand: true },
     voiceId: 'v_eliza',
-    voice: { voiceUuid: 'u_ns', qwen: { name: 'qwen-u_ns' }, movedCharacterIds: [] },
+    castVoices: [{ id: 'v_eliza_sb', voiceId: 'v_eliza', voiceUuid: 'u_ns', ttsEngine: 'qwen' as const, overrideTtsVoices: { qwen: { name: 'qwen-u_ns' } } }],
   };
+  it.each(['generated', 'tuned', 'locked'] as const)('takes the answer over for a %s row', async (voiceState) => {
+    const saved = voiceState !== 'locked';
+    linkSpy.mockResolvedValue(
+      saved
+        ? linked
+        : {
+            matchedFrom: { ...linked.matchedFrom, byHand: undefined },
+            voiceId: 'v_own',
+            castVoices: [{ id: 'v_eliza_sb', voiceId: 'v_own' }],
+          },
+    );
+    const pair = buildPair();
+    const onClose = vi.fn();
+    const row0 = { ...(pair.b.character as Character), voiceId: 'v_own', voiceState, ttsEngine: null };
+    const { store } = renderModal(pair, onClose, { openBookId: 'sb', castCharacters: [row0] });
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    const row = store.getState().cast.characters.find((c) => c.id === 'v_eliza_sb');
+    expect(row?.voiceId).toBe(saved ? 'v_eliza' : 'v_own');
+    expect(row?.ttsEngine ?? null).toBe(saved ? 'qwen' : null);
+    expect(row?.matchedFrom?.bookId).toBe(saved ? 'ns' : undefined);
+  });
+
   it('the loser\'s book is open: its row takes the link and the voice', async () => {
     linkSpy.mockResolvedValue(linked);
     const pair = buildPair();
@@ -304,6 +341,19 @@ describe('DuplicateReviewModal — link mirror only into the book it was made in
     const row = store.getState().cast.characters.find((c) => c.id === 'v_eliza_sb');
     expect(row?.voiceUuid).toBe('u_ns');
     expect(row?.matchedFrom?.bookId).toBe('ns');
+  });
+
+  it('the merged profile reaches the open row without a reload (#6391)', async () => {
+    const profile = { description: 'A lighthouse keeper.', evidence: [{ quote: 'Keep it lit.' }] };
+    linkSpy.mockResolvedValue({ ...linked, profile });
+    const pair = buildPair();
+    const onClose = vi.fn();
+    const { store } = renderModal(pair, onClose, { openBookId: 'sb', castCharacters: [pair.b.character as Character] });
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    const row = store.getState().cast.characters.find((c) => c.id === 'v_eliza_sb');
+    expect(row?.description).toBe(profile.description);
+    expect(row?.evidence).toEqual(profile.evidence);
   });
 
   it('another book is open with a same-id row: nothing is mirrored into it', async () => {
@@ -399,5 +449,63 @@ describe('DuplicateReviewModal — read-only cast (plan 291)', () => {
     const variant = screen.getByRole('button', { name: /Different on purpose/i });
     expect(variant).not.toHaveAttribute('aria-disabled');
     expect(variant).toBeEnabled();
+  });
+});
+
+describe('DuplicateReviewModal -- a link that takes a last voice is asked about (#6391)', () => {
+  const linked = {
+    matchedFrom: { bookId: 'ns', characterId: 'v_eliza', bookTitle: 'The Northern Star', confidence: 1 },
+    voiceId: 'v_eliza',
+  };
+  const request = {
+    bookId: 'sb',
+    sourceCharacterId: 'v_eliza_sb',
+    targetBookId: 'ns',
+    targetCharacterId: 'v_eliza',
+  };
+
+  it.each([
+    [{ books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    [{ books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      { books: 2, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 2 books. Change it anyway?',
+    ],
+  ])('says %o in the same dialog, and "Link" repeats the request', async (lastVoice, text) => {
+    linkSpy.mockResolvedValueOnce({ lastVoice }).mockResolvedValueOnce(linked);
+    const onClose = vi.fn();
+    const { store } = renderModal(buildPair(), onClose);
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(store.getState().notifications.toasts).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(linkSpy.mock.calls).toEqual([[request], [{ ...request, confirmLastVoice: true }]]);
+  });
+
+  it('cancel sends nothing more and leaves the store as it was', async () => {
+    linkSpy.mockResolvedValueOnce({ lastVoice: { books: 1 } });
+    const onClose = vi.fn();
+    const pair = buildPair();
+    const { store } = renderModal(pair, onClose, { openBookId: 'sb', castCharacters: [pair.b.character as Character] });
+    const before = store.getState().cast;
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await screen.findByText(/No other character uses this voice/);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(linkSpy).toHaveBeenCalledTimes(1);
+    expect(store.getState().cast).toBe(before);
+  });
+
+  it('drops the question when the other side is picked as survivor', async () => {
+    linkSpy.mockResolvedValueOnce({ lastVoice: { books: 1 } });
+    renderModal();
+    fireEvent.click(screen.getByRole('button', { name: /Same character — link them/i }));
+    await screen.findByText(/No other character uses this voice/);
+    fireEvent.click(screen.getByRole('button', { name: /Solway Bay/ }));
+    expect(screen.queryByText(/No other character uses this voice/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Same character — link them/i })).toBeEnabled();
   });
 });

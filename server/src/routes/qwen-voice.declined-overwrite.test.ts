@@ -198,7 +198,7 @@ const decline = (t: Title, from: Title) =>
 const linkPrior = (t: Title, target: Title) =>
   request(app)
     .post(`/api/books/${ids[t]}/cast/link-prior`)
-    .send({ sourceCharacterId: 'wren', targetBookId: ids[target], targetCharacterId: 'wren' });
+    .send({ confirmLastVoice: true, sourceCharacterId: 'wren', targetBookId: ids[target], targetCharacterId: 'wren' });
 const reset = () => {
   rmSync(join(workspaceRoot, 'books'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   rmSync(join(workspaceRoot, 'voices'), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

@@ -4,7 +4,7 @@
    for that character. Pre-fix the panel was drag-only. */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render as rtlRender, renderHook, fireEvent, screen, within, waitFor } from '@testing-library/react';
+import { render as rtlRender, renderHook, fireEvent, screen, within, waitFor, act } from '@testing-library/react';
 import type { RenderOptions } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { configureStore } from '@reduxjs/toolkit';
@@ -920,6 +920,32 @@ describe('VoiceLibraryPanel — "My voices" group (fs-38 Wave 1, Task 16)', () =
      profile-drawer.test.tsx's equivalent rejection test — asserts the
      rejecting path actually SETS the user-visible message (not merely
      that no exception escapes, the classic placebo shape on this branch). */
+  it.each([
+    ['yes', 'Change voice', 2],
+    ['cancel', 'Cancel', 1],
+  ])('asks before an assign takes a last voice (%s)', async (_label, button, sent) => {
+    assignLibraryVoiceMock.mockResolvedValue({ updated: 1, written: ['qwen'] });
+    assignLibraryVoiceMock.mockRejectedValueOnce(
+      Object.assign(new Error('last voice'), { code: 'last_voice', books: 1 }),
+    );
+    render(<VoiceLibraryPanel {...noopProps} bookId="b1" characters={[marlow]} />, {
+      myVoices: [entry],
+    });
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-lib1'));
+    fireEvent.click(screen.getByTestId('my-voices-panel-assign-target-lib1-marlow'));
+    const dialog = await screen.findByRole('dialog', { name: 'Use Captain Halloran?' });
+    expect(dialog).toHaveTextContent(
+      'No other character uses this voice. This changes 1 book. Change it anyway?',
+    );
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: button }));
+    });
+    expect(screen.queryByRole('dialog', { name: /^Use / })).toBeNull();
+    expect(assignLibraryVoiceMock).toHaveBeenCalledTimes(sent);
+    if (sent === 2)
+      expect(assignLibraryVoiceMock.mock.calls[1][1]).toMatchObject({ confirmLastVoice: true });
+  });
+
   it('surfaces the server error inline when assignLibraryVoice rejects', async () => {
     /* #1933 retired the old Qwen-only "Cloned voice is not ready to assign
        yet." string outright — this test only exercises the panel's generic

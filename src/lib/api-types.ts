@@ -1315,6 +1315,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/{bookId}/cast/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge one cast member into another
+         * @description Folds `sourceId` into `targetId` within one book: cast, sentence
+         *     attributions, analysis cache and merge journal. The characters linked to
+         *     `sourceId` then follow `targetId`. They take its voice, or keep their
+         *     own when it has none.
+         */
+        post: operations["mergeCastCharacters"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/{bookId}/cast/merge-suggestions": {
         parameters: {
             query?: never;
@@ -2303,6 +2326,27 @@ export interface paths {
          *     and had a Qwen voice, so is a row that plays another Qwen voice, the
          *     character she is linked to included.
          *
+         *     An Auto (`override: null`) on a linked character gives her the
+         *     present voice of the character she is linked to, all lent, instead
+         *     of clearing her (#6391). By voice id, a linked row is written only
+         *     when the request starts at her. Her followers then move as after any
+         *     change, and the answer names them in `followers`.
+         *
+         *     An Auto that would leave a designed voice with no character on it is
+         *     asked about first (#6391): a 409 `last_voice` with `books`, the number
+         *     of books it would change, and `unreadable` when a book could not be
+         *     read. Nothing is written. Send `confirmLastVoice: true` to go through.
+         *
+         *     A pick of a ready-made voice with `scope: 'book'` on a character who
+         *     follows others is asked about first (#6391): when a confirmed book
+         *     above her in the chain would change, the answer is a 409
+         *     `confirm_needed` with `needs: ['series']`, and nothing is written.
+         *     Send the request again with `series: 'all'` (and the `seriesDigest`)
+         *     to write the linked group, or `series: 'book'` for her alone, which
+         *     first lets her direct followers keep what they play. No question, and
+         *     the voice is her own, when no such book would change. A request
+         *     without `scope` is never asked.
+         *
          *     When a repaired book (#3713) is in scope (the series for `scope:
          *     'series'`, any gated book for the workspace-wide walk), whether or
          *     not a voice match would write it, and the request lacks the current
@@ -2332,7 +2376,10 @@ export interface paths {
          *     (plan 122). Writes the override to every member book of the
          *     character's group. 207 when any book failed, or a book that is or may
          *     be in the series cannot be read; the other books' writes stand. A book with a consented cloned voice on a targeted row is
-         *     refused whole and reported with `reason: clone_protected`.
+         *     refused whole and reported with `reason: clone_protected`. A linked
+         *     character in the group is written too, also with a voice of her own.
+         *     Linked characters outside the group then follow, and are named in
+         *     `followers`.
          */
         post: operations["setVoiceOverrideLinked"];
         delete?: never;
@@ -2526,7 +2573,9 @@ export interface paths {
          * @description The inverse of the assign above: drops every `overrideTtsVoices` slot on
          *     that ONE character in that ONE book whose `libraryUuid` is this voice,
          *     returning the character to "no voice assigned" (the engine's ordinary
-         *     catalogue/attribute inference takes over).
+         *     catalogue/attribute inference takes over). A linked character takes the
+         *     present voice of the character she follows instead, and her own followers
+         *     move with her. The followers of a removed clone keep what they have.
          *
          *     Never refuses — unassigning destroys no artifact, so it works even for a
          *     revoked or already-deleted library entry, which is precisely when a
@@ -3481,6 +3530,8 @@ export interface paths {
          *     series link becomes a `declinedVoiceFrom` mark and keeps `voiceId`. The
          *     source's files and row never change, and later changes on either side
          *     stay separate. A cloned voice, or a row linked to one, is never copied.
+         *     The characters of later books who are linked to the target then move
+         *     along (`followers`).
          */
         post: operations["copyVoiceToCharacter"];
         delete?: never;
@@ -3503,30 +3554,13 @@ export interface paths {
          * @description The user declares that a character in this book is the same person as one
          *     in another book of the same series (same author and series, neither
          *     standalone). The source character's name and aliases are added to the
-         *     target's aliases, the source takes the target's `voiceId` (unless its voice
-         *     is locked or tuned), the target's designed qwen voice is copied onto a
-         *     source with none, and the target's profile fills the source's gaps.
-         *
-         *     A first link of a source with no qwen voice moves it onto the target's voice
-         *     with that copy: it takes the target's `voiceUuid` (none when the target has
-         *     none, so a leftover one is removed), except with a My voices slot, and the
-         *     target's slots for other engines under its own.
-         *
-         *     A link to a book the character had declined ("Don't reuse") clears that
-         *     decline. #4095 / review passes 1-3 — when it clears a decline, or links a
-         *     character to the book it already links to (the same character, or another
-         *     one of that book; designed before its book's cast was confirmed), the
-         *     character moves onto the target's voice: its `voiceUuid` (none when the
-         *     target has none) and its qwen slot, variants included. Clearing a decline
-         *     also moves the same-book characters on its voice and the characters in other
-         *     books that follow it. A re-point to a character of the book it already links
-         *     to always adopts the new target's voice, whoever else holds the old one, and
-         *     writes that character only: never a follower, a same-book sibling still
-         *     linked to the old character, or a character of the target book. Not for a
-         *     locked or tuned character, nor across a cloned voice on either side. If the
-         *     followers of a cleared decline changed between the plan and the locked step,
-         *     or a book that may hold one cannot be read, the request answers 500 with a
-         *     retry sentence and writes nothing.
+         *     target's aliases, the target's profile fills the source's gaps, and the
+         *     source is linked by hand: it takes the target's `voiceId` and voice,
+         *     while a voice of its own stays. A locked character is not linked and
+         *     keeps everything it has. The answer says what every character of this
+         *     book has now (`castVoices`). The characters of later books who are linked
+         *     to this one then move along (`followers`). Refused while this book is
+         *     analysed.
          */
         post: operations["linkPriorCharacter"];
         delete?: never;
@@ -4174,6 +4208,56 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description A 409 of an action that can drop the last use of a designed voice.
+         *     `code: last_voice` is the question (#6391). The other refusals of the
+         *     same route carry `error`, some with another `code`.
+         */
+        LastVoiceRefusal: {
+            error: string;
+            code?: string;
+            /** @description With `last_voice`, the number of books the action would change. */
+            books?: number;
+            /** @description With `last_voice`, set when a book could not be read, so another character may use the voice. */
+            unreadable?: boolean;
+        };
+        /** @description A change would leave a designed voice with no character using it (#6391). */
+        LastVoice: {
+            /** @description The number of books the change would write. */
+            books: number;
+            /** @description A book could not be read, so another character may use the voice. */
+            unreadable?: boolean;
+        };
+        /** @description A character linked to the one whose voice changed. */
+        VoiceFollower: {
+            bookId: string;
+            /** @description The title of her book. Empty when it could not be read. */
+            title: string;
+            characterId: string;
+            name: string;
+        };
+        SeriesBookEntry: {
+            bookId: string;
+            title: string;
+            /** @enum {string} */
+            state: "not_confirmed" | "other_language" | "kept_different" | "same" | "differs";
+            /** @enum {string|null} */
+            replaces: "designed" | "my_voice" | "clone" | null;
+            switchEngine: boolean;
+            borrows: boolean;
+        };
+        /** @description What happened to the linked characters after a voice change was saved. A follower in an unconfirmed book is in no list. */
+        VoiceFollowers: {
+            /** @description What these play changed. */
+            moved: components["schemas"]["VoiceFollower"][];
+            /** @description These kept their voice. */
+            kept: components["schemas"]["VoiceFollower"][];
+            /** @description These could not be read or written, and keep the voice they had. */
+            failed: (components["schemas"]["VoiceFollower"] & {
+                /** @description The same action again can move her. */
+                canRetry: boolean;
+            })[];
+        };
         /** @description 409 body of the chapter-restructure routes (merge, split, reorder, bulk exclude, rename, refresh-titles). `analysis_running`: an analysis job holds the book (or a restructure already claimed it). `book_busy` (#3774): ANY long job (render, audio fix, analysis, scoring, voice design, script review or export) is registered for the book. `hints_out_of_sync` (#3791, #3837): the manuscript hints do not pair with state.json. Merge, split and reorder refuse a different chapter count or ids. For hints from a fresh parse, every restructure (merge, split, reorder, rename, refresh-titles) also refuses a chapter whose saved analysis sentences do not match its position, or a chapter with no analysed sentences whose title disagrees with its position (or, where the sentence check cannot run, a title that disagrees with its position). Rename and refresh-titles do not check count or ids. Bulk exclude refuses only a prune (an empty chapter dropped, changing the count) on a parse-fallback book that does not pair, count and ids included; a pure toggle is never refused. Re-parse the book first. `chapter_analysis_mismatch` (#5145): the same sentence check refused a chapter whose saved sentences are in no chapter of the book (not a shifted chapter list); the sentence names the chapter and says to re-analyse that chapter from the Generate screen instead of re-parsing (Start fresh also rebuilds it, but redoes every chapter's sentences) and `chapterId` is that chapter. `error` is a curated sentence with no filesystem path. `take_repair_pending` (#4324): some of the book's audio files could not be moved into place, so nothing was written; `error` is a fixed, path-free sentence to show as is (close any program using the book's folder, check free disk space and the folder's permissions, and retry). `restructure_pending` (#6856): the last chapter change is unfinished and a file it needs cannot be read, so nothing was written; `error` is a fixed sentence to show as is. `state_unreadable` (#6856): `state.json` could not be read and only an older copy could answer, so this change wrote neither the chapter list nor the sentences (an earlier pending change may have been finished first, in the same request); `error` is a fixed sentence to show as is. `sentences_unreadable` (#6912): the book has sentences (a confirmed cast whose `cast.json` is there, or an analysis cache that holds some) but its edits file could not be found, or the file came, went or could not be read while a parse-fallback book was being checked, so this change wrote nothing; `error` is a fixed sentence to show as is. */
         RestructureConflictError: {
             error: string;
@@ -4271,6 +4355,8 @@ export interface components {
             viaFallback?: boolean;
             /** @description variant_designed only */
             fallbackReason?: string;
+            /** @description character_designed only: the linked characters the design moved, left on their voice, or could not write. Absent when there are none. */
+            followers?: components["schemas"]["VoiceFollowers"];
             /** @description character_designed (#6429) and variant_designed (#6259) — the voices of the book's rows after the design. Absent when they could not be read back. */
             castVoices?: components["schemas"]["CastVoice"][];
             /**
@@ -4394,6 +4480,8 @@ export interface components {
             voiceId?: string;
             /** @description designed only. */
             url?: string;
+            /** @description designed only: the linked characters the saved design moved, left on their voice, or could not write. Absent when there are none. */
+            followers?: components["schemas"]["VoiceFollowers"];
             /** @description designed (#6429), and preview_ready / error with `separated: true` (#6867) — the voices of the book's rows after the design, which may have moved other rows. Absent when they could not be read back. */
             castVoices?: components["schemas"]["CastVoice"][];
             /**
@@ -6438,6 +6526,8 @@ export interface components {
         };
         LinkedVoiceOverrideResponse: {
             canonicalVoiceId: string;
+            /** @description Linked characters the write did not reach itself. Absent when there are none. */
+            followers?: components["schemas"]["VoiceFollowers"];
             /** @description Titles of books that are, or may be, in the series and were not changed because they cannot be read. */
             unreadableBooks?: string[];
             updated: {
@@ -6510,6 +6600,11 @@ export interface components {
              *     on the row. Its slot is in `overrideTtsVoices` too, as a borrowed one.
              */
             overrideTtsVoice?: components["schemas"]["BaseVoice"] | null;
+            /**
+             * @description #6391 — set on a cast save's answer: the save removed the row's link (or its borrowed
+             *     voice id), but the voice could not be read or copied then, so it stays on the row.
+             */
+            linkKept?: boolean;
         };
         Voice: {
             /** @description Stable id used to hash a TTS prebuilt voice. Defaults to character.voiceId or character.id. NOT globally unique across the whole workspace-wide voices array — a voiceId-less character (narrator, unknown-male, unknown-female) can share this bare id with an unrelated book's same-slug character. Safe for same-book joins (see src/lib/voice-character-link.ts); use `familyKey` for anything that needs a globally-unique identity (React keys, cross-book selection, pin state). */
@@ -7403,6 +7498,8 @@ export interface components {
                 characterId?: string;
                 bookTitle?: string;
                 confidence?: number;
+                /** @description The user made this link, or it was there before values were marked (plan 317): the automatic match leaves it alone. Set by the server; a cast save takes it from disk while the link is the same. */
+                byHand?: boolean;
             } | null;
         };
         /**
@@ -11469,6 +11566,80 @@ export interface operations {
             };
         };
     };
+    mergeCastCharacters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The id of the character to fold. */
+                    sourceId: string;
+                    /** @description The id of the survivor. */
+                    targetId: string;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Merge performed. Carries the merged cast. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        characters: components["schemas"]["Character"][];
+                        sourceId: string;
+                        mergeRevisions: components["schemas"]["MergeRevisions"];
+                        /** @description The characters linked to `sourceId`, who now follow `targetId`. Nobody in `failed` can be retried. */
+                        followers: components["schemas"]["VoiceFollowers"];
+                    };
+                };
+            };
+            /** @description Missing or equal sourceId/targetId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Book or character not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description Book has no cast yet; or `{ error, code: book_busy }` while an analysis runs; or a series book cannot be read.
+             *     Or (#6391) `code: last_voice`: a designed voice would lose its last
+             *     character. Nothing was written. Send the request again with
+             *     `confirmLastVoice: true`.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LastVoiceRefusal"];
+                };
+            };
+            /** @description The merge failed, or was applied and a later write failed; the body carries a curated sentence with no filesystem path. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     listCastMergeSuggestions: {
         parameters: {
             query?: never;
@@ -11564,6 +11735,8 @@ export interface operations {
                     sourceId: string;
                     /** @description The id of the canonical survivor. */
                     targetId: string;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
                 };
             };
         };
@@ -11581,6 +11754,8 @@ export interface operations {
                     "application/json": {
                         characters: components["schemas"]["Character"][];
                         mergeRevisions: components["schemas"]["MergeRevisions"];
+                        /** @description The characters linked to `sourceId`, who now follow `targetId`. Nobody in `failed` can be retried. */
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };
@@ -11602,12 +11777,17 @@ export interface operations {
              * @description Book has no cast yet; or `{ error, code: book_busy }` while an analysis
              *     job is registered for the book (R55, #4031): a merge waits until the
              *     analysis finishes. Nothing was written.
+             *     Or (#6391) `code: last_voice`: a designed voice would lose its last
+             *     character. Nothing was written. Send the request again with
+             *     `confirmLastVoice: true`.
              */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["LastVoiceRefusal"];
+                };
             };
         };
     };
@@ -12023,6 +12203,7 @@ export interface operations {
                     "application/json": {
                         /** @description #6429 — the voices of the book's rows after Keep, which may have moved other rows. Absent when they could not be read back. */
                         castVoices?: components["schemas"]["CastVoice"][];
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };
@@ -13267,6 +13448,23 @@ export interface operations {
                      *     `castVoices` the answer carries (#6259).
                      */
                     bookId?: string;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
+                    /**
+                     * @description With `scope: 'book'` and a ready-made voice: the answer to
+                     *     the `confirm_needed` question (#6391). `all` is the whole
+                     *     series, `book` is only this book.
+                     * @enum {string}
+                     */
+                    series?: "all" | "book";
+                    /**
+                     * @description The `seriesDigest` of the question being answered. Required
+                     *     with `series: 'all'`; when it is left out or out of date,
+                     *     the question is asked again.
+                     */
+                    seriesDigest?: string;
+                    /** @description The engine choice the question judges rows without one by. */
+                    modelKey?: string;
                     /**
                      * @description The character of `bookId` the write starts at (#6604).
                      *     Two characters of a book can be on one voice id, and a
@@ -13300,6 +13498,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         castVoices?: components["schemas"]["CastVoice"][];
+                        followers?: components["schemas"]["VoiceFollowers"];
                         updated?: number;
                         skipped?: {
                             /** @description Book folder that was skipped. Non-loopback requests receive the home directory collapsed to `~`; a path not under the home directory is unchanged. */
@@ -13317,7 +13516,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Body is missing or malformed (override must be a BaseVoice or null) */
+            /** @description Body is missing or malformed (override must be a BaseVoice or null), or `series` is neither `all` nor `book` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -13337,19 +13536,29 @@ export interface operations {
                     };
                 };
             };
-            /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not see every book and refused the write. `error` is a fixed sentence that carries no path. The failure is transient and the request is safe to repeat: there is nothing to do but retry. For a fan-out the write may have been partly applied only if the failure came mid-walk, and repeating it finishes it. */
+            /** @description Refused entirely — a consented cloned voice exists on this linked character somewhere in the series (or, for a SET, on a different clone-capable engine). No book was written. Or (#5426) `{ error, code: scan_blind }`: a library folder could not be listed, so the server could not see every book and refused the write. `error` is a fixed sentence that carries no path. The failure is transient and the request is safe to repeat: there is nothing to do but retry. For a fan-out the write may have been partly applied only if the failure came mid-walk, and repeating it finishes it. Or (#6391) `code: confirm_needed`: the question for a pick, with `needs`, `engine`, `seriesBooks`, `seriesDigest` and, when the digest sent is out of date, `listChanged`. Nothing was written. Or, with no `code`, a follower of `series: 'book'` could not be saved, or a book of `series: 'all'` is gone or has no book id. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        needs?: "series"[];
+                        /** @enum {string} */
+                        engine?: "kokoro" | "qwen" | "coqui" | "gemini" | "piper";
+                        seriesDigest?: string;
+                        listChanged?: boolean;
+                        /** @description With `last_voice`. */
+                        books?: number;
+                        /** @description With `last_voice`. */
+                        unreadable?: boolean;
+                        seriesBooks?: components["schemas"]["SeriesBookEntry"][];
                         error: string;
                         /**
-                         * @description Present only on the scan-blind refusal (#5426).
+                         * @description Names the refusal (#5426,
                          * @enum {string}
                          */
-                        code?: "scan_blind";
+                        code?: "scan_blind" | "confirm_needed" | "book_repaired_reload" | "last_voice";
                         skipped?: {
                             /** @description Book folder that was skipped. Non-loopback requests receive the home directory collapsed to `~`; a path not under the home directory is unchanged. */
                             bookDir: string;
@@ -13383,6 +13592,8 @@ export interface operations {
             content: {
                 "application/json": {
                     override: components["schemas"]["BaseVoice"] | null;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
                 };
             };
         };
@@ -13419,12 +13630,19 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Source book has no cast yet or its cast cannot be read, or a repaired book needs a reload (book_repaired_reload) */
+            /**
+             * @description Source book has no cast yet or its cast cannot be read, or a repaired book needs a
+             *     reload (book_repaired_reload). Or (#6391) `code: last_voice`: the write would leave a
+             *     designed voice with no character outside it. Nothing was written. Send the request
+             *     again with `confirmLastVoice: true`.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["LastVoiceRefusal"];
+                };
             };
         };
     };
@@ -13969,6 +14187,11 @@ export interface operations {
                          */
                         seriesDigest?: string;
                     };
+                    /**
+                     * @description The yes to `last_voice` (#6391), for a request without `confirm`. With
+                     *     `confirm`, `replace` is the yes.
+                     */
+                    confirmLastVoice?: boolean;
                 };
             };
         };
@@ -13987,8 +14210,7 @@ export interface operations {
                          * @description The picked book first. With `confirm.series` `all`, one entry per book:
                          *     `assigned` got the voice, `unchanged` already had it, `follows` is not
                          *     written but borrows the voice from the picked character, `left_alone` is
-                         *     as before. With `book`, only when later books borrow the voice: the
-                         *     picked book and those, as `follows`.
+                         *     as before. Absent with `book`: see `followers`.
                          */
                         books?: {
                             bookId: string;
@@ -13996,6 +14218,8 @@ export interface operations {
                             /** @enum {string} */
                             outcome: "assigned" | "unchanged" | "follows" | "left_alone";
                         }[];
+                        /** @description When linked characters follow the picked one. With `confirm.series` `book` they kept their voice (`kept`). With no series answer they take the voice (`moved`), except where it is a clone, which is never passed on. With `all`, the characters in books the write does not reach follow, and are named here; a written one is not. */
+                        followers?: components["schemas"]["VoiceFollowers"];
                         /**
                          * @description The engine slots this assign actually PERSISTED (fs-38 Wave 3c).
                          *     `qwen` is always written; `coqui` only when the entry is
@@ -14065,7 +14289,10 @@ export interface operations {
                 content?: never;
             };
             /**
-             * @description With `confirm` only: `code: confirm_needed` (an answer is missing;
+             * @description Without `confirm`, `code: last_voice` (#6391): a designed voice would lose its last
+             *     character. Nothing was written. Send the request again with `confirmLastVoice: true`.
+             *
+             *     With `confirm` only: `code: confirm_needed` (an answer is missing;
              *     `needs`, `engine` and `seriesBooks` say which; nothing was written),
              *     `code: voice_files_missing` (a designed or imported voice's Qwen file
              *     is gone), `code: book_busy` (an analysis or voice design is running
@@ -14105,7 +14332,18 @@ export interface operations {
                     "application/json": {
                         error: string;
                         /** @enum {string} */
-                        code?: "confirm_needed" | "voice_files_missing" | "book_busy" | "scan_blind" | "book_repaired_reload";
+                        code?: "confirm_needed" | "voice_files_missing" | "book_busy" | "scan_blind" | "book_repaired_reload" | "last_voice";
+                        /** @description With `last_voice`: the number of books the assign would change. */
+                        books?: number;
+                        /** @description With `last_voice`. */
+                        unreadable?: boolean;
+                        /** @description With `confirm_needed`: saying yes (`replace`) also drops the last use of a designed voice. */
+                        lastVoice?: components["schemas"]["LastVoice"];
+                        /** @description In place of `lastVoice` while `series` is asked: the same for each choice. A choice that drops none is absent. */
+                        lastVoiceBySeries?: {
+                            all?: components["schemas"]["LastVoice"];
+                            book?: components["schemas"]["LastVoice"];
+                        };
                         needs?: ("replace" | "switch_engine" | "series")[];
                         /**
                          * @description The engine the character renders on now.
@@ -14125,16 +14363,7 @@ export interface operations {
                             overrideTtsVoices?: components["schemas"]["Character"]["overrideTtsVoices"];
                         };
                         /** @description The other books of the series that hold the same person, one entry per book. */
-                        seriesBooks?: {
-                            bookId: string;
-                            title: string;
-                            /** @enum {string} */
-                            state: "not_confirmed" | "other_language" | "kept_different" | "same" | "differs";
-                            /** @enum {string|null} */
-                            replaces: "designed" | "my_voice" | "clone" | null;
-                            switchEngine: boolean;
-                            borrows: boolean;
-                        }[];
+                        seriesBooks?: components["schemas"]["SeriesBookEntry"][];
                     };
                 };
             };
@@ -14165,6 +14394,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         cleared: ("qwen" | "coqui")[];
+                        /** @description When linked characters were moved or kept with the removal. */
+                        followers?: components["schemas"]["VoiceFollowers"];
+                        /** @description The voices of the book's rows after the removal. Only when a slot was cleared on a linked character; absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
                     };
                 };
             };
@@ -15339,8 +15572,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         revision: components["schemas"]["SliceRevision"];
-                        /** @description #6259 — `cast` slice only: the voices of the rows as saved. */
+                        /** @description #6259 — the `cast` slice, and a `state` slice that confirms the cast: the voices of the rows as saved. */
                         castVoices?: components["schemas"]["CastVoice"][];
+                        /** @description A `state` slice that confirms the cast only: the linked characters that took a voice, of this book and of the books that follow it. */
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };
@@ -15879,7 +16114,7 @@ export interface operations {
                 "application/json": {
                     sourceBookId: string;
                     sourceCharacterId: string;
-                    /** @description Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`. */
+                    /** @description Replace the target's own designed voice. Without it such a target answers 409 `voice_exists`. Also the yes to its `lastVoice`. */
                     replace?: boolean;
                 };
             };
@@ -15894,6 +16129,8 @@ export interface operations {
                     "application/json": {
                         copied: boolean;
                         character: components["schemas"]["Character"];
+                        /** @description Present when `copied` is true. */
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };
@@ -15915,13 +16152,21 @@ export interface operations {
              * @description Nothing changed. `code` is one of `book_busy` (an analysis holds the
              *     target book), `book_repaired_reload` (either book was repaired; reload),
              *     `cloned_voice`, `target_cloned`, `no_voice`, `wrong_language`,
-             *     `voice_exists` or `voice_files_missing`.
+             *     `voice_exists` or `voice_files_missing`. `voice_exists` carries `lastVoice` (#6391)
+             *     when a designed voice would also lose its last character, and is then answered
+             *     whatever the target holds.
              */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        error: string;
+                        code?: string;
+                        lastVoice?: components["schemas"]["LastVoice"];
+                    };
+                };
             };
             /**
              * @description The voice is being saved at that moment, a disk error, or a lock
@@ -15957,6 +16202,8 @@ export interface operations {
                     sourceCharacterId: string;
                     targetBookId: string;
                     targetCharacterId: string;
+                    /** @description The yes to `last_voice` (#6391). */
+                    confirmLastVoice?: boolean;
                 };
             };
         };
@@ -15973,6 +16220,8 @@ export interface operations {
                             characterId: string;
                             bookTitle: string;
                             confidence: number;
+                            /** @description Set when the link was saved. Absent on a locked character */
+                            byHand?: boolean;
                         };
                         /** @description The voiceId the character keeps (its own when locked or tuned). */
                         voiceId?: string;
@@ -15985,34 +16234,9 @@ export interface operations {
                             gender?: components["schemas"]["Character"]["gender"];
                             ageRange?: components["schemas"]["Character"]["ageRange"];
                         };
-                        /** @description Present only when the link moved the character onto the target's voice (#4095, #6304), on a relink or on a first link of a character with no qwen voice. The client mirrors it onto the character and onto `movedCharacterIds`. */
-                        voice?: {
-                            /** @description The target's voiceUuid; null when it has none (the character then renders the target's legacy key). */
-                            voiceUuid: string | null;
-                            /** @description The target's qwen slot (the shape of a `Character.overrideTtsVoices` slot), variants included; null when it has none. */
-                            qwen: {
-                                name: string;
-                                libraryUuid?: string;
-                                /** @enum {string} */
-                                provenance?: "designed" | "cloned" | "imported";
-                                variants?: {
-                                    [key: string]: {
-                                        name: string;
-                                    };
-                                };
-                            } | null;
-                            /** @description The target's `overrideTtsVoices` slots for engines other than qwen, when the link copied them onto the character. The client merges them under the character's own slots, not onto `movedCharacterIds`. */
-                            otherSlots?: {
-                                [key: string]: {
-                                    name: string;
-                                    libraryUuid?: string;
-                                    /** @enum {string} */
-                                    provenance?: "designed" | "cloned" | "imported";
-                                };
-                            };
-                            /** @description Other characters in the same book that were on the character's voice and moved with it. */
-                            movedCharacterIds: string[];
-                        };
+                        /** @description The voices of this book's characters after the link. Absent when they could not be read back. */
+                        castVoices?: components["schemas"]["CastVoice"][];
+                        followers?: components["schemas"]["VoiceFollowers"];
                     };
                 };
             };
@@ -16030,15 +16254,29 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description A book has no cast on disk yet */
+            /**
+             * @description A book has no cast on disk yet, or this book is being analysed (`book_busy`).
+             *     Or (#6391) `code: last_voice`: a designed voice would lose its last
+             *     character. Nothing was written. Send the request again with
+             *     `confirmLastVoice: true`.
+             */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LastVoiceRefusal"];
+                };
+            };
+            /** @description The link was not saved (a book could not be read, or a write failed); the body is a sentence and a retry can work */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description The followers changed or a book could not be read while the link was being saved; a retry can work */
-            500: {
+            /** @description The linked voice could not be read; a retry can work */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

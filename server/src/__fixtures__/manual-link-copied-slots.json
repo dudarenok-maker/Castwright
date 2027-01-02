@@ -1,15 +1,9 @@
 {
-  "_comment": "#6304. A manual link's reply and the browser row before and after applyManualMatch. cast-link-prior.test.ts checks the route sends `reply` and the cast save keeps `after`; cast-slice.test.ts checks the reducer turns `before` + `reply` into `after`.",
+  "_comment": "#6304. A browser row before a manual link and after it. cast-link-prior.test.ts checks the route answers the row's slots as `after` and the cast save keeps them; cast-slice.test.ts checks the page turns `before` + that answer into `after`.",
   "targetSlots": {
     "qwen": { "name": "qwen-u1" },
     "kokoro": { "name": "bm_george" },
     "gemini": { "name": "Kore" }
-  },
-  "reply": {
-    "voiceUuid": "u1",
-    "qwen": { "name": "qwen-u1" },
-    "otherSlots": { "kokoro": { "name": "bm_george" }, "gemini": { "name": "Kore" } },
-    "movedCharacterIds": []
   },
   "cases": [
     {

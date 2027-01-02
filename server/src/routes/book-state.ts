@@ -110,7 +110,12 @@ import {
   sameFingerprint,
   type ManuscriptFingerprint,
 } from '../workspace/manuscript-fingerprint.js';
-import { findBookByBookId, findDirsByFolderId, type BookStateJson } from '../workspace/scan.js';
+import {
+  bookStateLanguage,
+  findBookByBookId,
+  findDirsByFolderId,
+  type BookStateJson,
+} from '../workspace/scan.js';
 import { canonicalDirKey, isUnaddressedDir } from '../workspace/book-dir-key.js';
 import { withLocatedBook } from '../workspace/book-state-update.js';
 import {
@@ -180,7 +185,7 @@ import {
 import { snapshotInFlightAnalysis } from './analysis.js';
 import { createWorkspaceCastLoader, hydrateCastReusedVoices } from '../tts/hydrate-reused-voice-workspace.js';
 import { DEFAULT_NARRATOR_CREDIT } from '../export/narrator-credit.js';
-import type { ReuseHydratable } from '../tts/hydrate-reused-voice.js';
+import type { CastLoader, ReuseHydratable } from '../tts/hydrate-reused-voice.js';
 import { PRESERVED_VOICE_FIELDS } from '../store/merge-analysis-cast.js';
 import {
   CastVoiceConsentError,
@@ -206,8 +211,25 @@ import type { LoudnormSidecarJson } from '../tts/loudnorm.js';
 import { findAuthorSeriesForBookId } from '../workspace/series-cast-scan.js';
 import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { castAsRendered, castVoicesAfterWrite, dropBorrowedVoices } from '../tts/cast-as-rendered.js';
+import { keepHandLinks, keepOwnAndLent, markSaveFills } from './cast-save-marks.js';
+import { getCachedUserSettings } from '../workspace/user-settings.js';
+import { engineForModelKey } from '../tts/model-keys.js';
 import { findClonedVoiceIdsAmongMatches } from './voices.js';
+import {
+  applyDroppedLinks,
+  dropsLinks,
+  judgeDroppedLinks,
+  judgeMovedLinks,
+  movesLinks,
+  applyMovedLinks,
+  withStoredVoices,
+  type MovedLinks,
+  keptLinks,
+  withKeptLinks,
+  type DroppedLinks,
+} from './cast-save-links.js';
 import { answerBookInUse, bookInUseHandler } from './book-in-use.js';
+import { followConfirm } from './voice-follow.js';
 import { BookLookupHeldError } from '../workspace/book-state-unreadable.js';
 
 export const bookStateRouter = Router();
@@ -232,17 +254,16 @@ const manuscriptUpload = multer({
    No-op for any character that already owns a qwen voice, isn't a reuse, or
    whose source can't be resolved. Tolerates a non-cast-shaped patch (returns it
    untouched) so the funnel stays generic. */
-async function denormaliseCastReusedVoices(patch: unknown, bookId: string): Promise<unknown> {
+async function denormaliseCastReusedVoices(
+  patch: unknown,
+  bookId: string,
+  load: CastLoader,
+): Promise<unknown> {
   if (!patch || typeof patch !== 'object' || !Array.isArray((patch as { characters?: unknown }).characters)) {
     return patch;
   }
   const cast = patch as { characters: ReuseHydratable[] };
-  /* A SAVE path (the spread voice is written into cast.json): fail closed on an unreadable manifest (#5811). */
-  const characters = await hydrateCastReusedVoices(
-    cast.characters,
-    createWorkspaceCastLoader({ failClosed: true }),
-    bookId,
-  );
+  const characters = await hydrateCastReusedVoices(cast.characters, load, bookId);
   return { ...cast, characters };
 }
 
@@ -1251,6 +1272,9 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
     let revision: SliceRevision | undefined;
     /* #6259 — a cast save can give a row a voice (a new link): the client takes it from here. */
     let castVoices: Awaited<ReturnType<typeof castVoicesAfterWrite>>;
+    /* Plan 317 — this request confirmed the cast: read on the locked state, followed once the
+       locks are released. */
+    let confirmedNow = false;
 
     /* #3711 — the whole slice runs under the book's `book-op` lock, resolved
        UNDER it: a folder-renaming PUT queued behind another quick operation on
@@ -1287,7 +1311,14 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
            leave the guards reading a snapshot that a concurrent writer (e.g.
            POST /voice-library/:voiceUuid/assign) can invalidate between the
            read and this write, silently erasing whatever it just planted. */
-        await withCastLock(bookDir, async () => {
+        /* Plan 317 — a save that drops or moves a link keeps the voice. Reading the linked books and
+           copying a voice is slow, so such a save lets go of the cast lock once, judges, and takes
+           it again. */
+        let dropped: DroppedLinks | undefined;
+        let moved: MovedLinks | undefined;
+        let toJudge: unknown;
+        let onDisk: ReadonlyArray<object> = [];
+        const saveCast = () => withCastLock(bookDir, async () => {
           /* Plan 289 — the check runs on the `existing` cast.json read inside
              this same span, against the value that would be written. A consent
              refusal raised by the transform is judged on the raw patch first:
@@ -1297,12 +1328,36 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           /* #6259 — the rows came out of the GET with borrowed voices filled in. Dropped before
              any guard reads them: a borrowed My voices slot is not the client's write, and the row
              takes its voice from the link it has now. */
-          const { patch, held } = dropBorrowedVoices(body.patch, existing);
+          const sent = keepHandLinks(body.patch, existing);
+          if (!dropped && (dropsLinks(existing, body.patch) || movesLinks(existing, sent))) {
+            toJudge = existing;
+            return;
+          }
+          const links = dropped ?? { rows: new Map(), discard: async () => {} };
+          const kept = keptLinks(links, existing);
+          const { patch, held } = dropBorrowedVoices(
+            withKeptLinks(withStoredVoices(sent, existing, moved), existing, kept),
+            existing,
+          );
           let toWrite: ReturnType<typeof stripDerivedCharacterFields>;
           try {
             const guarded = await preserveDesignedVoices(bookDir, patch);
-            const denormalised = await denormaliseCastReusedVoices(guarded, book.state.bookId);
-            toWrite = await dropStaleCastVariants(stripDerivedCharacterFields(denormalised));
+            /* A SAVE path (the spread voice is written into cast.json): fail closed on an
+               unreadable manifest (#5811). */
+            const load = createWorkspaceCastLoader({ failClosed: true });
+            const own = await keepOwnAndLent(guarded, existing, load);
+            const filled = await denormaliseCastReusedVoices(own, book.state.bookId, load);
+            const denormalised = await markSaveFills(own, filled, existing, load, {
+              engine: engineForModelKey(getCachedUserSettings().defaultTtsModelKey),
+              language: book.state.language ?? 'en',
+            });
+            const removed = applyMovedLinks(
+              applyDroppedLinks(denormalised, existing, links, kept),
+              sent,
+              existing,
+              moved,
+            );
+            toWrite = await dropStaleCastVariants(stripDerivedCharacterFields(removed));
           } catch (err) {
             if (err instanceof CastVoiceConsentError) {
               assertRevisionFresh('cast', baseRevision, CAST_REVISION_FIELDS, existing, patch, salt);
@@ -1311,12 +1366,29 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           }
           assertRevisionFresh('cast', baseRevision, CAST_REVISION_FIELDS, existing, toWrite, salt);
           await writeJsonAtomic(castJsonPath(bookDir), toWrite);
+          onDisk = (toWrite as { characters?: object[] }).characters ?? [];
           revision = sliceRevision('cast', toWrite as unknown as Record<string, unknown>, salt);
           /* Measured against what the client sent, which is what it holds: a value that this save
              copied from the linked book is still borrowed there. On disk it is the row's own from
              now on, and a later link does not replace it. */
           castVoices = await castVoicesAfterWrite(bookDir, (held as { characters?: unknown } | null)?.characters);
+          castVoices = castVoices?.map((v) => (kept.has(v.id) ? { ...v, linkKept: true } : v));
         });
+        await saveCast();
+        if (toJudge) {
+          dropped = await judgeDroppedLinks(toJudge, body.patch);
+          try {
+            moved = await judgeMovedLinks(
+              toJudge,
+              keepHandLinks(body.patch, toJudge),
+              bookStateLanguage(book.state),
+            );
+            await saveCast();
+          } finally {
+            await dropped.discard(onDisk);
+            await moved?.discard(onDisk);
+          }
+        }
         break;
       }
       case 'manuscript': {
@@ -1637,6 +1709,7 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
           }
           const next = mergeState(state);
           if (check) {
+            confirmedNow = !state.castConfirmed && !!next.castConfirmed;
             assertRevisionFresh(
               'state',
               baseRevision,
@@ -1731,7 +1804,20 @@ bookStateRouter.put('/:bookId/state', async (req: Request, res: Response) => {
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
     if (outcome) return res.status(outcome.status).json(outcome.body);
 
-    res.status(200).json({ revision, castVoices });
+    let followers: Awaited<ReturnType<typeof followConfirm>> | undefined;
+    if (confirmedNow) {
+      followers = await followConfirm(req.params.bookId);
+      /* The confirm is saved: a book that cannot be reached again only leaves the voices out. */
+      const read = await withBookOp(req.params.bookId, ({ bookDir }) =>
+        castVoicesAfterWrite(bookDir),
+      ).catch((e) => {
+        console.warn('[book-state] could not read the voices back after the confirm', e);
+        return undefined;
+      });
+      if (read !== BOOK_GONE) castVoices = read;
+    }
+
+    res.status(200).json({ revision, castVoices, followers });
   } catch (e) {
     const refusal = bookOpRefusal(e, 'rename');
     if (refusal) return res.status(refusal.status).json(refusal.body);

@@ -368,3 +368,71 @@ describe('a preset write and the shared-voice mark (#6283)', () => {
     expect(row(store).sharedVoiceId).toBe('v_bob');
   });
 });
+
+/* #6391 — a linked character: the route asks first. */
+describe('assignPresetFlow — the question for a pick', () => {
+  const question = { message: 'Choose.', seriesBooks: [], seriesDigest: 'd1' };
+  const answered = (series: 'all' | 'book') =>
+    assignPresetFlow({
+      bookId: 'b1',
+      characterId: 'bob',
+      card: card(),
+      projectEngine: 'kokoro',
+      answer: { series, seriesDigest: 'd1' },
+    });
+
+  it('returns the question and changes no row', async () => {
+    setVoiceOverride.mockResolvedValue({ question });
+    const store = makeStore(bob);
+    await expect(run(store)).resolves.toEqual({
+      pick: { engine: 'kokoro', name: 'af_heart' },
+      question,
+    });
+    expect(row(store)).toEqual(bob);
+    expect(stale(store)).toBeNull();
+    expect(getVoices).not.toHaveBeenCalled();
+  });
+
+  /* "Only this book" is her own voice. "Whole series" writes the linked group, so nothing is
+     marked beside what the answer carries. */
+  it.each([
+    ['all', false],
+    ['book', true],
+  ] as const)('answered "%s", marks her voice as her own: %s', async (series, own) => {
+    setVoiceOverride.mockResolvedValue({});
+    /* Only a row on a shared voice takes the mark. */
+    const store = makeStore({ ...bob, sharedVoiceId: 'v_bob' });
+    await (store.dispatch as unknown as AppDispatch)(answered(series));
+    expect(setVoiceOverride).toHaveBeenCalledWith(
+      'bob',
+      { engine: 'kokoro', name: 'af_heart' },
+      { scope: 'book', bookId: 'b1', series, seriesDigest: 'd1' },
+    );
+    expect(!!row(store).ownVoiceId).toBe(own);
+  });
+});
+
+describe('assignPresetFlow -- linked characters', () => {
+  const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+  const kept = { moved: [], kept: followers.moved, failed: [] };
+
+  it('says which linked characters changed too after a pick', async () => {
+    setVoiceOverride.mockResolvedValue({ castVoices: [], followers });
+    const store = makeStore(bob);
+    await run(store);
+    expect(toasts(store)).toEqual(["Wren's voice also changed in Book Three."]);
+  });
+
+  it('does not say who was kept after "Only this book"', async () => {
+    setVoiceOverride.mockResolvedValue({ castVoices: [], followers: kept });
+    const store = makeStore(bob);
+    await assignPresetFlow({
+      bookId: 'b1',
+      characterId: 'bob',
+      card: card(),
+      projectEngine: 'kokoro',
+      answer: { series: 'book' },
+    })(store.dispatch as unknown as AppDispatch, store.getState as unknown as () => RootState);
+    expect(toasts(store)).toEqual([]);
+  });
+});

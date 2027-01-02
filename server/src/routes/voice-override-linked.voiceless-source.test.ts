@@ -168,7 +168,7 @@ const cloned = {
 const revoice = (name: string, from = ONE) =>
   request(app)
     .post(`/api/books/${bookId(from)}/cast/wren/voice-override-linked`)
-    .send({ override: { engine: 'qwen', name } });
+    .send({ confirmLastVoice: true, override: { engine: 'qwen', name } });
 
 /* The file the render reads for a row, and what is in it; '' for a row with no Qwen voice. */
 function keyPlayed(r: Row): string {
@@ -205,7 +205,7 @@ const windowDesign = (t: string, id: string) =>
 const windowApprove = (t: string, id: string, name: string) =>
   request(app)
     .post(`/api/books/${bookId(t)}/cast/${encodeURIComponent(id)}/voice-override-linked`)
-    .send({ override: { engine: 'qwen', name } });
+    .send({ confirmLastVoice: true, override: { engine: 'qwen', name } });
 
 const designInBookOne = () =>
   request(app)
@@ -548,7 +548,7 @@ describe('what the re-voice window offers, sent for real (#6604)', () => {
   const send = (book: 'one' | 'two', id: string, name: string) =>
     request(app)
       .post(`/api/books/${bookId(titles[book])}/cast/${encodeURIComponent(id)}/voice-override-linked`)
-      .send({ override: { engine: 'qwen', name } });
+      .send({ confirmLastVoice: true, override: { engine: 'qwen', name } });
   const setUp = (name: string) => {
     const state = states().find((s) => s.name === name)!;
     writePt('qwen-one-uuid', 'ONE-VOICE');
@@ -1208,7 +1208,7 @@ describe('a character\'s own old voice, approved for the series (#6792)', () => 
   describe('a voice with an id whose file is gone, approved from its own book', () => {
     const goneOne = (extra: Row = {}) => writeBook(ONE, 1, [designed('one-uuid', extra)]);
     const send = (override: unknown) =>
-      request(app).post(`/api/books/${bookId(ONE)}/cast/wren/voice-override-linked`).send({ override });
+      request(app).post(`/api/books/${bookId(ONE)}/cast/wren/voice-override-linked`).send({ confirmLastVoice: true, override });
 
     it.each<[string, string, () => void]>([
       ['another book has its own voice', 'qwen-one-uuid', () => {}],
@@ -1608,7 +1608,7 @@ describe('a series write that names no Qwen voice (#6798)', () => {
   const FOUR = 'Book Four';
   const FAR = 'Another Series';
   const send = (override: unknown, from = ONE) =>
-    request(app).post(`/api/books/${bookId(from)}/cast/wren/voice-override-linked`).send({ override });
+    request(app).post(`/api/books/${bookId(from)}/cast/wren/voice-override-linked`).send({ confirmLastVoice: true, override });
   const put = (voiceId: string, body: Row) => request(app).put(`/api/voices/${voiceId}/override`).send(body);
   const emma = { engine: 'kokoro', name: 'bf_emma' };
   const others = [
@@ -1694,7 +1694,11 @@ describe('a series write that names no Qwen voice (#6798)', () => {
       const after = readRow(THREE);
       expect(after.ttsEngine).toBe(override.engine);
       expect(after.overrideTtsVoices[override.engine]).toEqual({ name: override.name });
-      expect(ids(after)).toEqual(ids(before));
+      /* A linked row gets its first mark here, so its link counts as made by hand (plan 317). */
+      const was = ids(before);
+      expect(ids(after)).toEqual(
+        was.matchedFrom ? { ...was, matchedFrom: { ...was.matchedFrom, byHand: true } } : was,
+      );
       expect(after).not.toHaveProperty('overrideTtsVoice');
       if (before.overrideTtsVoices) expect(after.overrideTtsVoices.qwen).toEqual(before.overrideTtsVoices.qwen);
       expect([await onQwen(ONE), await onQwen(THREE)]).toEqual(['ONE-VOICE', voice]);
@@ -2109,7 +2113,7 @@ describe('the re-voice window over books of two languages, sent for real (#7053)
     writeBook(ONE, 1, [row('wren', { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'bf_emma' } } })]);
     const res = await request(app)
       .post(`/api/books/${bookId(ONE)}/cast/wren/voice-override-linked`)
-      .send({ override: { engine: 'kokoro', name: 'bf_emma' } });
+      .send({ confirmLastVoice: true, override: { engine: 'kokoro', name: 'bf_emma' } });
     expect(res.status).toBe(200);
     expect(readRow(TWO).overrideTtsVoices.kokoro.name).toBe('bf_emma');
   });

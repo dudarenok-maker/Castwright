@@ -28,6 +28,7 @@
 
 import { createSlice, createAsyncThunk, createSelector, type PayloadAction } from '@reduxjs/toolkit';
 import { api, type VoiceLibraryEntry, type VoiceLibraryPatch, type VoiceLibraryUsageEntry, type CloneVoiceBody, type CloneEngineSlot } from '../lib/api';
+import { sayFollowers } from './say-followers';
 import type { TtsModelKey } from '../lib/types';
 
 export type VoiceLibraryStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -156,14 +157,34 @@ export const assignVoice = createAsyncThunk(
        guard checks against what will actually render, not just the
        persisted account default. Omit when the caller has no meaningful
        engine context; the server falls back on its own. */
-    args: { voiceUuid: string; bookId: string; characterId: string; modelKey?: TtsModelKey },
+    args: {
+      voiceUuid: string;
+      bookId: string;
+      characterId: string;
+      modelKey?: TtsModelKey;
+      confirmLastVoice?: true;
+    },
     { dispatch },
   ) => {
-    const result = await api.assignLibraryVoice(args.voiceUuid, {
-      bookId: args.bookId,
-      characterId: args.characterId,
-      ...(args.modelKey ? { modelKey: args.modelKey } : {}),
-    });
+    let result;
+    try {
+      result = await api.assignLibraryVoice(args.voiceUuid, {
+        bookId: args.bookId,
+        characterId: args.characterId,
+        ...(args.modelKey ? { modelKey: args.modelKey } : {}),
+        ...(args.confirmLastVoice ? { confirmLastVoice: true } : {}),
+      });
+    } catch (err) {
+      /* A question, not a failure: the caller asks it and sends the request again. */
+      const { code, books, unreadable } = err as {
+        code?: string;
+        books?: number;
+        unreadable?: boolean;
+      };
+      if (code !== 'last_voice' || books === undefined) throw err;
+      return { lastVoice: { books, unreadable } };
+    }
+    sayFollowers(dispatch, result.followers);
     await dispatch(fetchVoiceLibrary());
     return result;
   },
@@ -176,11 +197,13 @@ export const assignVoice = createAsyncThunk(
    The caller mirrors the returned `cleared` slots into the cast slice. */
 export const unassignVoice = createAsyncThunk(
   'voiceLibrary/unassign',
-  async (args: { voiceUuid: string; bookId: string; characterId: string }) => {
-    return api.unassignLibraryVoice(args.voiceUuid, {
+  async (args: { voiceUuid: string; bookId: string; characterId: string }, { dispatch }) => {
+    const result = await api.unassignLibraryVoice(args.voiceUuid, {
       bookId: args.bookId,
       characterId: args.characterId,
     });
+    sayFollowers(dispatch, result.followers);
+    return result;
   },
 );
 

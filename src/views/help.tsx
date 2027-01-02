@@ -56,7 +56,7 @@ const GETTING_STARTED: Array<{ title: string; body: string }> = [
     body:
       'Before anything renders, you meet the cast Castwright found. Merge any duplicates, and ' +
       'link characters you already know from earlier books in the series — a linked character ' +
-      'keeps the voice they had in book one.',
+      'takes the voice of the one they are linked to, unless you gave them a voice of their own.',
   },
   {
     title: 'Give everyone a voice',

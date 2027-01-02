@@ -219,7 +219,7 @@ function seedDeclinedWithClonedFollower() {
 }
 
 describe('Design & compare on a declined row whose new voice carries a consented clone (#4104)', () => {
-  it('the series Save route is refused (409) for a clone on the new uuid, and no cloned row is retargeted', async () => {
+  it('a clone that moved along to the new uuid is taken off it by the Keep: the series Save lands, and no cloned row is retargeted', async () => {
     seedDeclinedWithClonedFollower();
     const threeBefore = readRow('Book Three');
     const oneBefore = readRow('Book One');
@@ -238,17 +238,19 @@ describe('Design & compare on a declined row whose new voice carries a consented
     expect(kept.status).toBe(200);
     expect(kept.body.voiceId).toBe(`qwen-${moved}`);
     expect(readRow('Book Three').ttsEngine).toBe('coqui');
-    expect(readRow('Book Two').overrideTtsVoices?.qwen).toBeUndefined();
+    /* #6391 -- the Keep names the slot itself, on her row only: no Save may follow. Its follow step
+       leaves the clone to the linked character as her own, with no uuid of his. */
+    expect(kept.body.followers.kept).toMatchObject([{ bookId: bookThreeId, characterId: 'wren' }]);
+    expect(readRow('Book Three').voiceUuid).toBeUndefined();
+    expect(readRow('Book Two').overrideTtsVoices?.qwen).toEqual({ name: `qwen-${moved}` });
 
     const saved = await apply(kept.body.voiceId);
-    expect(saved.status).toBe(409);
+    expect(saved.status).toBe(204);
     const three = readRow('Book Three');
     expect(three.ttsEngine).toBe('coqui');
     expect(three.overrideTtsVoices).toEqual(threeBefore.overrideTtsVoices);
     expect(three.overrideTtsVoices.qwen).toBeUndefined();
-    /* the refused series PUT wrote nothing to Book Two; the real drawer ALSO saves its open book
-       through its own cast PUT (onSave), which is not driven here and is clone-safe by itself */
-    expect(readRow('Book Two').overrideTtsVoices?.qwen).toBeUndefined();
+    expect(readRow('Book Two').overrideTtsVoices?.qwen).toEqual({ name: `qwen-${moved}` });
     expect(readRow('Book One')).toEqual(oneBefore);
   });
 
@@ -780,7 +782,8 @@ describe('voice-override-linked racing a "Don\'t reuse" decline (#4109 pass 4)',
     const two = readRow('Book Two');
     expect(two.declinedVoiceFrom).toEqual([bookOneId]);
     expect(two.voiceUuid).not.toBe('u_one');
-    expect(two.overrideTtsVoices?.qwen).toBeUndefined();
+    /* Plan 317: she played Book One's voice through the link, so she keeps it, as her own. */
+    expect(two.overrideTtsVoices?.qwen).toEqual({ name: `qwen-${two.voiceUuid}` });
     expect(res.body.updated.map((u: { bookId: string }) => u.bookId)).not.toContain(bookTwoId);
   });
 

@@ -7677,7 +7677,7 @@ describe('Layout -- a manual prior-book link settling after a book switch (revie
     profileDrawerStub.on = false;
   });
 
-  const linked = { matchedFrom: { bookId: 'B', characterId: 'eliza', bookTitle: 'Book B', confidence: 1 }, voiceId: 'linked-voice' };
+  const linked = { matchedFrom: { bookId: 'B', characterId: 'eliza', bookTitle: 'Book B', confidence: 1, byHand: true }, voiceId: 'linked-voice' };
 
   async function openAndClickLink() {
     getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
@@ -7692,6 +7692,34 @@ describe('Layout -- a manual prior-book link settling after a book switch (revie
     await waitFor(() => expect(linkPriorMock).toHaveBeenCalled());
     return { store, settle };
   }
+
+  /* Plan 317 — the answer says what the row has now; the page takes it, then the link. */
+  it.each(['generated', 'tuned', 'locked'] as const)(
+    'takes the answer over for a %s row',
+    async (voiceState) => {
+      getBookStateMock.mockImplementation(async (id: string) =>
+        bookStateFor(id, null, {
+          cast: { characters: [{ id: 'eliza', name: 'Eliza', role: '', color: 'narrator', voiceId: 'own', voiceState, ttsEngine: null }] },
+        }),
+      );
+      const store = makeStore();
+      openAt(store, 'A');
+      renderLayoutAt(store, 'A');
+      await waitFor(() => expect(store.getState().cast.characters[0]?.voiceId).toBe('own'));
+      act(() => { store.dispatch(uiActions.setOpenProfileId('eliza')); });
+      const saved = voiceState !== 'locked';
+      linkPriorMock.mockResolvedValue({
+        matchedFrom: { bookId: 'B', characterId: 'eliza', bookTitle: 'Book B', confidence: 1, ...(saved ? { byHand: true } : {}) },
+        voiceId: saved ? 'linked-voice' : 'own',
+        castVoices: [saved ? { id: 'eliza', voiceId: 'linked-voice', ttsEngine: 'qwen' } : { id: 'eliza', voiceId: 'own' }],
+      });
+      await act(async () => { fireEvent.click(await screen.findByTestId('mock-profile-link-prior')); });
+      const row = store.getState().cast.characters[0];
+      expect(row.voiceId).toBe(saved ? 'linked-voice' : 'own');
+      expect(row.ttsEngine ?? null).toBe(saved ? 'qwen' : null);
+      expect(row.matchedFrom?.bookId).toBe(saved ? 'B' : undefined);
+    },
+  );
 
   it('mirrors the link into the cast while its book is still the open one', async () => {
     const { store, settle } = await openAndClickLink();
@@ -8053,5 +8081,102 @@ describe('Layout — a book that stays in use', () => {
       vi.mocked(console.warn).mockRestore();
       vi.useRealTimers();
     }
+  });
+});
+
+describe('Layout -- a drawer link or merge that takes a last voice is asked about (#6391)', () => {
+  const QUESTIONS = [
+    [{ books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    [{ books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      { books: 2, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 2 books. Change it anyway?',
+    ],
+  ] as const;
+  const merge = { bookId: 'A', sourceId: 'eliza', targetId: 'other' };
+  const link = { bookId: 'A', sourceCharacterId: 'eliza', targetBookId: 'B', targetCharacterId: 'eliza' };
+
+  beforeEach(() => {
+    profileDrawerStub.on = true;
+    mergeCharactersMock.mockReset();
+    linkPriorMock.mockReset();
+  });
+  afterEach(() => {
+    cleanup(); // unmount while the media stubs are still in place
+    vi.restoreAllMocks();
+    profileDrawerStub.on = false;
+  });
+
+  async function openDrawer() {
+    getBookStateMock.mockImplementation(async (id: string) => bookStateFor(id, null));
+    const store = makeStore();
+    openAt(store, 'A');
+    renderLayoutAt(store, 'A');
+    await waitFor(() => expect(store.getState().manuscript.bookId).toBe('A'));
+    act(() => {
+      store.dispatch(uiActions.setOpenProfileId('eliza'));
+    });
+    await screen.findByTestId('mock-profile-merge');
+    return store;
+  }
+  const settle = () =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+  const ACTIONS = [
+    ['merge', 'Merge', 'mock-profile-merge', mergeCharactersMock, merge, { characters: [] }],
+    [
+      'link',
+      'Link',
+      'mock-profile-link-prior',
+      linkPriorMock,
+      link,
+      { matchedFrom: { bookId: 'B', characterId: 'eliza', bookTitle: 'Bee', confidence: 1 }, voiceId: 'eliza' },
+    ],
+  ] as const;
+
+  describe.each(ACTIONS)('%s -- linked characters', (_name, _button, testId, request, _args, answer) => {
+    it('says which linked characters changed too', async () => {
+      const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+      request.mockResolvedValueOnce({ ...answer, followers });
+      const store = await openDrawer();
+      fireEvent.click(screen.getByTestId(testId));
+      await waitFor(() =>
+        expect(store.getState().notifications.toasts.map((t) => t.message)).toContain(
+          "Wren's voice also changed in Book Three.",
+        ),
+      );
+    });
+  });
+
+  describe.each(ACTIONS)('%s', (_name, button, testId, request, args, answer) => {
+    it.each(QUESTIONS)('asks once with %o, and the yes repeats the request', async (lastVoice, text) => {
+      request.mockResolvedValueOnce({ lastVoice }).mockResolvedValueOnce(answer);
+      const store = await openDrawer();
+      fireEvent.click(screen.getByTestId(testId));
+      const dialog = await screen.findByRole('dialog', { name: new RegExp(button) });
+      expect(within(dialog).getByText(text)).toBeInTheDocument();
+      expect(screen.getAllByRole('dialog')).toHaveLength(1);
+      fireEvent.click(within(dialog).getByRole('button', { name: button }));
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+      expect(request.mock.calls).toEqual([[args], [{ ...args, confirmLastVoice: true }]]);
+      await waitFor(() => expect(store.getState().ui.stage).toMatchObject({ openProfileId: null }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('cancel sends nothing more and leaves the cast and the drawer as they were', async () => {
+      request.mockResolvedValueOnce({ lastVoice: { books: 1 } });
+      const store = await openDrawer();
+      const before = store.getState().cast.characters;
+      fireEvent.click(screen.getByTestId(testId));
+      const dialog = await screen.findByRole('dialog', { name: new RegExp(button) });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await settle();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(store.getState().cast.characters).toBe(before);
+      expect(store.getState().ui.stage).toMatchObject({ openProfileId: 'eliza' });
+    });
   });
 });

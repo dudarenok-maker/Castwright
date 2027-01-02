@@ -129,6 +129,8 @@ describe('linkSeriesReuseAtAnalysis (plan 126 Facet A)', () => {
       id: 'x',
       name: 'Wren',
       voiceId: 'marlow',
+      /* Plan 317: with no uuid its file would go by `voiceId`, and the pass would not link it. */
+      voiceUuid: 'x-uuid',
       overrideTtsVoices: { qwen: { name: 'qwen-x' } },
       notLinkedTo: [{ bookId: BOOK1, characterId: 'marlow' }],
     };
@@ -347,9 +349,16 @@ describe('pruneStaleReuseLinks', () => {
         [KEEPER2, 2],
         [COALFALL, null],
       ]),
+    /* The rows here have a designed voice with no uuid, which is copied before the link goes. */
+    copyVoice: async () => ({
+      voiceUuid: 'COPY',
+      key: 'qwen-COPY',
+      emotions: [],
+      undo: async () => {},
+    }),
   });
 
-  it('drops a cross-series stale link and reverts a pure-reuse voice to fresh', async () => {
+  it('drops a cross-series stale link and keeps the voice as her own', async () => {
     const chars: LinkableCharacter[] = [
       {
         id: 'narrator',
@@ -368,8 +377,10 @@ describe('pruneStaleReuseLinks', () => {
     expect(n.matchedFrom).toBeFalsy();
     expect(n.voiceState).toBe('generated');
     expect(n.voiceId).toBe('narrator');
-    expect(n.overrideTtsVoices).toBeFalsy();
-    expect(n.voiceStyle).toBeFalsy();
+    expect(n.ownVoiceId).toBe('narrator');
+    expect(n.overrideTtsVoices?.qwen?.name).toBe('qwen-COPY');
+    expect(n.voiceUuid).toBe('COPY');
+    expect(n.voiceStyle).toBe('British female');
   });
   it('keeps a valid same-series earlier-book link', async () => {
     const chars: LinkableCharacter[] = [
@@ -417,7 +428,8 @@ describe('pruneStaleReuseLinks', () => {
     expect(chars[0].matchedFrom).toBeFalsy();
     /* User's own voice is untouched — only the stale link badge is removed. */
     expect(chars[0].voiceState).toBe('tuned');
-    expect(chars[0].overrideTtsVoices?.qwen?.name).toBe('my-custom-voice');
+    /* The same voice, on a key of its own: the old one went by the voice id. */
+    expect(chars[0].overrideTtsVoices?.qwen?.name).toBe('qwen-COPY');
   });
 
   it('is a no-op when there are no links to check', async () => {
@@ -523,9 +535,8 @@ describe('srv-43: voiceUuid propagation', () => {
     expect(characters[0].voiceUuid).toBe('U1');
   });
 
-  /* clearStaleLink on a 'reused' character must drop voiceUuid so the next
-     ensureCharacterVoiceUuid call mints a FRESH one, not the old shared value. */
-  it('clearStaleLink on a reused character drops voiceUuid', async () => {
+  /* Plan 317: a removed link takes no voice, so the uuid her designed voice plays from stays. */
+  it('clearStaleLink on a reused character keeps the voice she plays, with its voiceUuid', async () => {
     const chars: LinkableCharacter[] = [
       {
         id: 'narrator',
@@ -550,8 +561,10 @@ describe('srv-43: voiceUuid propagation', () => {
         ]),
     });
     expect(droppedCount).toBe(1);
-    expect(chars[0].voiceUuid).toBeUndefined();
+    expect(chars[0].voiceUuid).toBe('OLD-UUID');
+    expect(chars[0].overrideTtsVoices?.qwen?.name).toBe('qwen-narrator');
     expect(chars[0].voiceState).toBe('generated');
+    expect(chars[0].ownVoiceId).toBe('narrator');
   });
 
   /* A tuned/locked character keeps its voiceUuid when clearStaleLink is called —
@@ -656,7 +669,7 @@ describe('GATE 2 D-2: clearStaleLink never erases a cloned voice', () => {
     expect(chars[0].overrideTtsVoices?.coqui?.provenance).toBe('cloned');
   });
 
-  it('[D-2] a reused character with a DESIGNED slot still reverts (the guard is cloned-only)', async () => {
+  it('[D-2] across two languages a reused character with a DESIGNED slot still reverts (the guard is cloned-only)', async () => {
     /* The control: without this, "the fields survived" could just mean the
        revert stopped working for everyone. */
     const chars: LinkableCharacter[] = [
@@ -670,10 +683,21 @@ describe('GATE 2 D-2: clearStaleLink never erases a cloned voice', () => {
           qwen: { name: 'qwen-wren', libraryUuid: 'lib-2', provenance: 'designed' },
         },
         matchedFrom: { bookId: BOOK1, characterId: 'wren', bookTitle: 'Book One', confidence: 0.9 },
+        linkedVoice: {
+          from: { bookId: BOOK1, characterId: 'wren' },
+          voiceUuid: 'DESIGNED-UUID',
+          ttsEngine: 'qwen',
+          slots: { qwen: { name: 'qwen-wren', libraryUuid: 'lib-2' } },
+        },
       },
     ];
 
-    expect(await stalePrune(chars)).toBe(1);
+    const acrossLanguages = await pruneStaleReuseLinks(BOOK2, chars, {
+      resolveAuthorSeries: async (id) => (id === BOOK2 ? { author: AUTHOR, series: SERIES } : null),
+      positions: async () => new Map<string, number | null>([[BOOK2, 2]]),
+      resolveBookLanguage: async (id) => (id === BOOK2 ? 'en' : 'es'),
+    });
+    expect(acrossLanguages).toBe(1);
     expect(chars[0].overrideTtsVoices).toBeUndefined();
     expect(chars[0].voiceUuid).toBeUndefined();
     expect(chars[0].ttsEngine).toBeUndefined();

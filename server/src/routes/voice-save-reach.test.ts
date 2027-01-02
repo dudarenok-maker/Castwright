@@ -828,7 +828,8 @@ describe('Keep over a My voice', () => {
     ])('the next Keep works after a failed write that moved the preview, %s', (_json, json) => {
       it.each([
         ['an unconfirmed book', { castConfirmed: false }, () => ({ voiceUuid: 'u-old' })],
-        ["Don't reuse", {}, () => ({ voiceUuid: 'u-old', declinedVoiceFrom: [bookId(ONE)] })],
+        /* Unconfirmed: in a confirmed book a Keep separates nothing, so the preview stays. */
+        ["Don't reuse", { castConfirmed: false }, () => ({ voiceUuid: 'u-old', declinedVoiceFrom: [bookId(ONE)] })],
         ['an old borrowed link', {}, () => ({ voiceId: 'bob', voiceUuid: 'u-old', matchedFrom: { bookTitle: ONE } })],
       ])('%s', async (_label, state, extra) => {
         await start('cloned', {});
@@ -842,6 +843,7 @@ describe('Keep over a My voice', () => {
         failing.keep = '';
         expect(kept.status, JSON.stringify(kept.body)).toBe(500);
         expect(played(TWO, 'wren')).toBe('LIBRARY-VOICE');
+        expect(existsSync(ptPath(staged)), 'the preview moved').toBe(false);
         const again = await promote(TWO, 'wren', staged, 'lib-1');
         expect(again.status, JSON.stringify(again.body)).toBe(200);
         expect(played(TWO, 'wren')).toBe(NEW);
@@ -971,5 +973,176 @@ describe('the edges of the write', () => {
     writeBook(TWO, [wren({ voiceId: 'bob' })]);
     expect((await pick(ONE, 'bob', 'bob')).status).toBe(200);
     expect(readRow(TWO, 'wren').overrideTtsVoices.kokoro.name).toBe('af_heart');
+  });
+});
+
+/* Plan 317 step 24b -- characters linked before the mark existed. One that has the voice of the
+   character she is linked to goes along; one that has another keeps it. */
+describe('old linked characters with no mark', () => {
+  const kokoro = (name = 'af_heart'): Row => ({ ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name } } });
+  const onPreset = () => kokoro();
+  const onMine = () => onLibrary('lib-1');
+  const SHAPES = [
+    ['the same id in every book', 'bob'],
+    ['ids of their own and a shared voice id', 'bobby'],
+  ] as const;
+
+  /* Bob, and a chain of two linked to him. Beside them two that play another voice. */
+  async function series(voice: () => Row, id: string) {
+    writePt('qwen-lib-1', 'LIB');
+    writePt('qwen-lib-2', 'OTHER-LIB');
+    await libraryEntry();
+    const linked = (rowId: string, from: string, fromId: string, extra: Row): Row =>
+      bob({ id: rowId, ...follows(from, fromId), voiceId: 'bob', ...extra });
+    writeBook(ONE, [bob({ voiceId: 'bob', ...voice() })]);
+    writeBook(TWO, [
+      linked(id, ONE, 'bob', voice()),
+      linked('preset', ONE, 'bob', kokoro('am_adam')),
+      linked('mine', ONE, 'bob', onLibrary('lib-2')),
+    ]);
+    writeBook(THREE, [linked(id, TWO, id, voice())]);
+  }
+  const others = () => ['preset', 'mine'].map((id) => JSON.stringify(readRow(TWO, id)));
+  const followers = (id: string) => [[TWO, id], [THREE, id]] as const;
+
+  const pickByVoiceId = async (override: Row | null) => {
+    const res = await request(app)
+      .put('/api/voices/bob/override')
+      .send({ override, bookId: bookId(ONE), characterId: 'bob' });
+    expect([200, 204], JSON.stringify(res.body)).toContain(res.status);
+  };
+  const castSaveOfEveryBook = async () => {
+    for (const t of [ONE, TWO, THREE]) {
+      const characters = JSON.parse(bytes(t)).characters;
+      const res = await request(app)
+        .put(`/api/books/${bookId(t)}/state`)
+        .send({ slice: 'cast', patch: { characters } });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    }
+  };
+
+  it.each(SHAPES)('a pick on the first book reaches all on one ready-made voice: %s', async (_name, id) => {
+    await series(onPreset, id);
+    const before = others();
+
+    await pickByVoiceId({ engine: 'kokoro', name: 'bm_george' });
+
+    for (const [t, rowId] of [[ONE, 'bob'], ...followers(id)]) {
+      expect(readRow(t, rowId).overrideTtsVoices.kokoro.name).toBe('bm_george');
+    }
+    expect(others()).toEqual(before);
+  });
+
+  it.each(SHAPES)('the same after a cast save of every book: %s', async (_name, id) => {
+    await series(() => ({ ...kokoro(), ttsEngine: undefined, voiceStyle: undefined }), id);
+    await castSaveOfEveryBook();
+
+    await pickByVoiceId({ engine: 'kokoro', name: 'bm_george' });
+
+    for (const [t, rowId] of followers(id)) {
+      expect(readRow(t, rowId).overrideTtsVoices.kokoro.name).toBe('bm_george');
+    }
+    expect(readRow(TWO, 'preset').overrideTtsVoices.kokoro.name).toBe('am_adam');
+  });
+
+  it.each(SHAPES)('an Auto on the first book reaches them: %s', async (_name, id) => {
+    await series(onPreset, id);
+    const before = others();
+
+    await pickByVoiceId(null);
+
+    for (const [t, rowId] of followers(id)) expect(readRow(t, rowId).overrideTtsVoices?.kokoro).toBeUndefined();
+    expect(others()).toEqual(before);
+  });
+
+  const SOUNDS = [
+    ['one ready-made voice', onPreset, { voiceUuid: undefined } as Row | null],
+    ['one My voice', onMine, { libraryUuid: 'lib-1' } as Row | null],
+  ] as const;
+
+  describe.each(SOUNDS)('all on %s', (_sound, voice, voiceBefore) => {
+    const before_ = voiceBefore?.libraryUuid ? voiceBefore : null;
+    const check = (id: string, before: string[]) => {
+      for (const [t, rowId] of [[ONE, 'bob'], ...followers(id)]) {
+        expect(readRow(t, rowId).ttsEngine, `${t}/${rowId}`).toBe('qwen');
+        expect(played(t, rowId), `${t}/${rowId}`).toBe(NEW);
+      }
+      expect(others()).toEqual(before);
+    };
+
+    it.each(SHAPES)('a design and its Save reach all: %s', async (_name, id) => {
+      await series(voice, id);
+      const before = others();
+
+      await design(ONE, 'bob');
+      await save(ONE, 'bob', before_);
+
+      check(id, before);
+    });
+
+    it.each(SHAPES)('Keep and Save reach all: %s', async (_name, id) => {
+      await series(voice, id);
+      const before = others();
+
+      const { voiceId } = await keep(ONE, 'bob');
+      await save(ONE, 'bob', before_, voiceId);
+
+      check(id, before);
+    });
+  });
+
+  it('a middle one on another voice stays, and the one who plays the same as she does stays with her', async () => {
+    writeBook(ONE, [bob({ voiceId: 'bob', ...kokoro() })]);
+    writeBook(TWO, [bob({ ...follows(ONE, 'bob'), ...kokoro('am_adam') })]);
+    writeBook(THREE, [bob({ ...follows(TWO, 'bob'), ...kokoro('am_adam') })]);
+    const before = [bytes(TWO), bytes(THREE)];
+
+    await pickByVoiceId({ engine: 'kokoro', name: 'bm_george' });
+
+    expect([bytes(TWO), bytes(THREE)]).toEqual(before);
+    expect(readRow(ONE, 'bob').overrideTtsVoices.kokoro.name).toBe('bm_george');
+  });
+
+  const FIRST_DESIGNS = ['single design', 'full-cast job', 'Keep'] as const;
+  it.each(FIRST_DESIGNS)('a first design gives nothing to one on another ready-made voice: %s', async (path) => {
+    writeBook(ONE, [bob(kokoro())]);
+    writeBook(TWO, [bob({ ...follows(ONE, 'bob'), ...kokoro('am_adam') })]);
+
+    if (path === 'Keep') {
+      const { voiceId } = await keep(ONE, 'bob');
+      await save(ONE, 'bob', null, voiceId);
+    } else {
+      await design(ONE, 'bob', path);
+      await save(ONE, 'bob', null);
+    }
+
+    const hers = readRow(TWO, 'bob');
+    expect(hers.voiceUuid).toBeUndefined();
+    expect(hers.overrideTtsVoices).toEqual(kokoro('am_adam').overrideTtsVoices);
+
+    const his = [bytes(ONE), readPt(`qwen-${readRow(ONE, 'bob').voiceUuid}`)];
+    const uuid = readRow(ONE, 'bob').voiceUuid;
+    await design(TWO, 'bob');
+    expect([bytes(ONE), readPt(`qwen-${uuid}`)]).toEqual(his);
+    expect(readRow(TWO, 'bob').voiceUuid).not.toBe(uuid);
+  });
+
+  it('a design on one who plays a ready-made voice over his designed one leaves him alone', async () => {
+    writePt('qwen-b', 'BOB-VOICE');
+    const both = { kokoro: { name: 'af_heart' }, qwen: { name: 'qwen-b' } };
+    writeBook(ONE, [bob(on('b', { ttsEngine: 'kokoro', overrideTtsVoices: both }))]);
+    writeBook(TWO, [
+      bob({
+        ...follows(ONE, 'bob'),
+        ...on('b', { ttsEngine: 'kokoro', overrideTtsVoices: { ...both, kokoro: { name: 'am_adam' } } }),
+      }),
+    ]);
+    const his = bytes(ONE);
+
+    await design(TWO, 'bob');
+
+    expect(bytes(ONE)).toBe(his);
+    expect(readPt('qwen-b')).toBe('BOB-VOICE');
+    expect(played(TWO, 'bob')).toBe(NEW);
   });
 });

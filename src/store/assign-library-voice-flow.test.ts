@@ -341,7 +341,7 @@ describe('assignLibraryVoiceFlow', () => {
       },
     });
     const store = makeStore('b2', 'robert');
-    await run(store, { series: 'book' });
+    await run(store, { series: 'all' });
     expect(row(store).overrideTtsVoices).toEqual(after.overrideTtsVoices);
     expect(store.getState().ui.staleAudio?.chapterIds).toEqual([1]);
   });
@@ -355,7 +355,23 @@ describe('assignLibraryVoiceFlow', () => {
       cast: { characters: [{ ...before, id: 'robert', overrideTtsVoices: after.overrideTtsVoices }] },
     });
     const store = makeStore('b2', 'robert');
+    await run(store, { series: 'all' });
+    expect(row(store).overrideTtsVoices).toBeUndefined();
+    expect(store.getState().ui.staleAudio).toBeNull();
+  });
+
+  it('does not read or announce a held follower under "Only this book"', async () => {
+    assignLibraryVoice.mockResolvedValue({
+      ...answer,
+      followers: {
+        moved: [],
+        kept: [{ bookId: 'b2', title: 'Two', characterId: 'robert', name: 'Robert' }],
+        failed: [],
+      },
+    });
+    const store = makeStore('b2', 'robert');
     await run(store, { series: 'book' });
+    expect(getBookState).not.toHaveBeenCalled();
     expect(row(store).overrideTtsVoices).toBeUndefined();
     expect(store.getState().ui.staleAudio).toBeNull();
   });
@@ -374,5 +390,25 @@ describe('assignLibraryVoiceFlow', () => {
       seriesDigest: 'd2',
       listChanged: true,
     });
+  });
+});
+
+describe('assignLibraryVoiceFlow -- linked characters', () => {
+  const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+  const kept = { moved: [], kept: followers.moved, failed: [] };
+  const said = (store: Store) => store.getState().notifications.toasts.map((t) => t.message);
+
+  it('says which linked characters changed too', async () => {
+    assignLibraryVoice.mockResolvedValue({ ...answer, followers });
+    const store = makeStore();
+    await run(store);
+    expect(said(store)).toEqual(["Wren's voice also changed in Book Three."]);
+  });
+
+  it('does not say who was kept after "Only this book"', async () => {
+    assignLibraryVoice.mockResolvedValue({ ...answer, followers: kept });
+    const store = makeStore();
+    await run(store, { series: 'book' });
+    expect(said(store)).toEqual([]);
   });
 });

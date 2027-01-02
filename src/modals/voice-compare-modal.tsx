@@ -20,6 +20,7 @@ import { useAppDispatch, type RootState } from '../store';
 import { selectHoldsBook } from '../store/open-book';
 import { SAVE_FAILED_BEFORE_KEEP, saveCastBeforeAssign } from '../store/assign-voice-shared';
 import { takeCastVoices } from '../store/take-cast-voices';
+import { sayFollowers } from '../store/say-followers';
 import { ownClone } from '../lib/saved-voices';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
 import { IconPlay, IconPause, IconSpinner, IconRefresh, IconSparkle, IconCheck } from '../lib/icons';
@@ -208,12 +209,13 @@ export function VoiceCompareModal({
         throw new Error(SAVE_FAILED_BEFORE_KEEP);
       }
       const before = store.getState().cast.characters;
-      const { voiceId, url, voiceUuid, castVoices } = await api.promoteQwenVoice(bookId, character.id, {
+      const { voiceId, url, voiceUuid, castVoices, followers } = await api.promoteQwenVoice(bookId, character.id, {
         previewVoiceId: proposed.voiceId,
         sampleVoiceId,
         modelKey: designModelKey,
         replacesClone: replacedClone,
       });
+      sayFollowers(dispatch, followers);
       /* #6429 — Keep may have moved other rows of this book. */
       if (castVoices && selectHoldsBook(store.getState(), bookId)) dispatch(takeCastVoices(before, castVoices));
       onApprove({ voiceId, persona: persona.trim(), previewUrl: url, voiceUuid, replacedClone });

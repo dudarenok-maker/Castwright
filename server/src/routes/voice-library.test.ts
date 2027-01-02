@@ -1693,7 +1693,7 @@ describe('DELETE /api/voice-library/:voiceUuid', () => {
     await materialisePriorAtRunStart({
       bookDir,
       bookId: 'book-three',
-      staleLinkKeys: new Set(),
+      staleLinkKeys: new Map(),
       runOwnedIds: new Set(),
       ledger: {},
     });
@@ -3522,7 +3522,7 @@ describe('POST /api/voice-library/:voiceUuid/assign', () => {
 
     const res = await request(app)
       .post('/api/voice-library/assign-variants-1/assign')
-      .send({ bookId: 'book-variants', characterId: 'char-marlow' });
+      .send({ bookId: 'book-variants', characterId: 'char-marlow', confirmLastVoice: true });
 
     expect(res.status).toBe(200);
 
@@ -4196,7 +4196,7 @@ describe('POST /:uuid/assign — wrong-engine guard (fs-38 Wave 3b2, Task 6b)', 
 
     const res = await request(app)
       .post('/api/voice-library/clone-coqui-route/assign')
-      .send({ bookId: 'book-coqui-route', characterId: 'char-marlow' });
+      .send({ bookId: 'book-coqui-route', characterId: 'char-marlow', confirmLastVoice: true });
 
     expect(res.status).toBe(200);
     const cast = JSON.parse(readFileSync(join(bookDir, '.audiobook', 'cast.json'), 'utf8')) as {
@@ -8015,20 +8015,28 @@ describe('POST /api/voice-library/:voiceUuid/assign — the same person across a
       return join(separatedVoicePath('x'), '..');
     };
 
-    it('writes one cast only, and separates the picked row', async () => {
+    it('separates the picked row, and writes no other cast than her follower\'s', async () => {
       const borrower = seriesBook('b-borrow', [marlow(linked('pick'))], { position: 1 });
       const earlier = seriesBook('b-earlier', [marlow(design())], { position: 1 });
       const unknown = seriesBook('b-unknown', [marlow(design())]);
       const later = seriesBook('b-later', [marlow(design())], { position: 3 });
       const same = seriesBook('b-same', [marlow({ overrideTtsVoices: { qwen: slot('lib-new') } })], { position: 1 });
       const picked = pickedBook({ voiceUuid: 'u_old', voiceState: 'reused', ...linked('b-earlier') });
-      const others = [borrower, earlier, unknown, later, same];
+      const others = [earlier, unknown, later, same];
       const before = others.map(rawCast);
 
       const res = await assign({ replace: true, series: 'book' });
 
       expect(res.status).toBe(200);
       expect(others.map(rawCast)).toEqual(before);
+      /* #6391 -- the follower stores the voice she played through the link, as her own. */
+      expect(rowOf(borrower)).toMatchObject({
+        voiceUuid: 'u_old',
+        overrideTtsVoices: { qwen: { name: 'qwen-picked' } },
+        linkedVoice: { from: { bookId: 'pick', characterId: 'char-marlow' } },
+        ownVoiceId: 'char-marlow',
+      });
+      expect(rowOf(borrower).linkedVoice).not.toHaveProperty('slots');
       const row = rowOf(picked);
       expect(res.body.character).toEqual(row);
       expect(row.voiceUuid).toEqual(expect.any(String));
@@ -8256,7 +8264,8 @@ describe('POST /api/voice-library/:voiceUuid/assign — all books in the series 
     pickedBook();
     const borrower = seriesBook('b-borrow', [marlow({ matchedFrom: { bookId: 'pick', characterId: 'char-marlow' } })]);
     expect((await assignAll()).status).toBe(200);
-    expect(rowOf(borrower).matchedFrom).toEqual({ bookId: 'pick', characterId: 'char-marlow' });
+    /* Its first mark: the link counts as made by hand (plan 317). */
+    expect(rowOf(borrower).matchedFrom).toEqual({ bookId: 'pick', characterId: 'char-marlow', byHand: true });
     expect(rowOf(borrower).overrideTtsVoices.qwen.libraryUuid).toBe('lib-new');
   });
 
@@ -8543,10 +8552,14 @@ describe('POST /api/voice-library/:voiceUuid/assign — all books in the series 
     seriesBook('b-borrow', [marlow(link)]);
     const res = await assign({ replace: true, series: 'book' });
     expect(res.status).toBe(200);
-    expect(res.body.books).toEqual([
-      { bookId: 'pick', title: 'Title pick', outcome: 'assigned' },
-      { bookId: 'b-borrow', title: 'Title b-borrow', outcome: 'follows' },
-    ]);
+    expect(res.body.books).toBeUndefined();
+    expect(res.body.followers).toEqual({
+      moved: [],
+      kept: [
+        { bookId: 'b-borrow', title: 'Title b-borrow', characterId: 'char-marlow', name: 'Marlow' },
+      ],
+      failed: [],
+    });
     seriesBook('b-unconfirmed', [marlow(link)], { confirmed: false });
     const all = await assignAll();
     expect(all.status).toBe(200);

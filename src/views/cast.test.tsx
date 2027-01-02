@@ -4363,6 +4363,47 @@ describe('CastView — suggestions that name an entry which is gone (#7033)', ()
     expect(api.listMergeSuggestions).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    [{ books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      { books: 2, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 2 books. Change it anyway?',
+    ],
+  ])('an accept that takes a last voice asks once with %o, and "Merge" repeats it (#6391)', async (lastVoice, text) => {
+    const store = await mount();
+    const rows = store.getState().cast.characters.filter((c) => c.id !== 'marrow');
+    vi.mocked(api.acceptMergeSuggestion).mockClear();
+    vi.mocked(api.acceptMergeSuggestion)
+      .mockResolvedValueOnce({ lastVoice } as never)
+      .mockResolvedValueOnce({ characters: rows } as never);
+    fireEvent.click(screen.getAllByTestId('merge-suggestion-merge')[0]);
+    const dialog = await screen.findByRole('dialog', { name: /Merge these/ });
+    expect(within(dialog).getByText(text)).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog', { name: /these characters/ })).toHaveLength(1);
+    expect(cards()).toHaveLength(3);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    const [first, second] = vi.mocked(api.acceptMergeSuggestion).mock.calls;
+    expect(first).toEqual(['b_current', 'marrow', 'sable']);
+    expect(second).toEqual(['b_current', 'marrow', 'sable', { confirmLastVoice: true }]);
+    expect(screen.queryByRole('dialog', { name: /Merge these/ })).toBeNull();
+  });
+
+  it('a cancelled last-voice question sends nothing more and keeps the cast and the cards (#6391)', async () => {
+    const store = await mount();
+    const before = store.getState().cast.characters;
+    vi.mocked(api.acceptMergeSuggestion).mockClear();
+    vi.mocked(api.acceptMergeSuggestion).mockResolvedValueOnce({ lastVoice: { books: 1 } } as never);
+    fireEvent.click(screen.getAllByTestId('merge-suggestion-merge')[0]);
+    const dialog = await screen.findByRole('dialog', { name: /Merge these/ });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Merge these/ })).toBeNull());
+    expect(api.acceptMergeSuggestion).toHaveBeenCalledTimes(1);
+    expect(store.getState().cast.characters).toBe(before);
+    expect(cards()).toHaveLength(3);
+  });
+
   it('a manual merge removes the cards of the merged entry too', async () => {
     const store = await mount();
     const rows = store.getState().cast.characters.filter((c) => c.id !== 'marrow');
@@ -5168,6 +5209,47 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     expect(api.copyVoice).toHaveBeenCalledTimes(1);
   });
 
+  /* Plan 317 part 5 — the three forms of the sentence. */
+  const LAST_VOICE = [
+    ['1 book', { books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    ['3 books', { books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      'an unreadable book',
+      { books: 3, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 3 books. Change it anyway?',
+    ],
+  ] as const;
+
+  it.each(LAST_VOICE)(
+    'the replace question names a last voice (%s), and its yes sends replace: true',
+    async (_label, lastVoice, sentence) => {
+      vi.mocked(api.copyVoice).mockRejectedValueOnce(
+        Object.assign(new Error('exists'), { code: 'voice_exists', lastVoice }),
+      );
+      renderAssign();
+      await tapAssign();
+      const dialog = screen.getByRole('dialog', { name: "Replace Mr. Marrow's voice?" });
+      expect(dialog).toHaveTextContent(sentence);
+      expect(screen.getAllByRole('dialog', { name: /^Replace/ })).toHaveLength(1);
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Replace voice' }));
+      });
+      expect(api.copyVoice).toHaveBeenLastCalledWith({ ...ownersIds, replace: true });
+      expect(screen.queryByRole('dialog', { name: /^Replace/ })).toBeNull();
+    },
+  );
+
+  it('cancel on the replace question with a last voice sends nothing more', async () => {
+    vi.mocked(api.copyVoice).mockRejectedValueOnce(
+      Object.assign(new Error('exists'), { code: 'voice_exists', lastVoice: { books: 1 } }),
+    );
+    renderAssign();
+    await tapAssign();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current voice' }));
+    expect(screen.queryByRole('dialog', { name: /^Replace/ })).toBeNull();
+    expect(api.copyVoice).toHaveBeenCalledTimes(1);
+  });
+
   /* #6860 — the same assign, started from the character's name button (wide table). */
   async function nameAssign(user: ReturnType<typeof userEvent.setup>) {
     vi.mocked(api.copyVoice).mockRejectedValueOnce(
@@ -5380,6 +5462,56 @@ describe('CastView — Assign copies the voice (#6243)', () => {
     expect(toasts()).toEqual([message]);
     expect(api.setVoiceOverride).not.toHaveBeenCalled();
     expect(setCharacters).not.toHaveBeenCalled();
+  });
+
+  /* #6391 */
+  const pickQuestion = {
+    message: 'Choose.',
+    seriesDigest: 'd1',
+    seriesBooks: [
+      {
+        bookId: 'b_prev',
+        title: 'Book One',
+        state: 'differs' as const,
+        replaces: null,
+        switchEngine: false,
+        borrows: false,
+      },
+    ],
+  };
+
+  it('#6391: a preset Assign on a linked character shows the question and sends the choice', async () => {
+    const saved = { ttsEngine: 'kokoro', overrideTtsVoices: { kokoro: { name: 'af_heart' } } } as const;
+    vi.mocked(api.setVoiceOverride)
+      .mockResolvedValueOnce({ question: pickQuestion })
+      .mockResolvedValueOnce({ castVoices: [{ id: 'marrow', ...saved }] });
+    const { store } = renderAssign(kokoroCard, 'kokoro-v1');
+    await tapAssign();
+    expect(screen.getByRole('dialog', { name: 'Use af_heart for Mr. Marrow' })).toBeTruthy();
+    expect(marrowRow(store)).toEqual(marrow);
+    fireEvent.click(screen.getByTestId('assign-series-all'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('pick-question-confirm'));
+    });
+    expect(vi.mocked(api.setVoiceOverride).mock.calls[1]).toEqual([
+      'marrow',
+      pinned[1],
+      { scope: 'book', bookId: 'b_current', series: 'all', seriesDigest: 'd1' },
+    ]);
+    expect(screen.queryByTestId('pick-question-dialog')).toBeNull();
+    expect(marrowRow(store)).toEqual({ ...marrow, ...saved });
+  });
+
+  it('#6391: cancelling that question sends nothing more', async () => {
+    vi.mocked(api.setVoiceOverride).mockResolvedValueOnce({ question: pickQuestion });
+    const { store } = renderAssign(kokoroCard, 'kokoro-v1');
+    await tapAssign();
+    fireEvent.click(
+      within(screen.getByTestId('pick-question-dialog')).getByRole('button', { name: 'Cancel' }),
+    );
+    expect(screen.queryByTestId('pick-question-dialog')).toBeNull();
+    expect(api.setVoiceOverride).toHaveBeenCalledTimes(1);
+    expect(marrowRow(store)).toEqual(marrow);
   });
 
   it('#6259: a second preset Assign during the first shows the info toast', async () => {

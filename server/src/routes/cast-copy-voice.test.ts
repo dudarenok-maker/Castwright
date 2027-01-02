@@ -268,7 +268,7 @@ describe('POST copy-voice', () => {
   it('T2 asks before replacing an own voice, and replaces it on yes', async () => {
     books([wren()], [designedBob()]);
     voice(`${BOB_KEY}.pt`);
-    await expectRefused(() => copy(), 409, VOICE_EXISTS);
+    await expectRefused(() => copy(), 409, { ...VOICE_EXISTS, lastVoice: { books: 1 } } as typeof VOICE_EXISTS);
     const res = await copy({ replace: true });
     expect(res.status).toBe(200);
     expect(row('Book Two', 'bob').voiceUuid).not.toBe('u_bob');
@@ -417,7 +417,7 @@ describe('POST copy-voice', () => {
 
   it('T14 asks before replacing a voice held in the old format', async () => {
     books([wren()], [bob({ voiceUuid: 'u_bob', ...legacy(BOB_KEY) })]);
-    await expectRefused(() => copy(), 409, VOICE_EXISTS);
+    await expectRefused(() => copy(), 409, { ...VOICE_EXISTS, lastVoice: { books: 1 } } as typeof VOICE_EXISTS);
     expect((await copy({ replace: true })).status).toBe(200);
     expect(row('Book Two', 'bob')).not.toHaveProperty('overrideTtsVoice');
   });

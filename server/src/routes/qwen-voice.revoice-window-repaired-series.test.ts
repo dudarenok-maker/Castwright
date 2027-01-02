@@ -276,7 +276,7 @@ describe('a repaired book and the next re-voice (#6712)', () => {
       await entry('lib-9', 'designed');
       const confirm = { replace: true, switchEngine: true, series: 'book' };
       const body = { bookId: bookId(t), characterId: 'wren', modelKey: QWEN_KEY, confirm };
-      return request(app).post('/api/voice-library/lib-9/assign').send(body);
+      return request(app).post('/api/voice-library/lib-9/assign').send({ ...body, confirmLastVoice: true });
     },
     'a copy of another voice': async (t) => {
       writeVoice('qwen-u-cara', 'CARA-VOICE');
@@ -418,7 +418,7 @@ describe('a repaired book and the next re-voice (#6712)', () => {
     repair();
     await entry('lib-9', 'designed');
     const body = { bookId: bookId(THREE), characterId: 'wren', modelKey: QWEN_KEY };
-    expect((await request(app).post('/api/voice-library/lib-9/assign').send(body)).status).toBe(200);
+    expect((await request(app).post('/api/voice-library/lib-9/assign').send({ ...body, confirmLastVoice: true })).status).toBe(200);
     const { res } = await revoice(ONE);
     expect(updatedBooks(res)).not.toContain(THREE);
     expect(heard(THREE)).toBe('DESIGNED-ENTRY');

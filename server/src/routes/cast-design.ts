@@ -32,6 +32,8 @@
 
 import { Router } from 'express';
 import type { Request, Response } from '../http.js';
+import { withGeneratedPersona } from '../workspace/linked-voice.js';
+import { designedKeyOf } from '../workspace/series-voice-group.js';
 import { requireBookStateLanguage, BookLanguageUnsetError } from '../workspace/scan.js';
 import { BOOK_GONE } from '../workspace/book-op-lock.js';
 import { runBookJob } from '../workspace/book-jobs.js';
@@ -71,6 +73,7 @@ import {
   applyOverrideToCastFiles,
   findClonedVoiceIdsAmongMatches,
 } from './voices.js';
+import { followDesignSave } from './voices-auto.js';
 import { characterHasClonedSlot } from '../tts/clone-engines.js';
 import { castVoicesAfterWrite } from '../tts/cast-as-rendered.js';
 import { isSeparatedVoice } from '../workspace/separated-voices.js';
@@ -232,7 +235,7 @@ export async function writeVoiceStylePersona(
     const fresh = await readJson<CastFile>(castJsonPath(bookDir));
     const idx = fresh?.characters?.findIndex((c) => c.id === characterId) ?? -1;
     if (fresh && idx !== -1) {
-      fresh.characters[idx] = { ...fresh.characters[idx], voiceStyle: persona };
+      fresh.characters[idx] = withGeneratedPersona(fresh.characters[idx], persona);
       await writeJsonAtomic(castJsonPath(bookDir), fresh);
       return true;
     }
@@ -540,6 +543,9 @@ async function runDesignJob(
       continue;
     }
 
+    /* Plan 317 -- her Qwen voice before this design, for the save after it. */
+    const qwenBefore = designedKeyOf(character);
+
     if (!emotion) {
       /* Base voice — freshness-skip: someone designed this character (or a
          linked duplicate) since the list was captured — never clobber it. */
@@ -781,6 +787,10 @@ async function runDesignJob(
              applyOverrideToCastFiles/persistEmotionVariant — not escape the
              loop and halt the whole job on the first contended character
              (#3027 follow-up, N1). */
+          /* Plan 317 -- her followers are looked up while she is still on her old voice. */
+          const following = emotion
+            ? undefined
+            : await followDesignSave({ bookDir: job.bookDir, characterId, seriesFilter });
           const { voiceId, fellBackToDesignVoice, fallbackReason, seriesShared } = await designQwenVoiceForCharacter({
             bookId: job.bookId,
             bookDir: job.bookDir,
@@ -812,7 +822,10 @@ async function runDesignJob(
               seriesShared ? seriesFilter : undefined,
               job.bookDir,
               { bookDir: job.bookDir, characterId },
-              { bookDir: job.bookDir, characterId },
+              { bookDir: job.bookDir, characterId, qwenBefore },
+              undefined,
+              undefined,
+              await following!.mark(voiceId, qwenBefore, !!seriesShared),
             );
             /* #4031 -- a voice picked after the landing released its lock: the
                override declined this row under the book's lock. */
@@ -838,8 +851,10 @@ async function runDesignJob(
               });
             } else {
               job.done += 1;
+              const followers = await following!.after();
               const castVoices = await castVoicesAfterWrite(job.bookDir); // #6429 — moved rows too
-              broadcast(job, { type: 'character_designed', characterId, voiceId, castVoices });
+              broadcast(job, { type: 'character_designed', characterId, voiceId, castVoices,
+                ...(followers.moved.length + followers.kept.length + followers.failed.length ? { followers } : {}) });
             }
           } else {
             /* Variant path — record the slot and propagate it across the

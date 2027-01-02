@@ -67,6 +67,7 @@ const clientModule = (file: string) =>
   import(/* @vite-ignore */ new URL(`../../../src/${file}`, import.meta.url).href);
 
 let workspaceRoot: string;
+let qwenVoicePtPath: (name: string) => string;
 let app: Express;
 let withSavedVoices: (now: Row[], before: Row[], saved: Row[] | undefined) => Row[];
 let withoutBorrowedVoice: (row: Row) => Row;
@@ -113,6 +114,7 @@ beforeAll(async () => {
   process.env.WORKSPACE_DIR = workspaceRoot;
   process.env.USER_SETTINGS_FILE = join(workspaceRoot, 'user-settings.json');
   process.env.VOICE_SAMPLE_AUDIO_DIR = join(workspaceRoot, 'samples');
+  ({ qwenVoicePtPath } = await import('../workspace/paths.js'));
   const { voicesRouter } = await import('./voices.js');
   const { bookStateRouter } = await import('./book-state.js');
   const { castDeclineVoiceLinkRouter } = await import('./cast-decline-voice-link.js');
@@ -178,6 +180,12 @@ const eliza = (extra: Row = {}): Row => ({ id: 'eliza', name: 'Eliza', gender: '
 const link = (series: string, title: string) => ({
   voiceId: 'eliza',
   matchedFrom: { bookId: idOf(series, title), characterId: 'eliza', bookTitle: title },
+});
+
+/** `link` with the mark of a link an analysis made, which may still move. */
+const analysisLink = (series: string, title: string) => ({
+  ...link(series, title),
+  linkedVoice: { from: { bookId: idOf(series, title), characterId: 'eliza' } },
 });
 
 /** What the earlier book's Eliza holds. */
@@ -333,33 +341,18 @@ describe('a linked row whose voice comes from My voices (#6259)', () => {
 const reduce = (characters: Row[], action: unknown): Row[] =>
   castSlice.reducer({ characters }, action).characters;
 
-describe('a changed link takes the voice of the new link (#6259)', () => {
-  const books = (S: string) => {
+/** What the page does with a link's answer: the voices first, then the link. */
+const takeLink = (rows: Row[], body: { castVoices?: Row[] }): Row[] =>
+  reduce(
+    withSavedVoices(rows, rows, body.castVoices),
+    castSlice.actions.applyManualMatch({ characterId: 'eliza', ...body }),
+  );
+
+describe('a changed link takes the voice of the new link (#6259)', () => {  const books = (S: string) => {
     writeBook(S, 'Source', [eliza({ voiceId: 'eliza', ...SOURCES['a design'] })]);
     writeBook(S, 'Other', [eliza({ voiceId: 'eliza', ...OTHER })]);
-    writeBook(S, 'Later', [eliza(link(S, 'Source'))]);
+    writeBook(S, 'Later', [eliza(analysisLink(S, 'Source'))]);
   };
-
-  it("on confirm's match", async () => {
-    const S = 'confirm';
-    books(S);
-    const rows = reduce(
-      await openBook(S, 'Later'),
-      castSlice.actions.applyVoiceMatches({
-        matches: [
-          {
-            characterId: 'eliza',
-            candidates: [
-              { voiceId: 'eliza', fromBookId: idOf(S, 'Other'), fromCharacterId: 'eliza', fromBookTitle: 'Other', score: 1, factors: [] },
-            ],
-          },
-        ],
-      }),
-    );
-    const [held] = await save(S, 'Later', rows);
-    expect(held.overrideTtsVoices.qwen.name).toBe('qwen-u-other');
-    expect(await renderVoice(onDisk(S, 'Later')[0], 'kokoro')).toBe('qwen-u-other');
-  });
 
   it('on a manual link', async () => {
     const S = 'manual';
@@ -370,7 +363,7 @@ describe('a changed link takes the voice of the new link (#6259)', () => {
       .send({ sourceCharacterId: 'eliza', targetBookId: idOf(S, 'Other'), targetCharacterId: 'eliza' });
     expect(res.status).toBe(200);
     const [linked] = onDisk(S, 'Later');
-    const rows = reduce(before, castSlice.actions.applyManualMatch({ characterId: 'eliza', ...res.body }));
+    const rows = takeLink(before, res.body);
     await save(S, 'Later', rows);
     /* The save after the link leaves the voice the route wrote. */
     const [saved] = onDisk(S, 'Later');
@@ -417,7 +410,7 @@ describe('a changed link takes the voice of the new link (#6259)', () => {
       .send({ sourceCharacterId: 'eliza', targetBookId: idOf(S, 'Other'), targetCharacterId: 'eliza' });
     expect(res.status).toBe(200);
     const [linked] = onDisk(S, 'Later');
-    await save(S, 'Later', reduce(before, castSlice.actions.applyManualMatch({ characterId: 'eliza', ...res.body })));
+    await save(S, 'Later', takeLink(before, res.body));
     const [saved] = onDisk(S, 'Later');
     for (const key of ['ttsEngine', 'overrideTtsVoices', 'voiceUuid']) expect(saved[key]).toEqual(linked[key]);
     expect(await renderVoice(saved, 'kokoro')).toBe('am_onyx');
@@ -432,9 +425,12 @@ describe('a changed link takes the voice of the new link (#6259)', () => {
       { ...row, voiceId: undefined, matchedFrom: undefined, matchFactors: undefined, voiceState: 'tuned' },
     ]);
     const [saved] = onDisk(S, 'Later');
-    expect(saved).toEqual(eliza({ voiceState: 'tuned', lines: saved.lines }));
-    expect(held.overrideTtsVoices).toBeUndefined();
-    expect(await renderVoice(saved, 'kokoro')).not.toContain('qwen');
+    /* Plan 317, decision 17: the link goes and she keeps the voice, as her own. */
+    expect(saved).toEqual(
+      eliza({ voiceState: 'tuned', lines: saved.lines, voiceId: 'eliza', ownVoiceId: 'eliza', ...SOURCES['a design'] }),
+    );
+    expect(held.overrideTtsVoices.qwen.name).toBe('qwen-u-src');
+    expect(await renderVoice(saved, 'kokoro')).toBe('qwen-u-src');
   });
 
   it('when the earlier book took a new voice meanwhile', async () => {
@@ -445,6 +441,50 @@ describe('a changed link takes the voice of the new link (#6259)', () => {
     const [held] = await save(S, 'Later', rows);
     expect(held.overrideTtsVoices.qwen.name).toBe('qwen-u-other');
     expect(await renderVoice(onDisk(S, 'Later')[0], 'kokoro')).toBe('qwen-u-other');
+  });
+});
+
+const writePt = (name: string, bytes: string) => {
+  mkdirSync(dirname(qwenVoicePtPath(name)), { recursive: true });
+  writeFileSync(qwenVoicePtPath(name), bytes);
+};
+/** The bytes of the file a render of `row` would read. */
+const playedBytes = async (row: Row) =>
+  readFileSync(qwenVoicePtPath(await renderVoice(row, 'kokoro')), 'utf8');
+
+/** Plan 317, decision 15: the match moved the link to `characterId` of `title`; the saved row
+    still has that link, and nothing of its voice is lent by it. */
+function hasOwnVoiceUnder(row: Row, series: string, title: string, characterId: string) {
+  const to = { bookId: idOf(series, title), characterId };
+  expect(row.matchedFrom).toMatchObject(to);
+  expect(row.linkedVoice.from).toEqual(to);
+  for (const lent of ['voiceUuid', 'ttsEngine', 'slots']) expect(row.linkedVoice).not.toHaveProperty(lent);
+}
+
+describe('the match moves a link and leaves the voice (#6391)', () => {
+  it("keeps her voice on confirm's match", async () => {
+    const S = 'confirm';
+    writeBook(S, 'Source', [eliza({ voiceId: 'eliza', ...SOURCES['a design'] })]);
+    writeBook(S, 'Other', [eliza({ voiceId: 'eliza', ...OTHER })]);
+    writeBook(S, 'Later', [eliza(analysisLink(S, 'Source'))]);
+    const rows = reduce(
+      await openBook(S, 'Later'),
+      castSlice.actions.applyVoiceMatches({
+        matches: [
+          {
+            characterId: 'eliza',
+            candidates: [
+              { voiceId: 'eliza', fromBookId: idOf(S, 'Other'), fromCharacterId: 'eliza', fromBookTitle: 'Other', score: 1, factors: [] },
+            ],
+          },
+        ],
+      }),
+    );
+    const [held] = await save(S, 'Later', rows);
+    expect(held.overrideTtsVoices.qwen.name).toBe('qwen-u-src');
+    const [row] = onDisk(S, 'Later');
+    expect(await renderVoice(row, 'kokoro')).toBe('qwen-u-src');
+    hasOwnVoiceUnder(row, S, 'Other', 'eliza');
   });
 });
 
@@ -673,7 +713,7 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
   const books = (S: string, source: Row, own: Row) => {
     writeBook(S, 'Source', [eliza({ voiceId: 'eliza', ...source })]);
     writeBook(S, 'Other', [eliza({ voiceId: 'eliza', ...OTHER })]);
-    writeBook(S, 'Later', [eliza({ ...link(S, 'Source'), ...own })]);
+    writeBook(S, 'Later', [eliza({ ...analysisLink(S, 'Source'), ...own })]);
   };
   const saved = (S: string) => onDisk(S, 'Later')[0];
   const rename = (S: string, rows: Row[], n: number) =>
@@ -689,7 +729,8 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
       `/api/voice-library/lib/assign?bookId=${idOf(S, 'Later')}&characterId=eliza`,
     );
     expect(res.status).toBe(200);
-    expect(saved(S).overrideTtsVoices).toEqual({});
+    /* A remove on a linked row takes her back to the linked voice at once (plan 317). */
+    expect(saved(S).overrideTtsVoices).toEqual(KOKORO.overrideTtsVoices);
     let rows = await openBook(S, 'Later');
     for (const n of [1, 2, 3]) {
       rows = await rename(S, rows, n);
@@ -751,10 +792,10 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
   });
 
   /* Another tab, or the earlier book, picks a voice on an engine this tab holds nothing for. */
-  const pick = async (S: string, engine: string, name: string) => {
+  const pick = async (S: string, engine: string, name: string, row: { characterId?: string } = {}) => {
     const res = await request(app)
       .put('/api/voices/eliza/override')
-      .send({ override: { engine, name }, scope: 'series', bookId: idOf(S, 'Later') });
+      .send({ override: { engine, name }, scope: 'series', bookId: idOf(S, 'Later'), ...row });
     expect(res.status).toBeLessThan(300);
     expect(saved(S).overrideTtsVoices[engine]).toEqual({ name });
   };
@@ -781,7 +822,9 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
     const S = 'again-elsewhere-own-map';
     books(S, SOURCES['an old design with no uuid'], { overrideTtsVoices: { gemini: { name: 'Puck' } } });
     let rows = await rename(S, await openBook(S, 'Later'), 1);
-    await pick(S, 'coqui', 'Craig Gutsy');
+    /* Her Gemini pick makes her a row with a voice of her own, which a pick by voice id passes over
+       unless it names her, as the drawer does (#6604). */
+    await pick(S, 'coqui', 'Craig Gutsy', { characterId: 'eliza' });
     const picked = saved(S).overrideTtsVoices;
     for (const n of [2, 3]) {
       rows = await rename(S, rows, n);
@@ -827,7 +870,7 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
       .post(`/api/books/${idOf(S, 'Later')}/cast/link-prior`)
       .send({ sourceCharacterId: 'eliza', targetBookId: idOf(S, title), targetCharacterId: 'eliza' });
     expect(res.status).toBe(200);
-    rows = reduce(rows, castSlice.actions.applyManualMatch({ characterId: 'eliza', ...res.body }));
+    rows = takeLink(rows, res.body);
     await rename(S, rows, 2);
   };
 
@@ -855,31 +898,46 @@ describe('a later save from the same tab keeps the voice an earlier save copied 
     }
   });
 
-  it('still takes the voice of a link changed to another character of the same book', async () => {
+  it('keeps her voice when the match moves the link to another character of the same book', async () => {
     const S = 'again-relink-twin';
     books(S, SOURCES['an old design with no uuid'], { overrideTtsVoices: {} });
     writeBook(S, 'Source', [
       eliza({ voiceId: 'eliza', ...SOURCES['an old design with no uuid'] }),
       { ...eliza({ voiceId: 'twin', ...OTHER }), id: 'twin' },
     ]);
+    writePt('qwen-eliza', 'eliza');
+    writePt('qwen-u-other', 'other');
     const rows = await rename(S, await openBook(S, 'Later'), 1);
     await save(
       S,
       'Later',
       rows.map((r) => ({ ...r, voiceId: 'twin', matchedFrom: { ...r.matchedFrom, characterId: 'twin' } })),
     );
-    expect(await renderVoice(saved(S), 'kokoro')).toBe('qwen-u-other');
+    expect(await playedBytes(saved(S))).toBe('eliza');
+    hasOwnVoiceUnder(saved(S), S, 'Source', 'twin');
   });
 
   /* A source with no uuid: nothing else holds the old voice on the row. */
-  it.each(['a My voices design', 'an old design with no uuid'])(
-    'still takes the voice of a changed link, from %s',
-    async (name) => {
-      const S = `again-relink-${name}`.replaceAll(' ', '-');
-      books(S, SOURCES[name], { overrideTtsVoices: {} });
-      const rows = await rename(S, await openBook(S, 'Later'), 1);
-      await save(S, 'Later', rows.map((r) => ({ ...r, ...link(S, 'Other') })));
-      expect(await renderVoice(saved(S), 'kokoro')).toBe('qwen-u-other');
-    },
-  );
+  /* A My voices slot goes by its entry, so its name says which file plays. A design with no uuid
+     gets a copy of the file under a name of her own, so its bytes say it. */
+  const moveToOther = async (S: string, source: Row) => {
+    books(S, source, { overrideTtsVoices: {} });
+    const rows = await rename(S, await openBook(S, 'Later'), 1);
+    await save(S, 'Later', rows.map((r) => ({ ...r, ...link(S, 'Other') })));
+    hasOwnVoiceUnder(saved(S), S, 'Other', 'eliza');
+  };
+
+  it('keeps her voice when the match moves the link, from a My voices design', async () => {
+    const S = 'again-relink-lib';
+    await moveToOther(S, SOURCES['a My voices design']);
+    expect(await renderVoice(saved(S), 'kokoro')).toBe('qwen-lib');
+  });
+
+  it('keeps her voice when the match moves the link, from an old design with no uuid', async () => {
+    const S = 'again-relink-no-uuid';
+    writePt('qwen-eliza', 'eliza');
+    writePt('qwen-u-other', 'other');
+    await moveToOther(S, SOURCES['an old design with no uuid']);
+    expect(await playedBytes(saved(S))).toBe('eliza');
+  });
 });

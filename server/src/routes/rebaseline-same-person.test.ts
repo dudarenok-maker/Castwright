@@ -223,7 +223,7 @@ const STATES: State[] = [
 const rebaseline = (s: Pick<State, 'wrenIn'>) =>
   request(app)
     .post(`/api/books/${bookId(s.wrenIn)}/cast/wren/voice-override-linked`)
-    .send({ override: { engine: 'qwen', name: qwenStorageKey(readRow(s.wrenIn, 'wren') as never, 'wren') } });
+    .send({ confirmLastVoice: true, override: { engine: 'qwen', name: qwenStorageKey(readRow(s.wrenIn, 'wren') as never, 'wren') } });
 
 const design = (t: string) =>
   request(app)

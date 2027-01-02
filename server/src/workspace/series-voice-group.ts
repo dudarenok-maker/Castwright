@@ -3,14 +3,29 @@
    "Don't reuse" separation and "Not the same character": `inGroup` for the rebaseline's group, `declineApart`
    for two rows that must not share a voice, and `apartFromOrigin` for a write
    that starts at one row (a design, the drawer's Save, a pick). `notWrittenWith`
-   is the rest of the rule for the first two (#6609). */
+   is the rest of the rule for the first two (#6609), with the plan 317 rule for strangers. */
 
 import { join, resolve } from 'node:path';
 import type { CharacterOutput } from '../handoff/schemas.js';
 import { declinesVoice } from '../store/declined-voice.js';
 import { buildCastResolver } from '../store/cast-resolve.js';
+import { castAsRendered, normaliseCastCharacter } from '../tts/cast-as-rendered.js';
+import { hasClonedProvenance } from '../tts/clone-engines.js';
+import { engineForModelKey, type TtsEngine } from '../tts/model-keys.js';
+import type { CastCharacter } from '../tts/synthesise-chapter.js';
 import { qwenStorageKey } from '../tts/voice-mapping.js';
 import { asRejoining, hasSlot, voiceLinkId, type BorrowableRow } from './borrowed-voice-link.js';
+import {
+  hasAnyVoice,
+  hasOwnVoiceMark,
+  holdsOwnVoice,
+  lentByPlay,
+  lentOf,
+  markedForItsLink,
+  playingEngine,
+  qwenSlotFile,
+  withQwenBefore,
+} from './linked-voice.js';
 import { BOOKS_ROOT, castJsonPath } from './paths.js';
 import { onRecheck, onRecheckAll } from './rename-optional.js';
 import { listDirsStrict } from './scan-blind.js';
@@ -22,6 +37,7 @@ import {
   type DeclineCheck,
 } from './separated-voices.js';
 import { readJson } from './state-io.js';
+import { getCachedUserSettings } from './user-settings.js';
 import { qwenVariantBaseKey } from './variant-base-rev.js';
 import {
   differentLanguage,
@@ -139,6 +155,9 @@ export interface WriteOrigin {
       Left out: her voice as it is on disk. After her first design that is the new one: the landing
       has written its slot by then (qwen-voice.ts). */
   voiceBefore?: string | null;
+  /** The same for a design the server made and saves itself, read only by the plan 317 rule for a
+      linked row with no mark. */
+  qwenBefore?: string | null;
 }
 
 export type ChainRow = GroupRow & BorrowableRow & { matchedFrom?: { bookId?: string; characterId?: string } | null };
@@ -217,6 +236,28 @@ const chainWalker =
   (from) =>
     chainUp(step, { row: from.row as ChainRow, bookId: from.bookId }).map((n) => ({ row: n.row, bookId: n.book.bookId ?? '' }));
 
+/** Do the two links name one person (`samePerson`)? The same row, also through a renamed id,
+    counts. False when either row cannot be read. */
+export async function linksNameOnePerson(
+  a: { bookId: string; characterId: string },
+  b: { bookId: string; characterId: string },
+): Promise<boolean> {
+  const books = await snapshotBooks();
+  const step = await linkStepper(books);
+  const side = (from: { bookId: string; characterId: string }) => {
+    const found = step({ id: from.characterId, matchedFrom: from } as ChainRow);
+    return (
+      found && {
+        row: found.row,
+        bookId: from.bookId,
+        linkId: voiceLinkId(asRejoining(found.row), found.book.rows),
+      }
+    );
+  };
+  const [first, second] = [side(a), side(b)];
+  return !!first && !!second && samePerson(first, second, chainWalker(step));
+}
+
 /** The key a series write gives its group (#6597): the source's own link id, or the own id of
     `top` (the topmost character of the source's link chain) when a row outside the group is on
     that link id, so the outsider is not on the group's key. `books` are the series' books and
@@ -242,7 +283,9 @@ export function seriesGroupKey<T extends BorrowableRow>(
 /* Every book's rows for the rebaseline, unconfirmed ones and ones that wait to be analysed
    again included. What cannot be listed or read is left out: this walk only widens the group
    along links and moves its key, and the writes have their own reads. */
-async function readableBooks(): Promise<Array<GroupBook & { series?: { author: string; series: string } }>> {
+async function readableBooks(): Promise<
+  Array<GroupBook & { language?: string; series?: { author: string; series: string } }>
+> {
   const list = (path: string): string[] => {
     try {
       return listDirsStrict(path);
@@ -286,6 +329,7 @@ async function readableBooks(): Promise<Array<GroupBook & { series?: { author: s
           dir: resolve(dir),
           bookId: state.bookId,
           rows: characters,
+          language: stateLanguage(state),
           series: state.isStandalone === true ? undefined : { author: state.author, series: state.series },
         };
       } catch (e) {
@@ -467,6 +511,383 @@ export async function apartFromOrigin(
   };
 }
 
+/* One row of a link chain: itself first, then the rows it is linked to, nearest first. */
+type Link = { row: ChainRow; bookId: string };
+
+/* Has this linked row a voice of her own (plan 317), `above` being the row she is linked to? With
+   `engine`, that engine's voice is asked about. */
+type LinkedOwn = (at: Link, above?: Link, engine?: TtsEngine) => boolean;
+
+/* A voice of her own (plan 317), `above` being the row she is linked to. */
+const voiceOfOwn = (linkedOwn: LinkedOwn, at: Link, above?: Link): boolean => {
+  const { row } = at;
+  if (!row.matchedFrom?.bookId) {
+    return row.voiceId === row.id && hasOwnVoiceMark(row as unknown as CastCharacter);
+  }
+  return linkedOwn(at, above);
+};
+
+const sameLinkRow = (a: Link, b: Link): boolean => a.bookId === b.bookId && a.row.id === b.row.id;
+
+/* The first row of the chain that `has` accepts; none does: the topmost. */
+const headBy = (path: Link[], has: (at: Link, above?: Link) => boolean): Link =>
+  path.find((at, i) => has(at, path[i + 1])) ?? path[path.length - 1];
+
+const ownHead = (linkedOwn: LinkedOwn, path: Link[]): { at: Link; own: boolean } => {
+  const at = headBy(path, (l, above) => voiceOfOwn(linkedOwn, l, above));
+  return { at, own: voiceOfOwn(linkedOwn, at, path[path.indexOf(at) + 1]) };
+};
+
+/* What `linkedOwnBy` needs to judge a row with no mark. */
+interface Judged {
+  engine: TtsEngine;
+  /** By `bookId|characterId`: each row as a render sees it. */
+  shown: ReadonlyMap<string, CastCharacter>;
+  languages: ReadonlyMap<string, string>;
+  /** The row the write starts at, its Qwen voice before the action, when known, and the file it is
+      on now. */
+  before?: { bookId: string; characterId: string; qwen: string | null; now?: string };
+  /** Does this row share a designed voice on purpose (`sharedVoiceId`) with a character on its file? */
+  shares: (row: ChainRow) => boolean;
+  /** A design: its mint, and its save. */
+  design?: boolean;
+  /** The save of a design. */
+  save?: boolean;
+}
+
+const linkedOwnBy =
+  (judged: Judged): LinkedOwn =>
+  ({ row, bookId: own }, above, engine) => {
+    let held = row as unknown as CastCharacter;
+    if (markedForItsLink(held)) {
+      return holdsOwnVoice(held, engine ? undefined : above?.row.voiceUuid, engine);
+    }
+    /* No mark. With nothing to compare with she counts as having no voice of her own. */
+    const { bookId, characterId } = row.matchedFrom ?? {};
+    if (!bookId || !characterId || !above) return false;
+    const { before } = judged;
+    const isStart = (inBook: string, id: string): boolean =>
+      before?.bookId === inBook && before.characterId === id;
+    let shown = judged.shown.get(`${own}|${row.id}`) ?? held;
+    /* A save stores the start row's new voice. Whether it was hers is asked of the one she had. */
+    if (judged.save && before && isStart(own, row.id)) {
+      held = withQwenBefore(held, before.qwen);
+      shown = withQwenBefore(shown, before.qwen);
+    }
+    const unmarked = { ...held, linkedVoice: undefined }; // drops a mark for an earlier link
+    const context = {
+      engine: judged.engine,
+      language: judged.languages.get(own) ?? 'en',
+      shown,
+    };
+    let lender =
+      judged.shown.get(`${above.bookId}|${above.row.id}`) ?? (above.row as unknown as CastCharacter);
+    /* He as he was before the first write of the action: the row it starts at, and for the save of
+       a design also one that an earlier, unfinished save moved to the new voice. */
+    const moved = judged.save && !!before?.now && qwenSlotFile(lender) === before.now;
+    if (before && (isStart(above.bookId, above.row.id) || moved)) {
+      lender = withQwenBefore(lender, before.qwen);
+    }
+    const slots = normaliseCastCharacter(held).overrideTtsVoices ?? {};
+    const playing = playingEngine(context.shown, context);
+
+    /* A design leaves a row that plays a designed voice as it counted before this rule: none of
+       her own. The tests by voice file decide there, also for two linked rows that share one. So
+       does any write for a row that shares hers on purpose: she changes with that character. */
+    if (
+      (judged.design || judged.shares(row)) &&
+      playing === 'qwen' &&
+      slots.qwen?.name &&
+      !slots.qwen.libraryUuid &&
+      !hasClonedProvenance(held, 'qwen')
+    ) {
+      return false;
+    }
+    if (row.ownVoiceId && row.ownVoiceId === row.voiceId) return hasAnyVoice(held);
+
+    const asked = engine ?? playing;
+    if (!asked || !slots[asked]) return false;
+    return !lentByPlay(unmarked, lender, { ...context, slot: asked })?.slots?.[asked];
+  };
+
+/* The row a design starts at, as a render sees it, and the engine of the voice it plays. A row
+   that plays no stored voice is judged by its Qwen slot. */
+async function playedVoice(path: Link[], language: string, book: ChainRow[]) {
+  const start = path[0].row as unknown as CastCharacter;
+  let shown = start;
+  try {
+    const rendered = await castAsRendered(book as unknown as CastCharacter[]);
+    shown = rendered.find((r) => r.id === start.id) ?? start;
+  } catch (e) {
+    console.warn('[series-voice-group] the voice a character plays could not be read', e);
+  }
+  const engine: TtsEngine =
+    playingEngine(shown, {
+      engine: engineForModelKey(getCachedUserSettings().defaultTtsModelKey),
+      language,
+    }) ?? 'qwen';
+  return { shown, engine };
+}
+
+/* The first row of the chain that has, as its own, the voice `shown` stores for `engine`. */
+function voiceHead(
+  linkedOwn: LinkedOwn,
+  path: Link[],
+  shown: CastCharacter,
+  engine: TtsEngine,
+): Link {
+  const played = normaliseCastCharacter(shown).overrideTtsVoices?.[engine];
+  return headBy(path, (l, above) => {
+    const row = l.row as unknown as CastCharacter;
+    const slot = normaliseCastCharacter(row).overrideTtsVoices?.[engine];
+    if (!played || !slot) return false;
+    if (slot.name !== played.name || slot.libraryUuid !== played.libraryUuid) return false;
+    if (engine === 'qwen' && qwenStorageKey(row, row.id) !== qwenStorageKey(shown, shown.id)) return false;
+    return !l.row.matchedFrom?.bookId || linkedOwn(l, above, engine);
+  });
+}
+
+/* The head of the row a design starts at. `before`: the file of her Qwen voice before the action,
+   for the save of a design. A Keep has given her the new voice by then, which nobody above her has
+   when the old one was a My voice: her head is the character whose own voice the old one is. */
+async function designHead(
+  linkedOwn: LinkedOwn,
+  path: Link[],
+  language: string,
+  book: ChainRow[],
+  before?: string | null,
+): Promise<Link> {
+  const { shown, engine } = await playedVoice(path, language, book);
+  const head = voiceHead(linkedOwn, path, shown, engine);
+  if (!before || engine !== 'qwen' || fileOf(head.row) === fileOf(path[0].row)) return head;
+  const had = path.find(
+    (l, i) =>
+      i > 0 &&
+      fileOf(l.row) === before &&
+      (!l.row.matchedFrom?.bookId || linkedOwn(l, path[i + 1], 'qwen')),
+  );
+  return had ?? head;
+}
+
+const fileOf = (row: ChainRow): string | undefined =>
+  hasSlot(row) ? qwenVariantBaseKey(row as unknown as CastCharacter) : undefined;
+
+/** Plan 317, decision 13: the characters above the row a save starts at, up to the one whose voice
+    she had, who are still on that voice. They change with her, also on another voice id, which a
+    save by voice id does not reach. None when the design moved them along already. */
+export async function lendersOfOldVoice(origin: WriteOrigin | undefined): Promise<ApartTest> {
+  const before = origin?.voiceBefore !== undefined ? origin.voiceBefore : origin?.qwenBefore;
+  if (!origin || origin.guessed || !before) return () => false;
+  const { home, all, pathOf, linkedOwn } = await linkWorld(resolve(origin.bookDir), {
+    before: { characterId: origin.characterId, qwen: before },
+    design: true,
+    save: true,
+  });
+  const start = home?.rows.find((r) => r.id === origin.characterId);
+  if (!home || !start?.matchedFrom?.bookId || fileOf(start) === before) return () => false;
+  const path = pathOf(start, home.dir);
+  const head = await designHead(linkedOwn, path, home.language ?? 'en', home.rows, before);
+  if (fileOf(head.row) !== before) return () => false;
+  const dirOf = new Map(all.map((b) => [b.bookId, b.dir]));
+  const theirs = new Set(
+    path
+      .slice(1, path.indexOf(head) + 1)
+      .filter((l) => fileOf(l.row) === before)
+      .map((l) => `${dirOf.get(l.bookId)}|${l.row.id}`),
+  );
+  return (row, bookDir) => theirs.has(`${resolve(bookDir)}|${(row as ChainRow).id}`);
+}
+
+/* Every readable book, the one in `originDir` first and as it is on disk now, and the walk up a
+   row's links. */
+async function linkWorld(
+  originDir: string | undefined,
+  {
+    before,
+    design,
+    save,
+  }: { before?: { characterId: string; qwen: string | null }; design?: boolean; save?: boolean } = {},
+) {
+  const books = await readableBooks();
+  let home: (GroupBook & { language?: string }) | undefined;
+  if (originDir) {
+    const rows = (await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir)))?.characters ?? [];
+    const language = books.find((b) => b.dir === originDir)?.language;
+    home = { dir: originDir, bookId: (await readBookId(originDir)) ?? originDir, rows, language };
+  }
+  const all = home ? [home, ...books.filter((b) => b.dir !== home.dir)] : books;
+  const chainOf = chainWalker(await linkStepper(all));
+  const bookIds = new Map(all.map((b) => [b.dir, b.bookId]));
+  const pathOf = (row: ChainRow, dir: string): Link[] => {
+    const bookId = bookIds.get(dir) ?? dir;
+    return [{ row, bookId }, ...(chainOf({ row, bookId }) as Link[])];
+  };
+
+  /* A row with no mark is judged by what it and the row it is linked to play. */
+  const unmarked = (r: ChainRow) =>
+    !!r.matchedFrom?.bookId && !markedForItsLink(r as unknown as CastCharacter);
+  const wanted = new Set(
+    all.flatMap((b) => b.rows.filter(unmarked).flatMap((r) => [b.bookId, r.matchedFrom!.bookId])),
+  );
+  const shown = new Map<string, CastCharacter>();
+  for (const b of all) {
+    if (!wanted.has(b.bookId)) continue;
+    try {
+      for (const r of await castAsRendered(b.rows as unknown as CastCharacter[])) {
+        shown.set(`${b.bookId}|${r.id}`, r);
+      }
+    } catch (e) {
+      console.warn(`[series-voice-group] the voices of a book could not be read in ${b.dir}`, e);
+    }
+  }
+  const fileNow = (rows: ChainRow[], id: string): string | undefined => {
+    const row = rows.find((r) => r.id === id);
+    return row && hasSlot(row) ? qwenSlotFile(row as unknown as CastCharacter) : undefined;
+  };
+  const shares = (row: ChainRow): boolean => {
+    const { sharedVoiceId: id } = row;
+    if (!id || id !== row.voiceId || id === row.id || !hasSlot(row)) return false;
+    return all.some((b) => fileNow(b.rows, id) === qwenSlotFile(row as unknown as CastCharacter));
+  };
+  const linkedOwn = linkedOwnBy({
+    shares,
+    engine: engineForModelKey(getCachedUserSettings().defaultTtsModelKey),
+    shown,
+    languages: new Map(all.map((b) => [b.bookId as string, b.language ?? 'en'])),
+    before: before && home ? { ...before, bookId: home.bookId!, now: fileNow(home.rows, before.characterId) } : undefined,
+    design,
+    save,
+  });
+  return { home, all, pathOf, linkedOwn };
+}
+
+export interface RowAt {
+  dir: string;
+  bookId: string;
+  characterId: string;
+}
+
+/** Plan 317, step 12b: a design whose row plays a voice that is not from her Qwen slot, and whose
+    head for it is not the head of that slot. The slot is then another character's voice, unheard
+    on her. Undefined for every other design. */
+export interface UnheardQwen {
+  start: RowAt;
+  /** The head of the voice she plays: the design is her own voice. */
+  head: RowAt;
+  /** The rows that have the head's Qwen voice lent: the starting row, and her followers. */
+  lent: RowAt[];
+  /** The row as a render sees it, its Qwen slot filled through the link. */
+  shown: CastCharacter;
+}
+
+export async function unheardQwenDesign(origin: {
+  bookDir: string;
+  characterId: string;
+}): Promise<UnheardQwen | undefined> {
+  const originDir = resolve(origin.bookDir);
+  const own = (await readJson<{ characters?: ChainRow[] }>(castJsonPath(originDir)))?.characters;
+  if (!own?.find((r) => r.id === origin.characterId)?.matchedFrom?.bookId) return undefined;
+  const { home, all, pathOf, linkedOwn } = await linkWorld(originDir);
+  const start = home?.rows.find((r) => r.id === origin.characterId);
+  if (!home || !start) return undefined;
+  const path = pathOf(start, home.dir);
+  const language = (await readBookState(home.dir))?.language ?? 'en';
+  const { shown, engine } = await playedVoice(path, language, home.rows);
+  if (engine === 'qwen') return undefined;
+  const head = voiceHead(linkedOwn, path, shown, engine);
+  if (sameLinkRow(head, voiceHead(linkedOwn, path, shown, 'qwen'))) return undefined;
+
+  const dirOf = new Map(all.map((b) => [b.bookId, b.dir]));
+  const at = (l: Link): RowAt => ({
+    dir: dirOf.get(l.bookId) ?? l.bookId,
+    bookId: l.bookId,
+    characterId: l.row.id,
+  });
+  const startAt = at(path[0]);
+  const lent: RowAt[] = sameLinkRow(path[0], head) ? [] : [startAt];
+  for (const book of all) {
+    for (const row of book.rows) {
+      if (book.dir === home.dir && row.id === start.id) continue;
+      if (!row.matchedFrom?.bookId || !hasSlot(row)) continue;
+      const held = row as unknown as CastCharacter;
+      if (markedForItsLink(held) && !lentOf(held).slots.includes('qwen')) continue;
+      const up = pathOf(row, book.dir);
+      const to = up.findIndex((l) => sameLinkRow(l, head));
+      const keeps = (l: Link, i: number) => linkedOwn(l, up[i + 1], 'qwen');
+      if (to > 0 && !up.slice(0, to).some(keeps)) lent.push(at(up[0]));
+    }
+  }
+  return { start: startAt, head: at(head), lent, shown };
+}
+
+/** Plan 317, the rule for strangers: is this row (as just read, in `bookDir`) a stranger to the
+    row a write starts at? It only ever takes rows out of a write. A row's head is the first one, up
+    its links from itself, that has a voice of its own (none has: the topmost), and two rows are
+    strangers when their heads differ and at least one head has a voice of its own. `design` is the
+    rule for a design, which goes by the voice the starting row plays and by the other's Qwen slot.
+    Without an origin, or with a guessed one, every row whose head has a voice of its own is one.
+    Everything async is read here, before the cast locks; a book that cannot be read is left out. */
+export async function strangersTo(
+  origin: WriteOrigin | undefined,
+  { design }: { design: boolean },
+): Promise<ApartTest> {
+  return (await strangerTests(origin, { design })).stranger;
+}
+
+/* `stranger`: the rule as `strangersTo` words it. `byEveryEngine`: the same without the design's
+   look at the other row's Qwen slot first, so with every engine counted. */
+async function strangerTests(
+  origin: WriteOrigin | undefined,
+  { design, save }: { design: boolean; save?: boolean },
+): Promise<{ stranger: ApartTest; byEveryEngine: ApartTest }> {
+  const known = origin && !origin.guessed ? origin : undefined;
+  const qwen = known?.qwenBefore !== undefined ? known.qwenBefore : known?.voiceBefore;
+  const { home, pathOf, linkedOwn } = await linkWorld(known && resolve(known.bookDir), {
+    before: known && qwen !== undefined ? { characterId: known.characterId, qwen } : undefined,
+    design,
+    save,
+  });
+
+  const start = home?.rows.find((r) => r.id === origin!.characterId);
+  if (!home || !start) {
+    const underOwn: ApartTest = (candidate, bookDir) =>
+      ownHead(linkedOwn, pathOf(candidate as ChainRow, resolve(bookDir))).own;
+    return { stranger: underOwn, byEveryEngine: underOwn };
+  }
+  const startPath = pathOf(start, home.dir);
+  let mine = ownHead(linkedOwn, startPath);
+  let head: Link | undefined;
+  if (design) {
+    const language = (await readBookState(home.dir))?.language ?? 'en';
+    head = await designHead(linkedOwn, startPath, language, home.rows, save ? qwen : undefined);
+    const above = startPath[startPath.findIndex((l) => sameLinkRow(l, head!)) + 1];
+    mine = { at: head, own: voiceOfOwn(linkedOwn, head, above) };
+  }
+
+  const differs = (candidate: object, bookDir: string, qwenFirst: boolean): boolean => {
+    const c = candidate as ChainRow;
+    const dir = resolve(bookDir);
+    if (dir === home.dir && c.id === start.id) return false;
+    const path = pathOf(c, dir);
+    if (head && qwenFirst) {
+      /* By her Qwen voice first: the head of the starting row counts as having one. */
+      const byQwen = headBy(path, (l, above) =>
+        sameLinkRow(l, head) ||
+        (l.row.matchedFrom?.bookId && hasSlot(l.row)
+          ? linkedOwn(l, above, 'qwen')
+          : voiceOfOwn(linkedOwn, l, above)),
+      );
+      if (sameLinkRow(byQwen, head)) return false;
+    }
+    const theirs = ownHead(linkedOwn, path);
+    return !sameLinkRow(theirs.at, mine.at) && (theirs.own || mine.own);
+  };
+  return {
+    stranger: (candidate, bookDir) => differs(candidate, bookDir, true),
+    byEveryEngine: (candidate, bookDir) => differs(candidate, bookDir, false),
+  };
+}
+
 /* #4948 — who is the same person as the row Assign was made on. `books` holds that
    row's series, its own book (`pickedDir`, resolved like every `dir`) included. `chainOf`: the
    rebaseline's link walk (`sourceChain`), which also reads a book that waits to be analysed again. */
@@ -555,14 +976,16 @@ async function writeStart(origin: WriteOrigin) {
 }
 
 /* #6597 -- the test a design's mint applies beside `apartFromOrigin`: is this row (as just read,
-   in `bookDir`) somebody else than the designing one (`samePerson`)? As there, everything async
-   is read here. */
+   in `bookDir`) a stranger by the plan 317 rule for a design, or somebody else than the designing
+   one (`samePerson`)? The rule goes first, so that a common name does not overrule a kept voice. As
+   there, everything async is read here. */
 export async function strangerToOrigin(origin: WriteOrigin): Promise<ApartTest> {
   const start = await writeStart(origin);
   if (!start) return () => false;
+  const stranger = await strangersTo(origin, { design: true });
   return (candidate, bookDir) => {
     const other = start.otherAt(candidate, bookDir);
-    return !!other && !samePerson(start.self, other, start.chainOf);
+    return !!other && (stranger(candidate, bookDir) || !samePerson(start.self, other, start.chainOf));
   };
 }
 
@@ -593,19 +1016,34 @@ export async function booksOfOtherLanguage(originDir: string, dirs?: string[]): 
 }
 
 /** The file a row's Qwen voice plays, or null when it has none. */
-const designedKeyOf = (row: BorrowableRow): string | null => (hasSlot(row) ? qwenVariantBaseKey(row) : null);
+export const designedKeyOf = (row: BorrowableRow): string | null => (hasSlot(row) ? qwenVariantBaseKey(row) : null);
 
-/* #6609 -- the test the save of a Qwen voice applies beside `apartFromOrigin`, row by row: a
-   stranger to the origin is not written (`strangerToOrigin`). When she is linked and had a voice,
+/** Whom the save of a Qwen voice passes over, and which of the rows it does write keep their
+    `ttsEngine`: each plays a voice of her own, or her own source's, on another engine, and only a
+    Qwen slot that came through a link lets the save in. */
+export interface SaveReach {
+  leftOut: ApartTest;
+  keepsEngine: ApartTest;
+}
+
+/* #6609 -- the test the save of a Qwen voice applies beside `apartFromOrigin`, row by row. A
+   stranger by the plan 317 rule for a design is never written, also one with the same name. Of the
+   others, a stranger to the origin is not written (`strangerToOrigin`). When she is linked and had a voice,
    her link says who she is but not whose voice she has: the rows on her file change with her. A row
    that plays another file, its own or through its link, is not written then; nor is one without a
    voice that only her link makes the same person. */
-export async function notWrittenWith(origin: WriteOrigin): Promise<ApartTest> {
+export async function notWrittenWith(origin: WriteOrigin): Promise<SaveReach> {
   const start = await writeStart(origin);
-  if (!start) return () => false;
+  if (!start) return { leftOut: () => false, keepsEngine: () => false };
+  const { stranger, byEveryEngine } = await strangerTests(origin, { design: true, save: true });
   const { self, chainOf } = start;
   const now = qwenVariantBaseKey(self.row);
-  const before = origin.voiceBefore === undefined ? designedKeyOf(self.row) : origin.voiceBefore;
+  /* A design route reads the origin after its landing, which can have moved the row: its
+     `qwenBefore` is the voice she had. */
+  const before =
+    origin.voiceBefore === undefined
+      ? (origin.qwenBefore ?? designedKeyOf(self.row))
+      : origin.voiceBefore;
   const hers = new Set([before, now]);
   /* A uuid alone counts here: a Keep stamps it, and its Save writes the slot. */
   const playedBy = (rows: PersonAt[]): string | undefined => {
@@ -615,12 +1053,15 @@ export async function notWrittenWith(origin: WriteOrigin): Promise<ApartTest> {
   const linkedWithVoice = before !== null && !!self.row.matchedFrom?.bookId;
   const withoutHerLink: ChainOf = (from) => (from.row === self.row ? [] : chainOf(from));
 
-  return (candidate, bookDir) => {
+  const leftOut: ApartTest = (candidate, bookDir) => {
     const other = start.otherAt(candidate, bookDir);
     if (!other) return false;
+    /* Before `samePerson`, so that a common name does not overrule a kept voice. */
+    if (stranger(candidate, bookDir)) return true;
     if (!linkedWithVoice) return !samePerson(self, other, chainOf);
     const played = playedBy([other, ...chainOf(other)]);
     if (played && !hers.has(played)) return true;
     return !samePerson(self, other, played ? chainOf : withoutHerLink);
   };
+  return { leftOut, keepsEngine: byEveryEngine };
 }

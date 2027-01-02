@@ -200,14 +200,16 @@ vi.mock('../../workspace/state-migrate.js', async (importOriginal) => {
   };
 });
 
-/* Lets one test hold a file open against its rename. */
-const renameFault = vi.hoisted(() => ({ suffix: '' }));
+/* Lets one test hold a file open against its rename: by the end of the source's name, or by a part
+   of the destination's path (a whole path counts too). */
+const renameFault = vi.hoisted(() => ({ suffix: '', dest: '' }));
 vi.mock('../../workspace/atomic-rename.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../workspace/atomic-rename.js')>();
   return {
     ...actual,
     renameWithRetry: (src: string, dest: string): Promise<void> =>
-      renameFault.suffix && src.endsWith(renameFault.suffix)
+      (renameFault.suffix && src.endsWith(renameFault.suffix)) ||
+      (renameFault.dest && dest.includes(renameFault.dest))
         ? Promise.reject(Object.assign(new Error('held open'), { code: 'EACCES' }))
         : actual.renameWithRetry(src, dest),
   };
@@ -250,6 +252,21 @@ vi.mock('../../workspace/separated-voices.js', async (importOriginal) => {
         forkHook.at = '';
         await forkHook.run!();
       }
+    },
+  };
+});
+
+/* Lets one test act between X's write and the follow step: run once, then the real step. */
+const followHook = vi.hoisted(() => ({ run: undefined as undefined | (() => Promise<void>) }));
+vi.mock('../voice-follow.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../voice-follow.js')>();
+  return {
+    ...actual,
+    followChange: async (p: Parameters<typeof actual.followChange>[0]) => {
+      const run = followHook.run;
+      followHook.run = undefined;
+      if (run) await run();
+      return actual.followChange(p);
     },
   };
 });
@@ -363,14 +380,19 @@ function setupOwnVoiceApp() {
     const { singleDesignRouter } = await import('../single-design.js');
     const { qwenVoiceRouter } = await import('../qwen-voice.js');
     const { voicesRouter } = await import('../voices.js');
+    const { voicesAutoRouter } = await import('../voices-auto.js');
     const { voiceOverrideLinkedRouter } = await import('../voice-override-linked.js');
     const { castCopyVoiceRouter } = await import('../cast-copy-voice.js');
     const { castDeclineVoiceLinkRouter } = await import('../cast-decline-voice-link.js');
     const { castLinkPriorRouter } = await import('../cast-link-prior.js');
+    const { castAddFromRosterRouter } = await import('../cast-add-from-roster.js');
     const { castAliasesRouter } = await import('../cast-aliases.js');
     const { voiceLibraryRouter } = await import('../voice-library.js');
     const { bookStateRouter } = await import('../book-state.js');
     const { revisionsRouter } = await import('../revisions.js');
+    const { voiceStyleRouter } = await import('../voice-style.js');
+    const { castMergeRouter } = await import('../cast-merge.js');
+    const { castMergeSuggestionsRouter } = await import('../cast-merge-suggestions.js');
     ({ writeEntry } = await import('../../workspace/voice-library.js'));
     ({ mintVoiceCopy } = await import('../qwen-voice.js'));
     ({ readCopyRecord } = await import('../../workspace/variant-base-rev.js'));
@@ -385,12 +407,16 @@ function setupOwnVoiceApp() {
       castCopyVoiceRouter,
       castDeclineVoiceLinkRouter,
       castLinkPriorRouter,
+      castAddFromRosterRouter,
       castAliasesRouter,
       bookStateRouter,
       revisionsRouter,
+      voiceStyleRouter,
+      castMergeRouter,
+      castMergeSuggestionsRouter,
     ])
       app.use('/api/books', router);
-    app.use('/api/voices', voicesRouter);
+    app.use('/api/voices', voicesAutoRouter, voicesRouter);
     app.use('/api/voice-library', voiceLibraryRouter);
   });
 
@@ -489,10 +515,11 @@ function snap(r: Row): string {
 }
 
 const sparrow = () => `/api/voices/wren-sparrow/override`;
-const pick = (value: Row | null) =>
+/* `series`: the answer to the question a confirmed character above her brings (#6391). */
+const pick = (value: Row | null, series?: 'book') =>
   request(app)
     .put(sparrow())
-    .send({ override: value, scope: 'book', bookId: bookId('Book Two') });
+    .send({ confirmLastVoice: true, override: value, scope: 'book', bookId: bookId('Book Two'), series });
 const design = (path: string, body: Row) => post('Book Two', path, { modelKey: QWEN_KEY, ...body });
 const libraryEntry = () =>
   writeEntry({
@@ -577,7 +604,7 @@ const PATHS: Record<
     run: (b) =>
       request(app)
         .put('/api/voices/wren/override')
-        .send({ override: { engine: 'kokoro', name: 'bm_george' }, scope: 'series', bookId: bookId(b) }),
+        .send({ confirmLastVoice: true, override: { engine: 'kokoro', name: 'bm_george' }, scope: 'series', bookId: bookId(b) }),
   },
   'a later book links to it': {
     run: () =>
@@ -591,12 +618,12 @@ const PATHS: Record<
   'rebaseline from the row itself': {
     run: () =>
       post('Book Two', 'wren-sparrow/voice-override-linked', {
-        override: { engine: 'qwen', name: KEY },
+        confirmLastVoice: true, override: { engine: 'qwen', name: KEY },
       }),
   },
   'second rebaseline': {
     run: (b) =>
-      post(b, 'wren/voice-override-linked', { override: { engine: 'qwen', name: KEY } }),
+      post(b, 'wren/voice-override-linked', { confirmLastVoice: true, override: { engine: 'qwen', name: KEY } }),
   },
 };
 
@@ -665,6 +692,7 @@ const LEGITIMATE: Record<string, () => void> = {
 };
 
 export {
+  followHook,
   lockFault,
   statBarrier,
   statFault,

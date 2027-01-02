@@ -450,17 +450,42 @@ describe('the question', () => {
     expect(sentConfirm(1)).toEqual({ series: 'all', replace: true, switchEngine: true });
   });
 
+  const KEEPS = 'keep the voice they have';
+  const FOLLOWS = 'The characters there will follow the new voice.';
+  const NEVER = 'The characters there keep the voice they have. A cloned voice is never passed on.';
   it.each([
-    [designed, 'will follow the new voice'],
-    [cloned, 'will need a voice of their own'],
-  ])('warns about later books that borrow the voice (%#)', async (entry, words) => {
+    ['designed', 'All books in the series', designed, FOLLOWS],
+    ['designed', 'Only this book', designed, `Characters linked to Bob in other books ${KEEPS}.`],
+    ['cloned', 'All books in the series', cloned, NEVER],
+    ['cloned', 'Only this book', cloned, NEVER],
+  ])('a %s voice, %s: says what linked characters do', async (_kind, choice, entry, words) => {
+    assignLibraryVoice.mockRejectedValueOnce(
+      ask(['series'], [other('b2', 'Two', { state: 'not_confirmed', borrows: true })]),
+    );
+    open(entry);
+    await toQuestion();
+    fireEvent.click(screen.getByRole('radio', { name: new RegExp(choice) }));
+    const borrowers = screen.getByTestId('assign-borrowers');
+    expect(borrowers).toHaveTextContent('Two');
+    expect(borrowers).toHaveTextContent(words);
+  });
+
+  it('promises nothing about a designed voice before a choice is made', async () => {
     assignLibraryVoice.mockRejectedValueOnce(
       ask(['series'], [other('b2', 'Two', { state: 'same', borrows: true })]),
     );
-    open(entry);
+    open();
     const question = await toQuestion();
-    expect(screen.getByTestId('assign-borrowers')).toHaveTextContent('Two');
-    expect(question).toHaveTextContent(words);
+    expect(question).not.toHaveTextContent('will follow the new voice');
+    expect(question).not.toHaveTextContent(KEEPS);
+  });
+
+  it('with no borrower says nothing about linked characters', async () => {
+    assignLibraryVoice.mockRejectedValueOnce(ask(['series'], [other('b2', 'Two')]));
+    open();
+    await toQuestion();
+    fireEvent.click(screen.getByRole('radio', { name: /Only this book/ }));
+    expect(screen.queryByTestId('assign-borrowers')).toBeNull();
   });
 
   it('says that generated chapters keep the old voice', async () => {
@@ -738,5 +763,55 @@ describe('the shell', () => {
     expect(await axe(baseElement, opts)).toHaveNoViolations();
     await toQuestion();
     expect(await axe(baseElement, opts)).toHaveNoViolations();
+  });
+});
+
+describe('a last voice in the question (plan 317 part 5)', () => {
+  /* Plan 317 part 5 — the three forms of the sentence. */
+  const LAST_VOICE = [
+    ['1 book', { books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    ['3 books', { books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+    [
+      'an unreadable book',
+      { books: 3, unreadable: true },
+      'Castwright could not read every book, so another character may use this voice. This changes 3 books. Change it anyway?',
+    ],
+  ] as const;
+
+  it.each(LAST_VOICE)('names it (%s), and one yes sends the answer', async (_label, lastVoice, sentence) => {
+    assignLibraryVoice.mockRejectedValueOnce(Object.assign(ask(['replace']), { lastVoice }));
+    open();
+    await toQuestion();
+    expect(screen.getByTestId('assign-last-voice').textContent).toBe(sentence);
+    fireEvent.click(confirmButton());
+    await screen.findByTestId('assign-done');
+    expect(assignLibraryVoice).toHaveBeenCalledTimes(2);
+    expect(sentConfirm(1)).toEqual({ replace: true });
+  });
+
+  it('shows the count of the choice that is picked', async () => {
+    assignLibraryVoice.mockRejectedValueOnce(
+      Object.assign(ask(['replace', 'series'], [other('b2', 'Two')]), {
+        lastVoiceBySeries: { all: { books: 3 }, book: { books: 1 } },
+      }),
+    );
+    open();
+    await toQuestion();
+    expect(screen.queryByTestId('assign-last-voice')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('assign-series-all'));
+    expect(screen.getByTestId('assign-last-voice')).toHaveTextContent('This changes 3 books.');
+    fireEvent.click(screen.getByTestId('assign-series-book'));
+    expect(screen.getByTestId('assign-last-voice')).toHaveTextContent('This changes 1 book.');
+  });
+
+  it('cancel sends nothing more', async () => {
+    assignLibraryVoice.mockRejectedValueOnce(
+      Object.assign(ask(['replace']), { lastVoice: { books: 1 } }),
+    );
+    const { onClose } = open();
+    await toQuestion();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalled();
+    expect(assignLibraryVoice).toHaveBeenCalledTimes(1);
   });
 });

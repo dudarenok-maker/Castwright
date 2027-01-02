@@ -38,6 +38,7 @@ import {
 import { Avatar, Checkbox } from '../components/primitives';
 import { api } from '../lib/api';
 import { within, BOOK_READ_TIMEOUT_MS } from '../lib/book-read';
+import { lastVoiceQuestion } from '../lib/last-voice-text';
 import { useStore } from 'react-redux';
 import { useAppDispatch, useAppSelector, type RootState } from '../store';
 import { useLocalAnalyzerGuard } from '../hooks/use-local-analyzer-guard';
@@ -46,6 +47,7 @@ import { uiActions } from '../store/ui-slice';
 import { castActions } from '../store/cast-slice';
 import { refreshEmotionVariants } from '../store/emotion-variants-refresh';
 import { takeCastVoices } from '../store/take-cast-voices';
+import { sayFollowers } from '../store/say-followers';
 import { selectHeldBookId, selectLoadedBook } from '../store/loaded-book-slice';
 import { notificationsActions } from '../store/notifications-slice';
 import { rebaselineActions, includedProposals, type Proposal } from '../store/rebaseline-slice';
@@ -670,6 +672,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     let keptTheirs = false;
     let allHadOne = true;
     let followed = false;
+    let asked = 0;
     for (const p of included) {
       const character = charById.get(p.characterId);
       if (!character || !p.proposedVoiceId) continue;
@@ -681,9 +684,16 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
          (anchor rows). */
       const homeBookId = character.sourceBookId ?? bookId;
       try {
-        const linked = await api.setVoiceOverrideLinked(homeBookId, character.id, {
-          engine: 'qwen',
-          name: p.proposedVoiceId,
+        const linked = await api.setVoiceOverrideLinked(
+          homeBookId,
+          character.id,
+          { engine: 'qwen', name: p.proposedVoiceId },
+          /* The row showed its last-voice sentence, so this press is the yes. */
+          ...(p.lastVoice ? ([{ confirmLastVoice: true }] as const) : []),
+        );
+        /* A book in the run's own failed list is not named a second time here. */
+        sayFollowers(dispatch, linked.followers, {
+          reportedBookIds: new Set(linked.failed.map((f) => f.bookId)),
         });
         for (const title of linked.unreadableBooks ?? []) unreadableTitles.add(title);
         for (const f of linked.failed) {
@@ -765,6 +775,21 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         dispatchToRun(rebaselineActions.proposalApplied({ characterId: p.characterId }));
         applied += 1;
       } catch (e) {
+        const { code, books, unreadable } = e as {
+          code?: string;
+          books?: number;
+          unreadable?: boolean;
+        };
+        if (code === 'last_voice' && books !== undefined) {
+          dispatchToRun(
+            rebaselineActions.proposalAsks({
+              characterId: p.characterId,
+              lastVoice: { books, unreadable },
+            }),
+          );
+          asked += 1;
+          continue;
+        }
         /* A failed series write leaves the row un-applied and says why; the next cast
            hydrate reconciles. We don't abort the rest of the batch. */
         rejectedNames.push(character.name);
@@ -776,8 +801,14 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
         );
       }
     }
-    dispatchToRun(rebaselineActions.approveDone({ appliedCount: applied }));
-    dispatch(
+    /* With a question open the window stays on the proposals; `appliedCount` adds up. */
+    const total = appliedCount + applied;
+    dispatchToRun(
+      asked
+        ? rebaselineActions.approvePaused({ appliedCount: total })
+        : rebaselineActions.approveDone({ appliedCount: total }),
+    );
+    if (applied > 0 || !asked) dispatch(
       notificationsActions.pushToast({
         kind: 'info',
         message:
@@ -902,6 +933,11 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
     [proposals, orderByLineDesc],
   );
 
+  /* The ticked rows the server asked about: the next approve is the yes for them. */
+  const lastVoiceRows = proposalList.filter(
+    (p) => p.include && p.status === 'ready' && p.lastVoice,
+  );
+
   const includedCount = includedProposals({
     status,
     bookId,
@@ -1008,6 +1044,21 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
             )}
           </div>
 
+          {status === 'proposed' && lastVoiceRows.length > 0 && (
+            <div
+              data-testid="rebaseline-last-voice"
+              role="alert"
+              className="px-6 py-3 border-t border-ink/10 text-sm font-medium text-ink break-words"
+            >
+              {lastVoiceRows.map((p) => (
+                <p key={p.characterId}>
+                  {lastVoiceRows.length > 1 && `${charById.get(p.characterId)?.name}: `}
+                  {lastVoiceQuestion(p.lastVoice!)}
+                </p>
+              ))}
+            </div>
+          )}
+
           <div className="px-6 py-4 border-t border-ink/10 flex items-center gap-3 flex-wrap">
             {status === 'setup' && (
               <>
@@ -1063,7 +1114,7 @@ function RebaselineModal({ bookId }: { bookId: string }): JSX.Element {
                   ) : (
                     <IconCheck className="w-4 h-4" />
                   )}
-                  Approve transfer
+                  {lastVoiceRows.length > 0 ? 'Change anyway' : 'Approve transfer'}
                 </button>
               </>
             )}

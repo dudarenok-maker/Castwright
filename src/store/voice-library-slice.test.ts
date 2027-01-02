@@ -518,3 +518,25 @@ describe('installVoiceLibraryFocusListener', () => {
     expect(api.listVoiceLibrary).not.toHaveBeenCalled();
   });
 });
+
+describe('assignVoice -- linked characters', () => {
+  const followers = { moved: [{ bookId: 'b3', title: 'Book Three', characterId: 'wren', name: 'Wren' }], kept: [], failed: [] };
+
+  it('says which linked characters changed too', async () => {
+    vi.mocked(api.assignLibraryVoice).mockResolvedValueOnce({ followers } as never);
+    vi.mocked(api.listVoiceLibrary).mockResolvedValueOnce({ voices: [] });
+    const actions: unknown[] = [];
+    const store = configureStore({
+      reducer: { voiceLibrary: voiceLibrarySlice.reducer },
+      middleware: (getDefault) =>
+        getDefault().concat(() => (next: (a: unknown) => unknown) => (action: unknown) => {
+          actions.push(action);
+          return next(action);
+        }),
+    });
+    await store.dispatch(assignVoice({ voiceUuid: 'v1', bookId: 'b1', characterId: 'wren' }));
+    expect(actions).toContainEqual(
+      expect.objectContaining({ payload: expect.objectContaining({ message: "Wren's voice also changed in Book Three." }) }),
+    );
+  });
+});

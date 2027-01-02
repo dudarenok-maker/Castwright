@@ -31,7 +31,18 @@ import {
   LOCK_CONTENTION_REQUEST_ERROR,
   requestFailureMessageFs,
 } from '../workspace/file-lock.js';
-import { performCastMerge, didCastMergeApply } from './cast-merge.js';
+import {
+  performCastMerge,
+  didCastMergeApply,
+  findMergeFollowers,
+  followMerge,
+  refuseMergeFollowers,
+  askBeforeMerge,
+  askAgainBeforeMerge,
+} from './cast-merge.js';
+import { LastVoiceError, lastVoiceBody } from '../workspace/last-voice.js';
+import { refuseIfScanBlind } from '../workspace/scan-blind.js';
+import type { Followers } from './voice-follow.js';
 import { castIdentityBusyRefusal } from './book-state.js';
 import { bookInUseHandler } from './book-in-use.js';
 
@@ -40,6 +51,8 @@ export const castMergeSuggestionsRouter = Router();
 interface SuggestionBody {
   sourceId?: unknown;
   targetId?: unknown;
+  /** The user said yes to `last_voice`. */
+  confirmLastVoice?: unknown;
 }
 
 /* GET /:bookId/cast/merge-suggestions
@@ -127,16 +140,50 @@ castMergeSuggestionsRouter.post(
        dismiss (both write the book folder). The existing curated-failure seam
        below runs INSIDE the callback unchanged; a book-op acquisition timeout
        (which never reached it) is curated by the outer catch. */
+    let followers: Followers | undefined;
+    /* Set once the merge is on disk: from then on her followers move, whatever else fails. */
+    let applied = false;
+    const confirmed = body.confirmLastVoice === true;
+    const follow = () => followMerge(bookId, sourceId, targetId, followers);
     let outcome;
     try {
+      try {
+        followers = await findMergeFollowers(
+          bookId,
+          sourceId,
+          targetId,
+          confirmed ? undefined : (look, keep) => askBeforeMerge(look, targetId, keep),
+        );
+      } catch (e) {
+        if (e instanceof LastVoiceError) return res.status(409).json(lastVoiceBody(e.question));
+        if (refuseIfScanBlind(e, res)) return;
+        if (isLockAcquisitionTimeout(e)) throw e;
+        console.error('[cast-merge-suggestions] accept failed', e);
+        return res.status(500).json({ error: requestFailureMessageFs(e, 'Internal server error.') });
+      }
+      if (await refuseMergeFollowers(bookId, followers, req, res)) return;
+
+      /* Answers `{ status, body }`, sent after the followers have moved. */
       outcome = await withBookOp(bookId, async ({ bookDir, state }) => {
         /* R55 — refused while an analysis runs, checked inside this book-op span. */
         const busy = castIdentityBusyRefusal(bookId);
-        if (busy) return res.status(409).json(busy);
+        if (busy) return { status: 409, body: busy as object };
         let merged: Awaited<ReturnType<typeof performCastMerge>>;
         try {
-          merged = await performCastMerge({ bookId, bookDir, state, sourceId, targetId });
+          merged = await performCastMerge({
+            bookId,
+            bookDir,
+            state,
+            sourceId,
+            targetId,
+            ...(confirmed
+              ? {}
+              : { beforeWrite: () => askAgainBeforeMerge(bookId, sourceId, targetId) }),
+          });
         } catch (err) {
+          if (err instanceof LastVoiceError) {
+            return { status: 409, body: lastVoiceBody(err.question) as object };
+          }
           /* #2260 round 4 (C1) — a `LockAcquisitionTimeoutError` out of
          `performCastMerge` is DEFERRED, not aborting (#4031 C3: so is ANY other
          failure of the history write, e.g. an EPERM): it is parked at the
@@ -178,6 +225,7 @@ castMergeSuggestionsRouter.post(
          informative error and must be what the user sees, and a failed
          dismiss is no worse than not attempting one. */
           if (didCastMergeApply(err)) {
+            applied = true;
             try {
               await withCastLock(bookDir, () =>
                 removeSuggestionPairsLocked(bookDir, [[sourceId, targetId]]),
@@ -191,7 +239,7 @@ castMergeSuggestionsRouter.post(
           }
           const e = err as { status?: number; error?: string };
           if (e.status && e.error) {
-            return res.status(e.status).json({ error: e.error });
+            return { status: e.status, body: { error: e.error } as object };
           }
           /* #2292 (owner decision), CORRECTED in review round 5 — mirrors the
          sibling `POST /cast/merge` handler, including the retraction. The
@@ -207,10 +255,12 @@ castMergeSuggestionsRouter.post(
          body for everything else; the full error still goes to the log. See
          `cast-merge.ts`'s handler for the long version. */
           console.error('[cast-merge-suggestions] accept failed', err);
-          return res
-            .status(500)
-            .json({ error: requestFailureMessageFs(err, 'Internal server error.') });
+          return {
+            status: 500,
+            body: { error: requestFailureMessageFs(err, 'Internal server error.') } as object,
+          };
         }
+        applied = true;
 
         /* Drop the suggestion only after a successful merge. This lock can still
            time out AFTER the merge applied; the outer catch then answers the curated
@@ -221,15 +271,22 @@ castMergeSuggestionsRouter.post(
         );
         /* #4031 M7 — the merged cast, as `POST /cast/merge` answers it: the client
            mirrors it (`applyMerge`) rather than saving its own pre-merge slice. */
-        return res.json({ characters: merged.characters, mergeRevisions: merged.mergeRevisions });
+        return {
+          status: 200,
+          body: { characters: merged.characters, mergeRevisions: merged.mergeRevisions } as object,
+        };
       });
     } catch (err) {
+      if (applied) await follow();
       if (!isLockAcquisitionTimeout(err)) throw err;
       console.error('[cast-merge-suggestions] accept failed', err);
       return res.status(500).json({ error: LOCK_CONTENTION_REQUEST_ERROR });
     }
     if (outcome === BOOK_GONE) return res.status(404).json({ error: 'Book not found.' });
-    return outcome;
+    const moved = applied ? await follow() : undefined;
+    return res
+      .status(outcome.status)
+      .json(outcome.status === 200 ? { ...outcome.body, followers: moved } : outcome.body);
   },
 );
 

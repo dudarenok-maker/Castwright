@@ -217,14 +217,6 @@ function dropBorrowedSlot(c: Character, engine: TtsEngine): void {
   delete c.borrowedVoice.voiceUuid;
 }
 
-/* #6304 — a new link replaces what the old one lent: the slots and the uuid go, so that what the
-   new link writes is the row's own and the next save keeps it. Runs on an Immer draft. */
-function dropLentVoice(c: Character): void {
-  for (const engine of Object.keys(c.borrowedVoice?.overrideTtsVoices ?? {}) as TtsEngine[]) {
-    dropBorrowedSlot(c, engine);
-  }
-}
-
 /* #6259 — a kept row keeps the mark on what it borrows, and the lent uuid its slot plays from. */
 const keptBorrowed = (existing: Character, inc: Character): Partial<Character> =>
   existing.borrowedVoice
@@ -831,10 +823,10 @@ export const castSlice = createSlice({
        (no candidates list, no factors): write matchedFrom + voiceId +
        voiceState='reused' so the confirm card's "Continuity preserved"
        footer + "Sync profile" checkbox light up exactly like the
-       auto-match path. A locked/tuned row records NO matchedFrom: it keeps
-       its own voice, and a link would make every hydrate site (and PUT
-       /state) copy the other book's voice onto it. The profile merge still
-       applies (#3842). */
+       auto-match path. Only when the server saved the link (`byHand`): a
+       locked row is not linked (#3842). The voices are not set here: the
+       caller takes them from the answer's `castVoices` first
+       (takeCastVoices). The profile merge always applies. */
     applyManualMatch: (
       s,
       a: PayloadAction<{
@@ -855,44 +847,21 @@ export const castSlice = createSlice({
           gender?: Character['gender'];
           ageRange?: Character['ageRange'];
         };
-        /* F7, #6304 — the server moved the row onto the target's voice (a relink, or a
-           link of a row with no slot): mirror its uuid (null: none) and qwen slot (null:
-           none), so the autosave this action triggers writes them, not the voice it left. */
-        voice?: {
-          voiceUuid: string | null;
-          qwen: NonNullable<Character['overrideTtsVoices']>['qwen'] | null;
-          /* #6304 — the other engines' slots the link copied onto the row; the row's own
-             pick wins. Without them the autosave would drop the server's copies. */
-          otherSlots?: Character['overrideTtsVoices'];
-          /* Review pass 1 — same-book rows on its voice that moved with it. */
-          movedCharacterIds?: string[];
-        };
       }>,
     ) => {
-      const { characterId, matchedFrom, voiceId, profile, voice } = a.payload;
+      const { characterId, matchedFrom, voiceId, profile } = a.payload;
       const c = s.characters.find((x) => x.id === characterId);
       if (!c) return;
-      if (c.voiceState !== 'locked' && c.voiceState !== 'tuned') {
+      if (matchedFrom.byHand) {
         c.matchedFrom = matchedFrom;
         /* the factors belonged to the previous candidate */
         c.matchFactors = undefined;
         c.voiceId = voiceId ?? c.voiceId;
         c.voiceState = 'reused';
         delete c.ownVoiceId; // #6283 — the link puts the row back on the linked voice
-        dropLentVoice(c);
-      }
-      if (voice) {
-        const moved = new Set(voice.movedCharacterIds ?? []);
-        for (const row of s.characters) {
-          if (row !== c && !moved.has(row.id)) continue;
-          if (voice.voiceUuid) row.voiceUuid = voice.voiceUuid;
-          else delete row.voiceUuid;
-          const { qwen: _left, ...ownSlots } = row.overrideTtsVoices ?? {};
-          void _left;
-          /* The link copied onto the linked row only, not the moved ones. */
-          const slots = row === c ? { ...voice.otherSlots, ...ownSlots } : ownSlots;
-          row.overrideTtsVoices = voice.qwen ? { ...slots, qwen: voice.qwen } : slots;
-        }
+        /* Plan 317 — a mark here is the old link's. Without one this full link reads as made
+           by hand, which the automatic match leaves alone. */
+        delete c.linkedVoice;
       }
       if (profile) {
         if (profile.evidence !== undefined) c.evidence = profile.evidence;
@@ -1107,7 +1076,9 @@ export const castSlice = createSlice({
        through to matchedFrom so the confirm view's override toggle has a
        stable handle on the library record (POST /api/library-cast/override).
        A locked or tuned character is returned untouched (#3842): a recorded
-       matchedFrom would make the server hydrate the other book's voice onto it. */
+       matchedFrom would make the server hydrate the other book's voice onto it.
+       So is a link the user made by hand (plan 317): one flagged `byHand`, or a
+       full link with no mark, which is how an old hand link looks. */
     applyVoiceMatches: (s, a: PayloadAction<VoiceMatchResponse>) => {
       const { matches } = a.payload;
       const byId = Object.fromEntries((matches || []).map((m) => [m.characterId, m]));
@@ -1115,6 +1086,8 @@ export const castSlice = createSlice({
         const m = byId[c.id];
         if (!m || !m.candidates?.length) return c;
         if (c.voiceState === 'locked' || c.voiceState === 'tuned') return c;
+        if (c.matchedFrom?.byHand) return c;
+        if (c.matchedFrom?.bookId && c.matchedFrom.characterId && !c.linkedVoice) return c;
         /* #3992 — never re-link a row to a book it declined ("Don't reuse"). The
            server already drops these from the response; this keeps a stale or
            third-party response from re-linking a row the client knows is declined. */

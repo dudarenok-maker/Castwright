@@ -2009,6 +2009,9 @@ describe.each(['main', 'subset'] as const)('#4031 %s job: mid-run acceptance (Ta
       /* The linker's stamp: the sibling's voice, reused. */
       expect(sib).toBeTruthy();
       expect(written).toMatchObject({ voiceId: 'jog-s', voiceState: 'reused' });
+      /* The link itself is not filled in on a row that is there already, and so neither is its mark. */
+      expect(written.matchedFrom).toBeUndefined();
+      expect(written.linkedVoice).toBeUndefined();
       expect(written.notLinkedTo).toEqual(expect.arrayContaining([edgeTo(b, 'olga')]));
       /* ...and still the main run's row, with the fingerprint of the subset's last write of it. */
       expect(entryOf(b, 'the-jogger')).toEqual({ state: 'run-owned', fp: userOwnedFingerprint(written) });

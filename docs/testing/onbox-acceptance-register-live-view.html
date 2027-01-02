@@ -170,7 +170,7 @@
   <!-- Publish token. NEVER hand-edit: run `npm run stamp:publish-token`.
        The counter orders publishes; the id proves which branch produced one.
        Attributes, not a comment: checkLiveView removes comments before reading. -->
-  <div hidden data-published-as="327" data-publish-id="d378c3643ff7"></div>
+  <div hidden data-published-as="328" data-publish-id="d6a0b1f7ca72"></div>
 
   <p class="lede">
     Shipped behaviour that only real hardware can prove — a live GPU, a real sidecar, a real
@@ -201,7 +201,7 @@
 
   <div class="strip">
     <!-- BEGIN GENERATED:strip -->
-    <div class="stat"><div class="n owed">58</div><div class="l">Owed</div></div>
+    <div class="stat"><div class="n owed">59</div><div class="l">Owed</div></div>
     <div class="stat"><div class="n">7</div><div class="l">Groups</div></div>
     <div class="stat"><div class="n blk">8</div><div class="l">Blocked</div></div>
     <div class="stat"><div class="n">0</div><div class="l">Unconfirmed</div></div>
@@ -214,7 +214,7 @@
   <table class="glance">
     <thead><tr><th>Group</th><th>Setup</th><th>Rows</th></tr></thead>
     <tbody>
-      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->38<!-- END GENERATED:glance:A --></td></tr>
+      <tr><td><a href="#ga">A</a></td><td>The GPU box — single 8 GB for most, the 2-card boot for a few</td><td><!-- BEGIN GENERATED:glance:A -->39<!-- END GENERATED:glance:A --></td></tr>
       <tr><td><a href="#gb">B</a></td><td>Local Ollama analyzer only, no TTS sidecar</td><td><!-- BEGIN GENERATED:glance:B -->6<!-- END GENERATED:glance:B --></td></tr>
       <tr><td><a href="#gc">C</a></td><td>One <span lang="ru">Ночной дозор</span> re-analysis session</td><td><!-- BEGIN GENERATED:glance:C -->1<!-- END GENERATED:glance:C --></td></tr>
       <tr><td><a href="#gd">D</a></td><td>Multi-language TTS render + ASR</td><td><!-- BEGIN GENERATED:glance:D -->0<!-- END GENERATED:glance:D --></td></tr>
@@ -230,7 +230,7 @@
   <!-- A -->
   <section class="group" id="ga">
     <header>
-      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">38 rows</span></h3>
+      <h3 class="gtitle"><span class="gtag">A</span> The GPU box <span class="gcount">39 rows</span></h3>
       <p class="setup">
         Most rows need only a <strong>single GPU with Qwen resident</strong>. A few need the
         <strong>2-card boot</strong> (8 GB RTX 4070 + 16 GB RTX 5070 Ti over OcuLink) — and the eGPU is
@@ -894,6 +894,20 @@
         <p><strong>Proven so far:</strong> On 2026-12-29 (tester in <a href="https://github.com/dudarenok-maker/Castwright/issues/6399">#6399</a>, a Mac) a 533 MB backup of 7 h 23 min came back in an empty library with the cast, edits and audio matching byte for byte, and a copy beside its original opened with no voice-change warning (<a href="https://github.com/dudarenok-maker/Castwright/blob/main/docs/testing/onbox-2026-12-28/6399-mac-tester.md">results</a>).</p>
         <p><strong>Setup:</strong> The GPU box with a real Qwen sidecar, a rendered book with designed voices.</p>
         <p><strong>Criteria:</strong> The bullets above; plan 316, &quot;Manual acceptance walkthrough&quot;.</p>
+      </div>
+    </details>
+    <details class="item">
+      <summary><span class="num">A163</span><span class="iname">A linked character takes the new voice on the real engine, and the characters that follow her keep it</span><span class="risk">the GPU box, a real Qwen sidecar, a real three-book series</span><span class="chev">›</span></summary>
+      <div class="body">
+        <p>The automated tests use a fake voice engine and compare file bytes. Nobody has heard a linked or a following character&#39;s voice after a change. (<a href="https://github.com/dudarenok-maker/Castwright/issues/6391">#6391</a>)</p>
+        <p><strong>Owed:</strong></p>
+        <ul>
+          <li><strong>Set-up step.</strong> Take three books with confirmed casts. Link Wren in Two to Wren in One and Wren in Three to Wren in Two, and make a chapter in Three. <strong>Pass:</strong> Wren in Three sounds like Wren in One.</li>
+          <li><strong>A new link.</strong> Link Wren in Two to another character, then make the chapter in Three again. <strong>Pass:</strong> the page says her voice also changed in Three, and she speaks in the new character&#39;s voice, on Qwen, by ear.</li>
+          <li><strong>&quot;Only this book&quot;.</strong> Give Wren in Two a voice from My voices with &quot;Only this book&quot;, design the voice of the character she is linked to again, and make the chapter in Three again. <strong>Pass:</strong> Wren in Three sounds as in the step before.</li>
+        </ul>
+        <p><strong>Setup:</strong> The GPU box with a real Qwen sidecar, three books of one series with designed voices, one voice in My voices.</p>
+        <p><strong>Criteria:</strong> The bullets above; plan 317, &quot;Manual acceptance walkthrough&quot;.</p>
       </div>
     </details>
 

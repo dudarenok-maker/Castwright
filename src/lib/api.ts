@@ -83,6 +83,7 @@ import type {
   StructuredOutputMode,
 } from './types';
 import type { components as ApiComponents, paths as ApiPaths } from './api-types';
+import type { LastVoice } from './last-voice-text';
 import { revisionOpFailureFrom } from './revision-op-failure';
 import { type DesignPhase, DESIGN_PHASE_ORDER } from './design-phase';
 import { engineForModelKey } from './tts-models';
@@ -360,11 +361,15 @@ export interface MergeCharactersArgs {
   bookId: string;
   sourceId: string;
   targetId: string;
+  /** #6391 — the yes to `last_voice`. */
+  confirmLastVoice?: true;
 }
 export interface MergeCharactersResponse {
   characters: Character[];
   /** #6911 — absent from the mock, which keeps no revisions. */
   mergeRevisions?: MergeRevisions;
+  /** Plan 317 — what happened to the merged character's linked characters. Absent from the mock. */
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
 }
 /* Tier-2b diminutive merge-suggestions (Task 12). Sourced from api-types.ts. */
 export type MergeSuggestion = ApiComponents['schemas']['MergeSuggestion'];
@@ -435,10 +440,12 @@ export interface LinkPriorCharacterArgs {
   sourceCharacterId: string;
   targetBookId: string;
   targetCharacterId: string;
+  /** #6391 — the yes to `last_voice`. */
+  confirmLastVoice?: true;
 }
-/* POST /api/books/:bookId/cast/link-prior — generated from openapi.yaml. `voice`
-   (F7 / #4095) is present when the link moved the row onto the target's voice;
-   the client mirrors it onto the row and `movedCharacterIds` via applyManualMatch. */
+/* POST /api/books/:bookId/cast/link-prior — generated from openapi.yaml.
+   `castVoices` is the voice of the book's rows after the link (takeCastVoices);
+   `matchedFrom.byHand` is set when the link was saved (applyManualMatch). */
 export type LinkPriorCharacterResponse =
   ApiPaths['/api/books/{bookId}/cast/link-prior']['post']['responses']['200']['content']['application/json'];
 /* Series roster — the union of confirmed casts across every prior book
@@ -647,6 +654,8 @@ export interface PromoteQwenVoiceArgs {
   replacesClone?: string;
 }
 export interface PromoteQwenVoiceResponse {
+  /** Plan 317 — what happened to the linked characters. */
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
   /** The committed (stable) voiceId. */
   voiceId: string;
   /** #6429 — the voices of the book's rows: Keep may have moved other rows. */
@@ -668,9 +677,14 @@ export interface VoiceOverrideScope {
   bookId?: string;
   /** The character of `bookId` the write starts at: more than one can be on the voice id (#6604). */
   characterId?: string;
+  /** #6391 — the answer to the question for a pick, with the `seriesDigest` it was asked with. */
+  series?: 'all' | 'book';
+  seriesDigest?: string;
   /** Series scope (#6609): the Qwen voice that character had before the first change that has not
       reached the series yet, null for none. */
   voiceBefore?: { voiceUuid?: string; libraryUuid?: string } | null;
+  /** #6391 — the yes to `last_voice`. */
+  confirmLastVoice?: true;
 }
 export interface StreamArgs {
   bookId: string;
@@ -914,6 +928,115 @@ async function mockGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
     write. */
 export interface SetVoiceOverrideResponse {
   castVoices?: CastVoice[];
+  /** Plan 317 — what happened to the linked characters. */
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
+  /** #6391 — the pick was not made: answer with `series` and `seriesDigest`. */
+  question?: PickQuestion;
+  /** #6391 — nothing was written: ask, then send again with `confirmLastVoice`. */
+  lastVoice?: LastVoice;
+}
+
+/** #6391 — the 409 `last_voice` as a result: nothing was written. Ask, then send the same
+    request with `confirmLastVoice: true`. */
+export interface LastVoiceAnswer {
+  lastVoice: LastVoice;
+}
+
+function lastVoiceAnswer(body: {
+  code?: string;
+  books?: number;
+  unreadable?: boolean;
+}): LastVoiceAnswer | undefined {
+  const { code, books, unreadable } = body;
+  if (code !== 'last_voice' || books === undefined) return undefined;
+  return { lastVoice: { books, ...(unreadable ? { unreadable } : {}) } };
+}
+
+/** Plan 317 — "whole series or only this book", asked about a pick on a linked character. */
+export interface PickQuestion {
+  message: string;
+  seriesBooks: ApiComponents['schemas']['SeriesBookEntry'][];
+  seriesDigest: string;
+  /** The last answer was for a list that is out of date. */
+  listChanged?: boolean;
+}
+
+/** The rows above `row` in its link chain, nearest first, in the mock's books. */
+function mockLenders(row: Character): { book: BookStateResponse; row: Character }[] {
+  const found: { book: BookStateResponse; row: Character }[] = [];
+  const seen = new Set<Character>([row]);
+  let link = row.matchedFrom;
+  while (link?.bookId) {
+    const { bookId, characterId } = link;
+    const book = MOCK_BOOK_STATES.get(bookId);
+    const above = book?.cast?.characters.find((c) => c.id === characterId);
+    if (!book || !above || seen.has(above)) break;
+    seen.add(above);
+    found.push({ book, row: above });
+    link = above.matchedFrom;
+  }
+  return found;
+}
+
+const mockWithPick = (c: Character, { engine, name }: BaseVoice): Character => ({
+  ...c,
+  ttsEngine: engine,
+  overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } },
+});
+
+/* #6391 — the mock's mirror of server/src/routes/pick-question.ts: asks when a confirmed book
+   above her does not play the pick, and on `all` writes those books. Her own row is written by
+   the caller. Approximation: nobody is locked, kept apart or in another language. */
+function mockPickQuestion(
+  prev: BookStateResponse,
+  characterId: string,
+  pick: BaseVoice,
+  opts: VoiceOverrideScope,
+): PickQuestion | undefined {
+  const row = prev.cast?.characters.find((c) => c.id === characterId);
+  if (!row || opts.series === 'book') return undefined;
+  const above = mockLenders(row);
+  const plays = (c: Character) =>
+    c.ttsEngine === pick.engine && c.overrideTtsVoices?.[pick.engine]?.name === pick.name;
+  const differs = above.filter((a) => a.book.state.castConfirmed && !plays(a.row));
+  if (!opts.series && differs.length === 0) return undefined;
+  const seriesDigest = JSON.stringify(
+    [{ book: prev, row }, ...above].map((a) => [
+      a.book.state.bookId,
+      a.book.state.castConfirmed,
+      a.row.ttsEngine ?? null,
+      a.row.overrideTtsVoices ?? null,
+    ]),
+  );
+  if (opts.seriesDigest !== seriesDigest) {
+    return {
+      message: opts.series
+        ? `The books changed while you were choosing, so the voice of "${row.name}" was not changed yet. Check the list again.`
+        : `Choose "whole series" or "only this book" before the voice of "${row.name}" is changed.`,
+      seriesBooks: above.map((a) => ({
+        bookId: a.book.state.bookId,
+        title: a.book.state.title,
+        state: !a.book.state.castConfirmed ? 'not_confirmed' : plays(a.row) ? 'same' : 'differs',
+        replaces: !plays(a.row) && a.row.overrideTtsVoices?.qwen?.name ? 'designed' : null,
+        switchEngine: !!a.row.ttsEngine && a.row.ttsEngine !== pick.engine,
+        borrows: false,
+      })),
+      seriesDigest,
+      ...(opts.series ? { listChanged: true } : {}),
+    };
+  }
+  for (const { book, row: lender } of differs) {
+    MOCK_BOOK_STATES.set(book.state.bookId, {
+      ...book,
+      cast: {
+        ...book.cast,
+        characters: (book.cast?.characters ?? []).map((c) =>
+          c.id === lender.id ? mockWithPick(c, pick) : c,
+        ),
+      },
+    });
+  }
+  return undefined;
 }
 
 export async function mockSetVoiceOverride(
@@ -925,16 +1048,43 @@ export async function mockSetVoiceOverride(
   const prev = opts?.bookId ? MOCK_BOOK_STATES.get(opts.bookId) : undefined;
   if (!prev?.cast) return {};
   const { bookId } = prev.state;
+  /* #6391 — the question for a pick on a linked character, and its answers. */
+  if (override && opts?.scope === 'book') {
+    const asked = mockPickQuestion(prev, voiceId, override, opts);
+    if (asked) return { question: asked };
+  }
   const start = prev.cast.characters.find((c) => c.id === opts?.characterId);
   /* #6604 — "Not the same character" as the one the write starts at, on either row. */
   const apart = (a: Character, b: Character) =>
     !!a.notLinkedTo?.some((p) => p.bookId === bookId && p.characterId === b.id);
+  const written = (c: Character) =>
+    (opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) === voiceId &&
+    !(start && (apart(start, c) || apart(c, start)));
+  /* #6391 -- an Auto that takes a last voice asks first. */
+  if (!override && !opts?.confirmLastVoice) {
+    const leaving = prev.cast.characters.filter(written);
+    const lastVoice = mockLastVoice(leaving.map((c) => ({ bookId, characterId: c.id })));
+    if (lastVoice) return { lastVoice };
+  }
   const characters = prev.cast.characters.map((c) => {
-    if ((opts?.scope === 'book' ? c.id : (c.voiceId ?? c.id)) !== voiceId) return c;
-    if (start && (apart(start, c) || apart(c, start))) return c;
-    if (!override) return { ...c, overrideTtsVoices: undefined };
-    const { engine, name } = override;
-    return { ...c, ttsEngine: engine, overrideTtsVoices: { ...c.overrideTtsVoices, [engine]: { name } } };
+    if (!written(c)) return c;
+    if (!override) {
+      const { bookId: fromBook, characterId: fromId } = c.matchedFrom ?? {};
+      const linked = MOCK_BOOK_STATES.get(fromBook ?? '')?.cast?.characters.find(
+        (o) => o.id === fromId,
+      );
+      if (!linked) return { ...c, overrideTtsVoices: undefined };
+      /* Plan 317 -- a linked row is written only when the Auto starts at her, and then she takes
+         the linked voice again. Her persona stays. */
+      if (opts?.scope !== 'book' && c !== start) return c;
+      return {
+        ...c,
+        ttsEngine: linked.ttsEngine,
+        overrideTtsVoices: linked.overrideTtsVoices,
+        voiceUuid: linked.voiceUuid,
+      };
+    }
+    return mockWithPick(c, override);
   });
   MOCK_BOOK_STATES.set(prev.state.bookId, { ...prev, cast: { ...prev.cast, characters } });
   return { castVoices: characters };
@@ -944,6 +1094,7 @@ async function mockSetVoiceOverrideLinked(
   _bookId: string,
   characterId: string,
   _override: BaseVoice | null,
+  _opts?: { confirmLastVoice: true },
 ): Promise<LinkedOverrideResponse> {
   /* Single-book mock workspace — no series-mates to propagate to. Echo a
      benign success so the rebaseline approve round-trips under VITE_USE_MOCKS. */
@@ -1068,7 +1219,46 @@ export async function mockImportManuscript({ text, file, fileName }: UploadArgs)
    returned null → Layout's hydrate effect short-circuited → chapters slice
    stayed empty → Listen view rendered a disabled "Play from the start"
    button against an empty playlist. */
-const MOCK_BOOK_STATES = new Map<string, BookStateResponse>();
+const MOCK_BOOK_STATES = new (class extends Map<string, BookStateResponse> {
+  override set(bookId: string, state: BookStateResponse): this {
+    if (MOCK_KEPT_CASTS.has(bookId)) mockStoreKeptCast(bookId, state.cast);
+    return super.set(bookId, state);
+  }
+})();
+
+/* #6391 — the mock has no disk, so a reload loses every cast change. A hand link has to survive
+   one, so from a link on the two books' casts are mirrored in sessionStorage (this tab only). */
+const MOCK_KEPT_CASTS_KEY = 'mock-kept-casts';
+const MOCK_KEPT_CASTS = new Set<string>();
+
+function mockReadKeptCasts(): Record<string, BookStateResponse['cast']> {
+  try {
+    return JSON.parse(globalThis.sessionStorage?.getItem(MOCK_KEPT_CASTS_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+function mockStoreKeptCast(bookId: string, cast: BookStateResponse['cast']): void {
+  try {
+    globalThis.sessionStorage?.setItem(
+      MOCK_KEPT_CASTS_KEY,
+      JSON.stringify({ ...mockReadKeptCasts(), [bookId]: cast }),
+    );
+  } catch {
+    /* No storage: the mock forgets the link on a reload. */
+  }
+}
+
+/* Only a seeded book comes back after a reload. */
+function mockRestoreKeptCasts(): void {
+  for (const [bookId, cast] of Object.entries(mockReadKeptCasts())) {
+    const book = MOCK_BOOK_STATES.get(bookId);
+    if (!book) continue;
+    MOCK_KEPT_CASTS.add(bookId);
+    MOCK_BOOK_STATES.set(bookId, { ...book, cast });
+  }
+}
 
 /* Solway Bay — the 'complete' fixture book at src/data/books.ts.
    18 chapters, all rendered. Durations sum to roughly 11h 24m to match the
@@ -1338,6 +1528,7 @@ function seedDefaultMockBookStates(): void {
   });
 }
 seedDefaultMockBookStates();
+mockRestoreKeptCasts();
 
 /* ── Seeded sample overlay (Task 13) ───────────────────────────────────────
    mockLoadSample seeds the Coalfall Commission into these variables so the
@@ -1600,6 +1791,8 @@ export async function mockPutBookState(
  *  a stale mockSampleLibraryEntry would re-add the sample book's entry
  *  to the library response even after a full book-states reset. */
 export function _resetMockBookStates(): void {
+  MOCK_KEPT_CASTS.clear();
+  globalThis.sessionStorage?.removeItem(MOCK_KEPT_CASTS_KEY);
   MOCK_BOOK_STATES.clear();
   MOCK_EDIT_EPOCHS.clear();
   MOCK_SEPARATED_UUIDS.clear();
@@ -2555,8 +2748,9 @@ async function realGetBaseVoices(): Promise<{ voices: BaseVoice[] }> {
 export interface VoiceOverrideRefusedError {
   error: string;
   /* #5426: `scan_blind` marks the transient "a library folder could not be
-     listed, retry" 409; absent on the consented-clone refusals. */
-  code?: 'scan_blind';
+     listed, retry" 409; absent on the consented-clone refusals. `confirm_needed` (#6391) is the
+     question for a pick, which is answered, not thrown. */
+  code?: 'scan_blind' | 'confirm_needed';
   skipped?: Array<{ bookDir: string; characterId: string; reason: string }>;
 }
 
@@ -2580,13 +2774,23 @@ async function realSetVoiceOverride(
   if (opts?.bookId) body.bookId = opts.bookId;
   if (opts?.characterId) body.characterId = opts.characterId;
   if (opts?.voiceBefore !== undefined) body.voiceBefore = opts.voiceBefore;
+  if (opts?.series) body.series = opts.series;
+  if (opts?.seriesDigest) body.seriesDigest = opts.seriesDigest;
+  if (opts?.confirmLastVoice) body.confirmLastVoice = true;
   const res = await fetch(`/api/voices/${encodeURIComponent(voiceId)}/override`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (res.status === 409) {
-    const refused = (await res.json()) as VoiceOverrideRefusedError;
+    const refused = (await res.json()) as VoiceOverrideRefusedError &
+      Partial<Omit<PickQuestion, 'message'>>;
+    const asks = lastVoiceAnswer(refused as Parameters<typeof lastVoiceAnswer>[0]);
+    if (asks) return asks;
+    if (refused.code === 'confirm_needed') {
+      const { error: message, seriesBooks = [], seriesDigest = '', listChanged } = refused;
+      return { question: { message, seriesBooks, seriesDigest, listChanged } };
+    }
     throw new VoiceOverrideRefused(refused);
   }
   if (!res.ok) {
@@ -2644,23 +2848,27 @@ async function realSetVoiceOverrideLinked(
   bookId: string,
   characterId: string,
   override: BaseVoice | null,
+  opts?: { confirmLastVoice: true },
 ): Promise<LinkedOverrideResponse> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/${encodeURIComponent(characterId)}/voice-override-linked`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ override }),
+      body: JSON.stringify({ override, ...opts }),
     },
   );
   if (!res.ok) {
-    let detail = '';
+    let body: { error?: string; code?: string; books?: number; unreadable?: boolean } = {};
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      body = await res.json();
     } catch {
       /* not json */
     }
-    throw new Error(detail || `The voice could not be saved (${res.status}).`);
+    const failure = new Error(body.error || `The voice could not be saved (${res.status}).`);
+    if (body.code !== 'last_voice') throw failure;
+    const { code, books, unreadable } = body;
+    throw Object.assign(failure, { code, books, unreadable });
   }
   return res.json();
 }
@@ -2766,8 +2974,14 @@ async function realPromoteQwenVoice(
   }
   /* srv-43: voiceUuid is now in the promote response so the drawer can
      stamp the in-memory voice and /sample resolves the uuid-keyed cache. */
-  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string; castVoices?: CastVoice[] };
-  return { voiceId: data.voiceId ?? '', url: data.url ?? '', voiceUuid: data.voiceUuid, castVoices: data.castVoices };
+  const data = (await res.json()) as { voiceId?: string; url?: string; voiceUuid?: string; castVoices?: CastVoice[]; followers?: ApiComponents['schemas']['VoiceFollowers']; };
+  return {
+    voiceId: data.voiceId ?? '',
+    url: data.url ?? '',
+    voiceUuid: data.voiceUuid,
+    castVoices: data.castVoices,
+    followers: data.followers,
+  };
 }
 
 async function realDiscardQwenPreview(
@@ -5003,17 +5217,25 @@ async function realMergeCharacters({
   bookId,
   sourceId,
   targetId,
-}: MergeCharactersArgs): Promise<MergeCharactersResponse> {
+  confirmLastVoice,
+}: MergeCharactersArgs): Promise<MergeCharactersResponse | LastVoiceAnswer> {
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cast/merge`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sourceId, targetId }),
+    body: JSON.stringify({ sourceId, targetId, confirmLastVoice }),
   });
   if (!res.ok) {
     let detail = '';
     let code: string | undefined;
     try {
-      const body = (await res.json()) as { error?: string; code?: string };
+      const body = (await res.json()) as {
+        error?: string;
+        code?: string;
+        books?: number;
+        unreadable?: boolean;
+      };
+      const asks = lastVoiceAnswer(body);
+      if (asks) return asks;
       detail = body.error ?? '';
       code = body.code;
     } catch {
@@ -5025,19 +5247,24 @@ async function realMergeCharacters({
   return res.json();
 }
 
-async function mockMergeCharacters({
+export async function mockMergeCharacters({
+  bookId,
   sourceId,
   targetId,
-}: MergeCharactersArgs): Promise<MergeCharactersResponse> {
+  confirmLastVoice,
+}: MergeCharactersArgs): Promise<MergeCharactersResponse | LastVoiceAnswer> {
   /* Mock mode has no persisted cast — return an empty list so callers in a
      mocked environment can wire the call without crashing. Real merging is
      only meaningful against the workspace backend. */
   await wait(60);
-  /* #6866 — an e2e spec holds the request open with `window.__mockMergeHold`, mirroring the
+  const lastVoice = confirmLastVoice
+    ? undefined
+    : mockLastVoice([{ bookId, characterId: sourceId }]);
+  if (lastVoice) return { lastVoice };
+  /* After the question, as on the server, which asks before it writes. #6866 — an e2e spec holds the request open with `window.__mockMergeHold`, mirroring the
      `window.__mockQaReportOverride` idiom. */
   if (typeof window !== 'undefined')
     await (window as unknown as { __mockMergeHold?: Promise<void> }).__mockMergeHold;
-  void sourceId;
   void targetId;
   return { characters: [] };
 }
@@ -5068,26 +5295,35 @@ async function mockListMergeSuggestions(_bookId: string): Promise<MergeSuggestio
 export interface AcceptMergeSuggestionResponse {
   characters?: Character[];
   mergeRevisions?: MergeRevisions;
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
 }
 
 async function realAcceptMergeSuggestion(
   bookId: string,
   sourceId: string,
   targetId: string,
-): Promise<AcceptMergeSuggestionResponse> {
+  opts?: { confirmLastVoice: true },
+): Promise<AcceptMergeSuggestionResponse | LastVoiceAnswer> {
   const res = await fetch(
     `/api/books/${encodeURIComponent(bookId)}/cast/merge-suggestions/accept`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sourceId, targetId }),
+      body: JSON.stringify({ sourceId, targetId, ...opts }),
     },
   );
   if (!res.ok) {
     let detail = '';
     let code: string | undefined;
     try {
-      const body = (await res.json()) as { error?: string; code?: string };
+      const body = (await res.json()) as {
+        error?: string;
+        code?: string;
+        books?: number;
+        unreadable?: boolean;
+      };
+      const asks = lastVoiceAnswer(body);
+      if (asks) return asks;
       detail = body.error ?? '';
       code = body.code;
     } catch {
@@ -5099,12 +5335,17 @@ async function realAcceptMergeSuggestion(
   return res.json();
 }
 
-async function mockAcceptMergeSuggestion(
-  _bookId: string,
+export async function mockAcceptMergeSuggestion(
+  bookId: string,
   sourceId: string,
   targetId: string,
-): Promise<AcceptMergeSuggestionResponse> {
+  opts?: { confirmLastVoice: true },
+): Promise<AcceptMergeSuggestionResponse | LastVoiceAnswer> {
   await wait(60);
+  const lastVoice = opts?.confirmLastVoice
+    ? undefined
+    : mockLastVoice([{ bookId, characterId: sourceId }]);
+  if (lastVoice) return { lastVoice };
   mockMergeSuggestions = mockMergeSuggestions.filter(
     (s) => !(s.sourceId === sourceId && s.targetId === targetId),
   );
@@ -5503,7 +5744,7 @@ async function mockGetSeriesCast(bookId: string): Promise<SeriesCastResponse> {
 
 async function realLinkPriorCharacter(
   args: LinkPriorCharacterArgs,
-): Promise<LinkPriorCharacterResponse> {
+): Promise<LinkPriorCharacterResponse | LastVoiceAnswer> {
   const { bookId, ...body } = args;
   const res = await fetch(`/api/books/${encodeURIComponent(bookId)}/cast/link-prior`, {
     method: 'POST',
@@ -5513,7 +5754,15 @@ async function realLinkPriorCharacter(
   if (!res.ok) {
     let detail = '';
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? '';
+      const refused = (await res.json()) as {
+        error?: string;
+        code?: string;
+        books?: number;
+        unreadable?: boolean;
+      };
+      const asks = lastVoiceAnswer(refused);
+      if (asks) return asks;
+      detail = refused.error ?? '';
     } catch {
       /* not json */
     }
@@ -5679,6 +5928,7 @@ export interface CopyVoiceArgs {
 export interface CopyVoiceResponse {
   copied: boolean;
   character: Character;
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
 }
 
 async function realCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
@@ -5696,16 +5946,36 @@ async function realCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
   if (!res.ok) {
     let detail = '';
     let code: string | undefined;
+    let lastVoice: LastVoice | undefined;
     try {
-      const body = (await res.json()) as { error?: string; code?: string };
+      const body = (await res.json()) as { error?: string; code?: string; lastVoice?: LastVoice };
       detail = body.error ?? '';
       code = body.code;
+      lastVoice = body.lastVoice;
     } catch {
       /* not json */
     }
-    throw Object.assign(new Error(detail || DECLINE_UNREACHABLE), { code });
+    throw Object.assign(new Error(detail || DECLINE_UNREACHABLE), { code, lastVoice });
   }
   return res.json();
+}
+
+/* The mock's `lastUse` (plan 317 part 5): does giving `leaving` another voice leave a designed
+   one with no character on it? */
+function mockLastVoice(leaving: { bookId: string; characterId: string }[]): LastVoice | undefined {
+  const gone = new Set(leaving.map((r) => `${r.bookId}|${r.characterId}`));
+  const left = new Set<string>();
+  const used = new Set<string>();
+  for (const [bookId, state] of MOCK_BOOK_STATES) {
+    for (const row of state.cast?.characters ?? []) {
+      const slot = row.overrideTtsVoices?.qwen;
+      if (!slot?.name) continue;
+      if (!gone.has(`${bookId}|${row.id}`)) used.add(slot.name);
+      else if (!slot.libraryUuid && slot.provenance !== 'cloned') left.add(slot.name);
+    }
+  }
+  if (![...left].some((name) => !used.has(name))) return undefined;
+  return { books: new Set(leaving.map((r) => r.bookId)).size };
 }
 
 async function mockCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
@@ -5713,9 +5983,11 @@ async function mockCopyVoice(args: CopyVoiceArgs): Promise<CopyVoiceResponse> {
   const prev = MOCK_BOOK_STATES.get(args.bookId);
   const target = prev?.cast?.characters.find((c) => c.id === args.characterId);
   if (!prev?.cast || !target) throw new Error('That character is no longer in this book.');
+  const lastVoice = args.replace ? undefined : mockLastVoice([args]);
   if (target.overrideTtsVoices?.qwen?.name && !args.replace) {
     throw Object.assign(new Error('This character already has a designed voice.'), {
       code: 'voice_exists',
+      lastVoice,
     });
   }
   const voiceUuid = makeSecureUuid();
@@ -6084,6 +6356,7 @@ async function mockAddFromSeriesRoster(
         characterId: args.targetCharacterId,
         bookTitle: prior.bookTitle,
         confidence: 1,
+        byHand: true,
       },
     } as import('./types').Character,
   };
@@ -6140,29 +6413,83 @@ export async function mockCreateCharacter(
 
 export async function mockLinkPriorCharacter(
   args: LinkPriorCharacterArgs,
-): Promise<LinkPriorCharacterResponse> {
+): Promise<LinkPriorCharacterResponse | LastVoiceAnswer> {
   /* Echo the canonical prior-roster entry so the drawer can dispatch a
      valid applyManualMatch and the "Continuity preserved" footer surfaces
-     in the design environment. Like the real route, a locked or tuned
-     source echoes its OWN voiceId (it keeps its voice and gets no footer). */
+     in the design environment. Like the real route, a locked source is not
+     linked and echoes its OWN voiceId; any other row takes the target's voice,
+     which the mock book keeps over a reload. */
   await wait(120);
   const prior = MOCK_SERIES_ROSTER.find(
     (e) => e.bookId === args.targetBookId && e.id === args.targetCharacterId,
   );
-  const source = MOCK_BOOK_STATES.get(args.bookId)?.cast?.characters.find(
-    (c) => c.id === args.sourceCharacterId,
-  );
-  const keepSourceVoice = source?.voiceState === 'locked' || source?.voiceState === 'tuned';
-  return {
-    matchedFrom: {
-      bookId: args.targetBookId,
-      characterId: args.targetCharacterId,
-      bookTitle: prior?.bookTitle ?? 'Solway Bay',
-      confidence: 1,
-    },
-    voiceId: keepSourceVoice ? source?.voiceId : prior?.voiceId,
+  const book = MOCK_BOOK_STATES.get(args.bookId);
+  const source = book?.cast?.characters.find((c) => c.id === args.sourceCharacterId);
+  const locked = source?.voiceState === 'locked';
+  /* #6391 -- a link that takes a last voice asks first. A locked row keeps its voice. */
+  if (source && !locked && !args.confirmLastVoice) {
+    const lastVoice = mockLastVoice([
+      { bookId: args.bookId, characterId: args.sourceCharacterId },
+    ]);
+    if (lastVoice) return { lastVoice };
+  }
+  /* Solway Bay is seeded with no cast: a link to one of its voiced characters brings that row. */
+  const lender = MOCK_BOOK_STATES.get(args.targetBookId);
+  const rosterVoice = MOCK_ROSTER_VOICES[args.targetCharacterId];
+  if (prior && rosterVoice && lender && !lender.cast) {
+    const row: Character = {
+      id: prior.id,
+      name: prior.name,
+      role: 'Captain',
+      color: 'halloran',
+      voiceId: prior.voiceId,
+      ...rosterVoice,
+    };
+    MOCK_BOOK_STATES.set(args.targetBookId, { ...lender, cast: { characters: [row] } });
+  }
+  const matchedFrom = {
+    bookId: args.targetBookId,
+    characterId: args.targetCharacterId,
+    bookTitle: prior?.bookTitle ?? 'Solway Bay',
+    confidence: 1,
+    ...(locked ? {} : { byHand: true }),
   };
+  const target = MOCK_BOOK_STATES.get(args.targetBookId)?.cast?.characters.find(
+    (c) => c.id === args.targetCharacterId,
+  );
+  const voiceId = locked ? source?.voiceId : (target?.voiceId ?? prior?.voiceId);
+  if (!book?.cast || !source) return { matchedFrom, voiceId };
+  const linked: Character = locked
+    ? source
+    : {
+        ...source,
+        matchedFrom,
+        voiceId,
+        voiceState: 'reused',
+        ...(target
+          ? {
+              ttsEngine: target.ttsEngine,
+              overrideTtsVoices: target.overrideTtsVoices,
+              voiceUuid: target.voiceUuid,
+              voiceStyle: target.voiceStyle,
+            }
+          : {}),
+      };
+  const characters = book.cast.characters.map((c) => (c === source ? linked : c));
+  MOCK_KEPT_CASTS.add(args.bookId);
+  MOCK_BOOK_STATES.set(args.bookId, { ...book, cast: { ...book.cast, characters } });
+  const lent = MOCK_BOOK_STATES.get(args.targetBookId);
+  if (lent?.cast) {
+    MOCK_KEPT_CASTS.add(args.targetBookId);
+    MOCK_BOOK_STATES.set(args.targetBookId, lent);
+  }
+  return { matchedFrom, voiceId, castVoices: characters };
 }
+
+/* The ready-made voice a roster character plays, for the ones that have one. */
+const MOCK_ROSTER_VOICES: Record<string, Pick<Character, 'ttsEngine' | 'overrideTtsVoices'>> = {
+  'old-halloran': { ttsEngine: 'coqui', overrideTtsVoices: { coqui: { name: 'Damien Black' } } },
+};
 
 /* Canned prior-series roster for The Northern Star. Two characters from
    the (mocked) first book "Solway Bay" that don't appear in the current
@@ -7464,7 +7791,7 @@ export interface CastDesignCallbacks {
   onHeartbeat?: (e: { characterId: string }) => void;
   /** A character was designed + persisted; `voiceId` is the bespoke qwen name.
       srv-43: `voiceUuid` is present when the single-design SSE path emits it. */
-  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean; castVoices?: CastVoice[] }) => void;
+  onCharacterDesigned?: (e: { characterId: string; voiceId: string; voiceUuid?: string; separated?: boolean; castVoices?: CastVoice[]; followers?: ApiComponents['schemas']['VoiceFollowers']; }) => void;
   /** fe-32 — a designed emotion VARIANT was persisted (bulk job). */
   onVariantDesigned?: (e: { characterId: string; emotion: Emotion; voiceId: string; viaFallback?: boolean; fallbackReason?: 'not-installed' | 'corrupt'; castVoices?: CastVoice[] }) => void;
   /** A character was skipped (already had a Qwen voice when its turn came). */
@@ -7524,6 +7851,7 @@ export interface CastDesignCallbacks {
 }
 
 interface CastDesignStreamEvent {
+  followers?: ApiComponents['schemas']['VoiceFollowers'];
   type: string;
   total?: number;
   done?: number;
@@ -7628,6 +7956,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             voiceUuid: e.voiceUuid,
             separated: e.separated,
             ...(e.castVoices ? { castVoices: e.castVoices } : {}),
+            ...(e.followers ? { followers: e.followers } : {}),
           });
         break;
       case 'preview_ready':
@@ -7665,6 +7994,7 @@ export async function readCastDesignStream(res: Response, cb: CastDesignCallback
             characterId: e.characterId,
             voiceId: e.voiceId,
             ...(e.castVoices ? { castVoices: e.castVoices } : {}),
+            ...(e.followers ? { followers: e.followers } : {}),
           });
         break;
       case 'variant_designed':
@@ -11490,6 +11820,7 @@ async function realAssignLibraryVoice(
   if (res.status === 409) {
     const err = (await res.json().catch(() => ({}))) as Partial<AssignLibraryVoiceRefusal>;
     const { code, needs, engine, seriesBooks, seriesDigest, listChanged, picked } = err;
+    const { lastVoice, lastVoiceBySeries, books, unreadable } = err;
     throw Object.assign(new Error(err.error || 'Voice library assign failed.'), {
       code,
       needs,
@@ -11498,6 +11829,10 @@ async function realAssignLibraryVoice(
       seriesDigest,
       listChanged,
       picked,
+      lastVoice,
+      lastVoiceBySeries,
+      books,
+      unreadable,
     });
   }
   if (!res.ok)
@@ -12114,6 +12449,18 @@ function _mockAssignConfirmed(
   const seriesDigest = `${pickedPart}\n${JSON.stringify(
     series.map((s) => [s.found, s.rows.map((c) => c.overrideTtsVoices)]),
   )}`;
+  const picking = { bookId: body.bookId, characterId: row.id };
+  const differing = series.flatMap((s) =>
+    s.found.state === 'differs'
+      ? s.rows.map((c) => ({ bookId: s.found.bookId, characterId: c.id }))
+      : [],
+  );
+  const asksSeries = series.some((s) => s.found.state === 'differs');
+  const lastVoiceBySeries = asksSeries
+    ? { all: mockLastVoice([picking, ...differing]), book: mockLastVoice([picking]) }
+    : undefined;
+  const lastPlain = asksSeries ? undefined : mockLastVoice([picking]);
+  const anyLast = lastVoiceBySeries ? (lastVoiceBySeries.all ?? lastVoiceBySeries.book) : lastPlain;
   const sent = confirm.seriesDigest;
   const rowChanged = sent !== undefined && sent.split('\n')[0] !== pickedPart;
   const listChanged = rowChanged || (all && sent !== undefined && sent !== seriesDigest);
@@ -12121,7 +12468,14 @@ function _mockAssignConfirmed(
   const answered: AssignLibraryVoiceConfirm = stale ? {} : confirm;
   const needs: NonNullable<AssignLibraryVoiceRefusal['needs']> = [];
   const hasVoice = replaces(row) !== null;
-  if ((hasVoice || rewritten.some((s) => s.found.replaces)) && !answered.replace) {
+  const last =
+    lastVoiceBySeries && answered.series ? lastVoiceBySeries[answered.series] : anyLast;
+  if (
+    (hasVoice ||
+      rewritten.some((s) => s.found.replaces) ||
+      (last && !needsSwitch(row) && !asksSeries)) &&
+    !answered.replace
+  ) {
     needs.push('replace');
   }
   if ((needsSwitch(row) || rewritten.some((s) => s.found.switchEngine)) && !answered.switchEngine) {
@@ -12148,6 +12502,8 @@ function _mockAssignConfirmed(
         overrideTtsVoices: row.overrideTtsVoices ?? {},
       },
       ...(listChanged ? { listChanged: true } : {}),
+      ...(lastVoiceBySeries && !answered.series && anyLast ? { lastVoiceBySeries } : {}),
+      ...((!lastVoiceBySeries || answered.series) && last ? { lastVoice: last } : {}),
     });
   }
 

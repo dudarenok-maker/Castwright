@@ -3,8 +3,9 @@
    the result from its answer. The row stays its own character: no
    voiceId, matchedFrom, attributes or voiceState changes. */
 
+import type { PickQuestion, VoiceOverrideScope } from '../lib/api';
 import { resolveTtsVoiceForCharacter } from '../lib/tts-voice-mapping';
-import type { Character, TtsEngine, Voice } from '../lib/types';
+import type { BaseVoice, Character, TtsEngine, Voice } from '../lib/types';
 import type { AppDispatch, RootState } from '.';
 import {
   SAVE_FAILED_BEFORE_ASSIGN,
@@ -44,6 +45,13 @@ export function cardRefusal(card: Voice): string | null {
   return null;
 }
 
+/** #6391 — a linked character: nothing was written until "whole series or only this book" is
+    answered. The caller shows the question and runs the flow again with `answer`. */
+export interface PresetQuestion {
+  pick: BaseVoice;
+  question: PickQuestion;
+}
+
 export function assignPresetFlow(args: {
   bookId: string;
   characterId: string;
@@ -51,8 +59,9 @@ export function assignPresetFlow(args: {
   projectEngine: TtsEngine;
   /** The engines the book's language allows; all of them when not given. */
   eligibleTtsEngines?: readonly TtsEngine[];
-}): (dispatch: AppDispatch, getState: () => RootState) => Promise<void> {
-  const { bookId, characterId, card, projectEngine, eligibleTtsEngines } = args;
+  answer?: Pick<VoiceOverrideScope, 'series' | 'seriesDigest'>;
+}): (dispatch: AppDispatch, getState: () => RootState) => Promise<PresetQuestion | void> {
+  const { bookId, characterId, card, projectEngine, eligibleTtsEngines, answer } = args;
   return async (dispatch, getState) => {
     const toast = (message: string): void => {
       dispatch(notificationsActions.pushToast({ kind: 'error', message }));
@@ -94,11 +103,12 @@ export function assignPresetFlow(args: {
     }
 
     try {
-      const held = await dispatch(
-        saveVoiceOverride(characterId, { engine, name }, { scope: 'book', bookId }),
+      const { held, question } = await dispatch(
+        saveVoiceOverride(characterId, { engine, name }, { scope: 'book', bookId, ...answer }),
       );
       /* Another book was loaded while the request ran: its slices are not ours. */
       if (!held) return;
+      if (question) return { pick: { engine, name }, question };
     } catch (err) {
       return toast((err as Error).message);
     }

@@ -294,7 +294,7 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         const [{ sourceId, targetId }] = readSuggestions(b.bookDir) as Array<{ sourceId: string; targetId: string }>;
         const res = await request(mkApp())
           .post(`/api/books/${b.bookId}/cast/merge-suggestions/accept`)
-          .send({ sourceId, targetId });
+          .send({ sourceId, targetId, confirmLastVoice: true });
         expect(res.status).toBe(200);
         expect(entries().map((e) => e[0])).toEqual([targetId]);
         expect(readSuggestions(b.bookDir)).toEqual([]);
@@ -751,7 +751,7 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       await edit(b, 'pell-b', { color: 'magenta' });
       const cast = readCast(b.bookDir);
       expect((await putCast(mkApp(), b.bookId, [...cast, { ...cast[1], id: 'pell-c', name: 'Other', gender: 'female' }])).status).toBe(200);
-      const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge`).send({ sourceId: 'pell-c', targetId: 'pell-a' });
+      const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge`).send({ sourceId: 'pell-c', targetId: 'pell-a', confirmLastVoice: true });
       expect(res.status).toBe(200);
       expect(entries(b).map((e) => e.slice(0, 2))).toEqual([['pell-a', 'female'], ['pell-b', 'male']]);
       await runSubsetRetry(b, rows('male', 'male'));
@@ -917,7 +917,7 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       }
       const res = await request(mkApp())
         .post(`/api/books/${b.bookId}/cast/merge-suggestions/accept`)
-        .send({ sourceId: 'pell-b', targetId: 'pell-a' });
+        .send({ sourceId: 'pell-b', targetId: 'pell-a', confirmLastVoice: true });
       expect(res.status).toBe(200);
       expect(entries(b)).toEqual([['pell-a', gender, 'va']]);
       expect(readSuggestions(b.bookDir)).toEqual([]);
@@ -1023,7 +1023,7 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         .map((c) => [c.id, c.gender, (c.overrideTtsVoices as { qwen?: { name: string } } | undefined)?.qwen?.name ?? null]);
     const both = [['pell-m', 'male', 'mv'], ['pell-f', 'neutral', 'fv']];
     const answer = (b: HarnessBook, how: 'accept' | 'dismiss', sourceId: string, targetId: string) =>
-      request(mkApp()).post(`/api/books/${b.bookId}/cast/merge-suggestions/${how}`).send({ sourceId, targetId });
+      request(mkApp()).post(`/api/books/${b.bookId}/cast/merge-suggestions/${how}`).send({ sourceId, targetId, confirmLastVoice: true });
 
     it('the user sets the woman to `neutral` between two analyses: both entries and voices stay, one question', async () => {
       const b = book(entry('pell-m', 'male', 'mv'), entry('pell-f', 'female', 'fv'));
@@ -1256,7 +1256,7 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
       ];
       expect((await putCast(mkApp(), b.bookId, [...readCast(b.bookDir), ...extra])).status).toBe(200);
       for (const [sourceId, targetId] of [['man-old', 'pell-m'], ['woman-old', 'pell-f']]) {
-        const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge`).send({ sourceId, targetId });
+        const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge`).send({ sourceId, targetId, confirmLastVoice: true });
         expect(res.status).toBe(200);
       }
       for (let i = 0; i < 2; i++) {
@@ -1496,7 +1496,7 @@ describe('#6853: one name, one character', { timeout: LOADED_BOX_TIMEOUT_MS }, (
         const b = seed([NARR as unknown as Row, entry('f1', 'female', 'v1'), entry('f2', 'female', 'v2')], undefined, QUIET);
         await analyse(b, found('n0', 'neutral'));
         const answer = async (how: 'accept' | 'dismiss', targetId: string) => {
-          const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge-suggestions/${how}`).send({ sourceId: 'n0', targetId });
+          const res = await request(mkApp()).post(`/api/books/${b.bookId}/cast/merge-suggestions/${how}`).send({ sourceId: 'n0', targetId, confirmLastVoice: true });
           expect(res.status).toBe(200);
         };
         await answer('dismiss', 'f1');

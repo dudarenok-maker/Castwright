@@ -625,6 +625,12 @@ describe('dedupePriorCastByName — different voices (#7033)', () => {
     for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p1', voiceState: 'tuned', ...slot('v1') }]);
   });
 
+  it('the mark of a linked voice goes along with it (#6391)', () => {
+    const linkedVoice = { from: { bookId: 'A', characterId: 'x' }, slots: { qwen: { name: 'v1' } } };
+    const rows = [row('p1', { voiceState: 'tuned', lines: 9 }), row('p2', { ...link('x'), voiceId: 'x', ...slot('v1'), linkedVoice })];
+    for (const r of [heal(rows), heal([...rows].reverse())]) expect(r.cast).toMatchObject([{ id: 'p1', ...slot('v1'), linkedVoice }]);
+  });
+
   /* #7117 - the series linker writes the earlier character's id as `voiceId`: usually the row's own. */
   describe('a linked row whose `voiceId` is its own id, beside a duplicate', () => {
     const series = { ...link('p1'), voiceId: 'p1', voiceUuid: 'u', ...slot('v1') };

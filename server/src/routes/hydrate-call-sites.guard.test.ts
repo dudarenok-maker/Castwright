@@ -88,8 +88,11 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
   it('book-state.ts (the save-time denormalise): one hydration through the FAIL-CLOSED loader', () => {
     const src = readFileSync(join(__dirname, 'book-state.ts'), 'utf8');
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
-      ['cast.characters', 'createWorkspaceCastLoader({ failClosed: true })', 'bookId'],
+      ['cast.characters', 'load', 'bookId'],
     ]);
+    /* The save builds the loader once and passes it down. */
+    expect(src).toContain('const load = createWorkspaceCastLoader({ failClosed: true });');
+    expect(src).toContain('await denormaliseCastReusedVoices(own, book.state.bookId, load);');
   });
 
   it('cast-as-rendered.ts (rows the client saves back, #6259): one hydration through the FAIL-CLOSED loader', () => {
@@ -101,7 +104,7 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
   });
 
   /* The first call is `withLinkedVoice` (#6821), which saves nothing. */
-  it('qwen-voice.ts: storing the linked voice (#6821) and removing a borrowed variant (#6259) hydrate through the FAIL-CLOSED loader', () => {
+  it('qwen-voice.ts: storing the linked voice (#6821), "Don\'t reuse" (#6391) and removing a borrowed variant (#6259) hydrate through the FAIL-CLOSED loader', () => {
     const src = readFileSync(join(__dirname, 'qwen-voice.ts'), 'utf8');
     expect(callsTo(src, 'hydrateCastReusedVoices')).toEqual([
       ['[c]'],
@@ -109,8 +112,12 @@ describe('hydrateCastReusedVoices call sites (#5811)', () => {
       /* #7011 -- keepLinkedVoices asks who is concerned, from the rows of its fail-closed scan; it
          writes through the call above. */
       ['[row]', 'load'],
+      ['[row]', 'noting'],
       ['[cast.characters[at]]', 'createWorkspaceCastLoader({ failClosed: true })'],
     ]);
+    /* `noting` only records which book gave no rows. */
+    expect(src).toContain('const failClosed = createWorkspaceCastLoader({ failClosed: true });');
+    expect(src).toContain('const rows = await failClosed(bookId);');
   });
 
   it('series-cast.ts: one FAIL-CLOSED loader for all the books, which mostly share a source (#6259)', () => {

@@ -14,6 +14,7 @@
    keeps an in-memory state map (MOCK_BOOK_STATES in src/lib/api.ts) so
    the round-trip works for design fixtures and jsdom tests. */
 
+import { sayFollowers } from './say-followers';
 import type { Middleware } from '@reduxjs/toolkit';
 import { castActions, type CastState } from './cast-slice';
 import type { ManuscriptState } from './manuscript-slice';
@@ -855,6 +856,8 @@ export const persistenceMiddleware: Middleware = (store) => {
         known.set(key, kn);
         landedAt.set(key, la);
         if (slice === 'cast') applySavedVoices(bookId, patch, res?.castVoices);
+        /* Plan 317 — only a save that confirms the cast names linked characters. */
+        if (slice === 'state') sayFollowers(store.dispatch, res?.followers);
         for (const [h, l] of landed) store.dispatch(h.onLanded!(bookId, l.values, l.settled));
         if (slice === 'state' && COVER_FIELDS.some((f) => sent.has(f))) void refreshCoverUrl(bookId);
       } catch (err) {

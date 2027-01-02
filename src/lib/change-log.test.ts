@@ -182,13 +182,24 @@ describe('buildVoiceTuneEvent', () => {
     expect(ev.note).toContain('Voice tone updated');
   });
 
-  it('surfaces the conflict-reset note when the library match was dropped', () => {
+  it('says that the identity edit removed the link and the voice stays', () => {
     const ev = buildVoiceTuneEvent({
       character: makeChar('halloran', 'Captain Halloran'),
       hadConflict: true,
+      voiceStays: true,
       now: NOW,
     });
-    expect(ev.note).toContain('Identity edit reset the library match');
+    expect(ev.note).toBe('Identity edit removed the link. The voice stays.');
+  });
+
+  it('says only that the link went when the voice does not stay (clone or automatic)', () => {
+    const ev = buildVoiceTuneEvent({
+      character: makeChar('halloran', 'Captain Halloran'),
+      hadConflict: true,
+      voiceStays: false,
+      now: NOW,
+    });
+    expect(ev.note).toBe('Identity edit removed the link.');
   });
 });
 

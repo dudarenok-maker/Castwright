@@ -210,7 +210,7 @@ afterEach(() => {
 });
 
 describe('materialisePriorAtRunStart', () => {
-  const base = { staleLinkKeys: new Set<string>(), runOwnedIds: new Set<string>(), ledger: {} as RunAddedLedger };
+  const base = { staleLinkKeys: new Map<string, never>(), runOwnedIds: new Set<string>(), ledger: {} as RunAddedLedger };
 
   it('A16: a carryover is written to cast.json at run start with ids, names, aliases and voices; its dismissal records stay readable', async () => {
     writeFileSync(
@@ -441,7 +441,7 @@ describe('materialisePriorAtRunStart', () => {
       bookDir,
       bookId: BOOK_ID,
       ...base,
-      staleLinkKeys: new Set(['narrator\u0000old-book']),
+      staleLinkKeys: new Map([['narrator\u0000old-book', { otherLanguage: true as const }]]),
     });
     const [written] = readCast();
     expect(written.matchedFrom).toBeUndefined();
@@ -465,7 +465,7 @@ describe('materialisePriorAtRunStart', () => {
       bookDir,
       bookId: BOOK_ID,
       ...base,
-      staleLinkKeys: new Set(['narrator\u0000old-book']),
+      staleLinkKeys: new Map([['narrator\u0000old-book', { otherLanguage: true as const }]]),
       ledger,
     });
     const [written] = readCast();
@@ -484,7 +484,7 @@ describe('materialisePriorAtRunStart', () => {
       bookDir,
       bookId: BOOK_ID,
       ...base,
-      staleLinkKeys: new Set(['narrator\u0000old-book']),
+      staleLinkKeys: new Map([['narrator\u0000old-book', { otherLanguage: true as const }]]),
       ledger,
     });
     expect(out.ledger.narrator).toEqual({ state: 'added-once' });
@@ -1410,7 +1410,7 @@ describe('fix round 1 (#4031 Task 8 review)', () => {
   });
 
   describe('I3: run start never overwrites an unreadable cast.json with a stale carryover', () => {
-    const base = { staleLinkKeys: new Set<string>(), runOwnedIds: new Set<string>(), ledger: {} as RunAddedLedger };
+    const base = { staleLinkKeys: new Map<string, never>(), runOwnedIds: new Set<string>(), ledger: {} as RunAddedLedger };
     const stale = (): void =>
       writeFileSync(castReuseCarryoverJsonPath(bookDir), JSON.stringify({ characters: [row('old', 'Old')] }));
 

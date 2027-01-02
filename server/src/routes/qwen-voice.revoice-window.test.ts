@@ -43,6 +43,7 @@ import {
   entry,
   setupRevoiceApp,
   series,
+  assignToOneAlone,
   BOB,
   withBob,
   kinds,
@@ -341,7 +342,7 @@ describe('a follower the window moved along with a character on a My voice (#659
   const assign = async (voiceUuid: string) => {
     const res = await request(app)
       .post(`/api/voice-library/${voiceUuid}/assign`)
-      .send({ bookId: bookId(ONE), characterId: 'wren', modelKey: QWEN_KEY });
+      .send({ bookId: bookId(ONE), characterId: 'wren', modelKey: QWEN_KEY, confirmLastVoice: true });
     expect(res.status).toBe(200);
   };
   const drawer = () => design({ moveOffUnreadable: false });
@@ -390,7 +391,7 @@ describe('a follower the window moved along with a character on a My voice (#659
   it('a My voice assigned with no window design, beside a broken book: her file is not written', async () => {
     series(on('u1'));
     await entry('lib-1', 'designed');
-    await assign('lib-1');
+    await assignToOneAlone('lib-1');
     ways['a broken state.json'](THREE);
     const before = voiceFiles();
     await drawer();

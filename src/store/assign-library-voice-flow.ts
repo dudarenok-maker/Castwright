@@ -19,13 +19,21 @@ import {
 } from './assign-voice-shared';
 import { castActions } from './cast-slice';
 import { selectHoldsBook } from './open-book';
+import { sayFollowers } from './say-followers';
 import { fetchVoiceLibrary, type VoiceLibraryEntry } from './voice-library-slice';
 
 export type AssignLibraryVoiceOutcome =
   | { kind: 'done'; warning?: string; books?: AssignLibraryVoiceResult['books'] }
   | ({ kind: 'confirm'; message: string } & Pick<
       AssignLibraryVoiceRefusal,
-      'needs' | 'engine' | 'seriesBooks' | 'seriesDigest' | 'listChanged' | 'picked'
+      | 'needs'
+      | 'engine'
+      | 'seriesBooks'
+      | 'seriesDigest'
+      | 'listChanged'
+      | 'picked'
+      | 'lastVoice'
+      | 'lastVoiceBySeries'
     >)
   | { kind: 'failed'; message: string };
 
@@ -56,6 +64,7 @@ export function assignLibraryVoiceFlow(args: {
       const refusal = err as Error & Partial<AssignLibraryVoiceRefusal>;
       const { message, needs, seriesBooks, seriesDigest, listChanged, picked } = refusal;
       if (refusal.code !== 'confirm_needed') return { kind: 'failed', message };
+      const { lastVoice, lastVoiceBySeries } = refusal;
       return {
         kind: 'confirm',
         message,
@@ -65,9 +74,12 @@ export function assignLibraryVoiceFlow(args: {
         seriesDigest,
         listChanged,
         picked,
+        lastVoice,
+        lastVoiceBySeries,
       };
     }
 
+    sayFollowers(dispatch, answer.followers, { onlyThisBook: confirm.series === 'book' });
     await dispatch(fetchVoiceLibrary());
     const done: AssignLibraryVoiceOutcome = {
       kind: 'done',
@@ -112,7 +124,9 @@ const soundOf = (c?: Character) =>
 
 /* The write reached a book this tab holds that is not the picked one. The answer
    does not name its rows, so read them: written rows carry the picked row's uuid,
-   and a row that only follows it is a linked one whose voice reads differently. */
+   and a row that only follows it is a linked one whose voice reads differently.
+   Under "Only this book" there are no `books`: the linked characters are in
+   `followers.kept` and sound as before, so nothing is refreshed for them. */
 function mirrorHeldSeriesRows(
   answer: AssignLibraryVoiceResult,
   engine: TtsEngine,

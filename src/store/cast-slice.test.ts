@@ -7,7 +7,8 @@ import {
   selectCastTierByCharacterId,
   selectCharacterNamesById,
 } from './cast-slice';
-import type { AnalyseResponse, Character, VoiceMatchResponse } from '../lib/types';
+import type { AnalyseResponse, CastVoice, Character, VoiceMatchResponse } from '../lib/types';
+import { withSavedVoices } from '../lib/saved-voices';
 import copiedSlots from '../../server/src/__fixtures__/manual-link-copied-slots.json';
 
 const makeChar = (id: string, overrides: Partial<Character> = {}): Character => ({
@@ -625,70 +626,54 @@ describe('castSlice — addCharacter (POST /cast/add-from-roster response)', () 
 });
 
 describe('castSlice — applyManualMatch (POST /cast/link-prior response)', () => {
-  it('F7: mirrors the voice the server moved the row back onto (uuid and qwen slot), keeping other engines', () => {
-    const start = baseState([
-      makeChar('wren', {
-        voiceUuid: 'u_own',
-        overrideTtsVoices: { qwen: { name: 'qwen-u_own' }, kokoro: { name: 'af_bella' } },
-      }),
-    ]);
-    const matchedFrom = { bookId: 'b1', characterId: 'wren', bookTitle: 'Book One', confidence: 1 };
-    const next = castSlice.reducer(
-      start,
+  /* As the page takes a link's answer: the voices first (takeCastVoices), then the link. */
+  const takeAnswer = (rows: Character[], castVoices: CastVoice[]) =>
+    castSlice.reducer(
+      baseState(withSavedVoices(rows, rows, castVoices)),
       castActions.applyManualMatch({
         characterId: 'wren',
-        matchedFrom,
-        voice: { voiceUuid: 'u_shared', qwen: { name: 'qwen-u_shared', variants: { angry: { name: 'qwen-u_shared__angry' } } } },
+        matchedFrom: { bookId: 'b1', characterId: 'hart', bookTitle: 'Book One', confidence: 1, byHand: true },
+        voiceId: 'v_hart',
       }),
-    );
-    const wren = next.characters[0];
-    expect(wren.voiceUuid).toBe('u_shared');
-    expect(wren.overrideTtsVoices).toEqual({
-      kokoro: { name: 'af_bella' },
-      qwen: { name: 'qwen-u_shared', variants: { angry: { name: 'qwen-u_shared__angry' } } },
-    });
-    const legacy = castSlice.reducer(
-      start,
-      castActions.applyManualMatch({ characterId: 'wren', matchedFrom, voice: { voiceUuid: null, qwen: null } }),
-    ).characters[0];
-    expect('voiceUuid' in legacy).toBe(false);
-    expect(legacy.overrideTtsVoices).toEqual({ kokoro: { name: 'af_bella' } });
-  });
+    ).characters;
 
-  /* #6304 — the reply the real route sends (cast-link-prior.test.ts) applied to each browser row. */
-  it.each(copiedSlots.cases)(
-    'merges the slots the link copied under the row\'s own, on a row with $name (#6304)',
-    ({ before, after }) => {
-      const overrides = before ? { overrideTtsVoices: before as Character['overrideTtsVoices'] } : {};
-      const next = castSlice.reducer(
-        baseState([makeChar('wren', overrides), makeChar('wren_b', overrides)]),
-        castActions.applyManualMatch({
-          characterId: 'wren',
-          matchedFrom: { bookId: 'b1', characterId: 'hart', bookTitle: 'Book One', confidence: 1 },
-          voice: { ...copiedSlots.reply, movedCharacterIds: ['wren_b'] },
-        }),
+  it.each(['generated', 'tuned'] as const)(
+    'a %s row takes the link and the voices of the answer, and so does a row that moved with it',
+    (voiceState) => {
+      const own = { voiceUuid: 'u_own', overrideTtsVoices: { qwen: { name: 'qwen-u_own' } } };
+      const shared = {
+        voiceUuid: 'u_shared',
+        ttsEngine: 'qwen' as const,
+        overrideTtsVoices: { qwen: { name: 'qwen-u_shared' } },
+      };
+      const next = takeAnswer(
+        [
+          makeChar('wren', { ...own, voiceState, ttsEngine: null }),
+          makeChar('wren_b', own),
+          makeChar('other', own),
+        ],
+        [
+          { id: 'wren', voiceId: 'v_hart', ...shared },
+          { id: 'wren_b', ...shared },
+          { id: 'other', ...own },
+        ],
       );
-      expect(next.characters[0].overrideTtsVoices).toEqual(after);
-      /* The link copied them onto the linked row only. */
-      expect(next.characters[1].overrideTtsVoices).toEqual({ ...before, qwen: copiedSlots.reply.qwen });
+      expect(next.map((c) => c.voiceUuid)).toEqual(['u_shared', 'u_shared', 'u_own']);
+      expect(next[0]).toMatchObject({ ...shared, voiceId: 'v_hart', matchedFrom: { byHand: true } });
     },
   );
 
-  it('F7, review pass 1: the same-book rows the server moved with it take the voice too; others do not', () => {
-    const own = { voiceUuid: 'u_own', overrideTtsVoices: { qwen: { name: 'qwen-u_own' } } };
-    const start = baseState([makeChar('wren', own), makeChar('wren_b', own), makeChar('other', own)]);
-    const next = castSlice.reducer(
-      start,
-      castActions.applyManualMatch({
-        characterId: 'wren',
-        matchedFrom: { bookId: 'b1', characterId: 'wren', bookTitle: 'Book One', confidence: 1 },
-        voice: { voiceUuid: 'u_shared', qwen: { name: 'qwen-u_shared' }, movedCharacterIds: ['wren_b'] },
-      }),
-    );
-    expect(next.characters.map((c) => c.voiceUuid)).toEqual(['u_shared', 'u_shared', 'u_own']);
-    expect(next.characters[1].overrideTtsVoices?.qwen?.name).toBe('qwen-u_shared');
-  });
-
+  it.each(copiedSlots.cases)(
+    'takes the slots the answer has, on a row with $name (#6304)',
+    ({ before, after }) => {
+      const overrides = before ? { overrideTtsVoices: before as Character['overrideTtsVoices'] } : {};
+      const [wren] = takeAnswer(
+        [makeChar('wren', overrides)],
+        [{ id: 'wren', overrideTtsVoices: after as Character['overrideTtsVoices'] }],
+      );
+      expect(wren.overrideTtsVoices).toEqual(after);
+    },
+  );
   it('writes matchedFrom + voiceId + reused state on the targeted character', () => {
     const start = baseState([
       makeChar('hartwell-brennan-vale', { voiceState: 'generated' }),
@@ -703,6 +688,7 @@ describe('castSlice — applyManualMatch (POST /cast/link-prior response)', () =
           characterId: 'hart',
           bookTitle: 'The Hollow Tide #1',
           confidence: 1,
+          byHand: true,
         },
         voiceId: 'v_hart',
       }),
@@ -715,17 +701,17 @@ describe('castSlice — applyManualMatch (POST /cast/link-prior response)', () =
       characterId: 'hart',
       bookTitle: 'The Hollow Tide #1',
       confidence: 1,
+      byHand: true,
     });
     /* Untouched character is untouched. */
     expect(next.characters.find((c) => c.id === 'wren')!.voiceState).toBe('generated');
   });
 
-  it.each(['tuned', 'locked'] as const)(
+  it.each(['locked'] as const)(
     'records NO link on a %s row — voice kept, profile merge still applied (#3842)',
     (voiceState) => {
-      /* A matchedFrom on a locked/tuned row makes every hydrate site (and PUT
-         /state's denormalise) copy the other book's voice onto it, so the link
-         is not recorded at all. The profile merge still lands. */
+      /* The server saves no link on a locked row and says so (no `byHand`), so the
+         page records none. The profile merge still lands. */
       const start = baseState([
         makeChar('hartwell-brennan-vale', {
           voiceState,
@@ -2216,7 +2202,7 @@ describe('castSlice — matchFactors belong to the current link only (A120 F5 re
       linked(),
       castActions.applyManualMatch({
         characterId: 'm',
-        matchedFrom: { bookId: 'b1', characterId: 'y', confidence: 1 },
+        matchedFrom: { bookId: 'b1', characterId: 'y', confidence: 1, byHand: true },
       }),
     );
     expect(next.characters[0].matchFactors).toBeUndefined();
@@ -2351,20 +2337,22 @@ describe('castSlice — a row that borrows a linked book\'s voice (#6259)', () =
     expect(bob.overrideTtsVoices?.qwen).toBeUndefined();
   });
 
-  it('a new manual link drops what the old one lent, and keeps a pick of the row (#6304)', () => {
+  it('a new manual link takes the voices of the answer, the mark on what is lent included (#6304)', () => {
     const own = { ...linked, overrideTtsVoices: { ...lent.overrideTtsVoices, gemini: { name: 'Puck' } } };
+    const rows = [structuredClone(own)] as Character[];
     const bob = castSlice.reducer(
-      baseState([structuredClone(own)]) as unknown as ReturnType<typeof castSlice.reducer>,
+      baseState(
+        withSavedVoices(rows, rows, [{ id: 'bob', overrideTtsVoices: { gemini: { name: 'Puck' } } }]),
+      ) as unknown as ReturnType<typeof castSlice.reducer>,
       castActions.applyManualMatch({
         characterId: 'bob',
-        matchedFrom: { bookId: 'other', characterId: 'bob', bookTitle: 'Other' },
+        matchedFrom: { bookId: 'other', characterId: 'bob', bookTitle: 'Other', byHand: true },
       }),
     ).characters[0];
     expect(bob.overrideTtsVoices).toEqual({ gemini: { name: 'Puck' } });
     expect(bob.voiceUuid).toBeUndefined();
-    expect(bob.borrowedVoice?.overrideTtsVoices).toEqual({});
+    expect(bob.borrowedVoice).toBeUndefined();
   });
-
   it('a copied voice replaces the mark', () => {
     const row = makeChar('bob', { overrideTtsVoices: { qwen: { name: 'qwen-copy' } } });
     expect(after(castActions.mirrorCopiedVoice({ characterId: 'bob', row })).borrowedVoice).toBeUndefined();
@@ -2495,7 +2483,11 @@ describe('castSlice — the shared-voice mark (#6283)', () => {
   ] as const)('%s', (_what, voiceState, ownVoiceId) => {
     const [bob] = run(
       [makeChar('bob', { ...left, voiceState })],
-      castActions.applyManualMatch({ characterId: 'bob', matchedFrom, voiceId: 'v' }),
+      castActions.applyManualMatch({
+        characterId: 'bob',
+        matchedFrom: { ...matchedFrom, ...(voiceState === 'locked' ? {} : { byHand: true }) },
+        voiceId: 'v',
+      }),
     );
     expect(bob.ownVoiceId).toBe(ownVoiceId);
   });
@@ -2547,5 +2539,117 @@ describe('castSlice — the linked-voice record (#6608)', () => {
         }),
       ).linkedVoice,
     ).toEqual(next);
+  });
+});
+
+/* Plan 317 — a link made by hand stays through the automatic match. */
+describe('castSlice — applyVoiceMatches and a link made by hand', () => {
+  const toBob = { bookId: 'book-two', characterId: 'bob', bookTitle: 'Two', confidence: 1 };
+  const toWren = matchResponse([
+    {
+      characterId: 'wren',
+      candidates: [
+        {
+          voiceId: 'v_wren',
+          fromBookId: 'book-one',
+          fromBookTitle: 'One',
+          fromCharacterId: 'wren_old',
+          score: 0.9,
+        },
+      ],
+    },
+  ]);
+  const visit = (s: ReturnType<typeof baseState>) =>
+    castSlice.reducer(s, castActions.applyVoiceMatches(toWren));
+  const linkedWren = (extra: Partial<Character>) =>
+    makeChar('wren', { voiceState: 'reused', voiceId: 'bob', matchedFrom: toBob, ...extra });
+  const mark = { from: { bookId: 'book-two', characterId: 'bob' } };
+
+  it.each<[string, Partial<Character>]>([
+    ['row 14: linked by hand', { matchedFrom: { ...toBob, byHand: true }, linkedVoice: mark }],
+    ['row 14: an old full link with no flag and no mark', {}],
+  ])('%s: the row is unchanged over three visits', (_name, extra) => {
+    const start = baseState([linkedWren(extra)]);
+
+    expect(visit(visit(visit(start))).characters).toEqual(start.characters);
+  });
+
+  it('moves a link that has a mark and no flag, which an analysis made', () => {
+    const next = visit(baseState([linkedWren({ linkedVoice: mark })]));
+
+    expect(next.characters[0].matchedFrom?.characterId).toBe('wren_old');
+  });
+
+  it('a hand link made in this session over an analysis link stays', () => {
+    const analysed = baseState([linkedWren({ linkedVoice: mark })]);
+    const byHand = castSlice.reducer(
+      analysed,
+      castActions.applyManualMatch({
+        characterId: 'wren',
+        matchedFrom: { ...toBob, byHand: true },
+        voiceId: 'bob',
+      }),
+    );
+
+    expect(visit(byHand).characters).toEqual(byHand.characters);
+  });
+
+  it('a character added from the roster keeps the flag of the answer, and her link', () => {
+    const added = castSlice.reducer(
+      baseState([]),
+      castActions.addCharacter(
+        linkedWren({ matchedFrom: { ...toBob, byHand: true }, linkedVoice: mark }),
+      ),
+    );
+
+    expect(added.characters[0].matchedFrom?.byHand).toBe(true);
+    expect(visit(added).characters).toEqual(added.characters);
+  });
+});
+
+/* Plan 317 (step 18b) — a match changes the link in the page and no voice: the server decides what
+   the row plays, and the answer of the save brings it. */
+describe('castSlice — applyVoiceMatches changes the link and no voice', () => {
+  const held = {
+    voiceUuid: 'a-uuid',
+    ttsEngine: 'qwen' as const,
+    voiceStyle: 'a bright voice',
+    overrideTtsVoices: { qwen: { name: 'qwen-a-uuid' } },
+  };
+  const wren = makeChar('wren', { voiceState: 'generated', ...held });
+  const matched = castSlice.reducer(
+    baseState([wren]),
+    castActions.applyVoiceMatches(
+      matchResponse([
+        {
+          characterId: 'wren',
+          candidates: [
+            { voiceId: 'bob', fromBookId: 'two', fromBookTitle: 'Two', fromCharacterId: 'bob', score: 0.9 },
+          ],
+        },
+      ]),
+    ),
+  ).characters;
+
+  it('the row has the new link and the voice values it had', () => {
+    expect(matched[0].matchedFrom).toMatchObject({ bookId: 'two', characterId: 'bob' });
+    expect(matched[0].voiceId).toBe('bob');
+    expect(matched[0]).toMatchObject(held);
+    expect(matched[0].overrideTtsVoices).toEqual(held.overrideTtsVoices);
+  });
+
+  it('the answer of the save then brings what she plays', () => {
+    const answer: CastVoice = {
+      id: 'wren',
+      voiceId: 'bob',
+      voiceUuid: 'b-uuid',
+      ttsEngine: 'qwen',
+      overrideTtsVoices: { qwen: { name: 'qwen-b-uuid' } },
+    };
+
+    const [row] = withSavedVoices(matched, matched, [answer]);
+
+    expect(row.overrideTtsVoices).toEqual(answer.overrideTtsVoices);
+    expect(row.voiceUuid).toBe('b-uuid');
   });
 });

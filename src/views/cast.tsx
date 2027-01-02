@@ -58,7 +58,11 @@ import {
   SAVE_FAILED_BEFORE_MERGE,
 } from '../store/cast-gate';
 import { copyVoiceFlow } from '../store/copy-voice-flow';
-import { assignPresetFlow, cardRefusal } from '../store/assign-preset-flow';
+import { lastVoiceQuestion, type LastVoice } from '../lib/last-voice-text';
+import { useLastVoiceAsk } from '../components/use-last-voice-ask';
+import { assignPresetFlow, cardRefusal, type PresetQuestion } from '../store/assign-preset-flow';
+import { PickQuestionDialog } from '../components/pick-question-dialog';
+import type { Series } from '../components/series-choice';
 import { useSamplePlayback } from '../lib/use-sample-playback';
 import { playSampleWithAutoLoad } from '../lib/play-sample-with-auto-load';
 import { sampleScopeFor } from '../lib/sample-scope';
@@ -499,10 +503,16 @@ export function CastView({
      by tapping the same Assign pill again, or by completing the assignment. */
   const [assigningVoice, setAssigningVoice] = useState<Voice | null>(null);
   /* #6243 — the Assign waiting on "replace this voice?", and the one-copy-at-a-time guard. */
+  /* #6391 — an Assign of a preset voice that the server asks about first. */
+  const [pickAsk, setPickAsk] = useState<
+    (PresetQuestion & { bookId: string; charId: string; voice: Voice }) | null
+  >(null);
+  const [pickBusy, setPickBusy] = useState(false);
   const [replaceAsk, setReplaceAsk] = useState<{
     bookId: string;
     charId: string;
     voice: Voice;
+    lastVoice?: LastVoice;
   } | null>(null);
   const copyingVoice = useRef(false);
   const [selectedCharIds, setSelectedCharIds] = useState<string[]>([]);
@@ -1280,20 +1290,27 @@ export function CastView({
     }
   }
 
-  /* #6259 — between two presets, Assign pins the voice named on the card. */
-  async function assignPreset(charId: string, voice: Voice) {
+  /* #6259 — between two presets, Assign pins the voice named on the card. A linked character
+     can come back as a question (#6391); `answer` is the reply to it. */
+  async function assignPreset(
+    charId: string,
+    voice: Voice,
+    answer?: { series: Series; seriesDigest: string },
+  ) {
     if (!bookId) return;
-    await oneAssignAtATime(() =>
-      dispatch(
+    await oneAssignAtATime(async () => {
+      const asked = await dispatch(
         assignPresetFlow({
           bookId,
           characterId: charId,
           card: voice,
           projectEngine: ttsEngine,
           eligibleTtsEngines,
+          answer,
         }),
-      ),
-    );
+      );
+      setPickAsk(asked ? { ...asked, bookId, charId, voice } : null);
+    });
   }
 
   /* #6243 — when either engine is Qwen, Assign copies the voice on the server. */
@@ -1327,6 +1344,8 @@ export function CastView({
         copyVoiceFlow({ bookId, characterId: charId, owner, engine: ttsEngine, replace }),
       );
       if (outcome === 'voice_exists') setReplaceAsk({ bookId, charId, voice });
+      else if (typeof outcome === 'object')
+        setReplaceAsk({ bookId, charId, voice, lastVoice: outcome.lastVoice });
     });
   }
 
@@ -1334,6 +1353,7 @@ export function CastView({
      into the target via the accept route (merge + dismiss in one call),
      then removes the card and mirrors the route's merged cast. Dismiss drops
      the card without merging. */
+  const { askingLastVoice, lastVoiceDialog } = useLastVoiceAsk();
   async function handleMergeSuggestion(sourceId: string, targetId: string) {
     /* R57 — the server refuses an accept while an analysis runs (R55). */
     if (!bookId || readOnly || mergeBusy) return;
@@ -1344,20 +1364,40 @@ export function CastView({
          `setCharacters` from the pre-request roster sent a stale whole-slice PUT that
          lacked the merge's aliases and `notLinkedTo` union. Mock mode has no cast to
          return, so it falls back to dropping the source locally (still unpersisted). */
-      await dispatch(
-        mergeKeepingSaves(
-          bookId,
-          () => api.acceptMergeSuggestion(bookId, sourceId, targetId),
-          (res) =>
-            dispatch(
-              castActions.applyMerge({
-                characters: res?.characters ?? characters.filter((c) => c.id !== sourceId),
-                sourceId,
-                targetId,
-              }),
+      const accepted = await askingLastVoice(
+        { title: 'Merge these characters?', confirmLabel: 'Merge' },
+        async (confirmLastVoice) => {
+          let lastVoice: LastVoice | undefined;
+          await dispatch(
+            mergeKeepingSaves(
+              bookId,
+              () =>
+                api.acceptMergeSuggestion(
+                  bookId,
+                  sourceId,
+                  targetId,
+                  ...(confirmLastVoice ? ([{ confirmLastVoice }] as const) : ([] as const)),
+                ),
+              (res) => {
+                if (res && 'lastVoice' in res) {
+                  lastVoice = res.lastVoice;
+                  return;
+                }
+                dispatch(
+                  castActions.applyMerge({
+                    characters: res?.characters ?? characters.filter((c) => c.id !== sourceId),
+                    sourceId,
+                    targetId,
+                  }),
+                );
+              },
             ),
-        ),
+          );
+          return lastVoice;
+        },
       );
+      /* #6391 — "Cancel" to the question: nothing was merged, and the card stays. */
+      if (!accepted) return;
     } catch (err) {
       /* R55 — refused while an analysis runs: the read-only path, and keep the card. */
       if (dispatch(handleCastIdentityBusy(bookId, err))) return;
@@ -2649,11 +2689,34 @@ export function CastView({
         onClose={() => setResetDialogOpen(false)}
       />
 
+      {pickAsk && pickAsk.bookId === bookId && (
+        <PickQuestionDialog
+          characterName={characters.find((c) => c.id === pickAsk.charId)?.name ?? pickAsk.charId}
+          voiceName={pickAsk.pick.name}
+          engineName={pickAsk.pick.engine.charAt(0).toUpperCase() + pickAsk.pick.engine.slice(1)}
+          question={pickAsk.question}
+          busy={pickBusy}
+          onCancel={() => setPickAsk(null)}
+          onAnswer={(series) => {
+            setPickBusy(true);
+            void assignPreset(pickAsk.charId, pickAsk.voice, {
+              series,
+              seriesDigest: pickAsk.question.seriesDigest,
+            }).finally(() => setPickBusy(false));
+          }}
+          returnFocus={() => assignOpener.current}
+        />
+      )}
+
+      {lastVoiceDialog}
+
       {/* #6243 — Assign onto a character that already has a designed voice. */}
       <ConfirmDialog
         open={replaceOpen}
         title={`Replace ${replaceName}'s voice?`}
-        body={`${replaceName} already has a designed voice. Assigning will replace it with a copy of ${replaceAsk?.voice.voiceOwner?.character}'s voice, including any emotion variants. This can't be undone.`}
+        body={`${replaceName} already has a designed voice. Assigning will replace it with a copy of ${replaceAsk?.voice.voiceOwner?.character}'s voice, including any emotion variants. This can't be undone.${
+          replaceAsk?.lastVoice ? ` ${lastVoiceQuestion(replaceAsk.lastVoice)}` : ''
+        }`}
         confirmLabel="Replace voice"
         cancelLabel="Keep current voice"
         onConfirm={() => {

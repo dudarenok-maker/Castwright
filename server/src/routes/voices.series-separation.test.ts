@@ -790,14 +790,18 @@ describe('after "Only this book" from My voices', () => {
     expect(readRow('Book One')).toEqual(picked);
   });
 
-  it('a later book that borrows follows a new design made here', async () => {
+  it('a later book that borrowed keeps her voice when a new design is made here', async () => {
     await assignOnlyInBookOne(() =>
       writeBook('Book Three', 3, three, wren({ voiceUuid: 'u_old', ...linkedTo(one) })),
     );
+    const kept = readRow('Book Three');
     designed(await design(one));
     const { hydrateCastReusedVoices } = await import('../tts/hydrate-reused-voice-workspace.js');
     const [borrower] = await hydrateCastReusedVoices([readRow('Book Three') as any]);
-    expect(await keyOf(borrower as Record<string, any>)).toBe(await keyOf(readRow('Book One')));
+    /* #6391 -- "Only this book" stored the voice on her as her own. */
+    expect(await keyOf(borrower as Record<string, any>)).toBe('qwen-u_old');
+    expect(await keyOf(readRow('Book One'))).not.toBe('qwen-u_old');
+    expect(readRow('Book Three')).toEqual(kept);
     expect(readRow('Book One').voiceUuid).toBe(picked.voiceUuid);
   });
 

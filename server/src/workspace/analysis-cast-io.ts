@@ -45,7 +45,12 @@ import { applyMergeTombstones, tombstoneKeys } from './merge-tombstones.js';
 import { carryEmptiedChapterIds, emptiedChapterIds } from './emptied-chapters.js';
 import { ABSENT, UNREADABLE, readJsonWithStatus } from './cast-fingerprint.js';
 import { PriorCastUnreadableError } from './prior-cast-error.js';
-import { applyStaleLinkPrune, type LinkableCharacter } from './series-reuse-link.js';
+import {
+  applyStaleLinkPrune,
+  discardUnusedVoiceCopies,
+  type LinkableCharacter,
+  type StaleLinks,
+} from './series-reuse-link.js';
 import { castJsonPath, castReuseCarryoverJsonPath, manuscriptEditsJsonPath } from './paths.js';
 import { savedVoicesDamaged, setAsideDamagedSavedVoices } from './saved-voices.js';
 import { waitingVoicesNoted } from './voice-uuid-fork.js';
@@ -439,7 +444,7 @@ export async function flagCarriedDeclines(before: Rows, after: Rows, undo: Array
 export async function materialisePriorAtRunStart(a: {
   bookDir: string;
   bookId?: string;
-  staleLinkKeys: ReadonlySet<string>;
+  staleLinkKeys: StaleLinks;
   runOwnedIds: ReadonlySet<string>;
   ledger: RunAddedLedger;
 }): Promise<{
@@ -450,6 +455,8 @@ export async function materialisePriorAtRunStart(a: {
   ledger: RunAddedLedger;
 }> {
   const fence = currentRunEpochFence(); // #3437: captured synchronously, before the lock
+  /* The rows that reached cast.json: a voice copy made for any other row is removed. */
+  let written: Rows = [];
   return withCastLock(a.bookDir, async () => {
     if (staleRunWriteDropped(fence, 'run-start heal cast.json')) throw new StaleRunEpochError();
     const snap = await readPriorCastLockFree(a.bookDir);
@@ -478,6 +485,7 @@ export async function materialisePriorAtRunStart(a: {
       await flagCarriedDeclines(before, rows, undo);
       if (changed) {
         await writeJsonAtomic(castJsonPath(a.bookDir), { characters: rows });
+        written = rows;
         noteRows('cast', rows);
       }
     } catch (e) {
@@ -506,7 +514,7 @@ export async function materialisePriorAtRunStart(a: {
       source: snap.source,
       ledger: refreshLedger(a.ledger, before, rows),
     };
-  });
+  }).finally(() => discardUnusedVoiceCopies(a.staleLinkKeys, written));
 }
 
 /** The catch-all buckets (`unknown-male` / `unknown-female`) the user merged away: R56's render-only

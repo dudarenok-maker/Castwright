@@ -301,15 +301,15 @@ export function buildCastConfirmEvent(args: {
 }
 
 /** User-emitted event: a character's voice was tuned via Profile Drawer. The
-    `hadConflict` flag captures the gender/age-mismatch reset where the saved
-    library voiceId is dropped — surfacing it in the note tells the reader why
-    the engine fell back to a prebuilt voice. */
+    `hadConflict` flag says that a gender/age edit removed the row's link; `voiceStays` that she
+    keeps the voice (#6391: not for a clone or an automatic voice). */
 export function buildVoiceTuneEvent(args: {
   character: Character;
   hadConflict?: boolean;
+  voiceStays?: boolean;
   now?: Date;
 }): ChangeLogEvent {
-  const { character, hadConflict } = args;
+  const { character, hadConflict, voiceStays } = args;
   const now = args.now ?? new Date();
   return {
     id: now.getTime(),
@@ -319,7 +319,7 @@ export function buildVoiceTuneEvent(args: {
     type: 'voice_tune',
     title: `Tuned ${character.name}'s voice`,
     note: hadConflict
-      ? 'Identity edit reset the library match — falling back to a prebuilt voice.'
+      ? `Identity edit removed the link.${voiceStays ? ' The voice stays.' : ''}`
       : 'Voice tone updated.',
     actor: 'you',
   };

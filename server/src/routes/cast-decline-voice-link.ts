@@ -18,9 +18,12 @@
    not a follower (or a book cannot be read: copying writes no other book's
    file, so not knowing separates), mints a fresh uuid, copies the voice, emotions
    included (#6867), with COPYFILE_EXCL and stamps it onto the row and every
-   follower: one whose voice is saved in its own row sounds the same as before (one that only spoke
-   through the link has no voice after it, #6259). The chain is re-computed inside the locks; one
-   that differs from the plan's fails the step with a retry sentence. A row with no uuid always gets one (a series mint would move
+   follower, which sound the same as before. A row that only spoke through the declined link is
+   filled through it first, in the plan and again under the locks (plan 317): it keeps that voice,
+   its engine and persona, except a clone, which is never copied. A My voice or a ready-made voice
+   is kept with the own-voice mark. A linked book that cannot be read refuses the step. The chain is
+   re-computed inside the locks; one that differs from the plan's, or a voice key that does, fails
+   the step with a retry sentence. A row with no uuid always gets one (a series mint would move
    the earlier book's legacy key). Any failure rolls every write back and removes
    the copies; the route answers a curated error and nothing changes, so the
    client keeps the link and shows its failure toast.
@@ -104,7 +107,7 @@ castDeclineVoiceLinkRouter.post(
               dirs,
               plan.followers,
               (dir, cast) => writeJsonAtomic(castJsonPath(dir), cast),
-              { fromBookId, plannedStranded: plan.stranded },
+              { fromBookId, plannedStranded: plan.stranded, plannedKey: plan.key },
             ),
           );
         });
@@ -125,7 +128,7 @@ castDeclineVoiceLinkRouter.post(
             separated: out.separated,
             /* Other rows of this book that moved with it, for the client to mirror. */
             movedCharacterIds: out.movedSameBook,
-            /* #6259 — the rows' voices now: a voice a row only had through the link is gone. */
+            /* #6259 — the rows' voices now, one kept from the link included. */
             castVoices: await castVoicesAfterWrite(bookDir),
           },
         };

@@ -1204,6 +1204,41 @@ describe('LibraryView merge-cast-duplicates affordance (plan 98)', () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    [{ books: 1 }, 'No other character uses this voice. This changes 1 book. Change it anyway?'],
+    [{ books: 3 }, 'No other character uses this voice. This changes 3 books. Change it anyway?'],
+  ])('a merge that takes a last voice asks once with %o, and "Merge" repeats it (#6391)', async (lastVoice, text) => {
+    mergeCharactersMock
+      .mockResolvedValueOnce({ lastVoice } as never)
+      .mockResolvedValueOnce({ characters: [] });
+    renderMerge();
+    selectCard('Wren');
+    selectCard('Wren Sparrow');
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into Wren Sparrow' }));
+    const dialog = await screen.findByRole('dialog', { name: /Merge/ });
+    expect(within(dialog).getByText(text)).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
+    await waitFor(() => expect(mergeCharactersMock).toHaveBeenCalledTimes(2));
+    const [[first], [second]] = mergeCharactersMock.mock.calls;
+    expect(second).toEqual({ ...first, confirmLastVoice: true });
+    expect(first).not.toHaveProperty('confirmLastVoice');
+  });
+
+  it('a cancelled last-voice question of a merge sends nothing more (#6391)', async () => {
+    mergeCharactersMock.mockResolvedValueOnce({ lastVoice: { books: 1 } } as never);
+    renderMerge();
+    selectCard('Wren');
+    selectCard('Wren Sparrow');
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into Wren Sparrow' }));
+    const dialog = await screen.findByRole('dialog', { name: /Merge/ });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mergeCharactersMock).toHaveBeenCalledTimes(1);
+    /* Both cards stay selected, so the merge can be asked for again. */
+    expect(screen.getByRole('button', { name: 'Merge into Wren Sparrow' })).toBeEnabled();
+  });
+
   it('hides the Merge button for 2 same-voice DIFFERENT-book duplicates (cross-book guard)', async () => {
     /* "Wren" lives in both b1 (id=wren) and b2 (id=wren-b2). Pick
        the two same-name cards in different books — Compare stays

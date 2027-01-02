@@ -172,6 +172,7 @@ export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
     if (!old) {
       const unmarked = { ...(inc as Record<string, unknown>) };
       delete unmarked.linkedVoice;
+      withByHand(unmarked, undefined);
       return unmarked as T;
     }
     const merged = { ...(inc as Record<string, unknown>) };
@@ -183,9 +184,33 @@ export function preserveSharedVoiceIdOnCastWrite<T extends { id: string }>(
       if (old[key] === undefined) delete merged[key];
       else merged[key] = old[key];
     }
+    /* Plan 317 — while the stored own-voice mark is valid and the link is the same, a page from
+       before the save that set it cannot break it with its old `voiceId`. */
+    if (old.ownVoiceId !== undefined && old.ownVoiceId === old.voiceId && sameLink(old, merged)) {
+      merged.voiceId = old.voiceId;
+    }
+    withByHand(merged, old);
     return merged as T;
   });
 }
+
+/* Plan 317 — `matchedFrom.byHand` comes from disk while the link is the same, absent included, and
+   a save that changes the link does not carry it over. */
+function withByHand(row: Record<string, unknown>, old: Record<string, unknown> | undefined): void {
+  const link = row.matchedFrom as { byHand?: boolean } | null | undefined;
+  if (!link) return;
+  const next = { ...link };
+  const stored = old?.matchedFrom as { byHand?: boolean } | null | undefined;
+  if (old && stored?.byHand && sameLink(old, row)) next.byHand = stored.byHand;
+  else delete next.byHand;
+  row.matchedFrom = next;
+}
+
+const sameLink = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => {
+  type Link = { bookId?: string; characterId?: string } | null | undefined;
+  const [was, now] = [a.matchedFrom as Link, b.matchedFrom as Link];
+  return was?.bookId === now?.bookId && was?.characterId === now?.characterId;
+};
 
 /* #6891 — longer than the usual recheck: a wrong "gone" here takes a voice off the row for good,
    and a file has been measured out of sight for 75 ms. The suite shortens it in test-setup.ts. */

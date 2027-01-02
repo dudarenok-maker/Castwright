@@ -7,6 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  autoNamesOwnRow,
   borrowsVoiceLink,
   resolveVoiceStatus,
   statusFilterKeys,
@@ -546,5 +547,91 @@ describe('borrowsVoiceLink with an own-voice mark (#6283)', () => {
   it('an own-voice mark that differs from voiceId changes nothing', () => {
     expect(borrows({ id: 'bob', voiceId: 'v', ownVoiceId: 'w' })).toBe(false);
     expect(borrows({ id: 'bob', voiceId: 'bob', ownVoiceId: 'bob' })).toBe(false);
+  });
+});
+
+/* Plan 317 -- when an Auto must name her own row, and not the voice id. */
+describe('autoNamesOwnRow (plan 317)', () => {
+  const kokoro = { overrideTtsVoices: { kokoro: { name: 'af_sky' } } };
+  const wren = (partial: Partial<Character> = {}) =>
+    char({ id: 'wren', name: 'Wren', voiceId: 'bob', ...partial });
+  const bob = char({ id: 'bob', name: 'Bob', voiceId: 'bob' });
+  /* Bob's card from another book: he holds its voice. */
+  const ownedCard = voice({
+    id: 'bob',
+    familyKey: 'bob',
+    bookId: 'b0',
+    voiceOwner: { bookId: 'b0', characterId: 'bob', character: 'Bob' },
+  });
+  /* A row with that id and no `voiceId` of its own has a card keyed by its book. */
+  const idCard = voice({ id: 'bob', familyKey: 'b0::bob', bookId: 'b0' });
+  /* Old casts: `v_wren` in every book, and no character of that id. */
+  const sharedIdCard = voice({
+    id: 'v_wren',
+    familyKey: 'v_wren',
+    bookId: 'b0',
+    voiceOwner: { bookId: 'b0', characterId: 'wren', character: 'Wren' },
+  });
+  const names = (
+    c: Character,
+    opts: { cast?: Character[]; cards?: Voice[]; borrowsLink?: boolean } = {},
+  ) =>
+    autoNamesOwnRow(c, {
+      bookId: 'b1',
+      borrowsLink: opts.borrowsLink ?? false,
+      cast: opts.cast ?? [c],
+      cards: opts.cards ?? [],
+    });
+
+  const kept = { voiceId: 'wren', ownVoiceId: 'wren' };
+  const rows: [string, Character, Parameters<typeof names>[1], boolean][] = [
+    ['a borrowed link', wren({ voiceId: 'wren' }), { borrowsLink: true }, true],
+    ['a link that names a book', wren({ matchedFrom }), {}, true],
+    [
+      'a link that names no book',
+      wren({ voiceId: 'wren', matchedFrom: { bookTitle: 'B' } as never }),
+      {},
+      false,
+    ],
+    [
+      'a kept designed voice',
+      wren({ ...kept, overrideTtsVoices: { qwen: { name: 'qwen-wren' } } }),
+      {},
+      true,
+    ],
+    ['a kept ready-made voice', wren({ ...kept, ...kokoro }), {}, true],
+    ['a kept design not saved yet', wren({ ...kept, voiceUuid: 'u1' }), {}, true],
+    [
+      'a kept voice in the old format',
+      wren({ ...kept, overrideTtsVoice: { engine: 'kokoro', name: 'af_sky' } } as Partial<Character>),
+      {},
+      true,
+    ],
+    ['an own-voice mark with no voice', wren(kept), {}, false],
+    ['an own-voice mark with an empty slot map', wren({ ...kept, overrideTtsVoices: {} }), {}, false],
+    ['a voice on the row and no mark', wren({ voiceId: 'wren', ...kokoro }), {}, false],
+    ['an own-voice mark on another id', wren({ ...kept, ownVoiceId: 'old', ...kokoro }), {}, false],
+    ['the id of a character in the cast', wren(), { cast: [bob, wren()] }, true],
+    ['the id of a character on an owned card', wren(), { cards: [ownedCard] }, true],
+    ['the id of a character on a card keyed by its book', wren(), { cards: [idCard] }, true],
+    ['an id that a sharedVoiceId names', wren({ sharedVoiceId: 'bob' }), { cards: [ownedCard] }, false],
+    ['an id that names no other character', wren({ voiceId: 'v_wren' }), { cards: [sharedIdCard] }, false],
+    ['an id with no card and no row', wren(), {}, false],
+    ['her own id', wren({ voiceId: 'wren' }), { cards: [sharedIdCard] }, false],
+    ['no voiceId', wren({ voiceId: undefined }), { cards: [ownedCard] }, false],
+  ];
+
+  it.each(rows)('%s', (_what, c, opts, expected) => {
+    expect(names(c, opts)).toBe(expected);
+  });
+
+  it('does not count her own row on a card as another character', () => {
+    const own = voice({
+      id: 'v9',
+      familyKey: 'v9',
+      bookId: 'b1',
+      voiceOwner: { bookId: 'b1', characterId: 'wren', character: 'Wren' },
+    });
+    expect(names(wren({ voiceId: 'v9' }), { cards: [own] })).toBe(false);
   });
 });
